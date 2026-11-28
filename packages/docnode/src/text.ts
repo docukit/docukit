@@ -507,8 +507,7 @@ function checkRange(
   what: "delete" | "move",
 ) {
   checkIndex(state, index, "index");
-  if (!Number.isInteger(length) || length < 0)
-    throw new RangeError(`Cannot ${what} ${length} letters.`);
+  checkLength(length, what);
   checkIndex(state, index + length, "end");
 }
 
@@ -535,10 +534,10 @@ function checkPlace(text: string, index: number, what: string) {
   if (splitsPair(text, index)) throw splitPair(what, index);
 }
 
-/** Throws unless `length` letters can be deleted. */
-function checkLength(length: number) {
+/** Throws unless `length` letters can be deleted or moved. */
+function checkLength(length: number, what: "delete" | "move") {
   if (!Number.isInteger(length) || length < 0)
-    throw new RangeError(`Cannot delete ${length} letters.`);
+    throw new RangeError(`Cannot ${what} ${length} letters.`);
 }
 
 /**
@@ -556,7 +555,7 @@ function editLoose(
   withTransaction(node.doc, () => {
     const value = valueOf(node, key);
     checkPlace(value, index, "index");
-    checkLength(length);
+    checkLength(length, "delete");
     checkPlace(value, index + length, "end");
     node["_values"]()[key] =
       value.slice(0, index) + text + value.slice(index + length);
@@ -890,7 +889,9 @@ export class TextMethods {
    */
   readonly getPrev = (): [changed: boolean, value: string] => {
     const node = this._node;
-    if (!node.doc["_diff"].updated.has(node.id)) throw new Error(getPrevError);
+    const id = node["_id"];
+    if (id === undefined || !node.doc["_diff"].updated.has(id))
+      throw new Error(getPrevError);
     const current = valueOf(node, this._key);
     let prev = current;
     const splices = splicesOf(node, this._key);
@@ -911,6 +912,12 @@ export class TextMethods {
   readonly set = (value: string | ((prev: string) => string)) => {
     const { _node: node, _key: key } = this;
     withTransaction(node.doc, () => {
+      if (!isAttached(node)) {
+        const current = valueOf(node, key);
+        const next = typeof value === "function" ? value(current) : value;
+        if (next !== current) node["_values"]()[key] = next;
+        return;
+      }
       const state = stateOf(node, key);
       const next = typeof value === "function" ? value(textOf(state)) : value;
       if (next !== textOf(state)) replace(state, next);
@@ -922,6 +929,7 @@ export class TextMethods {
   // error rolls back the whole transaction, not only this edit.
   readonly insert = (index: number, text: string) => {
     const { _node: node, _key: key } = this;
+    if (!isAttached(node)) return editLoose(node, key, index, 0, text);
     withTransaction(node.doc, () => {
       const state = stateOf(node, key);
       checkIndex(state, index, "index");
@@ -932,6 +940,7 @@ export class TextMethods {
   /** Deletes `length` letters from `index`. */
   readonly delete = (index: number, length: number) => {
     const { _node: node, _key: key } = this;
+    if (!isAttached(node)) return editLoose(node, key, index, length, "");
     withTransaction(node.doc, () => {
       const state = stateOf(node, key);
       checkRange(state, index, length, "delete");
@@ -991,7 +1000,8 @@ export class TextMethods {
   /** The length of the text. */
   get length() {
     const value = valueAt(this._node, this._key);
-    return value instanceof TextState ? value.length : 0;
+    if (value instanceof TextState) return value.length;
+    return typeof value === "string" ? value.length : 0;
   }
 }
 
