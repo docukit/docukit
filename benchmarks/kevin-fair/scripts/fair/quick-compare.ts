@@ -73,6 +73,12 @@ const TEXT_ROWS = [
   "[B1.5]",
   "[B1.6]",
   "[B1.7]",
+  "[B2.1]",
+  "[B2.2]",
+  "[B2.3]",
+  "[B2.4]",
+  "[B3.5]",
+  "[B4]",
 ];
 /**
  * Which rows a changed file of packages/docnode/src can move. A file that is not listed moves every row. Text rows
