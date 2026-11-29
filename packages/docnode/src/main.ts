@@ -1664,6 +1664,15 @@ export class Doc {
  * (`2 * 3 + 1`: 3 after the 2 that follows clock 1).
  */
 class IdsWriter {
+  /**
+   * One writer always alive. Each save makes its own, and V8 frees the shape
+   * of a class's objects once none is alive: after the full garbage
+   * collections between two saves, it also throws away the optimized code of
+   * `Doc._writeJson` that uses that shape, and the next save runs
+   * unoptimized, about 3 times slower.
+   */
+  static readonly kept = new IdsWriter(undefined);
+
   readonly sessions: string[] = [];
   readonly ids: (number | string)[] = [];
   /**
