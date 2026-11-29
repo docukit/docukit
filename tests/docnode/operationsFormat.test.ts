@@ -96,6 +96,20 @@ describe("operations format", () => {
     );
   });
 
+  test("new nodes of other types are a list of their types", () => {
+    const doc = new Doc({
+      ...config,
+      extensions: [...config.extensions, TestExtension],
+    });
+    const [batch] = batchesOf(doc, () =>
+      doc.root.append(...text(doc, "a", "b"), doc.createNode(TestNode)),
+    );
+    expect(batch![1]).toStrictEqual([4, [["text", 2], TestNode.type]]);
+    expect(decode(batch!)[0][0]![1]).toStrictEqual(
+      childIds(doc).map((id) => [id, doc.getNodeById(id)!.type]),
+    );
+  });
+
   test("nodes take their ids when inserted, in the order of the rows", () => {
     const doc = textDoc();
     doc.createNode(Text); // Never inserted: it takes no clock.

@@ -223,6 +223,20 @@ function countedRowOf(
   base: number,
 ): OrderedRow {
   const list = op[1];
+  const parent = refOf(op[2], prefix, dot, base);
+  const prev = refOf(op[3], prefix, dot, base);
+  const next = refOf(op[4], prefix, dot, base);
+  // One node is its type, without the list.
+  if (list.length === 1) {
+    const row: [typeof COUNTED, string, NodeRef?, NodeRef?, NodeRef?] = [
+      COUNTED,
+      list[0]![1],
+      parent,
+      prev,
+      next,
+    ];
+    return trimmed(row);
+  }
   const types: (string | [string, number])[] = [];
   for (let at = 0; at < list.length; ) {
     const type = list[at]![1];
@@ -231,18 +245,12 @@ function countedRowOf(
     types.push(count > 1 ? [type, count] : type);
     at += count;
   }
-  const row: [
-    typeof COUNTED,
-    string | typeof types,
-    NodeRef?,
-    NodeRef?,
-    NodeRef?,
-  ] = [
+  const row: [typeof COUNTED, typeof types, NodeRef?, NodeRef?, NodeRef?] = [
     COUNTED,
-    types.length === 1 && typeof types[0] === "string" ? types[0] : types,
-    refOf(op[2], prefix, dot, base),
-    refOf(op[3], prefix, dot, base),
-    refOf(op[4], prefix, dot, base),
+    types,
+    parent,
+    prev,
+    next,
   ];
   return trimmed(row);
 }
@@ -404,11 +412,18 @@ export function encodeOperations(draft: DraftOperations): Operations {
   const rows: [string, ...OperationsRow[]] = [head];
   // The next id of the count (see the format above).
   let expected = head;
+  // The last node of a counted row, until an insert reads the next id: most
+  // batches have no insert after it, and need not write that id.
+  let counted: string | undefined;
   for (let i = 0; i < ordered.length; i++) {
     const op = ordered[i]!;
+    if (counted !== undefined && (op[0] === 0 || op[0] === 4)) {
+      expected = idAfter(counted, 1);
+      counted = undefined;
+    }
     if (op[0] === 0 && isCounted(op[1], expected)) {
       rows.push(countedRowOf(op, prefix, dot, base));
-      expected = idAfter(op[1][op[1].length - 1]![0], 1);
+      counted = op[1][op[1].length - 1]![0];
       continue;
     }
     if (!isLetters(op)) {
@@ -444,6 +459,10 @@ const isList = (part: Json | undefined): part is readonly Json[] =>
 /** Whether a row of a batch is a list, as a row is. */
 const isRow = (row: string | OperationsRow | undefined): row is OperationsRow =>
   Array.isArray(row);
+
+/** Whether a row of a batch inserts nodes whose ids continue the count. */
+const isCountedRow = (row: string | OperationsRow | undefined) =>
+  isRow(row) && row[0] === COUNTED;
 
 /** Whether a batch is one row without its brackets (see the format above). */
 const isFlat = (
@@ -795,8 +814,18 @@ export function decodeOperations(operations: Operations): DraftOperations {
   let patch: StatePatch = new Map();
   let inserted = 0;
   let expected = head;
+  // The last node of a counted row, until a row reads the next id (see
+  // `encodeOperations`).
+  let counted: string | undefined;
   for (let index = 1; index < operations.length; index++) {
     const row = operations[index];
+    if (
+      counted !== undefined &&
+      (typeof row === "string" || isCountedRow(row))
+    ) {
+      expected = idAfter(counted, 1);
+      counted = undefined;
+    }
     if (typeof row === "string") {
       expected = readLetters(row, index, prefix, base, expected, ordered);
       continue;
@@ -819,7 +848,7 @@ export function decodeOperations(operations: Operations): DraftOperations {
     // The count goes on after the nodes of a counted row.
     const op = ordered[ordered.length - 1]!;
     if (row[0] === COUNTED && op[0] === 0)
-      expected = idAfter(op[1][op[1].length - 1]![0], 1);
+      counted = op[1][op[1].length - 1]![0];
   }
   return [ordered, patch];
 }
