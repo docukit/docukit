@@ -561,6 +561,23 @@ describe("texts keep the ids of their letters in a column", () => {
     expect(loadAndSave(a)).toStrictEqual(a.toJSON());
   });
 
+  test("with a node id generator without extractTime, letters keep their ids too", () => {
+    const nodeIdGenerator = () => {
+      let count = 0;
+      return { generate: () => `user ${count++}`, validate: () => true };
+    };
+    const a = paragraphDoc({ nodeIdGenerator: nodeIdGenerator() });
+    paragraph(a, "Hello");
+    a.forceCommit();
+    const loaded = Doc.fromJSON(
+      { ...paragraphConfig, nodeIdGenerator: nodeIdGenerator() },
+      a.toJSON(),
+    );
+    for (const batch of batchesOf(a, () => first(a).state.body.insert(5, "!")))
+      loaded.applyOperations(batch);
+    expect(first(loaded).state.body.get()).toBe("Hello!");
+  });
+
   test("runs that follow in clock are written as one", () => {
     const doc = paragraphDoc();
     const node = paragraph(doc, "abc");
