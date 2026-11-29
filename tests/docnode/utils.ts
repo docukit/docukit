@@ -238,14 +238,14 @@ function digits(text: string, at: number) {
   for (let scale = 1; ; scale *= 32) {
     const digit = ALPHABET.indexOf(text[at++]!);
     value += (digit % 32) * scale;
-    if (digit < 32) return [value, at] as const;
+    if (digit < 32) return { value, next: at };
   }
 }
 
 function varints(text: string) {
   const numbers: number[] = [];
   for (let at = 0; at < text.length; ) {
-    const [value, next] = digits(text, at);
+    const { value, next } = digits(text, at);
     numbers.push(value % 2 === 0 ? value / 2 : -(value + 1) / 2);
     at = next;
   }
@@ -357,8 +357,8 @@ export function readable(json: JsonDoc): ReadableDoc {
   const [, , , , , , , , sessionsText, idColumns, ints, custom = []] = json;
   const sessions: string[] = [];
   for (let at = 0; at < sessionsText.length; ) {
-    const [shared, addedAt] = digits(sessionsText, at);
-    const [added, textAt] = digits(sessionsText, addedAt);
+    const { value: shared, next: addedAt } = digits(sessionsText, at);
+    const { value: added, next: textAt } = digits(sessionsText, addedAt);
     sessions.push(
       (sessions.at(-1) ?? "").slice(0, shared) +
         sessionsText.slice(textAt, textAt + added),

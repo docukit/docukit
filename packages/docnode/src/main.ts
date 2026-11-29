@@ -1168,7 +1168,8 @@ export class Doc {
    * masks of its state keys (see `writeValues`), the values of those keys,
    * and its id (see `IdsWriter`). Columns of numbers are text (see
    * `writeColumn`). In `values`, a run of places of the integer column is one
-   * negative number: `[0, 0, 0]` is `[-3]`.
+   * negative number: `[0, 0, 0]` is `[-3]`. The test "a stored document of
+   * 4 nodes, column by column" shows one whole.
    *
    * It is written in one pass, like the encoders of lib0 (Yjs): the runs are
    * decided as the nodes come, without looking ahead.
@@ -1371,7 +1372,11 @@ export class Doc {
       throw new Error(
         "Invalid stored document: it has a session that is not valid.",
       );
-    const [runSessions, runClocks, runLengths] = readIds(idColumns);
+    const {
+      sessions: runSessions,
+      clocks: runClocks,
+      lengths: runLengths,
+    } = readIds(idColumns);
     if (!Array.isArray(custom))
       throw new Error(
         "Invalid stored document: it has an id that is not valid.",
@@ -1687,7 +1692,8 @@ export class Doc {
  * - its length, negative if it goes down.
  *
  * The columns `[0, 0]`, `[0, 2]` and `[2, 1]` are clocks 0 and 1, then
- * clock 3 of the same session (2 after the 1 that follows clock 1). A run of length 0 is the
+ * clock 4 of the same session (2 after the 2 that follows clock 1). A run
+ * of length 0 is the
  * next id of `custom`: an id of a custom generator, written as it is.
  */
 class IdsWriter {
@@ -1961,7 +1967,7 @@ function readIds(columns: unknown) {
     throw new Error(
       "Invalid stored document: it has a column that is not valid.",
     );
-  return [sessions, clocks, lengths] as const;
+  return { sessions, clocks, lengths };
 }
 
 /**

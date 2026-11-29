@@ -63,21 +63,57 @@ describe("stored format", () => {
     expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
   });
 
-  test("a column of numbers is one string of varints, with repeats written once", () => {
-    const doc = textDoc();
-    doc.root.append(...text(doc, "1", "2", "3", "4", "5"));
-    doc.root.first!.append(...text(doc, "1.1", "1.2"));
+  test("a stored document of 4 nodes, column by column", () => {
+    const Item = defineNode({
+      type: "item",
+      state: { label: string(""), count: number(0) },
+    });
+    const doc = new Doc({
+      type: "root",
+      id: ROOT_ID,
+      extensions: [{ nodes: [Item] }],
+    });
+    const item = (label: string, count: number) => {
+      const node = doc.createNode(Item);
+      if (label) node.state.label.set(label);
+      node.state.count.set(count);
+      return node;
+    };
+    doc.root.append(item("a", 5), item("b", 7), item("c", 9));
+    doc.root.first!.append(item("", 1));
     doc.forceCommit();
     const json = doc.toJSON();
-    // Each number n is 2n (zigzag) in digits of 5 bits of the alphabet
-    // "-0123456789A…": 0 is "-", 1 is "1", 2 is "3". `-n` after a number
-    // is n more of it: 7 zeros are 0 and 6 more, "-" and "A" (2 * 6 - 1).
-    expect(json.slice(4, 7)).toStrictEqual(["-A", "93-8", "1A"]);
-    expect(readable(json).slice(4, 7)).toStrictEqual([
-      [0, 0, 0, 0, 0, 0, 0],
-      [5, 2, 0, 0, 0, 0, 0, 0],
-      [1, 1, 1, 1, 1, 1, 1],
+    // Each character is a digit of 5 bits of "-0123456789A…". In the type,
+    // children and masks columns, n is the digit 2n, and "k more of the
+    // last" is 2k - 1: "51-2" is 3, 1, 0 and 2 more.
+    expect(json).toStrictEqual([
+      ROOT_ID,
+      "root",
+      {},
+      [["item", "label", "count"]],
+      "-4",
+      "51-2",
+      "5350",
+      // The integers 5 and 1 hold two places in a row: -2.
+      ["a", -2, "b", 0, "c", 0],
+      // The session, which changes with time: "-8RU204knX5" is no
+      // characters shared with a session before, then 9 new ones.
+      expect.any(String),
+      // Sessions 0, 0, 0; clocks 0, then 2 after 1 (3), then 3 before 4
+      // (1); lengths 1, 1, 2.
+      "13,-7A,517",
+      "AQUBBwk",
     ]);
+    expect(readable(json).slice(4)).toStrictEqual([
+      [0, 0, 0, 0],
+      [3, 1, 0, 0, 0],
+      [3, 2, 3, 3],
+      ["a", -2, "b", 0, "c", 0],
+      [sessionOf(doc)],
+      [0, 0, 1, 0, 2, 1, 0, -3, 2],
+      "AQUBBwk",
+    ]);
+    expect(loadAndSave(doc)).toStrictEqual(json);
   });
 
   test("a run of ids can go down, as prepending makes it", () => {

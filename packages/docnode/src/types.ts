@@ -133,7 +133,7 @@ export type JsonDoc =
       type: string,
       state: Record<string, Json>,
       types: [name: string, ...keys: string[]][],
-      type: string,
+      typeColumn: string,
       children: string,
       states: string,
       values: Json[],
