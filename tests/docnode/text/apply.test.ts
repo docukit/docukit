@@ -14,6 +14,7 @@ import {
   first,
   orderedServer,
   paragraph,
+  textDoc,
 } from "./utils.js";
 
 type Edit = (
@@ -329,8 +330,8 @@ describe("applying letter rows", () => {
     // the batch's session, the loaded document's.
     const original = loaded.root.first!.id;
     expect(copy!.slice(1)).toStrictEqual([
-      [0, -1, "p", 0, original],
-      "@-1,body|aXb",
+      [4, "p", 0, original],
+      "@1,body|aXb",
     ]);
     // A row of another replica that names a letter of the copy finds it.
     other.applyOperations(copy!);
