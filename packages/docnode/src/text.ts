@@ -22,8 +22,16 @@ import { textEngines, withTransaction } from "./utils.js";
 //   `[1, first, last]`, like deleting nodes: an id is of a node or of a
 //   letter, never both. An undo puts letters back with their own ids.
 
-/** A change of a text in a transaction, in the order they were applied. */
-type TextChange = { index: number; deleted: number; inserted: string };
+/**
+ * The change of a text in a transaction, as Quill's `Delta` (Yjs and Loro
+ * give the change of a text this way too): from its start, letters kept
+ * (`retain`), inserted and deleted.
+ */
+type TextDelta = (
+  | { retain: number }
+  | { insert: string }
+  | { delete: number }
+)[];
 
 /** A change as the transaction keeps it, with the letters it deleted. */
 export type Splice = [index: number, deleted: string, inserted: string];
@@ -50,7 +58,7 @@ type TextMethods = {
   /** Deletes `length` letters from `index`. */
   delete(this: void, index: number, length: number): void;
   /** The changes of this transaction (local, remote or undo), in order. */
-  changes(this: void): readonly TextChange[];
+  changes(this: void): TextDelta;
   /** The length of the text. */
   readonly length: number;
 };
@@ -614,6 +622,94 @@ const getPrevError = [
 const splicesOf = (node: DocNode, key: string): readonly Splice[] =>
   node.doc["_textChanges"]?.get(node)?.get(key) ?? [];
 
+/** The letters a piece of `deltaOf` has in the text now. */
+const sizeNow = (piece: number | string) =>
+  typeof piece === "string" ? piece.length : Math.max(piece, 0);
+
+/**
+ * The changes of a transaction as one delta over the text it started with.
+ * Inserts go before the deletes at the same place, and letters inserted and
+ * deleted in the transaction are left out.
+ */
+function deltaOf(splices: readonly Splice[]) {
+  // The text at the start, in pieces: kept (a positive number of letters),
+  // new (a string) or deleted (a negative number). The rest of it is kept.
+  const pieces: (number | string)[] = [];
+  // Where the edit before was, since edits are usually near each other:
+  // the pieces before `at` have `before` letters of the text now.
+  let at = 0;
+  let before = 0;
+  for (const [index, deleted, inserted] of splices) {
+    if (index < before) at = before = 0;
+    // The piece where `index` falls, cut in two there.
+    let i = at;
+    let offset = index - before;
+    while (i < pieces.length && offset >= sizeNow(pieces[i]!)) {
+      offset -= sizeNow(pieces[i]!);
+      i++;
+    }
+    if (offset > 0) {
+      const piece = pieces[i];
+      if (piece === undefined) pieces.push(offset);
+      else if (typeof piece === "number")
+        pieces.splice(i, 1, offset, piece - offset);
+      else pieces.splice(i, 1, piece.slice(0, offset), piece.slice(offset));
+      i++;
+    }
+    at = i;
+    before = index;
+    // Kept letters it deletes become deleted; new ones are left out.
+    for (let left = deleted.length; left > 0; ) {
+      const piece = pieces[i];
+      if (piece === undefined) {
+        pieces.push(-left);
+        left = 0;
+      } else if (typeof piece === "string") {
+        const size = Math.min(piece.length, left);
+        if (size === piece.length) pieces.splice(i, 1);
+        else pieces[i] = piece.slice(size);
+        left -= size;
+      } else if (piece < 0) i++;
+      else if (piece <= left) {
+        pieces[i++] = -piece;
+        left -= piece;
+      } else {
+        pieces.splice(i, 1, -left, piece - left);
+        left = 0;
+      }
+    }
+    if (inserted === "") continue;
+    const prev = pieces[at - 1];
+    if (typeof prev === "string") {
+      pieces[at - 1] = prev + inserted;
+      before += inserted.length;
+    } else pieces.splice(at, 0, inserted);
+  }
+  const delta: TextDelta = [];
+  let kept = 0;
+  let insert = "";
+  let removed = 0;
+  const flush = () => {
+    if (insert) delta.push({ insert });
+    if (removed) delta.push({ delete: removed });
+    insert = "";
+    removed = 0;
+  };
+  for (const piece of pieces) {
+    if (typeof piece === "number" && piece > 0) {
+      flush();
+      kept += piece;
+      continue;
+    }
+    if (kept) delta.push({ retain: kept });
+    kept = 0;
+    if (typeof piece === "string") insert += piece;
+    else removed -= piece;
+  }
+  flush();
+  return delta;
+}
+
 /** The string of a text that may not be a `TextState` yet (see `stateOf`). */
 function valueOf(node: DocNode, key: string) {
   const value = valueAt(node, key);
@@ -738,12 +834,7 @@ const engine: TextEngine = {
         if (length > 0) deleteLetters(state, index, length);
       });
     },
-    changes: () =>
-      splicesOf(node, key).map(([index, deleted, inserted]) => ({
-        index,
-        deleted: deleted.length,
-        inserted,
-      })),
+    changes: () => deltaOf(splicesOf(node, key)),
     get length() {
       const value = valueAt(node, key);
       if (value instanceof TextState) return value.length;
