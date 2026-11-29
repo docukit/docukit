@@ -17,6 +17,8 @@ import {
   text,
   textDoc,
   textDocConfig as config,
+  packed,
+  readable,
 } from "./utils.js";
 
 /** The ids of the root's children. */
@@ -409,9 +411,9 @@ describe("a batch that does not follow the format", () => {
         const doc = textDoc();
         doc.root.append(...text(doc, "a"));
         doc.forceCommit();
-        const json = doc.toJSON();
+        const json = readable(doc.toJSON());
         Reflect.set(json, 9, ["__proto__"]);
-        Doc.fromJSON(config, json);
+        Doc.fromJSON(config, packed(json));
       },
     ],
     [

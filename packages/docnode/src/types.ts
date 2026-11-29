@@ -133,13 +133,14 @@ export type JsonDoc =
       type: string,
       state: Record<string, Json>,
       types: [name: string, ...keys: string[]][],
-      type: number[],
-      children: number[],
-      states: number[],
+      type: string,
+      children: string,
+      states: string,
       values: Json[],
-      sessions: string[],
-      ids: (number | string)[],
+      sessions: string,
+      ids: string,
       ints?: string,
+      custom?: string[],
     ];
 
 /**

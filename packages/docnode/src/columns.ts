@@ -1,0 +1,288 @@
+import { base64Alphabet } from "./idGenerator.js";
+
+// The columns of numbers of a stored document (see `JsonDoc`). Like the
+// columns of Yjs's update format (lib0's `UintOptRleEncoder` and
+// `IntDiffOptRleEncoder`), a value repeated is written once with how many
+// more times it comes, and each number is a varint: digits of 5 bits, the
+// smallest first, with a sixth bit that says more digits follow. Unlike
+// lib0's bytes, each digit is a character of the alphabet of ids, so a
+// column is one JSON string: a small number takes one character, and the
+// JSON has no commas between numbers. Before its digits, a number is turned
+// into a non-negative one, as lib0 and Protocol Buffers' zigzag do: `n` is
+// `2n`, `-n` is `2n - 1`.
+
+const CODES = new Uint8Array(64);
+const DIGITS = new Int8Array(128).fill(-1);
+for (let i = 0; i < 64; i++) {
+  CODES[i] = base64Alphabet.charCodeAt(i);
+  DIGITS[base64Alphabet.charCodeAt(i)] = i;
+}
+
+/**
+ * The most numbers the repeats of a column add up to: what a few characters
+ * can ask for is bounded, as `MAX_BATCH_NODES` bounds an operation. Other
+ * numbers take a character each.
+ */
+const MAX_COLUMN_LENGTH = 2 ** 27;
+
+/**
+ * The largest scale of a digit: a number has at most 11 digits, 55 bits. A
+ * clock has up to 48 bits (see `MAX_CLOCK`), times 2 twice in an id run.
+ */
+const MAX_SCALE = 32 ** 10;
+
+/**
+ * Bytes of the alphabet as text. Faster than `String.fromCharCode` of the
+ * bytes: 0.5 µs against 35 µs for a column of 17,500 characters.
+ */
+const ascii = new TextDecoder();
+
+const invalid = () =>
+  new Error("Invalid stored document: it has a column that is not valid.");
+
+// The column being written: one buffer for all, since a document writes its
+// columns one after the other.
+let bytes = new Uint8Array(4096);
+let length = 0;
+
+/** Makes room for `count` more bytes. */
+function reserve(count: number) {
+  if (length + count <= bytes.length) return;
+  const more = new Uint8Array(2 * (length + count));
+  more.set(bytes);
+  bytes = more;
+}
+
+/** Writes `value`, not negative (already zigzag), as digits. */
+function put(value: number) {
+  reserve(11);
+  // Not `& 31` and `>>> 5`: a clock can take more than 32 bits.
+  while (value >= 32) {
+    const digit = value % 32;
+    bytes[length++] = CODES[32 + digit]!;
+    value = (value - digit) / 32;
+  }
+  bytes[length++] = CODES[value]!;
+}
+
+/** The column written, as text. */
+function written() {
+  const text = ascii.decode(bytes.subarray(0, length));
+  length = 0;
+  return text;
+}
+
+/**
+ * A column of non-negative numbers. Each one is written as it is, and a
+ * negative number after it says how many more times it comes: `[3, 3, 3, 0]`
+ * is `3, -2, 0`.
+ */
+export function writeColumn(numbers: readonly number[]) {
+  // One loop over the numbers, not a call per number: the save of a
+  // document runs it a few times, and V8 optimizes a long loop while it
+  // runs.
+  for (let at = 0; at < numbers.length; ) {
+    const value = numbers[at]!;
+    let end = at + 1;
+    while (end < numbers.length && numbers[end] === value) end++;
+    put(2 * value);
+    // -n in zigzag.
+    if (end > at + 1) put(2 * (end - at - 1) - 1);
+    at = end;
+  }
+  return written();
+}
+
+/**
+ * A column of numbers of any sign: the numbers of `numbers` from `from`,
+ * every `step`. A number that comes once is written times 2; one that comes
+ * more times, times 2 plus 1, then how many more times it comes:
+ * `[-1, 4, 4, 4]` is `-2, 9, 2`.
+ */
+export function writeSignedColumn(
+  numbers: readonly number[],
+  from: number,
+  step: number,
+) {
+  for (let at = from; at < numbers.length; ) {
+    const value = numbers[at]!;
+    let end = at + step;
+    while (end < numbers.length && numbers[end] === value) end += step;
+    const twice = 2 * value;
+    if (end === at + step) put(twice < 0 ? -2 * twice - 1 : 2 * twice);
+    else {
+      put(twice < 0 ? -2 * twice - 3 : 2 * twice + 2);
+      put(2 * ((end - at) / step - 1));
+    }
+    at = end;
+  }
+  return written();
+}
+
+/** The numbers of `writeColumn`. */
+export function readColumn(column: unknown) {
+  if (typeof column !== "string") throw invalid();
+  const numbers: number[] = [];
+  let value = 0;
+  let scale = 1;
+  let last = -1;
+  for (let i = 0; i < column.length; i++) {
+    const code = column.charCodeAt(i);
+    const digit = code < 128 ? DIGITS[code]! : -1;
+    if (digit < 0) throw invalid();
+    if (digit >= 32) {
+      value += (digit - 32) * scale;
+      if (scale === MAX_SCALE) throw invalid();
+      scale *= 32;
+      continue;
+    }
+    value += digit * scale;
+    const number = value % 2 === 0 ? value / 2 : -(value + 1) / 2;
+    value = 0;
+    scale = 1;
+    if (number >= 0) {
+      numbers.push(number);
+      last = number;
+    } else {
+      if (last < 0 || numbers.length - number > MAX_COLUMN_LENGTH)
+        throw invalid();
+      for (let k = number; k < 0; k++) numbers.push(last);
+    }
+  }
+  if (scale !== 1) throw invalid();
+  return numbers;
+}
+
+/** The numbers of `writeSignedColumn`: `text` from `from` up to `to`. */
+export function readSignedColumn(text: string, from: number, to: number) {
+  const numbers: number[] = [];
+  let value = 0;
+  let scale = 1;
+  /** The number that comes more times, or NaN if the next one is a number. */
+  let repeated = NaN;
+  for (let i = from; i < to; i++) {
+    const code = text.charCodeAt(i);
+    const digit = code < 128 ? DIGITS[code]! : -1;
+    if (digit < 0) throw invalid();
+    if (digit >= 32) {
+      value += (digit - 32) * scale;
+      if (scale === MAX_SCALE) throw invalid();
+      scale *= 32;
+      continue;
+    }
+    value += digit * scale;
+    const number = value % 2 === 0 ? value / 2 : -(value + 1) / 2;
+    value = 0;
+    scale = 1;
+    if (repeated === repeated) {
+      if (number < 1 || numbers.length + number >= MAX_COLUMN_LENGTH)
+        throw invalid();
+      for (let k = 0; k <= number; k++) numbers.push(repeated);
+      repeated = NaN;
+    } else if (number % 2 === 0) numbers.push(number / 2);
+    else repeated = (number - 1) / 2;
+  }
+  if (scale !== 1 || repeated === repeated) throw invalid();
+  return numbers;
+}
+
+/**
+ * The sessions of a stored document, as one string. Like the front coding
+ * of sorted keys in an index, each session says how many characters it
+ * shares with the one before, then how many it adds, then those: sessions
+ * of `NodeIds` made close in time share their first characters. The two
+ * lengths are not negative: they are written without zigzag.
+ */
+export function writeSessions(sessions: readonly string[]) {
+  let previous = "";
+  for (const session of sessions) {
+    let shared = 0;
+    while (
+      shared < session.length &&
+      shared < previous.length &&
+      session.charCodeAt(shared) === previous.charCodeAt(shared)
+    )
+      shared++;
+    put(shared);
+    put(session.length - shared);
+    reserve(session.length);
+    for (let at = shared; at < session.length; at++) {
+      const code = session.charCodeAt(at);
+      // Not one byte: the sessions are written as text instead.
+      if (code >= 128) {
+        length = 0;
+        return sessionsAsText(sessions);
+      }
+      bytes[length++] = code;
+    }
+    previous = session;
+  }
+  return written();
+}
+
+/** `writeSessions` of sessions with a character that is not ASCII. */
+function sessionsAsText(sessions: readonly string[]) {
+  let text = "";
+  let previous = "";
+  for (const session of sessions) {
+    let shared = 0;
+    while (
+      shared < session.length &&
+      shared < previous.length &&
+      session.charCodeAt(shared) === previous.charCodeAt(shared)
+    )
+      shared++;
+    put(shared);
+    put(session.length - shared);
+    text += written() + session.slice(shared);
+    previous = session;
+  }
+  return text;
+}
+
+/** The sessions of `writeSessions`, or `undefined` if the text is not valid. */
+export function readSessions(text: unknown) {
+  if (typeof text !== "string") return undefined;
+  const sessions: string[] = [];
+  let previous = "";
+  for (let at = 0; at < text.length; ) {
+    const shared = readVarint(text, at);
+    at = nextAt;
+    const added = readVarint(text, at);
+    at = nextAt;
+    if (
+      shared < 0 ||
+      added < 0 ||
+      shared > previous.length ||
+      at + added > text.length
+    )
+      return undefined;
+    previous = previous.slice(0, shared) + text.slice(at, at + added);
+    at += added;
+    sessions.push(previous);
+  }
+  return sessions;
+}
+
+/** Where `readVarint` stopped. */
+let nextAt = 0;
+
+/**
+ * The non-negative varint of `text` at `at`, or -1 if there is none: a
+ * session's lengths, which `writeSessions` writes with at most 2 digits.
+ */
+function readVarint(text: string, at: number) {
+  let value = 0;
+  for (let scale = 1; scale <= 32; scale *= 32) {
+    const code = text.charCodeAt(at++);
+    const digit = code < 128 ? DIGITS[code]! : -1;
+    if (digit < 0) break;
+    if (digit < 32) {
+      nextAt = at;
+      return value + digit * scale;
+    }
+    value += (digit - 32) * scale;
+  }
+  nextAt = at;
+  return -1;
+}

@@ -3,7 +3,7 @@ import { ownId } from "./utils.js";
 
 // RFC 4648 §5 alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 // But Lexicographically sorted.
-const base64Alphabet =
+export const base64Alphabet =
   "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
 const ALPH_LEN = 64;
 const FIRST_CHAR = base64Alphabet[0]!;
