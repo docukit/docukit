@@ -25,6 +25,8 @@ import {
   intWidthOf,
   packed,
   readable,
+  repeatedColumn,
+  repeatedSignedColumn,
   type ReadableDoc,
   withBase64,
   sessionOf,
@@ -570,7 +572,7 @@ describe("reading a stored document", () => {
   };
 
   test.each([
-    [{ type: [0] }, "its columns do not have matching lengths."],
+    [{ type: [0] }, "a column has more than 2 numbers."],
     [{ children: [2, 0] }, "its columns do not have matching lengths."],
     [{ children: [3, 0, 0] }, "it counts more children than it has nodes."],
     [{ children: [1, 0, 0] }, "it has nodes that no parent counts."],
@@ -637,7 +639,7 @@ describe("reading a stored document", () => {
     [[1, 1], ["x"], "it has fewer values than its masks say."],
     [[1, 0], ["x", "y"], "it has more values than its masks say."],
     [[0], [], "it has fewer masks than its nodes need."],
-    [[0, 0, 0], [], "it has more masks than its nodes need."],
+    [[0, 0, 0], [], "a column has more than 2 numbers."],
   ])(
     "masks %j with values %j that do not fit throw",
     (masks, values, message) => {
@@ -744,8 +746,6 @@ describe("reading a stored document", () => {
     ["zzzzzzzzzzz-"],
     // How many more times, with no number before it.
     ["A"],
-    // 0, then 2 ** 27 more of it: more than a column reads.
-    ["-zzzzz6"],
     [5],
   ])("a column %j that is not valid throws", (column) => {
     const json = twoNodes({});
@@ -754,6 +754,50 @@ describe("reading a stored document", () => {
       "Invalid stored document: it has a column that is not valid.",
     );
   });
+
+  test("a node of a wide type takes more masks, and no more than it needs", () => {
+    // A type of 31 keys takes 2 masks per node: the column may have up to
+    // 4 for 2 nodes, but these nodes are of the type of 1 mask.
+    const wide: StoredTypes = [
+      ["text", "value"],
+      ["text", ...Array.from({ length: 31 }, (_, k) => `k${k}`)],
+    ];
+    expect(() =>
+      Doc.fromJSON(config, stored(wide, [0, 0, 0], ["a.0", "a.1"])),
+    ).toThrowError(
+      "Invalid stored document: it has more masks than its nodes need.",
+    );
+  });
+
+  test.each([
+    // More nodes than a stored document loads, in 10 characters.
+    [
+      4,
+      repeatedColumn(0, 4_000_001),
+      "a column has more than 4000000 numbers.",
+    ],
+    // Two nodes: the root and each node count their children, 3 numbers.
+    [5, "3-1-", "a column has more than 3 numbers."],
+    [5, repeatedColumn(0, 2 ** 27), "a column has more than 3 numbers."],
+    // One mask per node.
+    [6, repeatedColumn(0, 1000), "a column has more than 2 numbers."],
+    // At most one id run per node.
+    [9, "---,---,---", "a column has more than 2 numbers."],
+    [
+      9,
+      `${repeatedSignedColumn(0, 1000)},-,-`,
+      "a column has more than 2 numbers.",
+    ],
+  ])(
+    "column %i as %j asks for more numbers than the nodes need, and throws before reading them",
+    (index, column, message) => {
+      const json = twoNodesWithIds(["s"], [0, 0, 2]);
+      Reflect.set(json, index, column);
+      expect(() => Doc.fromJSON(config, json)).toThrowError(
+        `Invalid stored document: ${message}`,
+      );
+    },
+  );
 
   test.each([
     // Not three columns.
@@ -765,7 +809,7 @@ describe("reading a stored document", () => {
     ["1,-,-"],
     // How many more times, less than 1.
     ["1-,-,-"],
-    // 0, then 2 ** 27 more of it: more than a column reads.
+    // How many more times, negative.
     ["1zzzzz6,-,-"],
     ["!,-,-"],
     ["é,-,-"],

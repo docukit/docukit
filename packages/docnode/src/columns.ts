@@ -19,11 +19,12 @@ for (let i = 0; i < 64; i++) {
 }
 
 /**
- * The most numbers the repeats of a column add up to: what a few characters
- * can ask for is bounded, as `MAX_BATCH_NODES` bounds an operation. Other
- * numbers take a character each.
+ * The most nodes a stored document loads. A repeat is a few characters, so
+ * without a bound a stored document of a few characters could ask for more
+ * nodes than memory holds. A loaded node takes about 215 bytes: 4 million
+ * are about 860 MB, and 400 times a document of 10,000 nodes.
  */
-const MAX_COLUMN_LENGTH = 2 ** 27;
+export const MAX_STORED_NODES = 4_000_000;
 
 /**
  * The largest scale of a digit: a number has at most 11 digits, 55 bits. A
@@ -39,6 +40,9 @@ const ascii = new TextDecoder();
 
 const invalid = () =>
   new Error("Invalid stored document: it has a column that is not valid.");
+
+const tooLong = (max: number) =>
+  new Error(`Invalid stored document: a column has more than ${max} numbers.`);
 
 // The column being written: one buffer for all, since a document writes its
 // columns one after the other.
@@ -119,8 +123,11 @@ export function writeSignedColumn(
   return written();
 }
 
-/** The numbers of `writeColumn`. */
-export function readColumn(column: unknown) {
+/**
+ * The numbers of `writeColumn`, at most `max`: it throws before a repeat
+ * goes past it, so a column of a few characters cannot fill the memory.
+ */
+export function readColumn(column: unknown, max: number) {
   if (typeof column !== "string") throw invalid();
   const numbers: number[] = [];
   let value = 0;
@@ -141,11 +148,12 @@ export function readColumn(column: unknown) {
     value = 0;
     scale = 1;
     if (number >= 0) {
+      if (numbers.length === max) throw tooLong(max);
       numbers.push(number);
       last = number;
     } else {
-      if (last < 0 || numbers.length - number > MAX_COLUMN_LENGTH)
-        throw invalid();
+      if (last < 0) throw invalid();
+      if (numbers.length - number > max) throw tooLong(max);
       for (let k = number; k < 0; k++) numbers.push(last);
     }
   }
@@ -153,8 +161,16 @@ export function readColumn(column: unknown) {
   return numbers;
 }
 
-/** The numbers of `writeSignedColumn`: `text` from `from` up to `to`. */
-export function readSignedColumn(text: string, from: number, to: number) {
+/**
+ * The numbers of `writeSignedColumn`: `text` from `from` up to `to`, at most
+ * `max` (see `readColumn`).
+ */
+export function readSignedColumn(
+  text: string,
+  from: number,
+  to: number,
+  max: number,
+) {
   const numbers: number[] = [];
   let value = 0;
   let scale = 1;
@@ -175,12 +191,14 @@ export function readSignedColumn(text: string, from: number, to: number) {
     value = 0;
     scale = 1;
     if (repeated === repeated) {
-      if (number < 1 || numbers.length + number >= MAX_COLUMN_LENGTH)
-        throw invalid();
+      if (number < 1) throw invalid();
+      if (numbers.length + number >= max) throw tooLong(max);
       for (let k = 0; k <= number; k++) numbers.push(repeated);
       repeated = NaN;
-    } else if (number % 2 === 0) numbers.push(number / 2);
-    else repeated = (number - 1) / 2;
+    } else if (number % 2 === 0) {
+      if (numbers.length === max) throw tooLong(max);
+      numbers.push(number / 2);
+    } else repeated = (number - 1) / 2;
   }
   if (scale !== 1 || repeated === repeated) throw invalid();
   return numbers;

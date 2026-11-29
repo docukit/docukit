@@ -30,6 +30,7 @@ import {
 import * as ops from "./operations.js";
 import { readInts, writeInts } from "./ints.js";
 import {
+  MAX_STORED_NODES,
   readColumn,
   readSessions,
   readSignedColumn,
@@ -1342,15 +1343,16 @@ export class Doc {
     map: Map<string, DocNode>,
   ) {
     const [, rootType, , storedTypes, , , , values, , idColumns] = json;
-    const typeColumn = readColumn(json[4]);
-    const children = readColumn(json[5]);
-    const states = readColumn(json[6]);
+    // Each column is read up to the numbers its nodes need, so a stored
+    // document cannot ask for more than `MAX_STORED_NODES`.
+    const typeColumn = readColumn(json[4], MAX_STORED_NODES);
     const [, , , , , , , , , , intColumn, custom = []] = json;
     const ints =
       intColumn === undefined || intColumn === ""
         ? undefined
         : readInts(intColumn);
     const count = typeColumn.length;
+    const children = readColumn(json[5], count + 1);
     if (children.length !== count + 1)
       throw new Error(
         "Invalid stored document: its columns do not have matching lengths.",
@@ -1365,6 +1367,11 @@ export class Doc {
         );
       return { name, definition, keys };
     });
+    // A node takes one mask per `MASK_BITS` keys of its type.
+    let masksPerNode = 1;
+    for (const { keys } of types)
+      masksPerNode = Math.max(masksPerNode, Math.ceil(keys.length / MASK_BITS));
+    const states = readColumn(json[6], count * masksPerNode);
     const nodeIds = this._nodeIds;
     // The same sessions an id read as text could have (see `clockAt`),
     // checked before any is registered.
@@ -1382,7 +1389,7 @@ export class Doc {
       sessions: runSessions,
       clocks: runClocks,
       lengths: runLengths,
-    } = readIds(idColumns);
+    } = readIds(idColumns, count);
     if (!Array.isArray(custom))
       throw new Error(
         "Invalid stored document: it has an id that is not valid.",
@@ -1958,7 +1965,7 @@ function stateKeyMethods(
 }
 
 /** The three columns of the ids of a stored document (see `IdsWriter`). */
-function readIds(columns: unknown) {
+function readIds(columns: unknown, count: number) {
   const text = typeof columns === "string" ? columns : "";
   const first = text.indexOf(",");
   const second = text.indexOf(",", first + 1);
@@ -1966,9 +1973,10 @@ function readIds(columns: unknown) {
     throw new Error(
       "Invalid stored document: it has a column that is not valid.",
     );
-  const sessions = readSignedColumn(text, 0, first);
-  const clocks = readSignedColumn(text, first + 1, second);
-  const lengths = readSignedColumn(text, second + 1, text.length);
+  // At most one run per node.
+  const sessions = readSignedColumn(text, 0, first, count);
+  const clocks = readSignedColumn(text, first + 1, second, count);
+  const lengths = readSignedColumn(text, second + 1, text.length, count);
   if (sessions.length !== lengths.length || clocks.length !== lengths.length)
     throw new Error(
       "Invalid stored document: it has a column that is not valid.",

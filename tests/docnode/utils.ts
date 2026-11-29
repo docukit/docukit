@@ -273,6 +273,14 @@ function runs(numbers: number[]) {
   return list;
 }
 
+/** A column of `value` `times` times, without making the list. */
+export const repeatedColumn = (value: number, times: number) =>
+  varint(value) + varint(1 - times);
+
+/** A column of any numbers of `value` `times` times (see `signedColumn`). */
+export const repeatedSignedColumn = (value: number, times: number) =>
+  varint(2 * value + 1) + varint(times - 1);
+
 /** A column of non-negative numbers: each one, then `-n` for n more of it. */
 export const column = (numbers: number[]) =>
   runs(numbers)
