@@ -57,10 +57,10 @@ When the text repeats letters, the same new value can come from edits in differe
 Enter in the middle of a paragraph moves the letters after the cursor into a new paragraph. Backspace at the start of a paragraph moves all its letters to the end of the one before. Deleting and inserting them again would give them new ids, and the edits that other people make to them at the same time would be lost. `moveTo` moves them and keeps their ids:
 
 ```ts
-// Enter at 4 in "Hola mundo": " mundo" goes to a new paragraph.
+// Enter at 5 in "Hello world": " world" goes to a new paragraph.
 const next = doc.createNode(Paragraph);
 p.insertAfter(next);
-p.state.body.moveTo(4, 6, next.state.body, 0);
+p.state.body.moveTo(5, 6, next.state.body, 0);
 ```
 
 `targetIndex` counts in the target after the letters leave, as in Loro's `MovableList.move`. Both nodes must be in the document. A move is also smaller to send: Enter in a paragraph of 200 letters is about 50 bytes as a move, and about 150 as a delete and an insert.
