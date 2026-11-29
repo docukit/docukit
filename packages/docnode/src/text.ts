@@ -609,6 +609,73 @@ function valueOf(node: DocNode, key: string) {
   return typeof value === "string" ? value : "";
 }
 
+/**
+ * Where an insert puts letters (see `TextOperation`): with `key`, the start
+ * of that text of the node (`0` for the root), if the node is in the
+ * document; else right after `prev`, or if it is gone right before `next`.
+ * If none of them is, nowhere.
+ */
+function targetOf(
+  doc: Doc,
+  nodeId: string | 0 | undefined,
+  prev: string | 0,
+  next: string | 0,
+  key: string | undefined,
+) {
+  if (key !== undefined) {
+    const node = nodeId === 0 ? doc.root : doc.getNodeById(nodeId!);
+    const keys = node && doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
+    if (!keys?.includes(key)) return undefined;
+    // The text has letters already: the new ones go first.
+    return { state: stateOf(node!, key), index: 0 };
+  }
+  const after = prev === 0 ? undefined : indexOf(doc, prev);
+  if (after) return { state: after.state, index: after.index + 1 };
+  return next === 0 ? undefined : indexOf(doc, next);
+}
+
+/**
+ * Applies an insert of letters of session `s` from clock `c` of which some
+ * are here already, from `here` on: the others go together where its row
+ * says, as the nodes of an insert do (see `onApplyOperations`). Apart from
+ * `engine.insert`, which runs for every row, so that it stays small.
+ */
+function insertMissing(
+  doc: Doc,
+  operation: TextOperation,
+  letters: Letters,
+  here: Run,
+  s: number,
+  c: number,
+) {
+  const [, , prev, next, text, nodeId, key] = operation;
+  const end = c + text.length;
+  const missing: [clock: number, length: number][] = [];
+  let at = c;
+  let run: Run | undefined = here;
+  while (run && run.c < end) {
+    if (run.c > at) missing.push([at, run.c - at]);
+    at = run.c + run.text.length;
+    run = at < end ? letters.from(s, at) : undefined;
+  }
+  if (at < end) missing.push([at, end - at]);
+  if (missing.length === 0) return;
+  const target = targetOf(doc, nodeId, prev, next, key);
+  if (!target) return;
+  let index = target.index;
+  for (const [clock, length] of missing) {
+    const from = clock - c;
+    insertLetters(
+      target.state,
+      index,
+      text.slice(from, from + length),
+      s,
+      clock,
+    );
+    index += length;
+  }
+}
+
 /** What `doc` asks of texts (see `TextEngine`). */
 const engine: TextEngine = {
   methods: (node, key): TextMethods => ({
@@ -687,60 +754,18 @@ const engine: TextEngine = {
     const ids = doc["_nodeIds"]!;
     const s = ids.split(first);
     const c = ids.splitClock;
-    // Letters that are here already are left as they are, and the others go
-    // together where the row says, as the nodes of an insert do. Most rows
-    // have none here: one search says so.
-    const end = c + text.length;
+    // Letters that are here already are left as they are, like nodes: a row
+    // with some of them here puts back only the others (`insertMissing`).
     const letters = lettersOf(doc);
     const here = letters.from(s, c);
-    let missing: [clock: number, length: number][] | undefined;
-    if (here && here.c < end) {
-      // All here, in one run: a row applied again (a rebase, an echo).
-      if (here.c <= c && here.c + here.text.length >= end) return;
-      missing = [];
-      let at = c;
-      let run: Run | undefined = here;
-      while (run && run.c < end) {
-        if (run.c > at) missing.push([at, run.c - at]);
-        at = run.c + run.text.length;
-        if (at >= end) break;
-        run = letters.from(s, at);
-      }
-      if (at < end) missing.push([at, end - at]);
-      if (missing.length === 0) return;
-    }
-    let state: TextState;
-    let index: number;
-    if (key !== undefined) {
-      const node = nodeId === 0 ? doc.root : doc.getNodeById(nodeId!);
-      const keys = node && doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
-      if (!keys?.includes(key)) return;
-      state = stateOf(node!, key);
-      // The text has letters already: the new ones go first.
-      index = 0;
-    } else {
-      // Right after `prev`; if it is gone, right before `next`.
-      const after = prev === 0 ? undefined : indexOf(doc, prev);
-      const before = after || next === 0 ? undefined : indexOf(doc, next);
-      const anchor = after ?? before;
-      if (!anchor) return;
-      state = anchor.state;
-      index = after ? anchor.index + 1 : anchor.index;
-    }
+    if (here && here.c < c + text.length)
+      return insertMissing(doc, operation, letters, here, s, c);
+    const target = targetOf(doc, nodeId, prev, next, key);
+    if (!target) return;
     // A letter of this session past what it made: another replica has it.
     const last = `${ids.session(s)}.${numberToBase64(c + text.length - 1)}`;
     if (ids.collides(last)) ids.renew();
-    if (!missing) return insertLetters(state, index, text, s, c);
-    for (const [clock, length] of missing) {
-      insertLetters(
-        state,
-        index,
-        text.slice(clock - c, clock - c + length),
-        s,
-        clock,
-      );
-      index += length;
-    }
+    insertLetters(target.state, target.index, text, s, c);
   },
 
   delete: (doc, start, end) => {

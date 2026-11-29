@@ -191,26 +191,35 @@ describe("applying letter rows", () => {
     expect([bodies(doc), changes]).toStrictEqual([["abXcd"], 0]);
   });
 
-  test("an insert puts back only the letters that are not here, as the tree does nodes", () => {
-    const a = textDoc({ undoManager: { maxUndoSteps: 10, mergeInterval: 0 } });
-    const server = textDoc({ id: a.root.id });
-    const send = (batches: Operations[]) => {
-      for (const batch of batches) server.applyOperations(batch);
+  test.each([
+    ["only the letters that are not here", false, ["abdc"]],
+    ["nothing if its anchors are gone too", true, ["c"]],
+  ])(
+    "an insert puts back %s, as the tree does nodes",
+    (_, deleteA, expected) => {
+      const a = textDoc({
+        undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
+      });
+      const server = textDoc({ id: a.root.id });
+      const send = (batches: Operations[]) => {
+        for (const batch of batches) server.applyOperations(batch);
+        server.forceCommit();
+      };
+      send(batchesOf(a, () => paragraph(a, "abcd")));
+      // Another replica deleted "b" and "d": the delete of A, from "b" to "d",
+      // finds no first letter and is dropped, so "c" stays.
+      first(server).state.body.delete(3, 1);
+      first(server).state.body.delete(1, 1);
+      if (deleteA) first(server).state.body.delete(0, 1);
       server.forceCommit();
-    };
-    send(batchesOf(a, () => paragraph(a, "abcd")));
-    // Another replica deleted "b" and "d": the delete of A, from "b" to "d",
-    // finds no first letter and is dropped, so "c" stays.
-    first(server).state.body.delete(3, 1);
-    first(server).state.body.delete(1, 1);
-    server.forceCommit();
-    send(batchesOf(a, () => first(a).state.body.delete(1, 3)));
-    expect(bodies(server)).toStrictEqual(["ac"]);
-    // The undo puts back "b", "c" and "d" with their ids: "c" is here, so
-    // only "b" and "d" go, together after "a".
-    send(batchesOf(a, () => a.undoManager.undo()));
-    expect(bodies(server)).toStrictEqual(["abdc"]);
-  });
+      send(batchesOf(a, () => first(a).state.body.delete(1, 3)));
+      expect(bodies(server)).toStrictEqual([deleteA ? "c" : "ac"]);
+      // The undo puts back "b", "c" and "d" with their ids: "c" is here, so
+      // only "b" and "d" go, together after "a" (if "a" is there).
+      send(batchesOf(a, () => a.undoManager.undo()));
+      expect(bodies(server)).toStrictEqual(expected);
+    },
+  );
 
   test("a delete across texts, or backwards, is dropped", () => {
     const { log, replica } = orderedServer((doc) => {
