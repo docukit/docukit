@@ -77,5 +77,6 @@ An editor binding can apply these edits instead of comparing the old and the new
 ## Rules
 
 - The text of a node that is not in the document yet is a plain string. Its letters get their ids when the node is inserted.
+- A saved document (`doc.toJSON()`) keeps each text as its string, and the ids of its letters in a compact column. A loaded document has the same ids, so the edits of others still find their letters.
 - A key of a `text()` cannot contain `,`, `|` or `>`.
 - Letters have ids of their own, short and made by DocNode, also when nodes use a custom [`nodeIdGenerator`](/docs/nodes/id).
