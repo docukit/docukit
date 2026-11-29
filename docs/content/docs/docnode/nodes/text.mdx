@@ -28,15 +28,16 @@ A text starts empty, and it takes no default value. It is plain text: formatting
 
 ## Methods
 
-| Method                  | What it does                                                                                          |
-| ----------------------- | ----------------------------------------------------------------------------------------------------- |
-| `get()`                 | The text.                                                                                             |
-| `insert(index, text)`   | Inserts `text` before the letter at `index`.                                                          |
-| `delete(index, length)` | Deletes `length` letters from `index`.                                                                |
-| `set(value)`            | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
-| `length`                | The length of the text, without building the string.                                                  |
-| `changes()`             | What changed in the text in this transaction (see below).                                             |
-| `getPrev()`             | `[changed, text]`: the text at the start of the transaction, like `getPrev` of other states.          |
+| Method                                       | What it does                                                                                          |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `get()`                                      | The text.                                                                                             |
+| `insert(index, text)`                        | Inserts `text` before the letter at `index`.                                                          |
+| `delete(index, length)`                      | Deletes `length` letters from `index`.                                                                |
+| `set(value)`                                 | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
+| `length`                                     | The length of the text, without building the string.                                                  |
+| `moveTo(index, length, target, targetIndex)` | Moves letters to another text of the document, or inside this one (see below).                        |
+| `changes()`                                  | What changed in the text in this transaction (see below).                                             |
+| `getPrev()`                                  | `[changed, text]`: the text at the start of the transaction, like `getPrev` of other states.          |
 
 Indexes and lengths count like `string.length` and `slice`: most letters count as 1, and an emoji such as `👍` counts as 2. Unlike `slice`, an edit cannot cut an emoji in half: it throws.
 
@@ -50,6 +51,19 @@ p.state.body.set((prev) => prev.toUpperCase());
 ```
 
 When the text repeats letters, the same new value can come from edits in different places: typing `a` into `aa` gives `aaa` whether the new letter went first, second or last. `set` puts it after the shared start. Other people's edits follow letters, so if you know where the edit was, call `insert` and `delete` instead.
+
+## Moving letters
+
+Enter in the middle of a paragraph moves the letters after the cursor into a new paragraph. Backspace at the start of a paragraph moves all its letters to the end of the one before. Deleting and inserting them again would give them new ids, and the edits that other people make to them at the same time would be lost. `moveTo` moves them and keeps their ids:
+
+```ts
+// Enter at 4 in "Hola mundo": " mundo" goes to a new paragraph.
+const next = doc.createNode(Paragraph);
+p.insertAfter(next);
+p.state.body.moveTo(4, 6, next.state.body, 0);
+```
+
+`targetIndex` counts in the target after the letters leave, as in Loro's `MovableList.move`. Both nodes must be in the document. A move is also smaller to send: Enter in a paragraph of 200 letters is about 50 bytes as a move, and about 150 as a delete and an insert.
 
 ## What changed
 
