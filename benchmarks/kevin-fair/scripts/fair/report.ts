@@ -132,7 +132,7 @@ if (S) {
   P("## One table per library");
   P();
   P(
-    "Columns: **bytes/update** = uncompressed, as DocSync sends them; **stored doc** = the saved document, with gzip and uncompressed; **load** = the inner window `load + check` without the harness's forced GC (the outcome column); **load, Kevin** = upstream `parseTime` (includes 2 full forced GCs), shown as % only; **memory** = `memFairWarm`; **time** = the whole row (it includes neither save nor load); **save** = `encodeTime`.",
+    "Columns: **bytes/update** = uncompressed, as DocSync sends them; **stored doc** = the saved document, with gzip and uncompressed; **load** = the inner window `load + check` without the harness's forced GC (the outcome column); **load, Kevin** = upstream `parseTime` (no forced GC since rule 15), shown as % only; **memory** = `memFairWarm`; **time** = the whole row (it includes neither save nor load); **save** = `encodeTime`.",
   );
   P();
   for (const lib of libs) {

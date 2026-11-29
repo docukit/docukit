@@ -107,13 +107,6 @@ const COLS: Col[] = [
     get: rawGet("memFair"),
   },
   {
-    key: "memUsed",
-    label: "memUsed (upstream)",
-    unit: "B",
-    src: "run",
-    get: rawGet("memUsed"),
-  },
-  {
     key: "avgUpdate",
     label: "avgUpdateSize / updateSize (raw)",
     unit: "B",

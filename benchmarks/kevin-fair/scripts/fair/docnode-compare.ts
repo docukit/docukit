@@ -33,7 +33,7 @@ const QUIET_LOAD = Number(process.env.QUIET_LOAD ?? 4);
 const BASE = "dc-base",
   NEW = "dc-new";
 const ROWS = "[B1.8],[B1.9],[B1.10],[B1.11],[B3.1],[B3.2],[B3.3],[B3.4]";
-// Columns that decide. Kevin's load (`parseTime`) wraps two forced GCs, so it never decides (rule 2).
+// Columns that decide. Kevin's load (`parseTime`) never decides (rule 2).
 const COLS = [
   ["time", "time exact"],
   ["save", "encodeTime exact"],
