@@ -953,7 +953,7 @@ export class TextMethods {
    * same document (or this text), where they start at `targetIndex` after
    * the move, as in Loro's `MovableList.move`. The letters keep their ids,
    * so what other replicas do to them follows them. Enter moves the letters
-   * after the caret into the empty text of a new paragraph; Backspace at the
+   * after the cursor into the empty text of a new paragraph; Backspace at the
    * start of a paragraph moves all of its letters to the end of the one
    * before. Both nodes must be in the document.
    */
