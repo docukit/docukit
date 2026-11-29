@@ -139,6 +139,8 @@ describe("letter rows", () => {
     ["no letter after prev", ["a.0", "b.!|a"]],
     ["no letter after the last clock", ["a.0", "b.zzzzzzzz|a"]],
     ["a start that is not a letter", ["a.0", "0>-1,0|a"]],
+    ["a quoted node that does not close", ["a.0", '@"n,body|a']],
+    ["a quoted node that is not JSON", ["a.0", '@"\\x",body|a']],
   ])("an invalid batch: %s", (_, batch) => {
     expect(() => decode(batch)).toThrowError("Invalid operations");
   });

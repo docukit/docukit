@@ -356,17 +356,9 @@ function cut(state: TextState, index: number, length: number) {
 
 /**
  * The node of a text as an insert of letters into an empty text names it:
- * `0` for the root, else its id, which must be `session.clock` so that a
- * batch can write it (see `wire.ts`).
+ * `0` for the root, else its id.
  */
-function nodeRef(node: DocNode) {
-  if (node === node.doc.root) return 0;
-  if (node["_session"] < 0)
-    throw new Error(
-      `The text of node '${node.id}' cannot be written: its id is not of the form session.clock.`,
-    );
-  return node.id;
-}
+const nodeRef = (node: DocNode) => (node === node.doc.root ? 0 : node.id);
 
 /**
  * The inserts that put `runs` back with their ids, in order: the first

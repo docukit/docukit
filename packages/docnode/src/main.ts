@@ -140,7 +140,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     if (this._id !== undefined) return;
     const doc = this[DOC];
     const ids = doc["_nodeIds"];
-    if (ids) {
+    if (ids && doc["_compactIds"]) {
       this._session = ids["_index"];
       this._clock = ids["_made"];
       this._id = ids.generate();
@@ -695,8 +695,14 @@ export class Doc {
   protected _letters: Letters | undefined;
   /** The changes of each text in the transaction (see `text.ts`). */
   protected _textChanges: Map<DocNode, Map<string, Splice[]>> | undefined;
-  /** The ids of this document's session, unless a generator without time makes them. */
+  /**
+   * The ids `session.clock` of this document's session: of its nodes, unless
+   * a generator without `extractTime` makes them, and of the letters of its
+   * texts.
+   */
   protected _nodeIds: NodeIds | undefined;
+  /** Whether nodes take their ids from `_nodeIds` (see `_takeId`). */
+  protected _compactIds = false;
   readonly root: DocNode;
   readonly undoManager: UndoManager;
 
@@ -754,11 +760,6 @@ export class Doc {
               throw new Error(
                 `The text key '${key}' of node type '${nodeDef.type}' cannot contain ',', '|' or '>'.`,
               );
-            // Letters have ids `session.clock` (see `NodeIds`).
-            if (config.nodeIdGenerator && !config.nodeIdGenerator.extractTime)
-              throw new Error(
-                `The text key '${key}' of node type '${nodeDef.type}' needs ids of the form session.clock: a nodeIdGenerator without extractTime cannot be used with text().`,
-              );
             (resolvedNodeDef.textKeys ??= []).push(key);
             this._textEngine = textEngine;
           }
@@ -814,9 +815,11 @@ export class Doc {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     this.root = new DocNode(this, config.type, id);
     this._nodeMap.set(id, this.root);
-    this._nodeIds = idGen.extractTime
-      ? new NodeIds(this, idGen.extractTime)
-      : undefined;
+    // Letters have ids `session.clock` even when the generator has no time:
+    // their sessions then count from 1970, not from the root.
+    this._compactIds = idGen.extractTime !== undefined;
+    if (idGen.extractTime) this._nodeIds = new NodeIds(this, idGen.extractTime);
+    else if (this._textEngine) this._nodeIds = new NodeIds(this, () => 0);
 
     this._lifeCycleStage = "init";
     config.extensions.forEach((extension) => {
@@ -844,7 +847,7 @@ export class Doc {
    */
   private _insertedNode(id: string, type: string) {
     const ids = this._nodeIds;
-    if (!ids) {
+    if (!ids || !this._compactIds) {
       this._validateNodeId(id);
       return this._storedNode(id, type, -1, 0);
     }
@@ -1525,7 +1528,7 @@ export class Doc {
         runClock += runStep;
         runLeft--;
       }
-      if (!nodeIds) this._validateNodeId(nodeId!);
+      if (!this._compactIds) this._validateNodeId(nodeId!);
       if (map.has(nodeId!))
         throw new Error(
           `Node '${nodeId!}' cannot be inserted because it already exists in the doc.`,

@@ -70,4 +70,4 @@ An editor binding can apply these edits instead of comparing the old and the new
 
 - The text of a node that is not in the document yet is a plain string. Its letters get their ids when the node is inserted.
 - A key of a `text()` cannot contain `,`, `|` or `>`.
-- `text()` needs node ids of the form `session.clock`, like the default ones. A custom [`nodeIdGenerator`](/docs/nodes/id) without `extractTime` cannot be used with it.
+- Letters have ids of their own, short and made by DocNode, also when nodes use a custom [`nodeIdGenerator`](/docs/nodes/id).

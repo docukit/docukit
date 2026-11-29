@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import {
   Paragraph,
   batchOf,
+  batchesOf,
   bodies,
   config,
   docWithParagraph,
@@ -264,24 +265,46 @@ describe("text() errors", () => {
     );
   });
 
-  test("text() needs ids of the form session.clock", () => {
-    let count = 0;
-    const nodeIdGenerator = {
-      generate: () => `id${count++}`,
-      validate: () => true,
-    };
-    expect(() => textDoc({ nodeIdGenerator })).toThrowError(
-      "The text key 'body' of node type 'p' needs ids of the form session.clock: a nodeIdGenerator without extractTime cannot be used with text().",
-    );
+  test("a node whose id is not session.clock writes its text with its id quoted", () => {
+    const doc = textDoc();
+    doc.applyOperations(["", [0, "a,b|c", "p"]]);
+    doc.forceCommit();
+    const batch = batchOf(doc, () => first(doc).state.body.insert(0, "x"));
+    expect(batch.slice(1)).toStrictEqual(['@"a,b|c",body|x']);
+    const other = textDoc({ id: doc.root.id });
+    other.applyOperations(["", [0, "a,b|c", "p"]]);
+    other.applyOperations(batch);
+    expect(bodies(other)).toStrictEqual(["x"]);
   });
 
-  test("a node whose id is not session.clock cannot have its text written", () => {
-    const doc = textDoc();
-    doc.applyOperations(["", [0, "custom", "p"]]);
-    doc.forceCommit();
-    expect(() => first(doc).state.body.insert(0, "a")).toThrowError(
-      "The text of node 'custom' cannot be written: its id is not of the form session.clock.",
-    );
+  test("with a generator without extractTime, nodes keep its ids and letters get session.clock", () => {
+    // Ids without a time, as a database gives them.
+    const nodeIdGenerator = () => {
+      let count = 0;
+      return { generate: () => `user ${count++}`, validate: () => true };
+    };
+    const a = textDoc({
+      nodeIdGenerator: nodeIdGenerator(),
+      undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
+    });
+    const b = textDoc({ nodeIdGenerator: nodeIdGenerator(), id: a.root.id });
+    const sync = (from: Doc, to: Doc, edit: () => void) => {
+      for (const batch of batchesOf(from, edit)) to.applyOperations(batch);
+      to.forceCommit();
+    };
+    sync(a, b, () => paragraph(a, "Hello"));
+    expect(b.root.first!.id).toBe("user 1");
+    const batch = batchOf(b, () => first(b).state.body.insert(0, "> "));
+    // The head: the first new letter, `session.clock`.
+    expect(batch[0]).toMatch(/^[\w-]+\.[\w-]+$/);
+    a.applyOperations(batch);
+    a.forceCommit();
+    expect(bodies(a)).toStrictEqual(["> Hello"]);
+    // An undo puts the letters back into the empty text of the node.
+    first(a).state.body.delete(0, 7);
+    a.forceCommit();
+    a.undoManager.undo();
+    expect(bodies(a)).toStrictEqual(["> Hello"]);
   });
 
   test("a text cannot change in a change event", () => {

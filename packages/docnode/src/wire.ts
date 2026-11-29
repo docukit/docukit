@@ -176,9 +176,13 @@ function letterRowOf(
 ) {
   const [, , prev, next, , node, key] = op;
   let row = starts === "" ? "" : `${starts}>`;
-  if (key !== undefined)
-    row += `@${node === 0 ? 0 : refOf(node!, prefix, dot, base)},${key}`;
-  else {
+  if (key !== undefined) {
+    const ref = node === 0 ? 0 : refOf(node!, prefix, dot, base);
+    // An id that is not `session.clock` (of a custom generator) can have a
+    // `,`, a `|` or no `.`: it goes as a JSON string.
+    const quoted = typeof ref === "string" && clockOf(ref) < 0;
+    row += `@${quoted ? JSON.stringify(ref) : ref},${key}`;
+  } else {
     if (prev !== 0) row += refOf(prev, prefix, dot, base);
     if (prev === 0 || next === 0 || !follows(prev, next))
       row += `,${next === 0 ? 0 : refOf(next, prefix, dot, base)}`;
@@ -413,6 +417,16 @@ function refIn(ref: string, prefix: string, base: number, index: number) {
 }
 
 /**
+ * The index of the `"` that closes the JSON string of `row` whose text
+ * starts at `from`, or the length of `row` if it does not close.
+ */
+function closingQuote(row: string, from: number) {
+  let at = from;
+  while (at < row.length && row[at] !== '"') at += row[at] === "\\" ? 2 : 1;
+  return at;
+}
+
+/**
  * Adds to `ordered` the inserts of letters of the string row `row` (the
  * `index`th of the batch), whose letters start at `expected` unless it says
  * where (see `letterRowOf`). Returns where the letters of the next one start.
@@ -425,6 +439,23 @@ function readLetters(
   expected: string,
   ordered: OrderedOperation[],
 ) {
+  // A node named by a JSON string (see `letterRowOf`) is read first, and
+  // left as `"` in the row: it can have the characters that split a row.
+  // Neither `@` nor `|` is in what comes before it.
+  let quoted = "";
+  const sign = row.search(/[@|]/);
+  if (row.startsWith('@"', sign)) {
+    const end = closingQuote(row, sign + 2);
+    let id: unknown;
+    try {
+      id = JSON.parse(row.slice(sign + 1, end + 1));
+    } catch {
+      throw invalid(`its row ${index} names a node that is not valid`);
+    }
+    // A JSON string, since it starts with `"`.
+    quoted = ownId(String(id));
+    row = `${row.slice(0, sign + 1)}"${row.slice(end + 1)}`;
+  }
   const bar = row.indexOf("|");
   if (bar < 0) throw invalid(`its row ${index} is not an operation`);
   const text = row.slice(bar + 1);
@@ -441,7 +472,8 @@ function readLetters(
   if (anchors.startsWith("@")) {
     if (comma < 0) throw invalid(`its row ${index} does not name a key`);
     const ref = anchors.slice(1, comma);
-    if (ref !== "0") node = refIn(ref, prefix, base, index);
+    if (ref === '"') node = quoted;
+    else if (ref !== "0") node = refIn(ref, prefix, base, index);
     key = ownKey(anchors.slice(comma + 1));
   } else if (comma < 0) {
     // `next` left out: the letter made right after `prev`.
