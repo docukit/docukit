@@ -36,6 +36,7 @@ A text starts empty, and it takes no default value. It is plain text: formatting
 | `set(value)`            | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
 | `length`                | The length of the text, without building the string.                                                  |
 | `changes()`             | What changed in the text in this transaction (see below).                                             |
+| `getPrev()`             | `[changed, text]`: the text at the start of the transaction, like `getPrev` of other states.          |
 
 Indexes and lengths count like `string.length` and `slice`: most letters count as 1, and an emoji such as `👍` counts as 2. Unlike `slice`, an edit cannot cut an emoji in half: it throws.
 
