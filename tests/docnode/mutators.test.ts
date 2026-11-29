@@ -14,6 +14,10 @@ import {
 } from "./utils.js";
 import { type DocNode, Doc, defineNode, string } from "@docukit/docnode";
 
+// For a node inserted in the call that throws: it has no id before the call.
+const ALREADY_EXISTS =
+  /^Node '.+' cannot be inserted because it already exists in the doc\.$/;
+
 //common to all mutators
 describe("base", () => {
   test("if node to be attached is from a different doc, should throw", () => {
@@ -539,7 +543,7 @@ describe("append", () => {
           doc.root.append(node);
           node.append(node);
         },
-        `Node '${node.id}' cannot be inserted because it already exists in the doc.`,
+        ALREADY_EXISTS,
       );
     });
   });
@@ -633,7 +637,7 @@ describe("prepend", () => {
           doc.root.append(node);
           node.prepend(node);
         },
-        `Node '${node.id}' cannot be inserted because it already exists in the doc.`,
+        ALREADY_EXISTS,
       );
     });
   });
@@ -680,7 +684,7 @@ describe("insertAfter", () => {
           doc.root.append(node);
           node.insertAfter(node);
         },
-        `Node '${node.id}' cannot be inserted because it already exists in the doc.`,
+        ALREADY_EXISTS,
       );
     });
   });
@@ -715,7 +719,7 @@ describe("insertAfter", () => {
           node2.insertAfter(node3);
         },
         // TODO: improve error message
-        "Cannot read properties of undefined (reading 'id')",
+        "Cannot read properties of undefined (reading '_isAttached')",
       );
     });
   });
@@ -934,8 +938,7 @@ describe("replace", () => {
           const node1New = text(doc, "new1").at(0)!;
           node1.replace(node1New);
         },
-        // TODO: improve error message
-        "Cannot read properties of undefined (reading 'id')",
+        "A node of type 'text' has no id until it is inserted into the document.",
       );
     });
   });
@@ -1326,6 +1329,9 @@ describe("to", () => {
     const doc2 = new Doc({ type: "root", extensions: [TextExtension] });
     const node1 = doc1.createNode(Text);
     const node2 = doc2.createNode(Text);
+    doc1.root.append(node1);
+    // Not last: moving after the last node of a parent changes nothing.
+    doc2.root.append(node2, doc2.createNode(Text));
     const range = node1.to(node2);
     const fn = (f: () => void) => {
       assertError(

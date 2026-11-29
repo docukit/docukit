@@ -398,7 +398,11 @@ export function emptyUpdate(doc: Doc, fn: () => void) {
   unregister();
 }
 
-export function assertError(doc: Doc, fn: () => void, expectedError: string) {
+export function assertError(
+  doc: Doc,
+  fn: () => void,
+  expectedError: string | RegExp,
+) {
   doc.forceCommit();
   let txCount = 0;
   const snapshot = getStateSnapshot(doc);
