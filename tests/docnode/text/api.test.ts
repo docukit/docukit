@@ -65,23 +65,10 @@ describe("text()", () => {
     expect(body.changes()).toStrictEqual([]);
   });
 
-  test("set with a caret picks where an edit in repeated letters goes", () => {
+  test("set puts an edit in repeated letters after the common prefix", () => {
     const { doc, body } = docWithParagraph();
     body.insert(0, "aaa");
     doc.forceCommit();
-    // Typing "a" with the caret at 2: the new letter is the second one.
-    body.set("aaaa", 2);
-    expect(body.changes()).toStrictEqual([
-      { index: 1, deleted: 0, inserted: "a" },
-    ]);
-    doc.forceCommit();
-    // Deleting with the caret at 0: the first letter goes.
-    body.set("aaa", 0);
-    expect(body.changes()).toStrictEqual([
-      { index: 0, deleted: 1, inserted: "" },
-    ]);
-    doc.forceCommit();
-    // Without a caret, the edit goes after the common prefix.
     body.set("aaaa");
     expect(body.changes()).toStrictEqual([
       { index: 3, deleted: 0, inserted: "a" },
@@ -111,19 +98,6 @@ describe("text()", () => {
     body.set("a🔎");
     expect(body.get()).toBe("a🔎");
     doc.forceCommit();
-    // A caret in the middle of a pair is not used.
-    body.set(`a🔎${THUMB}🔎`);
-    doc.forceCommit();
-    body.set("a🔎🔎", 2);
-    expect(body.get()).toBe("a🔎🔎");
-    body.set(`${THUMB}${THUMB}`, 1);
-    expect(body.get()).toBe(`${THUMB}${THUMB}`);
-    doc.forceCommit();
-    // Caret 3 would put the new pair at 1, in the middle of the first one.
-    body.set(`${THUMB}${THUMB}${THUMB}`, 3);
-    expect(body.changes()).toStrictEqual([
-      { index: 4, deleted: 0, inserted: THUMB },
-    ]);
   });
 
   test("a text of a node not inserted yet is inserted with the node", () => {

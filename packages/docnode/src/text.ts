@@ -35,15 +35,10 @@ type TextMethods = {
   /**
    * Replaces the text with `value`, keeping the common prefix and suffix:
    * the smallest edit. With repeated letters, several places give the same
-   * text (typing "a" in "aa"); `caret`, where the edit ended in the new text
-   * (the cursor after typing, pasting or deleting), picks that place, so
-   * that concurrent edits stay with the letters they were made on.
+   * text (typing "a" in "aa"): the edit goes after the common prefix. An
+   * editor that knows where the edit was can call `insert` and `delete`.
    */
-  set(
-    this: void,
-    value: string | ((prev: string) => string),
-    caret?: number,
-  ): void;
+  set(this: void, value: string | ((prev: string) => string)): void;
   /** Inserts `text` at `index` (in UTF-16 code units, like `string.length`). */
   insert(this: void, index: number, text: string): void;
   /** Deletes `length` letters from `index`. */
@@ -561,39 +556,22 @@ function insertNew(state: TextState, index: number, text: string) {
  * Replaces the text with `next` (see `TextMethods.set`). Ported from the
  * closed #113 (`defineText.ts`, `_replaceDiff`).
  */
-function replace(state: TextState, next: string, caret: number | undefined) {
+function replace(state: TextState, next: string) {
   const current = textOf(state);
   const max = Math.min(current.length, next.length);
   let prefix = 0;
   while (prefix < max && current.charCodeAt(prefix) === next.charCodeAt(prefix))
     prefix++;
   if (prefix > 0 && isHighSurrogate(current.charCodeAt(prefix - 1))) prefix--;
-  const commonSuffix = (limit: number) => {
-    let suffix = 0;
-    while (
-      suffix < limit &&
-      current.charCodeAt(current.length - 1 - suffix) ===
-        next.charCodeAt(next.length - 1 - suffix)
-    )
-      suffix++;
-    return suffix;
-  };
-  let suffix = commonSuffix(max - prefix);
+  let suffix = 0;
+  while (
+    suffix < max - prefix &&
+    current.charCodeAt(current.length - 1 - suffix) ===
+      next.charCodeAt(next.length - 1 - suffix)
+  )
+    suffix++;
   if (suffix > 0 && isLowSurrogate(next.charCodeAt(next.length - suffix)))
     suffix--;
-  // A pure insert or delete in repeated letters can slide left down to where
-  // the common suffix ends: every place in between gives the same text.
-  if (caret !== undefined && prefix + suffix === max) {
-    const length = Math.abs(next.length - current.length);
-    const lowest = max - commonSuffix(max);
-    const wanted = next.length > current.length ? caret - length : caret;
-    const at = Math.min(prefix, Math.max(lowest, wanted));
-    const longer = next.length > current.length ? next : current;
-    if (!splitsPair(current, at) && !splitsPair(longer, at + length)) {
-      prefix = at;
-      suffix = max - at;
-    }
-  }
   const removed = current.length - prefix - suffix;
   const inserted = next.slice(prefix, next.length - suffix);
   // Inserting first keeps the new letters after the one at `prefix - 1`,
@@ -622,7 +600,7 @@ function valueOf(node: DocNode, key: string) {
 const engine: TextEngine = {
   methods: (node, key): TextMethods => ({
     get: () => valueOf(node, key),
-    set: (value, caret) =>
+    set: (value) =>
       withTransaction(node.doc, () => {
         if (!isAttached(node)) {
           const current = valueOf(node, key);
@@ -632,7 +610,7 @@ const engine: TextEngine = {
         }
         const state = stateOf(node, key);
         const next = typeof value === "function" ? value(textOf(state)) : value;
-        if (next !== textOf(state)) replace(state, next, caret);
+        if (next !== textOf(state)) replace(state, next);
       }),
     insert: (index, text) => {
       if (!isAttached(node)) return editLoose(node, key, index, 0, text);

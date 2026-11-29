@@ -33,13 +33,13 @@ A text starts empty, and it takes no default value. It is plain text: formatting
 | `get()`                 | The text.                                                                                             |
 | `insert(index, text)`   | Inserts `text` before the letter at `index`.                                                          |
 | `delete(index, length)` | Deletes `length` letters from `index`.                                                                |
-| `set(value, caret?)`    | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
+| `set(value)`            | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
 | `length`                | The length of the text, without building the string.                                                  |
 | `changes()`             | What changed in the text in this transaction (see below).                                             |
 
 Indexes and lengths count like `string.length` and `slice`: most letters count as 1, and an emoji such as `👍` counts as 2. Unlike `slice`, an edit cannot cut an emoji in half: it throws.
 
-### `set` and the caret
+### `set`
 
 `set` keeps the start and the end that the old and the new text share, and only edits the part between them. It suits an `<input>` or any place where you only have the new value:
 
@@ -48,14 +48,7 @@ p.state.body.set("Hello!"); // inserts "!" at 5
 p.state.body.set((prev) => prev.toUpperCase());
 ```
 
-When the text repeats letters, the same new value can come from edits in different places. Typing `a` into `aa` gives `aaa` whether the new letter went first, second or last. Pass `caret`, the position of the cursor in the new text after the edit, to say which one it was:
-
-```ts
-// "aa": the user typed "a" at the start, and the cursor is now at 1.
-p.state.body.set("aaa", 1); // inserts at 0, not at 2
-```
-
-It matters because other people's edits and cursors follow letters. Without the caret, a cursor that was before the second `a` could end up on the wrong side.
+When the text repeats letters, the same new value can come from edits in different places: typing `a` into `aa` gives `aaa` whether the new letter went first, second or last. `set` puts it after the shared start. Other people's edits follow letters, so if you know where the edit was, call `insert` and `delete` instead.
 
 ## What changed
 
@@ -76,6 +69,5 @@ An editor binding can apply these edits instead of comparing the old and the new
 ## Rules
 
 - The text of a node that is not in the document yet is a plain string. Its letters get their ids when the node is inserted.
-- A text cannot change inside a change event.
 - A key of a `text()` cannot contain `,`, `|` or `>`.
 - `text()` needs node ids of the form `session.clock`, like the default ones. A custom [`nodeIdGenerator`](/docs/nodes/id) without `extractTime` cannot be used with it.
