@@ -195,17 +195,30 @@ export function readSignedColumn(text: string, from: number, to: number) {
  */
 export function writeSessions(sessions: readonly string[]) {
   let previous = "";
+  /** The characters the last session shared with the one before it. */
+  let prefix = "";
   for (const session of sessions) {
+    // Sessions made close in time share the same first characters: a
+    // native `startsWith` checks those, and the loop only the rest.
     let shared = 0;
+    if (prefix !== "" && session.startsWith(prefix)) shared = prefix.length;
     while (
       shared < session.length &&
       shared < previous.length &&
       session.charCodeAt(shared) === previous.charCodeAt(shared)
     )
       shared++;
-    put(shared);
-    put(session.length - shared);
-    reserve(session.length);
+    if (shared !== prefix.length) prefix = session.slice(0, shared);
+    // Most sessions take one digit for each length (see `readVarint`).
+    reserve(session.length + 4);
+    const added = session.length - shared;
+    if (shared < 32 && added < 32) {
+      bytes[length++] = CODES[shared]!;
+      bytes[length++] = CODES[added]!;
+    } else {
+      put(shared);
+      put(added);
+    }
     for (let at = shared; at < session.length; at++) {
       const code = session.charCodeAt(at);
       // Not one byte: the sessions are written as text instead.

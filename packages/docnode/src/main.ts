@@ -1189,7 +1189,7 @@ export class Doc {
         if ((mask & 1) === 1) rootState[rootType.keys[k]!] = values[at++]!;
     if (!root.first) return [root.id, root.type, rootState];
     values.length = 0;
-    const ints: Ints = { list: [], bits: 0, run: 0, runEnd: -1 };
+    const ints: Ints = { list: [], bits: 0 };
     const types: StoredType[] = [];
     const typeIndexes = new Map<string, number>();
     const typeColumn: number[] = [];
@@ -1256,7 +1256,7 @@ export class Doc {
       writeColumn(typeColumn),
       writeColumn(children),
       writeColumn(states),
-      values,
+      ints.list.length > 0 ? joinPlaces(values) : values,
       writeSessions(ids.sessions),
       ids.text(),
     ];
@@ -1785,12 +1785,8 @@ type StoredType = {
  */
 const MASK_BITS = 30;
 
-/**
- * The integers of the integer column, and the bits they need (see
- * `writeInts`). `run` is how many places in a row the last one of `values`
- * holds, and `runEnd` the length of `values` after it.
- */
-type Ints = { list: number[]; bits: number; run: number; runEnd: number };
+/** The integers of the integer column, and the bits they need (see `writeInts`). */
+type Ints = { list: number[]; bits: number };
 
 /**
  * Pushes to `values` the node's state values that are not the default, as
@@ -1845,14 +1841,7 @@ function writeMask(
     if (json === fallback) continue;
     if (typeof json === "object" && equalJson(json, fallback)) continue;
     if (ints && typeof json === "number" && (json | 0) === json) {
-      // A run of places is one negative number (see `Doc._writeJson`).
-      if (ints.runEnd === values.length)
-        values[values.length - 1] = -++ints.run;
-      else {
-        values.push(0);
-        ints.run = 1;
-        ints.runEnd = values.length;
-      }
+      values.push(0);
       ints.list.push(json);
       ints.bits |= json ^ (json >> 31);
     } else values.push(json);
@@ -1979,4 +1968,27 @@ function readIds(columns: unknown) {
       "Invalid stored document: it has a column that is not valid.",
     );
   return [sessions, clocks, lengths] as const;
+}
+
+/**
+ * `values` with each run of places of the integer column, `0`s, as one
+ * negative number: `[0, 0, 0]` is `[-3]`. One loop over the values once they
+ * are all written, not a check per value while they are.
+ */
+function joinPlaces(values: Json[]) {
+  let to = 0;
+  for (let at = 0; at < values.length; ) {
+    const value = values[at]!;
+    if (value !== 0) {
+      values[to++] = value;
+      at++;
+      continue;
+    }
+    let end = at + 1;
+    while (end < values.length && values[end] === 0) end++;
+    values[to++] = end - at === 1 ? 0 : at - end;
+    at = end;
+  }
+  values.length = to;
+  return values;
 }
