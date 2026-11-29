@@ -973,6 +973,7 @@ test("DocNode.doc is readonly and not enumerable", () => {
   const { root } = doc;
   expect(root.doc).toBe(doc);
   expect(Object.keys(root)).toStrictEqual([
+    "_id",
     "type",
     "_state",
     "parent",
@@ -980,7 +981,6 @@ test("DocNode.doc is readonly and not enumerable", () => {
     "next",
     "first",
     "last",
-    "_id",
     "_session",
     "_clock",
   ]);

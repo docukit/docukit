@@ -14,6 +14,10 @@ import {
 } from "./utils.js";
 import { type DocNode, Doc, defineNode, string } from "@docukit/docnode";
 
+// For a node inserted in the call that throws: it has no id before the call.
+const ALREADY_EXISTS =
+  /^Node '.+' cannot be inserted because it already exists in the doc\.$/;
+
 //common to all mutators
 describe("base", () => {
   test("if node to be attached is from a different doc, should throw", () => {
@@ -539,7 +543,7 @@ describe("append", () => {
           doc.root.append(node);
           node.append(node);
         },
-        "cannot be inserted because it already exists in the doc.",
+        ALREADY_EXISTS,
       );
     });
   });
@@ -633,7 +637,7 @@ describe("prepend", () => {
           doc.root.append(node);
           node.prepend(node);
         },
-        "cannot be inserted because it already exists in the doc.",
+        ALREADY_EXISTS,
       );
     });
   });
@@ -680,7 +684,7 @@ describe("insertAfter", () => {
           doc.root.append(node);
           node.insertAfter(node);
         },
-        "cannot be inserted because it already exists in the doc.",
+        ALREADY_EXISTS,
       );
     });
   });

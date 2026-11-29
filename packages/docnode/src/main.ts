@@ -64,6 +64,8 @@ const stateClass = (type: string) => {
 type StateKeyMethods = NodeState.Methods<UnsafeDefinition>[string];
 
 export class DocNode<T extends NodeDefinition = NodeDefinition> {
+  /** The node's id, or undefined until it is inserted into the document. */
+  protected _id: string | undefined;
   readonly type: string;
   // It needs to be `protected` instead of `privated` to be compiled so that
   // ts does not infer `Record<never, string>` outside this package. See:
@@ -79,8 +81,6 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
   // nothing, it stays out of `Object.keys` and JSON, and unlike a private
   // field (`#doc`) it can be read through a Proxy (Vue, MobX, Valtio).
   readonly [DOC]: Doc;
-  /** The node's id, or undefined until it is inserted into the document. */
-  protected _id: string | undefined;
   /**
    * The index of the node's session in the document's table (`NodeIds`), or
    * -1 when its id is of another form. With `_clock`, it is the id as numbers.
