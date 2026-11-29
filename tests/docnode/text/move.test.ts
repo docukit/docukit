@@ -98,6 +98,8 @@ describe("moving letters", () => {
     const doc = textDoc();
     const body = paragraph(doc, "abcd").state.body;
     const other = paragraph(doc, "xy").state.body;
+    // An error rolls back its transaction: the paragraphs are in their own.
+    doc.forceCommit();
     expect(() => move(body, other)).toThrowError(error);
     expect(bodies(doc)).toStrictEqual(["abcd", "xy"]);
   });
@@ -135,7 +137,7 @@ describe("rows of a move", () => {
       enter(doc, node, 4),
     );
     expect(operations.slice(1)).toStrictEqual([
-      [0, 1, "p", 0, -11],
+      [4, "p", 0, -11],
       [2, -6, -1, 1, 0, 0, "body"],
     ]);
     // Back after "a", then the new node is deleted.

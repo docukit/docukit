@@ -965,33 +965,28 @@ export class TextMethods {
   ) => {
     const { _node: node, _key: key } = this;
     const { _node: targetNode, _key: targetKey } = target;
-    if (
-      targetNode.doc !== node.doc ||
-      !isAttached(node) ||
-      !isAttached(targetNode)
-    )
-      throw new Error(
-        "Letters can only be moved between texts of nodes in the same document.",
-      );
-    const source = stateOf(node, key);
-    checkRange(source, index, length, "move");
-    const state = stateOf(targetNode, targetKey);
-    // In this text, `targetIndex` is after the letters leave.
-    const at =
-      state === source && targetIndex > index
-        ? targetIndex + length
-        : targetIndex;
-    checkIndex(state, at, "target index");
-    if (length === 0 || (state === source && targetIndex === index)) return;
-    withTransaction(node.doc, () =>
-      moveLetters(
-        stateOf(node, key),
-        index,
-        length,
-        stateOf(targetNode, targetKey),
-        targetIndex,
-      ),
-    );
+    // The checks run in the transaction, as those of `insert` and `delete`.
+    withTransaction(node.doc, () => {
+      if (
+        targetNode.doc !== node.doc ||
+        !isAttached(node) ||
+        !isAttached(targetNode)
+      )
+        throw new Error(
+          "Letters can only be moved between texts of nodes in the same document.",
+        );
+      const source = stateOf(node, key);
+      checkRange(source, index, length, "move");
+      const state = stateOf(targetNode, targetKey);
+      // In this text, `targetIndex` is after the letters leave.
+      const at =
+        state === source && targetIndex > index
+          ? targetIndex + length
+          : targetIndex;
+      checkIndex(state, at, "target index");
+      if (length === 0 || (state === source && targetIndex === index)) return;
+      moveLetters(source, index, length, state, targetIndex);
+    });
   };
 
   /** The change of this transaction (local, remote or undo), as a delta. */
