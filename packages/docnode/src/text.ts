@@ -994,7 +994,7 @@ export class TextMethods {
     );
   };
 
-  /** The changes of this transaction (local, remote or undo), in order. */
+  /** The change of this transaction (local, remote or undo), as a delta. */
   readonly changes = (): TextDelta => deltaOf(splicesOf(this._node, this._key));
 
   /** The length of the text. */

@@ -175,7 +175,7 @@ describe("rows of a move", () => {
 });
 
 describe("changes of a move", () => {
-  test("both texts report their splices, and both nodes are updated", () => {
+  test("both texts report their changes, and both nodes are updated", () => {
     const doc = textDoc();
     const left = paragraph(doc, "Hola");
     const right = paragraph(doc, " mundo");
@@ -183,11 +183,10 @@ describe("changes of a move", () => {
     const { diff } = eventOf(doc, () => {
       right.state.body.moveTo(0, 6, left.state.body, 4);
       expect(left.state.body.changes()).toStrictEqual([
-        { index: 4, deleted: 0, inserted: " mundo" },
+        { retain: 4 },
+        { insert: " mundo" },
       ]);
-      expect(right.state.body.changes()).toStrictEqual([
-        { index: 0, deleted: 6, inserted: "" },
-      ]);
+      expect(right.state.body.changes()).toStrictEqual([{ delete: 6 }]);
       expect(left.state.body.getPrev()).toStrictEqual([true, "Hola"]);
       expect(right.state.body.getPrev()).toStrictEqual([true, " mundo"]);
     });
@@ -201,8 +200,10 @@ describe("changes of a move", () => {
     eventOf(doc, () => {
       body.moveTo(1, 2, body, 3);
       expect(body.changes()).toStrictEqual([
-        { index: 1, deleted: 2, inserted: "" },
-        { index: 3, deleted: 0, inserted: "bc" },
+        { retain: 1 },
+        { delete: 2 },
+        { retain: 2 },
+        { insert: "bc" },
       ]);
       expect(body.getPrev()).toStrictEqual([true, "abcdef"]);
     });
