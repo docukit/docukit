@@ -56,9 +56,9 @@ When the text repeats letters, the same new value can come from edits in differe
 In a [normalize or change event](/docs/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docs/operations-and-diff#diff). `changes()` says what changed in the transaction, whether the change was local, remote or an undo. It is a delta, the format of [Quill](https://quilljs.com/docs/delta), which Yjs and Loro also use: from the start of the text, letters kept (`retain`), inserted and deleted.
 
 ```ts
-// "Hola mundo" became "¡Hola!" in one transaction.
+// "Hello world" became "Oh, Hello!" in one transaction.
 p.state.body.changes();
-// [{ insert: "¡" }, { retain: 4 }, { insert: "!" }, { delete: 6 }]
+// [{ insert: "Oh, " }, { retain: 5 }, { insert: "!" }, { delete: 6 }]
 
 doc.onChange(({ diff }) => {
   for (const id of diff.updated) {
