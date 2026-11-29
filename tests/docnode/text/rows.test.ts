@@ -69,12 +69,11 @@ describe("letter rows (design table 4.3)", () => {
   });
 
   test("a new node with text", () => {
-    // Deviation from the table: the head is the first letter, so the node is
-    // -1 (the table wrote the node as the head).
+    // The node is the head, and its letters the next ids of the count.
     const doc = textDoc();
     expect(rowsOf(doc, () => paragraph(doc, "Hola"))).toStrictEqual([
-      [0, -1, "p"],
-      "@-1,body|Hola",
+      [4, "p"],
+      "@1,body|Hola",
     ]);
   });
 });
@@ -97,7 +96,7 @@ describe("letter rows", () => {
     ]);
   });
 
-  test("a row whose letters do not follow the row before says where they start", () => {
+  test("a node inserted between letters takes the next id of the count", () => {
     const { doc, body } = docWithParagraph();
     body.insert(0, "abc");
     const rows = rowsOf(doc, () => {
@@ -105,8 +104,9 @@ describe("letter rows", () => {
       doc.root.append(doc.createNode(Paragraph));
       body.insert(4, "Y");
     });
-    // The node inserted between them takes the clock after "X".
-    expect(rows).toStrictEqual([",-3|X", [0, 2, "p", 0, -4], "3>-1,0|Y"]);
+    // "X" is the head, the node the clock after it and "Y" the next one: no
+    // row writes an id.
+    expect(rows).toStrictEqual([",-3|X", [4, "p", 0, -4], "-1,0|Y"]);
   });
 
   test("letters of another session are whole ids", () => {

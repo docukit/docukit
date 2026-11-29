@@ -110,8 +110,9 @@ describe("text()", () => {
     expect(node.state.body.get()).toBe("ola");
     expect(node.state.body.changes()).toStrictEqual([]);
     const [, ...rows] = batchOf(doc, () => doc.root.append(node));
-    // The node takes its id when inserted, and then its letters, in order.
-    expect(rows).toStrictEqual([[0, -1, "p"], "@-1,body|ola"]);
+    // The node takes its id when inserted, and then its letters, in order:
+    // both are counted from the head, which is the node.
+    expect(rows).toStrictEqual([[4, "p"], "@1,body|ola"]);
   });
 
   test("set on a text of a node not inserted yet", () => {
@@ -123,10 +124,10 @@ describe("text()", () => {
     body.set("abc");
     expect([body.get(), body.length]).toStrictEqual(["abc", 3]);
     const [, ...rows] = batchOf(doc, () => doc.root.append(node));
-    expect(rows).toStrictEqual([[0, -1, "p"], "@-1,body|abc"]);
+    expect(rows).toStrictEqual([[4, "p"], "@1,body|abc"]);
   });
 
-  test("a subtree takes the ids of its nodes first, and then of its letters", () => {
+  test("a subtree takes the ids of each node and then of its letters, in the order of the rows", () => {
     const doc = textDoc();
     const [parent, child] = [
       doc.createNode(Paragraph),
@@ -136,14 +137,15 @@ describe("text()", () => {
     parent.state.body.insert(0, "ab");
     parent.append(child);
     const [head, ...rows] = batchOf(doc, () => doc.root.append(parent));
-    // No letter row says where its letters start: they follow each other.
+    // No row writes an id: the parent is 1, its letters 2 and 3, the child
+    // 4 and its letters 5 and 6.
     expect(rows).toStrictEqual([
-      [0, -2, "p"],
-      "@-2,body|ab",
-      [0, -1, "p", -2],
-      "@-1,body|cd",
+      [4, "p"],
+      "@1,body|ab",
+      [4, "p", 1],
+      "@4,body|cd",
     ]);
-    expect(head).toBe(`${parent.id.split(".")[0]}.1`);
+    expect(head).toBe(parent.id);
   });
 
   test("a copy of a node copies its text, with new ids", () => {
@@ -151,7 +153,7 @@ describe("text()", () => {
     const node = paragraph(doc, "ab");
     doc.forceCommit();
     const [, ...rows] = batchOf(doc, () => node.copy(node, "after"));
-    expect(rows).toStrictEqual([[0, -1, "p", 0, -4], "@-1,body|ab"]);
+    expect(rows).toStrictEqual([[4, "p", 0, -3], "@1,body|ab"]);
     expect(bodies(doc)).toStrictEqual(["ab", "ab"]);
   });
 
@@ -184,10 +186,13 @@ describe("text()", () => {
     const batches: Operations[] = [];
     loaded.onChange(({ operations }) => batches.push(operations));
     loaded.forceCommit();
-    const id = loaded.root.first!.id;
-    expect(batches[0]!.slice(1)).toStrictEqual([
-      [0, id, "p"],
-      `@${id},body|Hola`,
+    const [head, ...rows] = batches[0]!;
+    expect(head).toBe(loaded.root.first!.id);
+    // The node is the head. Its letters took new ids of the replica's own
+    // session on load, so their row says where they start.
+    expect(rows).toStrictEqual([
+      [4, "p"],
+      expect.stringMatching(/^[^,>|.]+\.[^,>|.]+>@1,body\|Hola$/),
     ]);
   });
 
