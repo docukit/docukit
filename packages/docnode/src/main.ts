@@ -1158,7 +1158,8 @@ export class Doc {
         ].join(" "),
       );
     }
-    return this._writeJson();
+    const written = this._writeJson();
+    return Array.isArray(written) ? written : storedColumns(written);
   }
 
   /**
@@ -1172,7 +1173,7 @@ export class Doc {
    * It is written in one pass, like the encoders of lib0 (Yjs): the runs are
    * decided as the nodes come, without looking ahead.
    */
-  private _writeJson(): JsonDoc {
+  private _writeJson(): Extract<JsonDoc, { length: 3 }> | WrittenNodes {
     const root = this.root;
     const values: Json[] = [];
     const rootType = this._storedType(root.type);
@@ -1248,23 +1249,16 @@ export class Doc {
       node = node === root ? undefined : node.next;
     }
     ids.flush();
-    const json: JsonDoc = [
-      root.id,
-      root.type,
-      rootState,
-      types.map((type) => [type.name, ...type.keys]),
-      writeColumn(typeColumn),
-      writeColumn(children),
-      writeColumn(states),
-      ints.list.length > 0 ? joinPlaces(values) : values,
-      writeSessions(ids.sessions),
-      ids.text(),
-    ];
-    const custom = ids.custom;
-    if (ints.list.length > 0) json.push(writeInts(ints.list, ints.bits));
-    else if (custom.length > 0) json.push("");
-    if (custom.length > 0) json.push(custom);
-    return json;
+    return {
+      root: [root.id, root.type, rootState],
+      types,
+      typeColumn,
+      children,
+      states,
+      values,
+      ids,
+      ints,
+    };
   }
 
   /** A registered type as stored documents write it: its state keys in order. */
@@ -1991,4 +1985,46 @@ function joinPlaces(values: Json[]) {
   }
   values.length = to;
   return values;
+}
+
+/**
+ * The columns `Doc._writeJson` wrote, before the columns of numbers are
+ * text.
+ */
+type WrittenNodes = {
+  root: Extract<JsonDoc, { length: 3 }>;
+  types: StoredType[];
+  typeColumn: number[];
+  children: number[];
+  states: number[];
+  values: Json[];
+  ids: IdsWriter;
+  ints: Ints;
+};
+
+/**
+ * The stored document of `written`, with its columns of numbers as text.
+ * Not in `Doc._writeJson`: V8 optimizes its walk while it runs, and the walk
+ * is ready sooner without these writers inlined in it.
+ */
+function storedColumns(written: WrittenNodes): JsonDoc {
+  const { root, types, typeColumn, children, states, values, ids, ints } =
+    written;
+  const json: JsonDoc = [
+    root[0],
+    root[1],
+    root[2],
+    types.map((type) => [type.name, ...type.keys]),
+    writeColumn(typeColumn),
+    writeColumn(children),
+    writeColumn(states),
+    ints.list.length > 0 ? joinPlaces(values) : values,
+    writeSessions(ids.sessions),
+    ids.text(),
+  ];
+  const custom = ids.custom;
+  if (ints.list.length > 0) json.push(writeInts(ints.list, ints.bits));
+  else if (custom.length > 0) json.push("");
+  if (custom.length > 0) json.push(custom);
+  return json;
 }
