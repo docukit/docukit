@@ -1,5 +1,6 @@
 import { Doc, type Diff } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
+import { getPrevError } from "../utils.js";
 import {
   Paragraph,
   config,
@@ -39,6 +40,23 @@ describe("text events", () => {
     doc.forceCommit();
     expect([...diffs[1]!.inserted]).toStrictEqual([other.id]);
     expect(diffs[1]!.updated.size).toBe(0);
+  });
+
+  test("getPrev() rebuilds the text at the start of the transaction", () => {
+    const { doc, node, body } = docWithParagraph();
+    body.insert(0, "Hola mundo");
+    doc.forceCommit();
+    expect(() => body.getPrev()).toThrowError(getPrevError);
+    body.delete(4, 6);
+    body.set("¡Hola!");
+    expect(body.getPrev()).toStrictEqual([true, "Hola mundo"]);
+    doc.forceCommit();
+    body.insert(0, "x");
+    body.delete(0, 1);
+    expect(body.getPrev()).toStrictEqual([false, "¡Hola!"]);
+    doc.forceCommit();
+    node.state.bold.set(true);
+    expect(body.getPrev()).toStrictEqual([false, "¡Hola!"]);
   });
 
   test("setting a key back keeps the node updated if its text changed", () => {

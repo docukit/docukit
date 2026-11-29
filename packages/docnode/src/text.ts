@@ -33,6 +33,12 @@ type TextMethods = {
   /** The text. */
   get(this: void): string;
   /**
+   * The text at the start of the transaction, rebuilt from `changes`, and
+   * whether it differs. Like `getPrev` of other states, only for nodes in
+   * `diff.updated`.
+   */
+  getPrev(this: void): [changed: boolean, value: string];
+  /**
    * Replaces the text with `value`, keeping the common prefix and suffix:
    * the smallest edit. With repeated letters, several places give the same
    * text (typing "a" in "aa"): the edit goes after the common prefix. An
@@ -404,7 +410,7 @@ function insertsOf(
   return inserts;
 }
 
-/** Keeps a change of the text for `changes`. */
+/** Keeps a change of the text for `changes` and `getPrev`. */
 function addChange(state: TextState, splice: Splice) {
   const doc = state.node.doc;
   let byNode = doc["_textChanges"];
@@ -598,6 +604,12 @@ const splitsPair = (text: string, index: number) =>
   isHighSurrogate(text.charCodeAt(index - 1)) &&
   isLowSurrogate(text.charCodeAt(index));
 
+const getPrevError = [
+  "getPrev cannot be used on nodes that are not attached or that",
+  "have been inserted in the current transaction. Usually, you",
+  "will want to use getPrev with nodes from diff.updated.",
+].join(" ");
+
 /** The changes of the node's key in this transaction. */
 const splicesOf = (node: DocNode, key: string): readonly Splice[] =>
   node.doc["_textChanges"]?.get(node)?.get(key) ?? [];
@@ -680,6 +692,20 @@ function insertMissing(
 const engine: TextEngine = {
   methods: (node, key): TextMethods => ({
     get: () => valueOf(node, key),
+    getPrev: () => {
+      const id = node["_id"];
+      if (id === undefined || !node.doc["_diff"].updated.has(id))
+        throw new Error(getPrevError);
+      const current = valueOf(node, key);
+      let prev = current;
+      const splices = splicesOf(node, key);
+      for (let i = splices.length - 1; i >= 0; i--) {
+        const [index, deleted, inserted] = splices[i]!;
+        prev =
+          prev.slice(0, index) + deleted + prev.slice(index + inserted.length);
+      }
+      return [prev !== current, prev];
+    },
     set: (value) =>
       withTransaction(node.doc, () => {
         if (!isAttached(node)) {

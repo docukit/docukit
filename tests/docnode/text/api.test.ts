@@ -123,6 +123,7 @@ describe("text()", () => {
     body.set((prev) => `${prev}c`);
     body.set("abc");
     expect([body.get(), body.length]).toStrictEqual(["abc", 3]);
+    expect(() => body.getPrev()).toThrowError("getPrev cannot be used");
     const [, ...rows] = batchOf(doc, () => doc.root.append(node));
     expect(rows).toStrictEqual([[4, "p"], "@1,body|abc"]);
   });

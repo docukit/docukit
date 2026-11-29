@@ -66,6 +66,8 @@ doc.onChange(({ diff }) => {
 
 An editor binding can apply these edits instead of comparing the old and the new string, which cannot tell where an edit went when letters repeat.
 
+`getPrev()` gives the text at the start of the transaction, rebuilt from the same changes. Like [`getPrev` of other states](/docs/nodes#node-state), it can only be used with nodes in `diff.updated`.
+
 ## Rules
 
 - The text of a node that is not in the document yet is a plain string. Its letters get their ids when the node is inserted.
