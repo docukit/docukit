@@ -466,6 +466,10 @@ export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
     normalize(doc);
   }
   if (!hasChanges(doc)) return;
+  // Inverses are recorded in order, normalize listeners included, and undo
+  // the transaction in the reverse order (push + reverse is faster than
+  // unshift): `abort` before this reverses a copy.
+  doc["_inverseOperations"][0].reverse();
   doc["_lifeCycleStage"] = "change";
   const listeners = doc["_changeListeners"];
   if (listeners.size === 0) return;

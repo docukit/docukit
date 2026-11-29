@@ -203,10 +203,17 @@ describe("text()", () => {
 });
 
 describe.each([
-  ["in the document", () => docWithParagraph().body],
+  ["in the document", () => docWithParagraph()],
   // A string until the node is inserted, checked the same.
-  ["of a node not inserted", () => textDoc().createNode(Paragraph).state.body],
-])("text() errors, %s", (_, emptyBody) => {
+  [
+    "of a node not inserted",
+    () => {
+      const doc = textDoc();
+      return { doc, body: doc.createNode(Paragraph).state.body };
+    },
+  ],
+])("text() errors, %s", (_, emptyText) => {
+  const emptyBody = () => emptyText().body;
   test.each([
     [-1, "The index -1 is out of the range of a text of length 2."],
     [3, "The index 3 is out of the range of a text of length 2."],
@@ -229,9 +236,11 @@ describe.each([
   });
 
   test("an edit cannot split a surrogate pair", () => {
-    const body = emptyBody();
+    const { doc, body } = emptyText();
     body.insert(0, `a${THUMB}`);
     body.insert(3, THUMB);
+    // An error rolls back its transaction: these edits are in their own.
+    doc.forceCommit();
     const error = "splits a surrogate pair";
     expect(() => body.insert(2, "x")).toThrowError(error);
     expect(() => body.delete(2, 1)).toThrowError(error);
@@ -245,6 +254,43 @@ describe.each([
 });
 
 describe("text() errors", () => {
+  test("an error rolls back the whole transaction, as in the tree's methods", () => {
+    const { doc, body } = docWithParagraph();
+    body.insert(0, "abc");
+    doc.forceCommit();
+    const batches = batchesOf(doc, () => {
+      body.insert(3, "x");
+      expect(() => body.delete(5, 1)).toThrowError("out of the range");
+    });
+    expect([body.get(), batches.length]).toStrictEqual(["abc", 0]);
+  });
+
+  test("abort puts the text back, also from a normalize listener", () => {
+    let abortInNormalize = false;
+    const doc = textDoc({
+      extensions: [
+        {
+          nodes: [Paragraph],
+          register: (doc) =>
+            doc.onNormalize(() => {
+              if (!abortInNormalize) return;
+              abortInNormalize = false;
+              doc.abort();
+            }),
+        },
+      ],
+    });
+    const { body } = paragraph(doc, "abc").state;
+    doc.forceCommit();
+    body.set("xyz");
+    doc.abort();
+    expect(body.get()).toBe("abc");
+    abortInNormalize = true;
+    body.set("xyz");
+    doc.forceCommit();
+    expect(body.get()).toBe("abc");
+  });
+
   test("an empty insert or delete changes nothing", () => {
     const { doc, body } = docWithParagraph();
     expect(batchOf(doc, () => body.insert(0, "a")).length).toBe(2);
@@ -276,6 +322,21 @@ describe("text() errors", () => {
     other.applyOperations(batch);
     expect(bodies(other)).toStrictEqual(["x"]);
   });
+
+  test.each(["team|42.1", "a,b.1", "a>b.1", 'a"b.1'])(
+    "a node whose id looks like session.clock but has '%s' is quoted too",
+    (id) => {
+      const doc = textDoc();
+      doc.applyOperations(["", [0, id, "p"]]);
+      doc.forceCommit();
+      const batch = batchOf(doc, () => first(doc).state.body.insert(0, "x"));
+      expect(batch.slice(1)).toStrictEqual([`@${JSON.stringify(id)},body|x`]);
+      const other = textDoc({ id: doc.root.id });
+      other.applyOperations(["", [0, id, "p"]]);
+      other.applyOperations(batch);
+      expect(bodies(other)).toStrictEqual(["x"]);
+    },
+  );
 
   test("with a generator without extractTime, nodes keep its ids and letters get session.clock", () => {
     // Ids without a time, as a database gives them.

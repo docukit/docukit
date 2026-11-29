@@ -144,6 +144,21 @@ export class Letters {
     return run;
   }
 
+  /** The first run of session `s` with a letter at clock `c` or after it. */
+  from(s: number, c: number) {
+    const runs = this._sessions.get(s);
+    if (!runs) return undefined;
+    let low = 0;
+    let high = runs.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      const run = runs[mid]!;
+      if (run.c + run.text.length <= c) low = mid + 1;
+      else high = mid;
+    }
+    return runs[low];
+  }
+
   /** The letters of the texts of `doc`'s nodes. */
   static of(doc: Doc) {
     const letters = new Letters();
@@ -526,11 +541,11 @@ function editLoose(
   length: number,
   text: string,
 ) {
-  const value = valueOf(node, key);
-  checkPlace(value, index, "index");
-  checkLength(length);
-  checkPlace(value, index + length, "end");
   withTransaction(node.doc, () => {
+    const value = valueOf(node, key);
+    checkPlace(value, index, "index");
+    checkLength(length);
+    checkPlace(value, index + length, "end");
     node["_values"]()[key] =
       value.slice(0, index) + text + value.slice(index + length);
   });
@@ -604,21 +619,24 @@ const engine: TextEngine = {
         const next = typeof value === "function" ? value(textOf(state)) : value;
         if (next !== textOf(state)) replace(state, next);
       }),
+    // The checks run in the transaction, as those of the tree's methods: an
+    // error rolls back the whole transaction, not only this edit.
     insert: (index, text) => {
       if (!isAttached(node)) return editLoose(node, key, index, 0, text);
-      checkIndex(stateOf(node, key), index, "index");
-      withTransaction(node.doc, () =>
-        insertNew(stateOf(node, key), index, text),
-      );
+      withTransaction(node.doc, () => {
+        const state = stateOf(node, key);
+        checkIndex(state, index, "index");
+        insertNew(state, index, text);
+      });
     },
     delete: (index, length) => {
       if (!isAttached(node)) return editLoose(node, key, index, length, "");
-      const state = stateOf(node, key);
-      checkIndex(state, index, "index");
-      checkLength(length);
-      checkIndex(state, index + length, "end");
       withTransaction(node.doc, () => {
-        if (length > 0) deleteLetters(stateOf(node, key), index, length);
+        const state = stateOf(node, key);
+        checkIndex(state, index, "index");
+        checkLength(length);
+        checkIndex(state, index + length, "end");
+        if (length > 0) deleteLetters(state, index, length);
       });
     },
     changes: () =>
@@ -663,8 +681,27 @@ const engine: TextEngine = {
     const ids = doc["_nodeIds"]!;
     const s = ids.split(first);
     const c = ids.splitClock;
-    // Letters that are here already are left as they are, like a node.
-    if (lettersOf(doc).find(s, c)) return;
+    // Letters that are here already are left as they are, and the others go
+    // together where the row says, as the nodes of an insert do. Most rows
+    // have none here: one search says so.
+    const end = c + text.length;
+    const letters = lettersOf(doc);
+    const here = letters.from(s, c);
+    let missing: [clock: number, length: number][] | undefined;
+    if (here && here.c < end) {
+      missing = [];
+      let at = c;
+      for (
+        let run: Run | undefined = here;
+        run && run.c < end;
+        run = letters.from(s, at)
+      ) {
+        if (run.c > at) missing.push([at, run.c - at]);
+        at = run.c + run.text.length;
+      }
+      if (at < end) missing.push([at, end - at]);
+      if (missing.length === 0) return;
+    }
     let state: TextState;
     let index: number;
     if (key !== undefined) {
@@ -686,7 +723,17 @@ const engine: TextEngine = {
     // A letter of this session past what it made: another replica has it.
     const last = `${ids.session(s)}.${numberToBase64(c + text.length - 1)}`;
     if (ids.collides(last)) ids.renew();
-    insertLetters(state, index, text, s, c);
+    if (!missing) return insertLetters(state, index, text, s, c);
+    for (const [clock, length] of missing) {
+      insertLetters(
+        state,
+        index,
+        text.slice(clock - c, clock - c + length),
+        s,
+        clock,
+      );
+      index += length;
+    }
   },
 
   delete: (doc, start, end) => {

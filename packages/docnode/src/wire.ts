@@ -178,9 +178,11 @@ function letterRowOf(
   let row = starts === "" ? "" : `${starts}>`;
   if (key !== undefined) {
     const ref = node === 0 ? 0 : refOf(node!, prefix, dot, base);
-    // An id that is not `session.clock` (of a custom generator) can have a
-    // `,`, a `|` or no `.`: it goes as a JSON string.
-    const quoted = typeof ref === "string" && clockOf(ref) < 0;
+    // An id of a custom generator can have no `.`, or the characters that
+    // split a row (`,`, `|`, `>` and `"`), also when it looks like
+    // `session.clock`: it goes as a JSON string.
+    const quoted =
+      typeof ref === "string" && (clockOf(ref) < 0 || /[,|>"]/.test(ref));
     row += `@${quoted ? JSON.stringify(ref) : ref},${key}`;
   } else {
     if (prev !== 0) row += refOf(prev, prefix, dot, base);

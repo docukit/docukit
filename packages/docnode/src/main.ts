@@ -1121,8 +1121,6 @@ export class Doc {
         this._recordLoad();
       else this._unrecordedLoad = false;
     }
-    // push + reverse is more performant than unshift at insertion time
-    this._inverseOperations[0].reverse();
     // End update stage before normalization
     this._lifeCycleStage = "idle";
     ops.maybeTriggerListeners(this, ignoreEmptyDiff);
@@ -1148,7 +1146,15 @@ export class Doc {
    * Aborts the current transaction and rolls back all changes.
    */
   abort() {
-    const inverseOps: ops.DraftOperations = [...this["_inverseOperations"]];
+    // A load not recorded yet is rolled back too: its inverse is recorded first.
+    if (this._unrecordedLoad) this._recordLoad();
+    // A copy, in the order that undoes them (see `maybeTriggerListeners`):
+    // applying them records new inverses, which must not change what it reads.
+    const [ordered, patch] = this._inverseOperations;
+    const inverseOps: ops.DraftOperations = [
+      ordered.slice().reverse(),
+      new Map(patch),
+    ];
     withTransaction(
       this,
       () => {
