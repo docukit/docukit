@@ -63,7 +63,7 @@ console.log(root2.type); // 'richtext-editor' -> The doc type is considered the 
 
 ## Node State
 
-Node `StateDefinitions` are declared inside `NodeDefinitions`. DocNode ships 3 built‑in `StateDefinitions` for common primitives: `string`, `number`, and `boolean`. For text that several people edit at once, use [`text()`](/docs/nodes/text).
+Node `StateDefinitions` are declared inside `NodeDefinitions`. DocNode ships 3 built‑in `StateDefinitions` for common primitives: `string`, `number`, and `boolean`. If several people can edit the same string at once and you want their edits merged letter by letter, instead of the last `set` replacing the whole string, use [`text()`](/docs/nodes/text).
 
 ```ts
 import { string, number, boolean, defineNode, Doc } from "@docukit/docnode";
