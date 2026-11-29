@@ -146,6 +146,10 @@ export class Letters {
 
   /** The first run of session `s` with a letter at clock `c` or after it. */
   from(s: number, c: number) {
+    // The run `find` or this found last, if it has that letter (as `find`).
+    const last = this._last;
+    if (last?.s === s && c >= last.c && c < last.c + last.text.length)
+      return last;
     const runs = this._sessions.get(s);
     if (!runs) return undefined;
     let low = 0;
@@ -156,7 +160,9 @@ export class Letters {
       if (run.c + run.text.length <= c) low = mid + 1;
       else high = mid;
     }
-    return runs[low];
+    const run = runs[low];
+    if (run) this._last = run;
+    return run;
   }
 
   /** The letters of the texts of `doc`'s nodes. */
@@ -689,15 +695,16 @@ const engine: TextEngine = {
     const here = letters.from(s, c);
     let missing: [clock: number, length: number][] | undefined;
     if (here && here.c < end) {
+      // All here, in one run: a row applied again (a rebase, an echo).
+      if (here.c <= c && here.c + here.text.length >= end) return;
       missing = [];
       let at = c;
-      for (
-        let run: Run | undefined = here;
-        run && run.c < end;
-        run = letters.from(s, at)
-      ) {
+      let run: Run | undefined = here;
+      while (run && run.c < end) {
         if (run.c > at) missing.push([at, run.c - at]);
         at = run.c + run.text.length;
+        if (at >= end) break;
+        run = letters.from(s, at);
       }
       if (at < end) missing.push([at, end - at]);
       if (missing.length === 0) return;

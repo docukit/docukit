@@ -177,6 +177,20 @@ describe("applying letter rows", () => {
     expect([bodies(docB), changes]).toStrictEqual([["aXb"], 1]);
   });
 
+  test("letters that are here already, in several runs, are left as they are", () => {
+    const { log, replica, edit } = orderedServer((doc) =>
+      paragraph(doc, "abcd"),
+    );
+    const doc = replica();
+    // "X" splits the letters of the first batch into two runs.
+    edit(doc, () => first(doc).state.body.insert(2, "X"));
+    let changes = 0;
+    doc.onChange(() => changes++);
+    for (const batch of log) doc.applyOperations(batch);
+    doc.forceCommit();
+    expect([bodies(doc), changes]).toStrictEqual([["abXcd"], 0]);
+  });
+
   test("an insert puts back only the letters that are not here, as the tree does nodes", () => {
     const a = textDoc({ undoManager: { maxUndoSteps: 10, mergeInterval: 0 } });
     const server = textDoc({ id: a.root.id });
