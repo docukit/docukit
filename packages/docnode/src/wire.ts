@@ -1,5 +1,6 @@
 import type {
   DraftOperations,
+  InsertOperation,
   NodeRef,
   Operations,
   OperationsRow,
@@ -17,8 +18,9 @@ import { ownId, ownKey } from "./utils.js";
 // `Operations`, a batch as it travels and is stored, is `[head, ...rows]`,
 // plain JSON read on its own:
 //
-// - `head` is the id of the first node of the form `session.clock` (see
-//   `clockAt`) that the batch names, or "" if none. A node of its session is written as a number:
+// - `head` is the id of the first node or letter that the batch inserts, or
+//   else of the first node of the form `session.clock` (see `clockAt`) that
+//   it names, or "" if none. A node of its session is written as a number:
 //   its clock's distance `d` from the head's, `d + 1` from 0 on and `d` below
 //   (`1` is the head's node, `-1` the one before). Any other node is its whole
 //   id, a string. `0` is none: the root as a parent, or no sibling. Like Yjs,
@@ -33,6 +35,14 @@ import { ownId, ownKey } from "./utils.js";
 //   the one before (like a run of Yjs structs, or of ids in a stored
 //   document). One node is inserted as `[0, node, type, parent, prev, next]`,
 //   without the list.
+// - The batch counts the ids it inserts, from the head on, as a stored
+//   document counts its letters: nodes and letters take the clocks of one
+//   counter (see `NodeIds`), in the order of the rows. Nodes whose ids are
+//   the next ones of the count are inserted without them, as
+//   `[4, types, parent, prev, next]`: `types` has a type for each node, or
+//   `[type, count]` for `count` nodes of a type, and one node is its type,
+//   without the list. Any other node (one an undo puts back, one of a custom
+//   generator, or one after a gap) is written, and does not move the count.
 // - The state patch, if any, is the last row: `[3, node, key, value, ...]`,
 //   a triple per key a node changed, the value as JSON. `[node, count], key,
 //   values` sets `key` on `count` nodes one right after the other, a value
@@ -49,10 +59,10 @@ import { ownId, ownKey } from "./utils.js";
 //   end. `"prev|text"` leaves out a `next` that is the letter made right
 //   after `prev`. `"@node,key|text"` inserts into the empty text of `key` of
 //   `node` (`0` for the root). Deleting letters is `[1, first, last]`.
-//   When the batch inserts letters, the head is the first of them. The
-//   letters of a row take consecutive clocks, from the one after the last
-//   letter of the row before (the head for the first row); a row whose
-//   letters start elsewhere says where first: `"N>prev,next|text"`.
+//   The letters of a row take the next clocks of the count; a row whose
+//   letters start elsewhere (an undo, which puts letters back with their
+//   ids, or batches joined by `mergeOperations` that skip one) says where
+//   first, `"N>prev,next|text"`, and the count goes on after them.
 // - Letters put back by an undo come from runs of many sessions. Runs that go
 //   one after the other, each between the run before and the same `next`,
 //   are one row: `"N:4,M:2,K>prev,next|text"` says where each run starts
@@ -62,6 +72,9 @@ import { ownId, ownKey } from "./utils.js";
 
 /** The tag of the state patch row. */
 const PATCH = 3;
+
+/** The tag of a row that inserts nodes whose ids continue the count. */
+const COUNTED = 4;
 
 /** The clock of `id` if it is `session.clock` (see `clockAt`), else -1. */
 const clockOf = (id: string) => clockAt(id, id.lastIndexOf("."));
@@ -79,11 +92,15 @@ function follows(id: string, next: string) {
 }
 
 /**
- * The first new letter of a draft, or else the first node id of the form
- * `session.clock` that it names.
+ * The first node or letter that a draft inserts, where the count starts (see
+ * the format above), or else the first node id of the form `session.clock`
+ * that it names.
  */
 function headOf(draft: DraftOperations) {
-  for (const op of draft[0]) if (op[0] === 4) return op[1];
+  for (const op of draft[0]) {
+    if (op[0] === 4) return op[1];
+    if (op[0] === 0 && clockOf(op[1][0]![0]) >= 0) return op[1][0]![0];
+  }
   for (const op of draft[0]) {
     const first = op[0] === 0 ? op[1][0]![0] : op[1];
     if (clockOf(first) >= 0) return first;
@@ -119,8 +136,8 @@ function trimmed<Row extends unknown[]>(row: Row): Row {
   return row;
 }
 
-/** The id of the letter `count` letters after the letter `id`. */
-function letterAfter(id: string, count: number) {
+/** The id `count` clocks after `id`, in its session. */
+function idAfter(id: string, count: number) {
   const dot = id.lastIndexOf(".");
   return id.slice(0, dot + 1) + numberToBase64(clockAt(id, dot) + count);
 }
@@ -143,7 +160,7 @@ function continues(
     isLetters(op) &&
     op[6] === undefined &&
     op[3] === (first[6] === undefined ? first[3] : 0) &&
-    op[2] === letterAfter(before[1], before[4].length - 1)
+    op[2] === idAfter(before[1], before[4].length - 1)
   );
 }
 
@@ -160,11 +177,6 @@ const startOf = (
  * The row of the inserts of letters whose first one is `op` (see the format
  * above): `starts` says where their letters start, if not where expected,
  * and `text` has their letters.
- *
- * PENDING (open question of the text design): where the letters of a row
- * start. This is option B, a `N>` only when they do not start right after
- * the letters of the row before; options A (an order rule, no `N>`) and C
- * (always `N>`) would change only `encodeOperations` and `readLetters`.
  */
 function letterRowOf(
   op: TextOperation,
@@ -190,6 +202,57 @@ function letterRowOf(
       row += `,${next === 0 ? 0 : refOf(next, prefix, dot, base)}`;
   }
   return `${row}|${text}`;
+}
+
+/**
+ * Whether the nodes of an insert are the next ones of the count, from
+ * `expected` on: it can leave out their ids (see the format above).
+ */
+function isCounted(list: InsertOperation[1], expected: string) {
+  if (list[0]![0] !== expected) return false;
+  for (let at = 1; at < list.length; at++)
+    if (!follows(list[at - 1]![0], list[at]![0])) return false;
+  return true;
+}
+
+/** An insert of nodes whose ids continue the count, as a row (see above). */
+function countedRowOf(
+  op: InsertOperation,
+  prefix: string,
+  dot: number,
+  base: number,
+): OrderedRow {
+  const list = op[1];
+  const parent = refOf(op[2], prefix, dot, base);
+  const prev = refOf(op[3], prefix, dot, base);
+  const next = refOf(op[4], prefix, dot, base);
+  // One node is its type, without the list.
+  if (list.length === 1) {
+    const row: [typeof COUNTED, string, NodeRef?, NodeRef?, NodeRef?] = [
+      COUNTED,
+      list[0]![1],
+      parent,
+      prev,
+      next,
+    ];
+    return trimmed(row);
+  }
+  const types: (string | [string, number])[] = [];
+  for (let at = 0; at < list.length; ) {
+    const type = list[at]![1];
+    let count = 1;
+    while (at + count < list.length && list[at + count]![1] === type) count++;
+    types.push(count > 1 ? [type, count] : type);
+    at += count;
+  }
+  const row: [typeof COUNTED, typeof types, NodeRef?, NodeRef?, NodeRef?] = [
+    COUNTED,
+    types,
+    parent,
+    prev,
+    next,
+  ];
+  return trimmed(row);
 }
 
 /** An ordered operation as a row of a batch (see the format above). */
@@ -339,12 +402,30 @@ export function encodeOperations(draft: DraftOperations): Operations {
   const patch = patchRowOf(draft[1], prefix, dot, base);
   const only = ordered.length === 1 && !patch ? ordered[0]! : undefined;
   // One row without its brackets (see the format).
-  if (only && only[0] !== 4) return [head, ...rowOf(only, prefix, dot, base)];
+  if (only && only[0] !== 4)
+    return [
+      head,
+      ...(only[0] === 0 && isCounted(only[1], head)
+        ? countedRowOf(only, prefix, dot, base)
+        : rowOf(only, prefix, dot, base)),
+    ];
   const rows: [string, ...OperationsRow[]] = [head];
-  // Where the letters of the next insert of letters start, if not elsewhere.
+  // The next id of the count (see the format above).
   let expected = head;
+  // The last node of a counted row, until an insert reads the next id: most
+  // batches have no insert after it, and need not write that id.
+  let counted: string | undefined;
   for (let i = 0; i < ordered.length; i++) {
     const op = ordered[i]!;
+    if (counted !== undefined && (op[0] === 0 || op[0] === 4)) {
+      expected = idAfter(counted, 1);
+      counted = undefined;
+    }
+    if (op[0] === 0 && isCounted(op[1], expected)) {
+      rows.push(countedRowOf(op, prefix, dot, base));
+      counted = op[1][op[1].length - 1]![0];
+      continue;
+    }
     if (!isLetters(op)) {
       rows.push(rowOf(op, prefix, dot, base));
       continue;
@@ -355,14 +436,14 @@ export function encodeOperations(draft: DraftOperations): Operations {
     let last = op;
     let run = ordered[i + 1];
     while (continues(op, last, run)) {
-      const after = letterAfter(last[1], last[4].length);
+      const after = idAfter(last[1], last[4].length);
       starts += `:${last[4].length},${startOf(run[1], after, prefix, dot, base)}`;
       text += run[4];
       last = run;
       run = ordered[++i + 1];
     }
     rows.push(letterRowOf(op, starts, text, prefix, dot, base));
-    expected = letterAfter(last[1], last[4].length);
+    expected = idAfter(last[1], last[4].length);
   }
   if (patch) rows.push(patch);
   return rows;
@@ -378,6 +459,10 @@ const isList = (part: Json | undefined): part is readonly Json[] =>
 /** Whether a row of a batch is a list, as a row is. */
 const isRow = (row: string | OperationsRow | undefined): row is OperationsRow =>
   Array.isArray(row);
+
+/** Whether a row of a batch inserts nodes whose ids continue the count. */
+const isCountedRow = (row: string | OperationsRow | undefined) =>
+  isRow(row) && row[0] === COUNTED;
 
 /** Whether a batch is one row without its brackets (see the format above). */
 const isFlat = (
@@ -483,7 +568,7 @@ function readLetters(
     const prevClock = clockOf(prev);
     if (prevClock < 0 || prevClock >= MAX_CLOCK)
       throw invalid(`its row ${index} has no letter after '${prev}'`);
-    next = letterAfter(prev, 1);
+    next = idAfter(prev, 1);
   } else {
     const before = anchors.slice(0, comma);
     const after = anchors.slice(comma + 1);
@@ -512,8 +597,8 @@ function readLetters(
     else if (key === undefined) ordered.push([4, first, prev, next, letters]);
     else ordered.push([4, first, 0, 0, letters, node, key]);
     // The next run goes right after this one.
-    prev = letterAfter(first, length - 1);
-    expected = letterAfter(first, length);
+    prev = idAfter(first, length - 1);
+    expected = idAfter(first, length);
     at += length;
   }
   return expected;
@@ -546,6 +631,7 @@ function assertRun(
 /**
  * Adds to `ordered` the operation of the row that starts at `row[at]` (the
  * `index`th of the batch), and returns `inserted` plus the nodes it inserts.
+ * The nodes of a counted row take ids from `expected`, the next of the count.
  */
 function readRow(
   row: readonly (Json | undefined)[],
@@ -555,6 +641,7 @@ function readRow(
   base: number,
   ordered: OrderedOperation[],
   inserted: number,
+  expected: string,
 ): number {
   const tag = row[at];
   // Where the row's last item may be: one past it is too many.
@@ -603,6 +690,42 @@ function readRow(
       idOf(row[to + 2], prefix, base),
     ]);
     end = to + 2;
+  } else if (tag === COUNTED) {
+    const dot = expected.lastIndexOf(".");
+    const session = expected.slice(0, dot + 1);
+    let clock = clockAt(expected, dot);
+    if (clock < 0)
+      throw invalid(`its row ${index} counts nodes without a head`);
+    const nodes: [string, string][] = [];
+    const types = row[at + 1];
+    // One node is its type, without the list.
+    const length = isList(types) ? types.length : 1;
+    if (length === 0) throw invalid(`its row ${index} is not an operation`);
+    for (let e = 0; e < length; e++) {
+      const entry = isList(types) ? types[e] : types;
+      let type = entry;
+      let count = 1;
+      if (isList(entry)) {
+        type = entry[0];
+        const n = entry[1];
+        count = entry.length === 2 && typeof n === "number" ? n : NaN;
+      }
+      if (typeof type !== "string" || !Number.isInteger(count) || count < 1)
+        throw invalid(`its row ${index} is not an operation`);
+      if (clock + count - 1 > MAX_CLOCK)
+        throw invalid(`its row ${index} counts nodes past the last clock`);
+      inserted = counted(inserted, count);
+      for (let i = 0; i < count; i++)
+        nodes.push([session + numberToBase64(clock++), type]);
+    }
+    ordered.push([
+      0,
+      nodes,
+      idOf(row[at + 2], prefix, base),
+      idOf(row[at + 3], prefix, base),
+      idOf(row[at + 4], prefix, base),
+    ]);
+    end = at + 4;
   } else if (tag === 1) {
     ordered.push([
       1,
@@ -685,22 +808,47 @@ export function decodeOperations(operations: Operations): DraftOperations {
   const prefix = head.slice(0, dot + 1);
   const ordered: OrderedOperation[] = [];
   if (isFlat(operations)) {
-    readRow(operations, 1, 1, prefix, base, ordered, 0);
+    readRow(operations, 1, 1, prefix, base, ordered, 0, head);
     return [ordered, new Map()];
   }
   let patch: StatePatch = new Map();
   let inserted = 0;
   let expected = head;
+  // The last node of a counted row, until a row reads the next id (see
+  // `encodeOperations`).
+  let counted: string | undefined;
   for (let index = 1; index < operations.length; index++) {
     const row = operations[index];
+    if (
+      counted !== undefined &&
+      (typeof row === "string" || isCountedRow(row))
+    ) {
+      expected = idAfter(counted, 1);
+      counted = undefined;
+    }
     if (typeof row === "string") {
       expected = readLetters(row, index, prefix, base, expected, ordered);
       continue;
     }
     if (!isRow(row)) throw invalid(`its row ${index} is not an operation`);
-    if (row[0] === PATCH && index === operations.length - 1)
+    if (row[0] === PATCH && index === operations.length - 1) {
       patch = readPatch(row, prefix, base);
-    else inserted = readRow(row, 0, index, prefix, base, ordered, inserted);
+      continue;
+    }
+    inserted = readRow(
+      row,
+      0,
+      index,
+      prefix,
+      base,
+      ordered,
+      inserted,
+      expected,
+    );
+    // The count goes on after the nodes of a counted row.
+    const op = ordered[ordered.length - 1]!;
+    if (row[0] === COUNTED && op[0] === 0)
+      counted = op[1][op[1].length - 1]![0];
   }
   return [ordered, patch];
 }

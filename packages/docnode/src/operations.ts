@@ -123,10 +123,9 @@ export const onInsertRange = (
       newParent = target.parent!;
       break;
   }
-  // New nodes take their ids first, in the order of the rows below, and
-  // then their texts' letters, in the order of their rows: new ids follow
-  // the rows, and a batch writes only the first one.
-  takeIds(nodes);
+  // New nodes and their texts' letters take their ids as their rows are
+  // written, so that a batch counts them in that order (see `wire.ts`).
+  for (const node of nodes) node["_takeId"]();
   doc["_operations"][0].push([
     0,
     nodes.map((node) => [node.id, node.type]),
@@ -147,17 +146,6 @@ export const onInsertRange = (
   }
 };
 
-/** Gives ids to the new ones of `nodes` and their descendants, as rows list them. */
-function takeIds(nodes: DocNode[]) {
-  for (const node of nodes) node["_takeId"]();
-  for (const node of nodes) takeChildIds(node);
-}
-
-function takeChildIds(parent: DocNode) {
-  for (let child = parent.first; child; child = child.next) child["_takeId"]();
-  for (let child = parent.first; child; child = child.next) takeChildIds(child);
-}
-
 /**
  * The descendants of an inserted node, in the order a walk of them finds
  * them: each list of children is inserted when its first child is found.
@@ -166,8 +154,10 @@ function onInsertChildren(doc: Doc, parent: DocNode) {
   const first = parent.first;
   if (!first) return;
   const written: [string, string][] = [];
-  for (let child: DocNode | undefined = first; child; child = child.next)
+  for (let child: DocNode | undefined = first; child; child = child.next) {
+    child["_takeId"]();
     written.push([child.id, child.type]);
+  }
   doc["_operations"][0].push([0, written, parent.id, 0, 0]);
   // After the insert of the list: the inserts of its texts' letters follow it.
   copyInsertedToDiff(first);
@@ -496,7 +486,7 @@ const copyDeletedToDiff = (node: DocNode) => {
   }
 };
 
-type InsertOperation = [
+export type InsertOperation = [
   operation: 0,
   nodes: [id: string, type: string][],
   parent: string | 0,
@@ -615,6 +605,19 @@ export type OrderedRow =
       op: 0,
       node: NodeRef,
       type: string,
+      parent?: NodeRef,
+      prev?: NodeRef,
+      next?: NodeRef,
+    ]
+  /**
+   * New nodes whose ids continue the count of the batch, without them: a
+   * type for each, `[type, count]` for a run of a type, or one type alone.
+   */
+  | readonly [
+      op: 4,
+      types:
+        | string
+        | readonly (string | readonly [type: string, count: number])[],
       parent?: NodeRef,
       prev?: NodeRef,
       next?: NodeRef,
