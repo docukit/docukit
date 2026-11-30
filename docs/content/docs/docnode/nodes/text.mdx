@@ -1,0 +1,73 @@
+---
+title: Text
+description: The text() state, a string whose letters keep their place when several people edit it.
+---
+
+## A string that several people can edit
+
+`string()` replaces its whole value on every `set`. If two people edit the same title at once, the last `set` wins and the other edit is lost.
+
+`text()` is a string whose letters have ids. An edit says where it goes by naming the letters around it, so the edits of two people both stay, each where it was made.
+
+```ts
+import { Doc, defineNode, text } from "@docukit/docnode";
+
+const Paragraph = defineNode({ type: "paragraph", state: { body: text() } });
+
+const doc = new Doc({ extensions: [{ nodes: [Paragraph] }] });
+const p = doc.createNode(Paragraph);
+doc.root.append(p);
+
+p.state.body.insert(0, "Hello world");
+p.state.body.delete(5, 6); // "Hello"
+p.state.body.get(); // "Hello"
+p.state.body.length; // 5
+```
+
+A text starts empty, and it takes no default value. It is plain text: formatting such as bold goes on nodes.
+
+## Methods
+
+| Method                  | What it does                                                                                          |
+| ----------------------- | ----------------------------------------------------------------------------------------------------- |
+| `get()`                 | The text.                                                                                             |
+| `insert(index, text)`   | Inserts `text` before the letter at `index`.                                                          |
+| `delete(index, length)` | Deletes `length` letters from `index`.                                                                |
+| `set(value)`            | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
+| `length`                | The length of the text, without building the string.                                                  |
+| `changes()`             | What changed in the text in this transaction (see below).                                             |
+
+Indexes and lengths count like `string.length` and `slice`: most letters count as 1, and an emoji such as `👍` counts as 2. Unlike `slice`, an edit cannot cut an emoji in half: it throws.
+
+### `set`
+
+`set` keeps the start and the end that the old and the new text share, and only edits the part between them. It suits an `<input>` or any place where you only have the new value:
+
+```ts
+p.state.body.set("Hello!"); // inserts "!" at 5
+p.state.body.set((prev) => prev.toUpperCase());
+```
+
+When the text repeats letters, the same new value can come from edits in different places: typing `a` into `aa` gives `aaa` whether the new letter went first, second or last. `set` puts it after the shared start. Other people's edits follow letters, so if you know where the edit was, call `insert` and `delete` instead.
+
+## What changed
+
+In a [normalize or change event](/docs/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docs/operations-and-diff#diff). `changes()` says what changed, in order, whether the change was local, remote or an undo:
+
+```ts
+doc.onChange(({ diff }) => {
+  for (const id of diff.updated) {
+    const node = doc.getNodeById(id);
+    if (node?.is(Paragraph)) console.log(node.state.body.changes());
+    // [{ index: 4, deleted: 0, inserted: "!" }]
+  }
+});
+```
+
+An editor binding can apply these edits instead of comparing the old and the new string, which cannot tell where an edit went when letters repeat.
+
+## Rules
+
+- The text of a node that is not in the document yet is a plain string. Its letters get their ids when the node is inserted.
+- A key of a `text()` cannot contain `,`, `|` or `>`.
+- Letters have ids of their own, short and made by DocNode, also when nodes use a custom [`nodeIdGenerator`](/docs/nodes/id).

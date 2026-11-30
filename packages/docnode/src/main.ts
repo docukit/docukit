@@ -16,6 +16,7 @@ import {
   type NodeIdGenerator,
   type TransactionFlags,
   type StateDefinition,
+  type TextEngine,
 } from "./types.js";
 import {
   detachRange,
@@ -26,6 +27,7 @@ import {
   ULID_REGEX,
   defineNode,
   ownId,
+  textEngines,
 } from "./utils.js";
 import * as ops from "./operations.js";
 import { readInts, writeInts } from "./ints.js";
@@ -47,6 +49,7 @@ import {
 import { decodeTime, ulid } from "ulid";
 import { UndoManager } from "./undoManager.js";
 import { decodeOperations } from "./wire.js";
+import type { Letters, Splice } from "./text.js";
 
 /** Where a node keeps its document (see `DocNode.doc`). */
 const DOC: unique symbol = Symbol("doc");
@@ -137,7 +140,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     if (this._id !== undefined) return;
     const doc = this[DOC];
     const ids = doc["_nodeIds"];
-    if (ids) {
+    if (ids && doc["_compactIds"]) {
       this._session = ids["_index"];
       this._clock = ids["_made"];
       this._id = ids.generate();
@@ -629,11 +632,18 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     return [this.id, this.type, this._stateJson() as NodeState.Jsonified<T>];
   }
 
-  /** Each value that is not the default, as JSON (see `ops.stateKeyToJson`). */
-  private _stateJson(): Record<string, Json> {
+  /**
+   * Each value that is not the default, as JSON (see `ops.stateKeyToJson`).
+   * Without `withText`, it leaves out the texts: operations insert their
+   * letters instead (see `text.ts`).
+   */
+  private _stateJson(withText = true): Record<string, Json> {
     const jsonState: Record<string, Json> = {};
-    const defaults = this.doc["_resolvedNodeDefs"].get(this.type)!.defaultJson;
+    const definition = this.doc["_resolvedNodeDefs"].get(this.type)!;
+    const defaults = definition.defaultJson;
+    const textKeys = withText ? undefined : definition.textKeys;
     for (const key in this._state) {
+      if (textKeys?.includes(key)) continue;
       const json = ops.stateKeyToJson(this, key);
       if (!equalJson(json, defaults[key])) jsonState[key] = json;
     }
@@ -679,8 +689,20 @@ export class Doc {
     updated: new Set(),
   };
   protected _idGen: NodeIdGenerator;
-  /** The ids of this document's session, unless a generator without time makes them. */
+  /** What texts need, if a registered node has a `text()` key. */
+  protected _textEngine: TextEngine | undefined;
+  /** The letters of the texts by id, made when needed (see `text.ts`). */
+  protected _letters: Letters | undefined;
+  /** The changes of each text in the transaction (see `text.ts`). */
+  protected _textChanges: Map<DocNode, Map<string, Splice[]>> | undefined;
+  /**
+   * The ids `session.clock` of this document's session: of its nodes, unless
+   * a generator without `extractTime` makes them, and of the letters of its
+   * texts.
+   */
   protected _nodeIds: NodeIds | undefined;
+  /** Whether nodes take their ids from `_nodeIds` (see `_takeId`). */
+  protected _compactIds = false;
   readonly root: DocNode;
   readonly undoManager: UndoManager;
 
@@ -702,6 +724,7 @@ export class Doc {
         defaultStrings: {},
         defaultJson: {},
         methods: undefined as unknown as ResolvedNodeDefinition["methods"],
+        textKeys: undefined,
       };
 
       for (const key in nodeDef.state) {
@@ -729,6 +752,17 @@ export class Doc {
           }
           resolvedNodeDef.defaultStrings[key] = stringified;
           resolvedNodeDef.defaultJson[key] = JSON.parse(stringified) as Json;
+          const textEngine = textEngines.get(state);
+          if (textEngine) {
+            // An insert into an empty text names the key: `@node,key|text`,
+            // after the `N>` of letters that start elsewhere.
+            if (key.includes(",") || key.includes("|") || key.includes(">"))
+              throw new Error(
+                `The text key '${key}' of node type '${nodeDef.type}' cannot contain ',', '|' or '>'.`,
+              );
+            (resolvedNodeDef.textKeys ??= []).push(key);
+            this._textEngine = textEngine;
+          }
         }
       }
 
@@ -748,11 +782,11 @@ export class Doc {
         }
       }
       for (const key in resolvedNodeDef.state) {
-        const methodsOf = stateKeyMethods(
-          key,
-          resolvedNodeDef.state[key]!,
-          resolvedNodeDef.defaultState[key],
-        );
+        const definition = resolvedNodeDef.state[key]!;
+        const textEngine = textEngines.get(definition);
+        const methodsOf = textEngine
+          ? (node: DocNode) => textEngine.methods(node, key)
+          : stateKeyMethods(key, definition, resolvedNodeDef.defaultState[key]);
         Object.defineProperty(State.prototype, key, {
           enumerable: true,
           get(this: State) {
@@ -781,9 +815,11 @@ export class Doc {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     this.root = new DocNode(this, config.type, id);
     this._nodeMap.set(id, this.root);
-    this._nodeIds = idGen.extractTime
-      ? new NodeIds(this, idGen.extractTime)
-      : undefined;
+    // Letters have ids `session.clock` even when the generator has no time:
+    // their sessions then count from 1970, not from the root.
+    this._compactIds = idGen.extractTime !== undefined;
+    if (idGen.extractTime) this._nodeIds = new NodeIds(this, idGen.extractTime);
+    else if (this._textEngine) this._nodeIds = new NodeIds(this, () => 0);
 
     this._lifeCycleStage = "init";
     config.extensions.forEach((extension) => {
@@ -811,7 +847,7 @@ export class Doc {
    */
   private _insertedNode(id: string, type: string) {
     const ids = this._nodeIds;
-    if (!ids) {
+    if (!ids || !this._compactIds) {
       this._validateNodeId(id);
       return this._storedNode(id, type, -1, 0);
     }
@@ -1085,8 +1121,6 @@ export class Doc {
         this._recordLoad();
       else this._unrecordedLoad = false;
     }
-    // push + reverse is more performant than unshift at insertion time
-    this._inverseOperations[0].reverse();
     // End update stage before normalization
     this._lifeCycleStage = "idle";
     ops.maybeTriggerListeners(this, ignoreEmptyDiff);
@@ -1098,6 +1132,7 @@ export class Doc {
     this._operations = [[], new Map()];
     this._inverseOperations = [[], new Map()];
     this._transactionFlags = {};
+    this._textChanges = undefined;
     this._diff = {
       deleted: new Map(),
       inserted: new Set(),
@@ -1111,7 +1146,15 @@ export class Doc {
    * Aborts the current transaction and rolls back all changes.
    */
   abort() {
-    const inverseOps: ops.DraftOperations = [...this["_inverseOperations"]];
+    // A load not recorded yet is rolled back too: its inverse is recorded first.
+    if (this._unrecordedLoad) this._recordLoad();
+    // A copy, in the order that undoes them (see `maybeTriggerListeners`):
+    // applying them records new inverses, which must not change what it reads.
+    const [ordered, patch] = this._inverseOperations;
+    const inverseOps: ops.DraftOperations = [
+      ordered.slice().reverse(),
+      new Map(patch),
+    ];
     withTransaction(
       this,
       () => {
@@ -1491,7 +1534,7 @@ export class Doc {
         runClock += runStep;
         runLeft--;
       }
-      if (!nodeIds) this._validateNodeId(nodeId!);
+      if (!this._compactIds) this._validateNodeId(nodeId!);
       if (map.has(nodeId!))
         throw new Error(
           `Node '${nodeId!}' cannot be inserted because it already exists in the doc.`,
@@ -1625,8 +1668,10 @@ export class Doc {
       if (node !== root) {
         inserted.add(node.id);
         if (node["_state"] !== NO_STATE) {
-          const state = node["_stateJson"]();
+          const state = node["_stateJson"](false);
           if (!isObjectEmpty(state)) patch.set(node.id, state);
+          const textKeys = this._resolvedNodeDefs.get(node.type)!.textKeys;
+          if (textKeys) this._textEngine!.attach(node, textKeys, inserts);
         }
       }
       if (node.first) {
