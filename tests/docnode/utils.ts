@@ -318,23 +318,24 @@ export const readSignedColumn = (text: string) => {
   return numbers;
 };
 
-/** Each session: how many characters it shares with the one before, how many it adds, and those. */
+/**
+ * The column of the sessions' lengths and a comma, then each session: how
+ * many characters it shares with the one before, and the ones it adds.
+ */
 export const sessionsColumn = (sessions: string[]) => {
+  if (sessions.length === 0) return "";
   let previous = "";
-  return sessions
+  const text = sessions
     .map((session) => {
       let shared = 0;
       while (shared < session.length && session[shared] === previous[shared])
         shared++;
       previous = session;
-      // Without zigzag: two non-negative numbers.
-      return (
-        plainVarint(shared) +
-        plainVarint(session.length - shared) +
-        session.slice(shared)
-      );
+      // Without zigzag: a non-negative number.
+      return plainVarint(shared) + session.slice(shared);
     })
     .join("");
+  return `${column(sessions.map((session) => session.length))},${text}`;
 };
 
 /**
@@ -364,14 +365,14 @@ export function readable(json: JsonDoc): ReadableDoc {
   const [id, type, state, types, typeColumn, children, states, values] = json;
   const [, , , , , , , , sessionsText, idColumns, ints, custom = []] = json;
   const sessions: string[] = [];
-  for (let at = 0; at < sessionsText.length; ) {
-    const { value: shared, next: addedAt } = digits(sessionsText, at);
-    const { value: added, next: textAt } = digits(sessionsText, addedAt);
+  const comma = sessionsText.indexOf(",");
+  let at = comma + 1;
+  for (const total of readColumn(sessionsText.slice(0, Math.max(comma, 0)))) {
+    const { value: shared, next: textAt } = digits(sessionsText, at);
+    at = textAt + total - shared;
     sessions.push(
-      (sessions.at(-1) ?? "").slice(0, shared) +
-        sessionsText.slice(textAt, textAt + added),
+      (sessions.at(-1) ?? "").slice(0, shared) + sessionsText.slice(textAt, at),
     );
-    at = textAt + added;
   }
   const [runSessions, runClocks, runLengths] = idColumns
     .split(",")

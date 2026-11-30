@@ -98,8 +98,9 @@ describe("stored format", () => {
       "5350",
       // The integers 5 and 1 hold two places in a row: -2.
       ["a", -2, "b", 0, "c", 0],
-      // The session, which changes with time: "-8RU204knX5" is no
-      // characters shared with a session before, then 9 new ones.
+      // The session, which changes with time: "H,-RU204knX5" is its
+      // length, 9 (18 in zigzag, "H"), then no characters shared with a
+      // session before, and its 9.
       expect.any(String),
       // Sessions 0, 0, 0; clocks 0, then 2 after 1 (3), then 3 before 4
       // (1); lengths 1, 1, 2.
@@ -871,13 +872,28 @@ describe("reading a stored document", () => {
 
   test("sessions are one string: each says what it shares with the one before", () => {
     const json = twoNodesWithIds(["abc", "abd"], [0, 0, 1, 1, 0, 1]);
-    // 0 shared and 3 added, "abc"; then 2 shared and 1 added, "d".
-    expect(json[8]).toBe("-2abc10d");
+    // Lengths 3 and 1 more of it; 0 shared, "abc"; 2 shared, "d".
+    expect(json[8]).toBe("50,-abc1d");
     const doc = Doc.fromJSON(config, json);
     expect([doc.root.first!.id, doc.root.last!.id]).toStrictEqual([
       "abc.-",
       "abd.-",
     ]);
+  });
+
+  test("a session that shares 32 characters or more takes 2 digits for them", () => {
+    const sessions = ["s".repeat(40) + "a", "s".repeat(40) + "b"];
+    const doc = Doc.fromJSON(
+      config,
+      twoNodesWithIds(sessions, [0, 0, 1, 1, 0, 1]),
+    );
+    doc.forceCommit();
+    const json = doc.toJSON();
+    // Lengths 41 (82: "m1") and 1 more of it ("0"); 0 shared, then 40
+    // ("c0").
+    expect(json[8]).toBe(`m10,-${sessions[0]}c0b`);
+    expect(readable(json)[8]).toStrictEqual(sessions);
+    expect(loadAndSave(doc)).toStrictEqual(json);
   });
 
   test("long columns are written and read back", () => {
@@ -911,29 +927,40 @@ describe("reading a stored document", () => {
   test("a session with a character that is not ASCII is written the same", () => {
     const doc = Doc.fromJSON(config, twoNodesWithIds([], ["éa.-", "éb.-"]));
     doc.forceCommit();
-    // 0 shared and 2 added, "éa"; then 1 shared and 1 added, "b".
+    // Lengths 2 and 1 more of it; 0 shared, "éa"; 1 shared, "b".
     expect(readable(doc.toJSON())[8]).toStrictEqual(["éa", "éb"]);
-    expect(doc.toJSON()[8]).toBe("-1éa00b");
+    expect(doc.toJSON()[8]).toBe("30,-éa0b");
     expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
   });
 
+  const invalidSession = "it has a session that is not valid.";
   test.each([
     // Not a string: what `JSON.parse` of a stored document could return.
-    [5],
-    // A length that is not a number.
-    ["!"],
-    ["-!"],
-    // A length of more than 2 digits: no session has more than 64 characters.
-    ["zzz"],
-    // More shared characters than the session before has.
-    ["0-"],
-    // More added characters than the text has.
-    ["-2ab"],
-  ])("sessions %j that are not valid throw", (sessions) => {
+    [5, invalidSession],
+    // No comma after the lengths, or no lengths before it.
+    ["-s", invalidSession],
+    [",-s", invalidSession],
+    // Lengths that are not a column.
+    ["!,-s", "it has a column that is not valid."],
+    // More lengths than sessions the text can hold: 1, and 9 more of it.
+    ["1G,-s", "a column has more than 2 numbers."],
+    // A shared length that is not a number, or of more than 2 digits: no
+    // session has more than 64 characters.
+    ["1,!", invalidSession],
+    ["1,é", invalidSession],
+    ["1,zzz", invalidSession],
+    // More shared characters than the session before has, or than the
+    // session has (lengths 2 and 1).
+    ["1,0s", invalidSession],
+    ["31,-st1", invalidSession],
+    // More characters than the text has, or text after the last session.
+    ["3,-s", invalidSession],
+    ["1,-st", invalidSession],
+  ])("sessions %j that are not valid throw", (sessions, message) => {
     const json = twoNodesWithIds(["s"], [0, 0, 2]);
     Reflect.set(json, 8, sessions);
     expect(() => Doc.fromJSON(config, json)).toThrowError(
-      "Invalid stored document: it has a session that is not valid.",
+      `Invalid stored document: ${message}`,
     );
   });
 

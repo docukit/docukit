@@ -205,13 +205,25 @@ export function readSignedColumn(
 }
 
 /**
- * The sessions of a stored document, as one string. Like the front coding
+ * The sessions of a stored document, as one string: first the column of
+ * their lengths (see `writeColumn`), where most sessions take one repeat
+ * since they have the same length, then a comma. Then, like the front coding
  * of sorted keys in an index, each session says how many characters it
- * shares with the one before, then how many it adds, then those: sessions
- * of `NodeIds` made close in time share their first characters. The two
- * lengths are not negative: they are written without zigzag.
+ * shares with the one before, without zigzag, then the ones it adds:
+ * sessions of `NodeIds` made close in time share their first characters.
  */
 export function writeSessions(sessions: readonly string[]) {
+  if (sessions.length === 0) return "";
+  for (let at = 0; at < sessions.length; ) {
+    const value = sessions[at]!.length;
+    let end = at + 1;
+    while (end < sessions.length && sessions[end]!.length === value) end++;
+    put(2 * value);
+    if (end > at + 1) put(2 * (end - at - 1) - 1);
+    at = end;
+  }
+  reserve(1);
+  bytes[length++] = COMMA;
   let previous = "";
   /** The characters the last session shared with the one before it. */
   let prefix = "";
@@ -227,16 +239,10 @@ export function writeSessions(sessions: readonly string[]) {
     )
       shared++;
     if (shared !== prefix.length) prefix = session.slice(0, shared);
-    // Most sessions take one digit for each length (see `readVarint`).
-    reserve(session.length + 4);
-    const added = session.length - shared;
-    if (shared < 32 && added < 32) {
-      bytes[length++] = CODES[shared]!;
-      bytes[length++] = CODES[added]!;
-    } else {
-      put(shared);
-      put(added);
-    }
+    // Most sessions share fewer than 32: one digit (see `readVarint`).
+    reserve(session.length + 2);
+    if (shared < 32) bytes[length++] = CODES[shared]!;
+    else put(shared);
     for (let at = shared; at < session.length; at++) {
       const code = session.charCodeAt(at);
       // Not one byte: the sessions are written as text instead.
@@ -251,9 +257,11 @@ export function writeSessions(sessions: readonly string[]) {
   return written();
 }
 
+const COMMA = ",".charCodeAt(0);
+
 /** `writeSessions` of sessions with a character that is not ASCII. */
 function sessionsAsText(sessions: readonly string[]) {
-  let text = "";
+  let text = `${writeColumn(sessions.map((session) => session.length))},`;
   let previous = "";
   for (const session of sessions) {
     let shared = 0;
@@ -264,7 +272,6 @@ function sessionsAsText(sessions: readonly string[]) {
     )
       shared++;
     put(shared);
-    put(session.length - shared);
     text += written() + session.slice(shared);
     previous = session;
   }
@@ -274,33 +281,35 @@ function sessionsAsText(sessions: readonly string[]) {
 /** The sessions of `writeSessions`, or `undefined` if the text is not valid. */
 export function readSessions(text: unknown) {
   if (typeof text !== "string") return undefined;
+  if (text === "") return [];
+  const comma = text.indexOf(",");
+  if (comma < 1) return undefined;
+  // Each session takes at least one character after the comma.
+  const lengths = readColumn(text.slice(0, comma), text.length - comma - 1);
   const sessions: string[] = [];
   let previous = "";
-  for (let at = 0; at < text.length; ) {
+  let at = comma + 1;
+  for (const total of lengths) {
     const shared = readVarint(text, at);
     at = nextAt;
-    const added = readVarint(text, at);
-    at = nextAt;
-    if (
-      shared < 0 ||
-      added < 0 ||
-      shared > previous.length ||
-      at + added > text.length
-    )
+    if (shared < 0 || shared > previous.length || shared > total)
       return undefined;
-    previous = previous.slice(0, shared) + text.slice(at, at + added);
-    at += added;
+    const end = at + total - shared;
+    if (end > text.length) return undefined;
+    previous = previous.slice(0, shared) + text.slice(at, end);
+    at = end;
     sessions.push(previous);
   }
-  return sessions;
+  return at === text.length ? sessions : undefined;
 }
 
 /** Where `readVarint` stopped. */
 let nextAt = 0;
 
 /**
- * The non-negative varint of `text` at `at`, or -1 if there is none: a
- * session's lengths, which `writeSessions` writes with at most 2 digits.
+ * The non-negative varint of `text` at `at`, or -1 if there is none: the
+ * characters a session shares, which `writeSessions` writes with at most 2
+ * digits.
  */
 function readVarint(text: string, at: number) {
   let value = 0;
