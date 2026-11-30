@@ -36,7 +36,7 @@ import {
   readSignedColumn,
   writeColumn,
   writeSessions,
-  writeSignedColumn,
+  writeIdColumns,
 } from "./columns.js";
 import {
   MAX_CLOCK,
@@ -1696,7 +1696,7 @@ export class Doc {
  *
  * `sessions` has each session once, in the order the nodes first use it.
  * The ids are runs of nodes of one session with consecutive clocks, up or
- * down, in three columns (see `writeSignedColumn`), one number of each per
+ * down, in three columns (see `writeIdColumns`), one number of each per
  * run:
  *
  * - its session, minus the previous run's (0 before the first run);
@@ -1777,7 +1777,7 @@ class IdsWriter {
   /** The three columns, in one string with a comma between them. */
   text() {
     const runs = this._runs;
-    return `${writeSignedColumn(runs, 0, 3)},${writeSignedColumn(runs, 1, 3)},${writeSignedColumn(runs, 2, 3)}`;
+    return writeIdColumns(runs);
   }
 }
 
