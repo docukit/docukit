@@ -30,6 +30,15 @@ import {
 import * as ops from "./operations.js";
 import { readInts, writeInts } from "./ints.js";
 import {
+  MAX_STORED_NODES,
+  readColumn,
+  readSessions,
+  readSignedColumn,
+  writeColumn,
+  writeSessions,
+  writeSignedColumn,
+} from "./columns.js";
+import {
   MAX_CLOCK,
   MAX_SESSION_LENGTH,
   NodeIds,
@@ -1155,9 +1164,15 @@ export class Doc {
 
   /**
    * The stored document: the root, then the other nodes in preorder as
-   * columns (see `JsonDoc`). It is written in one pass, like the encoders of
-   * lib0 (Yjs): the runs of ids are decided as the nodes come, without
-   * looking ahead.
+   * columns (see `JsonDoc`): the type of each, how many children it has, the
+   * masks of its state keys (see `writeValues`), the values of those keys,
+   * and its id (see `IdsWriter`). Columns of numbers are text (see
+   * `writeColumn`). In `values`, a run of places of the integer column is one
+   * negative number: `[0, 0, 0]` is `[-3]`. The test "a stored document of
+   * 4 nodes, column by column" shows one whole.
+   *
+   * It is written in one pass, like the encoders of lib0 (Yjs): the runs are
+   * decided as the nodes come, without looking ahead.
    */
   private _writeJson(): JsonDoc {
     const root = this.root;
@@ -1240,14 +1255,17 @@ export class Doc {
       root.type,
       rootState,
       types.map((type) => [type.name, ...type.keys]),
-      typeColumn,
-      children,
-      states,
-      values,
-      ids.sessions,
-      ids.ids,
+      writeColumn(typeColumn),
+      writeColumn(children),
+      writeColumn(states),
+      ints.list.length > 0 ? joinPlaces(values) : values,
+      writeSessions(ids.sessions),
+      ids.text(),
     ];
+    const custom = ids.custom;
     if (ints.list.length > 0) json.push(writeInts(ints.list, ints.bits));
+    else if (custom.length > 0) json.push("");
+    if (custom.length > 0) json.push(custom);
     return json;
   }
 
@@ -1324,11 +1342,17 @@ export class Doc {
     root: DocNode,
     map: Map<string, DocNode>,
   ) {
-    const [, rootType, , storedTypes, typeColumn, children, states, values] =
-      json;
-    const [, , , , , , , , sessions, ids, intColumn] = json;
-    const ints = intColumn === undefined ? undefined : readInts(intColumn);
+    const [, rootType, , storedTypes, , , , values, , idColumns] = json;
+    // Each column is read up to the numbers its nodes need, so a stored
+    // document cannot ask for more than `MAX_STORED_NODES`.
+    const typeColumn = readColumn(json[4], MAX_STORED_NODES);
+    const [, , , , , , , , , , intColumn, custom = []] = json;
+    const ints =
+      intColumn === undefined || intColumn === ""
+        ? undefined
+        : readInts(intColumn);
     const count = typeColumn.length;
+    const children = readColumn(json[5], count + 1);
     if (children.length !== count + 1)
       throw new Error(
         "Invalid stored document: its columns do not have matching lengths.",
@@ -1343,26 +1367,44 @@ export class Doc {
         );
       return { name, definition, keys };
     });
+    // A node takes one mask per `MASK_BITS` keys of its type.
+    let masksPerNode = 1;
+    for (const { keys } of types)
+      masksPerNode = Math.max(masksPerNode, Math.ceil(keys.length / MASK_BITS));
+    const states = readColumn(json[6], count * masksPerNode);
     const nodeIds = this._nodeIds;
-    // The index in `nodeIds` of each stored session, and the clock that
-    // follows the last one read of each.
     // The same sessions an id read as text could have (see `clockAt`),
     // checked before any is registered.
-    for (const session of sessions)
-      if (
-        typeof session !== "string" ||
-        session === "" ||
-        session.length > MAX_SESSION_LENGTH
+    const sessions = readSessions(json[8]);
+    if (
+      !sessions ||
+      sessions.some(
+        (session) => session === "" || session.length > MAX_SESSION_LENGTH,
       )
-        throw new Error(
-          "Invalid stored document: it has a session that is not valid.",
-        );
+    )
+      throw new Error(
+        "Invalid stored document: it has a session that is not valid.",
+      );
+    const {
+      sessions: runSessions,
+      clocks: runClocks,
+      lengths: runLengths,
+    } = readIds(idColumns, count);
+    if (!Array.isArray(custom))
+      throw new Error(
+        "Invalid stored document: it has an id that is not valid.",
+      );
+    // The index in `nodeIds` of each stored session, and the clock that
+    // follows the last one read of each.
     const sessionIndexes = sessions.map(
       (session) => nodeIds?.register(session) ?? -1,
     );
     const nextClocks = sessions.map(() => 0);
-    let idAt = 0;
+    let run = 0;
+    let customAt = 0;
     let valueAt = 0;
+    /** How many more places of the integer column the last value holds. */
+    let places = 0;
     let maskAt = 0;
     let intAt = 0;
     let runPrefix = "";
@@ -1376,7 +1418,7 @@ export class Doc {
     // array of the load.
     const open: [DocNode, number, DocNode | undefined][] = [];
     let parent = root;
-    let left = childCount(children, 0);
+    let left = children[0]!;
     let prev: DocNode | undefined;
     for (;;) {
       if (left === 0) {
@@ -1395,45 +1437,37 @@ export class Doc {
       let session = -1;
       let clock = 0;
       if (runLeft === 0) {
-        if (idAt === ids.length)
+        if (run === runLengths.length)
           throw new Error(
             "Invalid stored document: it has fewer ids than nodes.",
           );
-        const entry = ids[idAt++]!;
-        if (typeof entry === "string") {
+        const length = runLengths[run]!;
+        if (length === 0) {
           // An id of a custom generator, or one `fromLegacyJson` kept.
+          if (customAt === custom.length)
+            throw new Error(
+              "Invalid stored document: it has fewer ids than nodes.",
+            );
+          const entry: unknown = custom[customAt++];
+          if (typeof entry !== "string")
+            throw new Error(
+              "Invalid stored document: it has an id that is not valid.",
+            );
           nodeId = entry;
           if (nodeIds) {
             session = nodeIds.split(entry);
             clock = nodeIds.splitClock;
           }
         } else {
-          if (!Number.isInteger(entry))
-            throw new Error(
-              "Invalid stored document: it has an id run that is not valid.",
-            );
-          // The parity of a run's first number says its form (see
-          // `IdsWriter`). Not `% 2 === 1`: -3 % 2 is -1.
-          let delta: number | string | undefined;
-          let length: number | string | undefined = 1;
-          if (entry % 2 === 0) {
-            runSession += entry / 2;
-            delta = ids[idAt++];
-            length = ids[idAt++];
-          } else delta = (entry - 1) / 2;
-          if (
-            !(runSession in sessions) ||
-            !Number.isInteger(delta) ||
-            !Number.isInteger(length) ||
-            length === 0
-          )
+          runSession += runSessions[run]!;
+          if (!(runSession in sessions))
             throw new Error(
               "Invalid stored document: it has an id run that is not valid.",
             );
           runPrefix = `${sessions[runSession]}.`;
-          runClock = nextClocks[runSession]! + (delta as number);
-          runStep = (length as number) < 0 ? -1 : 1;
-          runLeft = (length as number) * runStep;
+          runClock = nextClocks[runSession]! + runClocks[run]!;
+          runStep = length < 0 ? -1 : 1;
+          runLeft = length * runStep;
           const lastClock = runClock + runStep * (runLeft - 1);
           // Both ends, before any id is written: a run going down starts
           // at its largest clock.
@@ -1448,6 +1482,7 @@ export class Doc {
             );
           nextClocks[runSession] = lastClock + 1;
         }
+        run++;
       }
       if (runLeft > 0) {
         session = sessionIndexes[runSession]!;
@@ -1483,30 +1518,38 @@ export class Doc {
           );
         let mask = states[maskAt++]!;
         if (mask !== 0) {
-          if (
-            !Number.isInteger(mask) ||
-            mask < 0 ||
-            mask >= 2 ** Math.min(MASK_BITS, keyCount - base)
-          )
+          if (mask >= 2 ** Math.min(MASK_BITS, keyCount - base))
             throw new Error(
               `Invalid stored document: node '${nodeId!}' has a mask that is not valid.`,
             );
           const state = node["_values"]();
           for (let k = base; mask > 0; k++, mask >>>= 1) {
             if ((mask & 1) === 0) continue;
-            if (valueAt === values.length)
-              throw new Error(
-                "Invalid stored document: it has fewer values than its masks say.",
-              );
             const key = type.keys[k]!;
-            let json = values[valueAt++];
-            // `0` holds the place of the next value of the integer column.
-            if (json === 0 && ints) {
-              if (intAt === ints.length)
+            let json: Json | undefined;
+            if (places === 0) {
+              if (valueAt === values.length)
+                throw new Error(
+                  "Invalid stored document: it has fewer values than its masks say.",
+                );
+              json = values[valueAt++];
+              // `0` holds the place of the next value of the integer column,
+              // and `-n` of the next n (see `_writeJson`).
+              if (
+                ints &&
+                typeof json === "number" &&
+                json <= 0 &&
+                (json | 0) === json
+              )
+                places = json === 0 ? 1 : -json;
+            }
+            if (places > 0) {
+              places--;
+              if (intAt === ints!.length)
                 throw new Error(
                   "Invalid stored document: it has fewer integers than its values say.",
                 );
-              json = ints[intAt++]!;
+              json = ints![intAt++]!;
             }
             // The value is the stored document's, not a copy: frozen, like a
             // value set with `set`.
@@ -1524,7 +1567,7 @@ export class Doc {
         prev["_set"]("next", node);
       } else parent["_set"]("first", node);
       prev = node;
-      const grandchildren = childCount(children, index);
+      const grandchildren = children[index]!;
       if (grandchildren > 0) {
         open.push([parent, left, prev]);
         parent = node;
@@ -1536,9 +1579,13 @@ export class Doc {
       throw new Error(
         "Invalid stored document: it has nodes that no parent counts.",
       );
-    if (idAt !== ids.length || runLeft !== 0)
+    if (
+      run !== runLengths.length ||
+      runLeft !== 0 ||
+      customAt !== custom.length
+    )
       throw new Error("Invalid stored document: it has more ids than nodes.");
-    if (valueAt !== values.length)
+    if (valueAt !== values.length || places !== 0)
       throw new Error(
         "Invalid stored document: it has more values than its masks say.",
       );
@@ -1648,24 +1695,25 @@ export class Doc {
  * of lib0 (Yjs): a run is decided as the nodes come, without looking ahead.
  *
  * `sessions` has each session once, in the order the nodes first use it.
- * `ids` has, for each node in preorder, either the id of a custom generator
- * as a string, or a run of nodes of one session with consecutive clocks, up
- * or down. The session of a run is written minus the previous run's (0
- * before the first run), and its first clock minus the clock that follows
- * the last one written of its session (0 before any). Like lib0's
- * `IntDiffOptRleEncoder`, the first number of a run says its form:
+ * The ids are runs of nodes of one session with consecutive clocks, up or
+ * down, in three columns (see `writeSignedColumn`), one number of each per
+ * run:
  *
- * - Odd, `2 * clock + 1`: one node of the previous run's session, the most
- *   common run where nodes were inserted at random places.
- * - Even, `2 * session`: then its clock and its length, negative if it goes
- *   down. `[0, 0, 3]` is clocks 0, 1 and 2 of the first session.
+ * - its session, minus the previous run's (0 before the first run);
+ * - its first clock, minus the clock that follows the last one written of
+ *   its session (0 before any);
+ * - its length, negative if it goes down.
  *
- * `[0, 0, 2, 7]` is clocks 0 and 1, then clock 5 of the same session
- * (`2 * 3 + 1`: 3 after the 2 that follows clock 1).
+ * The columns `[0, 0]`, `[0, 2]` and `[2, 1]` are clocks 0 and 1, then
+ * clock 4 of the same session (2 after the 2 that follows clock 1). A run
+ * of length 0 is the
+ * next id of `custom`: an id of a custom generator, written as it is.
  */
 class IdsWriter {
   readonly sessions: string[] = [];
-  readonly ids: (number | string)[] = [];
+  readonly custom: string[] = [];
+  /** The three numbers of each run, one run after the other. */
+  private readonly _runs: number[] = [];
   /**
    * The index in `sessions` of each session of `NodeIds`, and the clock that
    * follows the last one written of each session.
@@ -1686,7 +1734,8 @@ class IdsWriter {
     const session = node["_session"];
     if (session < 0) {
       this.flush();
-      this.ids.push(node.id);
+      this.custom.push(node.id);
+      this._runs.push(0, 0, 0);
       return;
     }
     const clock = node["_clock"];
@@ -1715,14 +1764,20 @@ class IdsWriter {
       this.sessions.push(this._nodeIds!.session(this._session));
       this._nextClocks.push(0);
     }
-    const clock = this._start - this._nextClocks[index]!;
-    const length = this._count * this._step;
-    if (index === this._lastSession && length === 1)
-      this.ids.push(2 * clock + 1);
-    else this.ids.push(2 * (index - this._lastSession), clock, length);
+    this._runs.push(
+      index - this._lastSession,
+      this._start - this._nextClocks[index]!,
+      this._count * this._step,
+    );
     this._lastSession = index;
     this._nextClocks[index] = this._last + 1;
     this._count = 0;
+  }
+
+  /** The three columns, in one string with a comma between them. */
+  text() {
+    const runs = this._runs;
+    return `${writeSignedColumn(runs, 0, 3)},${writeSignedColumn(runs, 1, 3)},${writeSignedColumn(runs, 2, 3)}`;
   }
 }
 
@@ -1909,12 +1964,45 @@ function stateKeyMethods(
   return methods;
 }
 
-/** The number of children of the stored node at `index` of `children`. */
-function childCount(children: number[], index: number) {
-  const count = children[index]!;
-  if (!Number.isInteger(count) || count < 0)
+/** The three columns of the ids of a stored document (see `IdsWriter`). */
+function readIds(columns: unknown, count: number) {
+  const text = typeof columns === "string" ? columns : "";
+  const first = text.indexOf(",");
+  const second = text.indexOf(",", first + 1);
+  if (first < 0 || second < 0 || text.includes(",", second + 1))
     throw new Error(
-      `Invalid stored document: ${count} is not a number of children.`,
+      "Invalid stored document: it has a column that is not valid.",
     );
-  return count;
+  // At most one run per node.
+  const sessions = readSignedColumn(text, 0, first, count);
+  const clocks = readSignedColumn(text, first + 1, second, count);
+  const lengths = readSignedColumn(text, second + 1, text.length, count);
+  if (sessions.length !== lengths.length || clocks.length !== lengths.length)
+    throw new Error(
+      "Invalid stored document: it has a column that is not valid.",
+    );
+  return { sessions, clocks, lengths };
+}
+
+/**
+ * `values` with each run of places of the integer column, `0`s, as one
+ * negative number: `[0, 0, 0]` is `[-3]`. One loop over the values once they
+ * are all written, not a check per value while they are.
+ */
+function joinPlaces(values: Json[]) {
+  let to = 0;
+  for (let at = 0; at < values.length; ) {
+    const value = values[at]!;
+    if (value !== 0) {
+      values[to++] = value;
+      at++;
+      continue;
+    }
+    let end = at + 1;
+    while (end < values.length && values[end] === 0) end++;
+    values[to++] = end - at === 1 ? 0 : at - end;
+    at = end;
+  }
+  values.length = to;
+  return values;
 }

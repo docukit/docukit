@@ -87,18 +87,20 @@ const columns = [
   v.string(),
   stateSchema,
   v.array(v.tupleWithRest([v.string()], v.string())),
-  v.array(v.number()),
-  v.array(v.number()),
-  v.array(v.number()),
+  v.string(),
+  v.string(),
+  v.string(),
   v.array(jsonSchema),
-  v.array(v.string()),
-  v.array(v.union([v.number(), v.string()])),
+  v.string(),
+  v.string(),
 ] as const;
 const serializedDocSchema: v.GenericSchema<unknown, JsonDoc> = v.union([
   v.strictTuple([v.string(), v.string(), stateSchema]),
   v.strictTuple(columns),
   // With the integer column.
   v.strictTuple([...columns, v.string()]),
+  // With the integer column, maybe empty, and the ids of a custom generator.
+  v.strictTuple([...columns, v.string(), v.array(v.string())]),
 ]);
 
 export const DocNodeValidators = () => {

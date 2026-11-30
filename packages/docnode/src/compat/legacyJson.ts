@@ -1,3 +1,4 @@
+import { writeColumn, writeSignedColumn } from "../columns.js";
 import type { Json, JsonDoc } from "../types.js";
 
 /**
@@ -68,18 +69,26 @@ export function fromLegacyJson(legacy: LegacyJsonDoc): JsonDoc {
     );
     const masks: number[] = new Array<number>(chunks).fill(0);
     for (const k of nodeKeys[n]!) masks[Math.floor(k / 30)]! += 2 ** (k % 30);
-    states.push(...masks);
+    for (const mask of masks) states.push(mask);
   }
+  // Each id is written as it is: a run of length 0 (see `IdsWriter`).
+  const zeros = writeSignedColumn(
+    ids.map(() => 0),
+    0,
+    1,
+  );
   const json: JsonDoc = [
     id,
     type,
     state,
     types,
-    typeColumn,
-    children,
-    states,
+    writeColumn(typeColumn),
+    writeColumn(children),
+    writeColumn(states),
     values,
-    [],
+    "",
+    `${zeros},${zeros},${zeros}`,
+    "",
     ids,
   ];
   return json;

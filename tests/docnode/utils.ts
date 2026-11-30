@@ -10,6 +10,7 @@ import {
   number,
   string,
   type Diff,
+  type Json,
   type JsonDoc,
   type DocConfig,
   mergeOperations,
@@ -120,10 +121,17 @@ type JsonWithoutId = [
  * A stored document as a tree without ids, with each state value as its JSON
  * text, which is easier to read in assertions than the stored columns.
  */
-export function prettifyJson(doc: JsonDoc): JsonWithoutId {
+export function prettifyJson(json: JsonDoc): JsonWithoutId {
+  const doc = readable(json);
   const [, type, rootState, types = [], typeColumn = [], children = [0]] = doc;
-  const [, , , , , , states = [], values = []] = doc;
-  const ints = intsOf(doc);
+  const [, , , , , , states = [], packedValues = []] = doc;
+  // A run of places of the integer column, `-n`, is n places.
+  const values = packedValues.flatMap((value) =>
+    typeof value === "number" && value < 0 && (value | 0) === value
+      ? Array.from({ length: -value }, () => 0)
+      : [value],
+  );
+  const ints = intsOf(json);
   let intAt = 0;
   const stringify = (state: Record<string, unknown>) =>
     Object.fromEntries(
@@ -215,7 +223,216 @@ export function withBase64<T>(
 }
 
 /** The ids column of `doc` stored. */
-export const idsOf = (doc: Doc) => doc.toJSON()[9];
+export const idsOf = (doc: Doc) => readable(doc.toJSON())[9];
+
+// The columns of a stored document, read and written here on their own,
+// without DocNode's code: varints of 5 bits per character of the alphabet of
+// ids, after zigzag (n is 2n, -n is 2n - 1).
+
+const ALPHABET =
+  "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
+
+/** The non-negative number at `at` of `text`, and where the next starts. */
+function digits(text: string, at: number) {
+  let value = 0;
+  for (let scale = 1; ; scale *= 32) {
+    const digit = ALPHABET.indexOf(text[at++]!);
+    value += (digit % 32) * scale;
+    if (digit < 32) return { value, next: at };
+  }
+}
+
+function varints(text: string) {
+  const numbers: number[] = [];
+  for (let at = 0; at < text.length; ) {
+    const { value, next } = digits(text, at);
+    numbers.push(value % 2 === 0 ? value / 2 : -(value + 1) / 2);
+    at = next;
+  }
+  return numbers;
+}
+
+function plainVarint(value: number) {
+  let text = "";
+  for (; value >= 32; value = Math.floor(value / 32))
+    text += ALPHABET[32 + (value % 32)];
+  return text + ALPHABET[value];
+}
+
+const varint = (number: number) =>
+  plainVarint(number < 0 ? -2 * number - 1 : 2 * number);
+
+/** Runs of equal numbers: each number, and how many more times it comes. */
+function runs(numbers: number[]) {
+  const list: [number, number][] = [];
+  for (const number of numbers) {
+    const last = list.at(-1);
+    if (last?.[0] === number) last[1]++;
+    else list.push([number, 0]);
+  }
+  return list;
+}
+
+/** A column of `value` `times` times, without making the list. */
+export const repeatedColumn = (value: number, times: number) =>
+  varint(value) + varint(1 - times);
+
+/** A column of any numbers of `value` `times` times (see `signedColumn`). */
+export const repeatedSignedColumn = (value: number, times: number) =>
+  varint(2 * value + 1) + varint(times - 1);
+
+/** A column of non-negative numbers: each one, then `-n` for n more of it. */
+export const column = (numbers: number[]) =>
+  runs(numbers)
+    .map(([number, more]) => varint(number) + (more ? varint(-more) : ""))
+    .join("");
+
+export const readColumn = (text: string) => {
+  const numbers: number[] = [];
+  for (const number of varints(text))
+    if (number >= 0) numbers.push(number);
+    else
+      numbers.push(...Array.from({ length: -number }, () => numbers.at(-1)!));
+  return numbers;
+};
+
+/** A column of any numbers: `2n` once, or `2n + 1` and how many more times. */
+export const signedColumn = (numbers: number[]) =>
+  runs(numbers)
+    .map(([number, more]) =>
+      more ? varint(2 * number + 1) + varint(more) : varint(2 * number),
+    )
+    .join("");
+
+export const readSignedColumn = (text: string) => {
+  const numbers: number[] = [];
+  const list = varints(text);
+  for (let i = 0; i < list.length; i++) {
+    const number = list[i]!;
+    if (number % 2 === 0) numbers.push(number / 2);
+    else
+      numbers.push(
+        ...Array.from({ length: list[++i]! + 1 }, () => (number - 1) / 2),
+      );
+  }
+  return numbers;
+};
+
+/**
+ * The column of the sessions' lengths and a comma, then each session: how
+ * many characters it shares with the one before, and the ones it adds.
+ */
+export const sessionsColumn = (sessions: string[]) => {
+  if (sessions.length === 0) return "";
+  let previous = "";
+  const text = sessions
+    .map((session) => {
+      let shared = 0;
+      while (shared < session.length && session[shared] === previous[shared])
+        shared++;
+      previous = session;
+      // Without zigzag: a non-negative number.
+      return plainVarint(shared) + session.slice(shared);
+    })
+    .join("");
+  return `${column(sessions.map((session) => session.length))},${text}`;
+};
+
+/**
+ * A stored document with its columns as lists, easier to read: `ids` has,
+ * for each run, its session (minus the previous run's), its first clock
+ * (minus the one that follows its session's last) and its length; or an id
+ * of a custom generator, as it is.
+ */
+export type ReadableDoc =
+  | [id: string, type: string, state: Record<string, Json>]
+  | [
+      id: string,
+      type: string,
+      state: Record<string, Json>,
+      types: [name: string, ...keys: string[]][],
+      type: number[],
+      children: number[],
+      states: number[],
+      values: Json[],
+      sessions: string[],
+      ids: (number | string)[],
+      ints?: string,
+    ];
+
+export function readable(json: JsonDoc): ReadableDoc {
+  if (json.length === 3) return json;
+  const [id, type, state, types, typeColumn, children, states, values] = json;
+  const [, , , , , , , , sessionsText, idColumns, ints, custom = []] = json;
+  const sessions: string[] = [];
+  const comma = sessionsText.indexOf(",");
+  let at = comma + 1;
+  for (const total of readColumn(sessionsText.slice(0, Math.max(comma, 0)))) {
+    const { value: shared, next: textAt } = digits(sessionsText, at);
+    at = textAt + total - shared;
+    sessions.push(
+      (sessions.at(-1) ?? "").slice(0, shared) + sessionsText.slice(textAt, at),
+    );
+  }
+  const [runSessions, runClocks, runLengths] = idColumns
+    .split(",")
+    .map(readSignedColumn);
+  const ids: (number | string)[] = [];
+  let customAt = 0;
+  runLengths!.forEach((length, run) => {
+    if (length === 0) ids.push(custom[customAt++]!);
+    else ids.push(runSessions![run]!, runClocks![run]!, length);
+  });
+  const doc: ReadableDoc = [
+    id,
+    type,
+    state,
+    types,
+    readColumn(typeColumn),
+    readColumn(children),
+    readColumn(states),
+    values,
+    sessions,
+    ids,
+  ];
+  if (ints) doc.push(ints);
+  return doc;
+}
+
+/** A `ReadableDoc` as `toJSON` writes it. */
+export function packed(doc: ReadableDoc): JsonDoc {
+  if (doc.length === 3) return doc;
+  const [id, type, state, types, typeColumn, children, states, values] = doc;
+  const [, , , , , , , , sessions, ids, ints] = doc;
+  const custom: string[] = [];
+  const columns: [number[], number[], number[]] = [[], [], []];
+  for (let at = 0; at < ids.length; ) {
+    const id = ids[at];
+    if (typeof id === "string") {
+      custom.push(id);
+      columns.forEach((list) => list.push(0));
+      at++;
+    } else {
+      columns.forEach((list, k) => list.push(Number(ids[at + k])));
+      at += 3;
+    }
+  }
+  const json: JsonDoc = [
+    id,
+    type,
+    state,
+    types,
+    column(typeColumn),
+    column(children),
+    column(states),
+    values,
+    sessionsColumn(sessions),
+    columns.map(signedColumn).join(","),
+  ];
+  if (ints !== undefined || custom.length > 0) json.push(ints ?? "");
+  if (custom.length > 0) json.push(custom);
+  return json;
+}
 
 /** The next node id of `doc`, as its generator makes them. */
 export const nextNodeId = (doc: Doc) =>
