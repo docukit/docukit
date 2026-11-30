@@ -18,6 +18,15 @@ for (let i = 0; i < 64; i++) {
   DIGITS[base64Alphabet.charCodeAt(i)] = i;
 }
 
+/** In `ONE_DIGIT`: a code that is not a digit, or the first of a longer number. */
+const INVALID = 100;
+const MORE = 101;
+/** The number of each one-digit code, after zigzag (see `readColumn`). */
+const ONE_DIGIT = new Int8Array(128).fill(INVALID);
+for (let i = 0; i < 64; i++)
+  ONE_DIGIT[base64Alphabet.charCodeAt(i)] =
+    i >= 32 ? MORE : i % 2 === 0 ? i / 2 : -(i + 1) / 2;
+
 /**
  * The most nodes a stored document loads. A repeat is a few characters, so
  * without a bound a stored document of a few characters could ask for more
@@ -148,23 +157,29 @@ export function writeIdColumns(runs: readonly number[]) {
 export function readColumn(column: unknown, max: number) {
   if (typeof column !== "string") throw invalid();
   const numbers: number[] = [];
-  let value = 0;
-  let scale = 1;
   let last = -1;
   for (let i = 0; i < column.length; i++) {
     const code = column.charCodeAt(i);
-    const digit = code < 128 ? DIGITS[code]! : -1;
-    if (digit < 0) throw invalid();
-    if (digit >= 32) {
-      value += (digit - 32) * scale;
-      if (scale === MAX_SCALE) throw invalid();
-      scale *= 32;
-      continue;
+    // Most numbers are one digit: its number is in a table.
+    let number = code < 128 ? ONE_DIGIT[code]! : INVALID;
+    if (number === INVALID) throw invalid();
+    if (number === MORE) {
+      let value = 0;
+      let scale = 1;
+      for (;;) {
+        const digit = DIGITS[column.charCodeAt(i++)] ?? -1;
+        if (digit < 0) throw invalid();
+        if (digit < 32) {
+          value += digit * scale;
+          break;
+        }
+        value += (digit - 32) * scale;
+        if (scale === MAX_SCALE) throw invalid();
+        scale *= 32;
+      }
+      i--;
+      number = value % 2 === 0 ? value / 2 : -(value + 1) / 2;
     }
-    value += digit * scale;
-    const number = value % 2 === 0 ? value / 2 : -(value + 1) / 2;
-    value = 0;
-    scale = 1;
     if (number >= 0) {
       if (numbers.length === max) throw tooLong(max);
       numbers.push(number);
@@ -175,7 +190,6 @@ export function readColumn(column: unknown, max: number) {
       for (let k = number; k < 0; k++) numbers.push(last);
     }
   }
-  if (scale !== 1) throw invalid();
   return numbers;
 }
 
