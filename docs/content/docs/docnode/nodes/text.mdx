@@ -36,6 +36,7 @@ A text starts empty, and it takes no default value. It is plain text: formatting
 | `set(value)`            | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
 | `length`                | The length of the text, without building the string.                                                  |
 | `changes()`             | What changed in the text in this transaction (see below).                                             |
+| `getPrev()`             | `[changed, text]`: the text at the start of the transaction, like `getPrev` of other states.          |
 
 Indexes and lengths count like `string.length` and `slice`: most letters count as 1, and an emoji such as `👍` counts as 2. Unlike `slice`, an edit cannot cut an emoji in half: it throws.
 
@@ -52,19 +53,26 @@ When the text repeats letters, the same new value can come from edits in differe
 
 ## What changed
 
-In a [normalize or change event](/docs/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docs/operations-and-diff#diff). `changes()` says what changed, in order, whether the change was local, remote or an undo:
+In a [normalize or change event](/docs/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docs/operations-and-diff#diff). `changes()` says what changed in the transaction, whether the change was local, remote or an undo. It is a delta, the format of [Quill](https://quilljs.com/docs/delta), which Yjs and Loro also use: from the start of the text, letters kept (`retain`), inserted and deleted.
 
 ```ts
+// "Hello world" became "Oh, Hello!" in one transaction.
+p.state.body.changes();
+// [{ insert: "Oh, " }, { retain: 5 }, { insert: "!" }, { delete: 6 }]
+
 doc.onChange(({ diff }) => {
   for (const id of diff.updated) {
     const node = doc.getNodeById(id);
-    if (node?.is(Paragraph)) console.log(node.state.body.changes());
-    // [{ index: 4, deleted: 0, inserted: "!" }]
+    if (node?.is(Paragraph)) applyToEditor(node.state.body.changes());
   }
 });
 ```
 
+Several edits of one transaction come as one delta: letters typed one after the other are one `insert`, and letters typed and deleted in the same transaction are left out.
+
 An editor binding can apply these edits instead of comparing the old and the new string, which cannot tell where an edit went when letters repeat.
+
+`getPrev()` gives the text at the start of the transaction, rebuilt from the same changes. Like [`getPrev` of other states](/docs/nodes#node-state), it can only be used with nodes in `diff.updated`.
 
 ## Rules
 

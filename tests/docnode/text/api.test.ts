@@ -46,14 +46,13 @@ describe("text()", () => {
     body.insert(0, "Hola");
     doc.forceCommit();
     body.set((prev) => `${prev}!`);
-    expect(body.changes()).toStrictEqual([
-      { index: 4, deleted: 0, inserted: "!" },
-    ]);
+    expect(body.changes()).toStrictEqual([{ retain: 4 }, { insert: "!" }]);
     doc.forceCommit();
     body.set("Hello!");
     expect(body.changes()).toStrictEqual([
-      { index: 1, deleted: 0, inserted: "ello" },
-      { index: 5, deleted: 3, inserted: "" },
+      { retain: 1 },
+      { insert: "ello" },
+      { delete: 3 },
     ]);
     expect(body.get()).toBe("Hello!");
   });
@@ -71,9 +70,7 @@ describe("text()", () => {
     body.insert(0, "aaa");
     doc.forceCommit();
     body.set("aaaa");
-    expect(body.changes()).toStrictEqual([
-      { index: 3, deleted: 0, inserted: "a" },
-    ]);
+    expect(body.changes()).toStrictEqual([{ retain: 3 }, { insert: "a" }]);
   });
 
   test("set never splits a surrogate pair", () => {
@@ -83,8 +80,9 @@ describe("text()", () => {
     // "👍" and "👎" share their first code unit.
     body.set("a👎");
     expect(body.changes()).toStrictEqual([
-      { index: 1, deleted: 0, inserted: "👎" },
-      { index: 3, deleted: 2, inserted: "" },
+      { retain: 1 },
+      { insert: "👎" },
+      { delete: 2 },
     ]);
     doc.forceCommit();
     // "🁍" and "👍" share their last code unit.
@@ -92,8 +90,9 @@ describe("text()", () => {
     doc.forceCommit();
     body.set(`a${THUMB}`);
     expect(body.changes()).toStrictEqual([
-      { index: 1, deleted: 0, inserted: THUMB },
-      { index: 3, deleted: 2, inserted: "" },
+      { retain: 1 },
+      { insert: THUMB },
+      { delete: 2 },
     ]);
     doc.forceCommit();
     body.set("a🔎");
@@ -123,6 +122,7 @@ describe("text()", () => {
     body.set((prev) => `${prev}c`);
     body.set("abc");
     expect([body.get(), body.length]).toStrictEqual(["abc", 3]);
+    expect(() => body.getPrev()).toThrowError("getPrev cannot be used");
     const [, ...rows] = batchOf(doc, () => doc.root.append(node));
     expect(rows).toStrictEqual([[4, "p"], "@1,body|abc"]);
   });
