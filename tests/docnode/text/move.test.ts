@@ -138,11 +138,11 @@ describe("rows of a move", () => {
     );
     expect(operations.slice(1)).toStrictEqual([
       [4, "p", 0, -11],
-      [2, -6, -1, 1, 0, 0, "body"],
+      [6, -6, -1, [1, "body"]],
     ]);
     // Back after "a", then the new node is deleted.
     expect(inverseOperations.slice(1)).toStrictEqual([
-      [2, 1, 6, 0, -1],
+      [6, 1, 6, -1],
       [1, 7],
     ]);
   });
@@ -163,16 +163,16 @@ describe("rows of a move", () => {
       body.moveTo(1, 2, body, 3),
     );
     // "bc" between "e" and "f"; back between "a" and "d".
-    expect(operations.slice(1)).toStrictEqual([2, 1, 2, 0, 4, 5]);
-    expect(inverseOperations.slice(1)).toStrictEqual([2, 1, 2, 0, -1, 3]);
+    expect(operations.slice(1)).toStrictEqual([6, 1, 2, 4, 5]);
+    expect(inverseOperations.slice(1)).toStrictEqual([6, 1, 2, -1, 3]);
     // "f", the head, to the start: before "a", made five letters before it.
     const one = batchOf(doc, () => body.moveTo(5, 1, body, 0));
-    expect(one.slice(1)).toStrictEqual([2, 1, 0, 0, 0, -5]);
+    expect(one.slice(1)).toStrictEqual([6, 1, 0, 0, -5]);
   });
 
   test("letters into an empty text of the root", () => {
-    const decoded = decode(["a.0", 2, 1, 0, 0, 0, 0, "body"]);
-    expect(decoded[0]).toStrictEqual([[2, "a.0", 0, 0, 0, 0, "body"]]);
+    const decoded = decode(["a.0", 6, 1, 0, [0, "body"]]);
+    expect(decoded[0]).toStrictEqual([[6, "a.0", 0, 0, 0, 0, "body"]]);
   });
 });
 

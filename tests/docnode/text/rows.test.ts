@@ -60,12 +60,12 @@ describe("letter rows (design table 4.3)", () => {
     const { doc, body } = docWithParagraph();
     body.insert(0, "abc");
     const one = batchOf(doc, () => body.delete(1, 1));
-    expect(one).toStrictEqual([one[0], 1, 1]);
+    expect(one).toStrictEqual([one[0], 5, 1]);
     body.insert(0, "L");
     body.insert(1, "f".repeat(29));
     body.insert(0, "F");
     const range = batchOf(doc, () => body.delete(0, 2));
-    expect(range).toStrictEqual([range[0], 1, 1, -30]);
+    expect(range).toStrictEqual([range[0], 5, 1, -30]);
   });
 
   test("a new node with text", () => {
@@ -90,7 +90,7 @@ describe("letter rows", () => {
     const letter = decode(batch)[0][1]!;
     expect(batch[0]).toBe(letter[1]);
     expect(batch.slice(1)).toStrictEqual([
-      [1, -2],
+      [5, -2],
       "-1,0|c",
       [3, -3, "bold", 1],
     ]);
@@ -183,7 +183,7 @@ describe("letter rows of an undo", () => {
     const { doc, body } = deletedRuns();
     doc.undoManager.undo();
     expect(batchOf(doc, () => doc.undoManager.redo()).slice(1)).toStrictEqual([
-      1, 1, 4,
+      5, 1, 4,
     ]);
     expect(body.get()).toBe("");
   });

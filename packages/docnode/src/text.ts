@@ -1,5 +1,5 @@
 import type { Doc, DocNode } from "./main.js";
-import type { MoveOperation, TextOperation } from "./operations.js";
+import type { LettersMoveOperation, TextOperation } from "./operations.js";
 import type { StateDefinition, TextEngine } from "./types.js";
 import { MAX_CLOCK, numberToBase64 } from "./idGenerator.js";
 import { textEngines, withTransaction } from "./utils.js";
@@ -19,10 +19,12 @@ import { textEngines, withTransaction } from "./utils.js";
 //   time an operation names a letter by its id: a replica that only types
 //   never builds it.
 // - Operations: see `TextOperation` and `wire.ts`. Deleting letters is
-//   `[1, first, last]`, like deleting nodes: an id is of a node or of a
-//   letter, never both. An undo puts letters back with their own ids.
+//   `[5, first, last]`, apart from deleting nodes (`1`): a custom node id
+//   can be the id of a letter, so each row says which one it names. An undo
+//   puts letters back with their own ids.
 // - Moving letters (`moveTo`, for Enter and for Backspace at the start of a
-//   paragraph) is a row 2 over them, like moving nodes: the letters keep
+//   paragraph) is `[6, first, last, prev, next]` (see `LettersMoveOperation`),
+//   apart from moving nodes (`2`) for the same reason: the letters keep
 //   their ids, so the edits of other replicas follow them. Its undo is a
 //   move back. Like Loro's `MovableList`, a letter's id does not change when
 //   it moves; without concurrent moves to settle (the server orders them),
@@ -452,12 +454,12 @@ function insertLetters(
     // Right after the letters the delete before deletes (an undo that puts
     // back a long delete, or typing): one delete for them all.
     if (
-      before?.[0] === 1 &&
+      before?.[0] === 5 &&
       index > 0 &&
       (before[2] || before[1]) === letterAt(state, index - 1)
     )
-      inverse[inverse.length - 1] = [1, before[1], last || first];
-    else inverse.push([1, first, last]);
+      inverse[inverse.length - 1] = [5, before[1], last || first];
+    else inverse.push([5, first, last]);
     doc["_diff"].updated.add(node.id);
   }
   addChange(state, [index, "", text]);
@@ -476,7 +478,7 @@ function deleteLetters(state: TextState, index: number, length: number) {
     index + length < state.length ? letterAt(state, index + length) : 0;
   const first = letterAt(state, index);
   const last = length > 1 ? letterAt(state, index + length - 1) : 0;
-  doc["_operations"][0].push([1, first, last]);
+  doc["_operations"][0].push([5, first, last]);
   const taken = cut(state, index, length);
   let deleted = "";
   for (const run of taken) deleted += run.text;
@@ -809,10 +811,10 @@ const moveOf = (
   last: string | 0,
   prev: string | 0,
   next: string | 0,
-): MoveOperation =>
+): LettersMoveOperation =>
   prev === 0 && next === 0
-    ? [2, first, last, nodeRef(state.node), 0, 0, state.key]
-    : [2, first, last, 0, prev, next];
+    ? [6, first, last, 0, 0, nodeRef(state.node), state.key]
+    : [6, first, last, prev, next];
 
 /**
  * Moves `length` letters from `index` of `source` to `target`, where they
@@ -1053,7 +1055,7 @@ const engine: TextEngine = {
   },
 
   move: (doc, operation) => {
-    const [, first, last, nodeId, prev, next, key] = operation;
+    const [, first, last, prev, next, nodeId, key] = operation;
     // A border of the range is gone: the move is dropped, like a delete.
     const range = rangeOf(doc, first, last);
     if (!range) return;

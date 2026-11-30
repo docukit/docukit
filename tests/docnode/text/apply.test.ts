@@ -6,6 +6,7 @@ import {
 import { describe, expect, test } from "vitest";
 import {
   Paragraph,
+  batchOf,
   batchesOf,
   bodies,
   concurrent,
@@ -197,7 +198,7 @@ describe("applying letter rows", () => {
     },
   );
 
-  test("a delete across texts, or backwards, is dropped", () => {
+  test("a delete across texts, backwards, or of letters it does not have, is dropped", () => {
     const { log, replica } = orderedServer((doc) => {
       paragraph(doc, "ab");
       paragraph(doc, "cd");
@@ -207,11 +208,27 @@ describe("applying letter rows", () => {
     const c = cd![1];
     const b = `${a.slice(0, -1)}${String.fromCharCode(a.charCodeAt(a.length - 1) + 1)}`;
     const doc = replica();
-    doc.applyOperations(["", 1, a, c]);
-    doc.applyOperations(["", 1, b, a]);
+    doc.applyOperations(["", 5, a, c]);
+    doc.applyOperations(["", 5, b, a]);
+    doc.applyOperations(["", 5, "custom"]);
     expect(bodies(doc)).toStrictEqual(["ab", "cd"]);
-    doc.applyOperations(["", 1, a, b]);
+    doc.applyOperations(["", 5, a, b]);
     expect(bodies(doc)).toStrictEqual(["", "cd"]);
+  });
+
+  test("a row names nodes or letters, also when a node has the id of a letter", () => {
+    const { doc, body } = docWithParagraph();
+    body.insert(0, "ab");
+    doc.forceCommit();
+    // The head of a batch that only deletes is the first letter it names.
+    const [a] = batchOf(doc, () => body.delete(0, 1));
+    doc.undoManager.undo();
+    // A node of another replica whose custom id is the id of letter "a".
+    doc.applyOperations(["", 0, a, "p"]);
+    doc.applyOperations(["", 5, a]);
+    expect(bodies(doc)).toStrictEqual(["b", ""]);
+    doc.applyOperations(["", 1, a]);
+    expect(bodies(doc)).toStrictEqual(["b"]);
   });
 
   test("an insert into a key that is not a text, or of a missing node, is dropped", () => {
