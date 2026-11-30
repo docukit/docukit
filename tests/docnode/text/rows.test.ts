@@ -39,7 +39,8 @@ describe("letter rows (design table 4.3)", () => {
   test("a key at the end of the text", () => {
     const { doc, body } = docWithParagraph();
     body.insert(0, "b");
-    expect(rowsOf(doc, () => body.insert(1, "a"))).toStrictEqual(["-1,0|a"]);
+    // `next` left out: the letter made right after "b" is "a" itself.
+    expect(rowsOf(doc, () => body.insert(1, "a"))).toStrictEqual(["-1|a"]);
   });
 
   test("a key at the start of the text", () => {
@@ -89,11 +90,7 @@ describe("letter rows", () => {
     });
     const letter = decode(batch)[0][1]!;
     expect(batch[0]).toBe(letter[1]);
-    expect(batch.slice(1)).toStrictEqual([
-      [5, -2],
-      "-1,0|c",
-      [3, -3, "bold", 1],
-    ]);
+    expect(batch.slice(1)).toStrictEqual([[5, -2], "-1|c", [3, -3, "bold", 1]]);
   });
 
   test("a node inserted between letters takes the next id of the count", () => {
@@ -150,8 +147,20 @@ describe("letter rows", () => {
       [4, "a.1", 0, 0, "x|,>@", 0, "key"],
     ]);
     expect(decode(["a.5", "-1|b", ",-2|c"])[0]).toStrictEqual([
-      [4, "a.5", "a.4", "a.5", "b"],
+      [4, "a.5", "a.4", 0, "b"],
       [4, "a.6", 0, "a.3", "c"],
+    ]);
+  });
+
+  test("a left out next is the letter made right after prev, or the end if that is the row's first", () => {
+    expect(decode(["a.5", "-3|b"])[0]).toStrictEqual([
+      [4, "a.5", "a.2", "a.3", "b"],
+    ]);
+    expect(decode(["a.5", "-1|b"])[0]).toStrictEqual([
+      [4, "a.5", "a.4", 0, "b"],
+    ]);
+    expect(decode(["a.9", "a.5>a.4|b"])[0]).toStrictEqual([
+      [4, "a.5", "a.4", 0, "b"],
     ]);
   });
 });
