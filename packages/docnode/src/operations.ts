@@ -123,56 +123,67 @@ export const onInsertRange = (
       newParent = target.parent!;
       break;
   }
-  // New nodes and their texts' letters take their ids as their rows are
-  // written, so that a batch counts them in that order (see `wire.ts`).
-  for (const node of nodes) node["_takeId"]();
-  doc["_operations"][0].push([
-    0,
-    nodes.map((node) => [node.id, node.type]),
-    newParent === doc.root ? 0 : newParent.id,
-    newPrev?.id ?? 0,
-    newNext?.id ?? 0,
-  ]);
-  if (!doc["_diff"].inserted.has(newParent.id)) {
-    doc["_inverseOperations"][0].push([
-      1,
-      nodes[0]!.id,
-      nodes.length > 1 ? nodes.at(-1)!.id : 0,
-    ]);
-  }
-  for (const node of nodes) {
-    copyInsertedToDiff(node);
-    onInsertChildren(doc, node);
-  }
+  insertRows(doc, nodes, newParent, newPrev, newNext);
 };
 
 /**
- * The descendants of an inserted node, in the order a walk of them finds
- * them: each list of children is inserted when its first child is found.
+ * Writes the insert of `nodes` into `parent`, after `prev` and before
+ * `next`, with their descendants. New nodes and their texts' letters take
+ * their ids as their rows are written, so that a batch counts them in that
+ * order (see `wire.ts`). A node with children ends its row, and the rows of
+ * its descendants follow it: new nodes take their ids in the order of the
+ * tree, the order a stored document lists them in, where they make one run
+ * of ids (see `IdsWriter`). With one row for all the paragraphs of a paste
+ * and then one for the children of each, a stored document had a run for
+ * every node.
  */
-function onInsertChildren(doc: Doc, parent: DocNode) {
-  const first = parent.first;
-  if (!first) return;
-  const written: [string, string][] = [];
-  for (let child: DocNode | undefined = first; child; child = child.next) {
-    child["_takeId"]();
-    written.push([child.id, child.type]);
-  }
-  doc["_operations"][0].push([0, written, parent.id, 0, 0]);
-  // After the insert of the list: the inserts of its texts' letters follow it.
-  copyInsertedToDiff(first);
-  if (!doc["_diff"].inserted.has(parent.id)) {
-    const last = parent.last!;
-    doc["_inverseOperations"][0].push([
-      1,
-      first.id,
-      last !== first ? last.id : 0,
+function insertRows(
+  doc: Doc,
+  nodes: readonly DocNode[],
+  parent: DocNode,
+  prev: DocNode | undefined,
+  next: DocNode | undefined,
+) {
+  // A new parent is deleted as a whole: its children need no undo.
+  const undo = !doc["_diff"].inserted.has(parent.id);
+  for (let start = 0; start < nodes.length; ) {
+    let end = start;
+    while (end < nodes.length - 1 && !nodes[end]!.first) end++;
+    const written: [string, string][] = [];
+    for (let k = start; k <= end; k++) {
+      const node = nodes[k]!;
+      node["_takeId"]();
+      written.push([node.id, node.type]);
+    }
+    doc["_operations"][0].push([
+      0,
+      written,
+      parent === doc.root ? 0 : parent.id,
+      prev?.id ?? 0,
+      next?.id ?? 0,
     ]);
-  }
-  onInsertChildren(doc, first);
-  for (let child = first.next; child; child = child.next) {
-    copyInsertedToDiff(child);
-    onInsertChildren(doc, child);
+    const last = nodes[end]!;
+    // A delete for each row, as a replica that applies the rows has.
+    if (undo)
+      doc["_inverseOperations"][0].push([
+        1,
+        nodes[start]!.id,
+        end > start ? last.id : 0,
+      ]);
+    // After the row: the inserts of its texts' letters follow it.
+    for (let k = start; k <= end; k++) copyInsertedToDiff(nodes[k]!);
+    if (last.first) {
+      const children: DocNode[] = [];
+      for (
+        let child: DocNode | undefined = last.first;
+        child;
+        child = child.next
+      )
+        children.push(child);
+      insertRows(doc, children, last, undefined, undefined);
+    }
+    prev = last;
+    start = end + 1;
   }
 }
 

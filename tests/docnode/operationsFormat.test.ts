@@ -13,6 +13,7 @@ import {
   TestNode,
   Text,
   assertDoc,
+  checkUndoManager,
   nextNodeId,
   text,
   textDoc,
@@ -49,6 +50,44 @@ const commits =
     });
 
 describe("operations format", () => {
+  test("a subtree inserted at once takes its ids in the order of the tree", () => {
+    const doc = textDoc();
+    const [a, b] = text(doc, "a", "b");
+    a!.append(...text(doc, "a1", "a2"));
+    b!.append(...text(doc, "b1"));
+    const [batch] = batchesOf(doc, () => doc.root.append(a!, b!));
+    // A node with children ends its row, and the rows of its children
+    // follow it: a (1), its two children (2, 3), b after a (4), its child
+    // (5). One row for a and b would give a and b 1 and 2, and a stored
+    // document, which lists a, a1, a2, b, b1, a run for each.
+    expect(batch).toStrictEqual([
+      a!.id,
+      [4, "text"],
+      [4, [["text", 2]], 1],
+      [4, "text", 0, 1],
+      [4, "text", 4],
+      [3, [1, 5], "value", ["a", "a1", "a2", "b", "b1"]],
+    ]);
+    // One run: session 0, clock 0, 5 nodes.
+    expect(readable(doc.toJSON())[9]).toStrictEqual([0, 0, 5]);
+    const replica = new Doc({ ...config, id: doc.root.id });
+    replica.applyOperations(batch!);
+    expect(replica.toJSON()).toStrictEqual(doc.toJSON());
+  });
+
+  test("a subtree inserted or moved at once is undone and redone", () => {
+    const doc = textDoc();
+    checkUndoManager(2, doc, () => {
+      const [a, b, c] = text(doc, "a", "b", "c");
+      a!.append(...text(doc, "a1", "a2"));
+      b!.append(...text(doc, "b1"));
+      doc.root.append(a!, b!, c!);
+      doc.forceCommit();
+      // a and b, with their children, into c.
+      a!.to(b!).move(c!, "append");
+    });
+  });
+
   test("the head is the first node's id, and its session's nodes are numbers", () => {
     const doc = textDoc();
     const [batch] = batchesOf(doc, () => doc.root.append(...text(doc, "a")));
