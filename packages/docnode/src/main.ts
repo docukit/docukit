@@ -35,7 +35,7 @@ import {
   MAX_STORED_NODES,
   readColumn,
   readSessions,
-  readSignedColumn,
+  readIdColumns,
   writeColumn,
   writeSessions,
   writeIdColumns,
@@ -1237,7 +1237,7 @@ export class Doc {
       )
         if ((mask & 1) === 1) rootState[rootType.keys[k]!] = values[at++]!;
     // The letters of a text of the root are in a column of the long form.
-    if (!root.first && !letters?.column.length)
+    if (!root.first && !letters?.runs.length)
       return [root.id, root.type, rootState];
     values.length = 0;
     const ints: Ints = { list: [], bits: 0 };
@@ -1312,12 +1312,12 @@ export class Doc {
       ids.text(),
     ];
     const custom = ids.custom;
-    const letterColumn = letters?.column ?? [];
+    const letterRuns = letters?.runs ?? [];
     // Empty integer and custom id columns before `letters`, if it is there.
     if (ints.list.length > 0) json.push(writeInts(ints.list, ints.bits));
-    else if (custom.length > 0 || letterColumn.length > 0) json.push("");
-    if (custom.length > 0 || letterColumn.length > 0) json.push(custom);
-    if (letterColumn.length > 0) json.push(letterColumn);
+    else if (custom.length > 0 || letterRuns.length > 0) json.push("");
+    if (custom.length > 0 || letterRuns.length > 0) json.push(custom);
+    if (letterRuns.length > 0) json.push(writeIdColumns(letterRuns));
     return json;
   }
 
@@ -2100,22 +2100,13 @@ function readStoredSessions(text: unknown) {
 
 /** The three columns of the ids of a stored document (see `IdsWriter`). */
 function readIds(columns: unknown, count: number) {
-  const text = typeof columns === "string" ? columns : "";
-  const first = text.indexOf(",");
-  const second = text.indexOf(",", first + 1);
-  if (first < 0 || second < 0 || text.includes(",", second + 1))
-    throw new Error(
-      "Invalid stored document: it has a column that is not valid.",
-    );
   // At most one run per node.
-  const sessions = readSignedColumn(text, 0, first, count);
-  const clocks = readSignedColumn(text, first + 1, second, count);
-  const lengths = readSignedColumn(text, second + 1, text.length, count);
-  if (sessions.length !== lengths.length || clocks.length !== lengths.length)
+  const ids = readIdColumns(columns, count);
+  if (!ids)
     throw new Error(
       "Invalid stored document: it has a column that is not valid.",
     );
-  return { sessions, clocks, lengths };
+  return ids;
 }
 
 /**

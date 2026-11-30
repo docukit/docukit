@@ -237,6 +237,24 @@ export function readSignedColumn(
 }
 
 /**
+ * The three columns of `writeIdColumns`, at most `max` runs, or `undefined`
+ * if `text` is not three columns of the same length.
+ */
+export function readIdColumns(text: unknown, max: number) {
+  if (typeof text !== "string") return undefined;
+  const first = text.indexOf(",");
+  const second = text.indexOf(",", first + 1);
+  if (first < 0 || second < 0 || text.includes(",", second + 1))
+    return undefined;
+  const sessions = readSignedColumn(text, 0, first, max);
+  const clocks = readSignedColumn(text, first + 1, second, max);
+  const lengths = readSignedColumn(text, second + 1, text.length, max);
+  if (sessions.length !== lengths.length || clocks.length !== lengths.length)
+    return undefined;
+  return { sessions, clocks, lengths };
+}
+
+/**
  * The sessions of a stored document, as one string: first the column of
  * their lengths (see `writeColumn`), where most sessions take one repeat
  * since they have the same length, then a comma. Then, like the front coding

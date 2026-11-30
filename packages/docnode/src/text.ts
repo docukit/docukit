@@ -2,6 +2,7 @@ import type { Doc, DocNode } from "./main.js";
 import type { LettersMoveOperation, TextOperation } from "./operations.js";
 import type { StateDefinition, TextEngine } from "./types.js";
 import { MAX_CLOCK, numberToBase64 } from "./idGenerator.js";
+import { MAX_STORED_NODES, readIdColumns } from "./columns.js";
 import { textEngines, withTransaction } from "./utils.js";
 import { TextTree, type Leaf } from "./textTree.js";
 
@@ -1080,49 +1081,47 @@ const engine: TextEngine = {
    * The `letters` column: for each non-empty text, in the order the document
    * writes its values (the root's, then each node's in preorder, by key),
    * the runs of its letters, as Loro stores a text: its string and its id
-   * runs. A run is written as the id runs of nodes (`IdsWriter`, `main.ts`):
-   * its session minus the previous run's (0 before the first run), and its
-   * first clock minus the clock that follows the last letter written of its
-   * session (0 before any).
-   *
-   * - Odd first number, `2 * clock + 1`: a run of the previous run's session.
-   * - Even, `2 * session`: then its clock.
-   * - Then its length; `0` in the last run of a text: the rest of its string.
+   * runs. The runs are written in the three columns of the id runs of nodes
+   * (`writeIdColumns`, `IdsWriter`): each run's session minus the previous
+   * run's (0 before the first run), its first clock minus the clock that
+   * follows the last letter written of its session (0 before any), and its
+   * length, `0` in the last run of a text: the rest of its string.
    *
    * With sessions `["A", "B"]`, the texts "Hola, mundo" ("Hola" clocks 0-3
    * of A, "," clock 0 of B, " mundo" clocks 4-9 of A) and "chau" (clocks
-   * 10-13 of A) are:
+   * 10-13 of A) are the runs:
    *
    * ```
-   * [0, 0, 4,  2, 0, 1,  -2, 0, 0,  1, 0]
-   *  A  0  4   B  0  1    A  0 rest  A,0 rest
+   * sessions  0, 1, -1, 0      A, B, A, A
+   * clocks    0, 0,  0, 0      0 after the last letter of their session
+   * lengths   4, 1,  0, 0      4, 1, the rest, the rest
    * ```
    *
-   * The `0` clocks of A are 0 after the start, after "Hola" (4) and after
-   * " mundo" (10).
+   * so the column is `"-32-,15,F311"`.
    */
   lettersWriter: (sessionIndex) => {
-    const column: number[] = [];
+    const runs: number[] = [];
     const nextClocks: number[] = [];
     let lastSession = 0;
     const push = (s: number, c: number, length: number, last: boolean) => {
       const session = sessionIndex(s);
-      const clock = c - (nextClocks[session] ?? 0);
-      const stored = last ? 0 : length;
-      if (session === lastSession) column.push(2 * clock + 1, stored);
-      else column.push(2 * (session - lastSession), clock, stored);
+      runs.push(
+        session - lastSession,
+        c - (nextClocks[session] ?? 0),
+        last ? 0 : length,
+      );
       lastSession = session;
       nextClocks[session] = c + length;
     };
     return {
-      column,
+      runs,
       write: (node, key) => {
-        const runs = stateOf(node, key).tree.runs();
+        const textRuns = stateOf(node, key).tree.runs();
         // Runs that follow in clock are written as one.
-        let { s, c } = runs[0]!;
-        let length = runs[0]!.text.length;
-        for (let i = 1; i < runs.length; i++) {
-          const run = runs[i]!;
+        let { s, c } = textRuns[0]!;
+        let length = textRuns[0]!.text.length;
+        for (let i = 1; i < textRuns.length; i++) {
+          const run = textRuns[i]!;
           if (run.s === s && run.c === c + length) {
             length += run.text.length;
             continue;
@@ -1137,37 +1136,31 @@ const engine: TextEngine = {
   },
 
   lettersReader: (column, sessions) => {
-    if (column !== undefined && !Array.isArray(column))
-      throw invalidLetters("its letters are not valid");
-    const numbers: readonly unknown[] = column ?? [];
+    // Each run has a letter at least, and a stored document no more runs
+    // than nodes: a few characters cannot ask for more than memory holds.
+    const columns =
+      column === undefined
+        ? { sessions: [], clocks: [], lengths: [] }
+        : readIdColumns(column, MAX_STORED_NODES);
+    if (!columns) throw invalidLetters("its letters are not valid");
+    const { sessions: sessionSteps, clocks, lengths } = columns;
     const nextClocks = sessions.map(() => 0);
     let at = 0;
     let session = 0;
-    /** The next number of the column, an integer. */
-    const next = () => {
-      const number = numbers[at++];
-      if (typeof number === "number" && Number.isInteger(number)) return number;
-      throw invalidLetters("it has a letter run that is not valid");
-    };
     return {
       read: (node, key, text) => {
-        if (at === numbers.length)
+        if (at === lengths.length)
           throw invalidLetters("it has fewer letter runs than texts");
         // The runs are read after their owner is made.
         const runs: Run[] = [];
         const state = new TextState(node, key, runs, text);
-        for (let start = 0; start < text.length; ) {
-          // Its form by the parity of its first number. Not `% 2 === 1`:
-          // -3 % 2 is -1.
-          const first = next();
-          let delta: number;
-          if (first % 2 === 0) {
-            session += first / 2;
-            delta = next();
-          } else delta = (first - 1) / 2;
-          const length = next();
+        for (let start = 0; start < text.length; at++) {
+          if (at === lengths.length)
+            throw invalidLetters("it has a letter run that is not valid");
+          session += sessionSteps[at]!;
+          const length = lengths[at]!;
           const left = text.length - start;
-          const clock = nextClocks[session]! + delta;
+          const clock = nextClocks[session]! + clocks[at]!;
           const size = length === 0 ? left : length;
           if (
             !(session in sessions) ||
@@ -1187,7 +1180,7 @@ const engine: TextEngine = {
         return state;
       },
       end: () => {
-        if (at !== numbers.length)
+        if (at !== lengths.length)
           throw invalidLetters("it has more letter runs than texts");
       },
     };
