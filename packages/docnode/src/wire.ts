@@ -30,11 +30,12 @@ import { ownId, ownKey } from "./utils.js";
 //   rows each time, which the gzip of a stream of batches removes.
 // - `[0, nodes, parent, prev, next]`, `[1, start, end]` and `[2, start, end,
 //   parent, prev, next]` insert, delete and move nodes, as `OrderedOperation`,
-//   without their trailing zeros. `nodes` has `[node, type]` for each node, or
-//   `[node, type, count]` for `count` nodes of a type, each made right after
-//   the one before (like a run of Yjs structs, or of ids in a stored
-//   document). One node is inserted as `[0, node, type, parent, prev, next]`,
-//   without the list.
+//   without their trailing zeros. Letters have rows of their own (below): a
+//   custom node id can be the id of a letter, so a row says which it names.
+//   `nodes` has `[node, type]` for each node, or `[node, type, count]` for
+//   `count` nodes of a type, each made right after the one before (like a
+//   run of Yjs structs, or of ids in a stored document). One node is
+//   inserted as `[0, node, type, parent, prev, next]`, without the list.
 // - The batch counts the ids it inserts, from the head on, as a stored
 //   document counts its letters: nodes and letters take the clocks of one
 //   counter (see `NodeIds`), in the order of the rows. Nodes whose ids are
@@ -58,7 +59,7 @@ import { ownId, ownKey } from "./utils.js";
 //   has a `.`), `prev` empty for the start of the text and `next` `0` for its
 //   end. `"prev|text"` leaves out a `next` that is the letter made right
 //   after `prev`. `"@node,key|text"` inserts into the empty text of `key` of
-//   `node` (`0` for the root). Deleting letters is `[1, first, last]`.
+//   `node` (`0` for the root).
 //   The letters of a row take the next clocks of the count; a row whose
 //   letters start elsewhere (an undo, which puts letters back with their
 //   ids, or batches joined by `mergeOperations` that skip one) says where
@@ -69,6 +70,11 @@ import { ownId, ownKey } from "./utils.js";
 //   and how many letters it has (the last one has the rest). A start left
 //   out is the letter after the run before, as for a row. The later runs of
 //   `"…>@node,key|text"` go to the end of that text.
+// - Deleting letters is `[5, first, last]`, and moving them `[6, first, last,
+//   prev, next]`, without their trailing zeros, with the letters as above:
+//   the letters keep their ids, so the row does not write them. `[6, first,
+//   last, [node, key]]` moves them into the empty text of `key` of `node`
+//   (`0` for the root).
 
 /** The tag of the state patch row. */
 const PATCH = 3;
@@ -262,11 +268,29 @@ function rowOf(
   dot: number,
   base: number,
 ): OrderedRow {
-  if (op[0] === 1) {
-    const row: [1, NodeRef, NodeRef?] = [
-      1,
+  if (op[0] === 1 || op[0] === 5) {
+    const row: [1 | 5, NodeRef, NodeRef?] = [
+      op[0],
       refOf(op[1], prefix, dot, base),
       refOf(op[2], prefix, dot, base),
+    ];
+    return trimmed(row);
+  }
+  if (op[0] === 6) {
+    // Letters into an empty text: its node and key, after the range.
+    if (op[6] !== undefined)
+      return [
+        6,
+        refOf(op[1], prefix, dot, base),
+        refOf(op[2], prefix, dot, base),
+        [refOf(op[5]!, prefix, dot, base), op[6]],
+      ];
+    const row: [6, NodeRef, NodeRef?, NodeRef?, NodeRef?] = [
+      6,
+      refOf(op[1], prefix, dot, base),
+      refOf(op[2], prefix, dot, base),
+      refOf(op[3], prefix, dot, base),
+      refOf(op[4], prefix, dot, base),
     ];
     return trimmed(row);
   }
@@ -726,9 +750,9 @@ function readRow(
       idOf(row[at + 4], prefix, base),
     ]);
     end = at + 4;
-  } else if (tag === 1) {
+  } else if (tag === 1 || tag === 5) {
     ordered.push([
-      1,
+      tag,
       nodeOf(row[at + 1], prefix, base),
       idOf(row[at + 2], prefix, base),
     ]);
@@ -743,6 +767,28 @@ function readRow(
       idOf(row[at + 5], prefix, base),
     ]);
     end = at + 5;
+  } else if (tag === 6) {
+    const first = nodeOf(row[at + 1], prefix, base);
+    const last = idOf(row[at + 2], prefix, base);
+    const text = row[at + 3];
+    if (isList(text)) {
+      // Letters into an empty text (see the format above).
+      const key = text[1];
+      if (text.length !== 2 || typeof key !== "string")
+        throw invalid(`its row ${index} is not an operation`);
+      const node = idOf(text[0], prefix, base);
+      ordered.push([6, first, last, 0, 0, node, ownKey(key)]);
+      end = at + 3;
+    } else {
+      ordered.push([
+        6,
+        first,
+        last,
+        idOf(text, prefix, base),
+        idOf(row[at + 4], prefix, base),
+      ]);
+      end = at + 4;
+    }
   } else throw invalid(`its row ${index} is not an operation`);
   if (row.length > end + 1)
     throw invalid(`its row ${index} has items after its operation`);

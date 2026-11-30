@@ -30,6 +30,22 @@ const orderedRowSchema = v.union([
     v.tupleWithRest([v.literal(2), nodeRefSchema], nodeRefSchema),
     v.maxLength(6),
   ),
+  // Deleting and moving letters (see `text.ts` in `@docukit/docnode`).
+  v.pipe(
+    v.tupleWithRest([v.literal(5), nodeRefSchema], nodeRefSchema),
+    v.maxLength(3),
+  ),
+  v.pipe(
+    v.tupleWithRest([v.literal(6), nodeRefSchema], nodeRefSchema),
+    v.maxLength(5),
+  ),
+  // Into the empty text of a key of a node.
+  v.tuple([
+    v.literal(6),
+    nodeRefSchema,
+    nodeRefSchema,
+    v.tuple([nodeRefSchema, v.string()]),
+  ]),
   // New nodes whose ids the batch counts: their types, or one type.
   v.pipe(
     v.tupleWithRest(

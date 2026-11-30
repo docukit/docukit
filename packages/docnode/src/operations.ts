@@ -332,11 +332,7 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         break;
       case 1:
         const start = doc.getNodeById(operation[1]);
-        // An id that is not of a node may be of a letter (see `text.ts`).
-        if (!start) {
-          doc["_textEngine"]?.delete(doc, operation[1], operation[2]);
-          break;
-        }
+        if (!start) break;
         try {
           start.to(doc.getNodeById(operation[2] || operation[1])!).delete();
         } catch {}
@@ -367,6 +363,12 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         break;
       case 4:
         doc["_textEngine"]?.insert(doc, operation);
+        break;
+      case 5:
+        doc["_textEngine"]?.delete(doc, operation[1], operation[2]);
+        break;
+      case 6:
+        doc["_textEngine"]?.move(doc, operation);
         break;
     }
   }
@@ -496,6 +498,7 @@ export type InsertOperation = [
 
 type DeleteOperation = [operation: 1, start: string, end: string | 0];
 
+/** A move of nodes from `start` to `end` (`0`: `start` only). */
 type MoveOperation = [
   operation: 2,
   start: string,
@@ -504,6 +507,33 @@ type MoveOperation = [
   prev: string | 0,
   next: string | 0,
 ];
+
+/** A delete of the letters from `first` to `last` (see `text.ts`). */
+type LettersDeleteOperation = [operation: 5, first: string, last: string | 0];
+
+/**
+ * A move of the letters from `first` to `last` (`0`: `first` only, see
+ * `text.ts`): right after `prev`, or if it is gone right before `next`. With
+ * `key`, into the empty text of that key of `node` (`0` for the root), or at
+ * its start if it has letters.
+ */
+export type LettersMoveOperation =
+  | [
+      operation: 6,
+      first: string,
+      last: string | 0,
+      prev: string | 0,
+      next: string | 0,
+    ]
+  | [
+      operation: 6,
+      first: string,
+      last: string | 0,
+      prev: 0,
+      next: 0,
+      node: string | 0,
+      key: string,
+    ];
 
 /**
  * An insert of letters (see `text.ts`): `text`, whose letters take the
@@ -533,7 +563,9 @@ export type OrderedOperation =
   | InsertOperation
   | DeleteOperation
   | MoveOperation
-  | TextOperation;
+  | TextOperation
+  | LettersDeleteOperation
+  | LettersMoveOperation;
 
 // TODO: not implemented yet
 // type ChangeTypeOperation = [
@@ -630,6 +662,21 @@ export type OrderedRow =
       parent?: NodeRef,
       prev?: NodeRef,
       next?: NodeRef,
+    ]
+  | readonly [op: 5, first: NodeRef, last?: NodeRef]
+  | readonly [
+      op: 6,
+      first: NodeRef,
+      last?: NodeRef,
+      prev?: NodeRef,
+      next?: NodeRef,
+    ]
+  /** A move of letters into the empty text of `key` of `node`. */
+  | readonly [
+      op: 6,
+      first: NodeRef,
+      last: NodeRef,
+      text: readonly [node: NodeRef, key: string],
     ];
 
 /**
