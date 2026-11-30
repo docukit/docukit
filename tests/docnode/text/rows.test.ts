@@ -152,6 +152,35 @@ describe("letter rows", () => {
     ]);
   });
 
+  test("a letter of the session of the whole letter before is its clock after a dot", () => {
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "abcd"));
+    const doc = replica();
+    const body = first(doc).state.body;
+    const [batch] = edit(doc, () => {
+      body.insert(1, "x");
+      body.insert(4, "y");
+    });
+    // Each between two letters made one after the other: `next` left out.
+    const [a, c] = decode(batch!)[0].map((op) => String(op[2]));
+    expect(batch!.slice(1)).toStrictEqual([
+      `${a}|x`,
+      `${c!.slice(c!.lastIndexOf("."))}|y`,
+    ]);
+    const other = replica();
+    other.applyOperations(batch!);
+    expect(bodies(other)).toStrictEqual(["axbcyd"]);
+  });
+
+  test("a clock after a dot needs a whole letter before it", () => {
+    expect(() => decode(["b.0", ".1|x"])).toThrowError(
+      "its row 1 names '.1' before a session",
+    );
+    expect(decode(["b.0", "a.1,a.2|x", ".3,.4|y"])[0]).toStrictEqual([
+      [4, "b.0", "a.1", "a.2", "x"],
+      [4, "b.1", "a.3", "a.4", "y"],
+    ]);
+  });
+
   test("a left out next is the letter made right after prev, or the end if that is the row's first", () => {
     expect(decode(["a.5", "-3|b"])[0]).toStrictEqual([
       [4, "a.5", "a.2", "a.3", "b"],
