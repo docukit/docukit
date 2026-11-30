@@ -11,7 +11,7 @@ const insertedNodesSchema = v.array(
   ]),
 );
 
-/** A row that inserts, deletes or moves nodes (see `Operations` in `@docukit/docnode`). */
+/** A row that inserts, deletes or moves nodes, or inserts letters (see `Operations` in `@docukit/docnode`). */
 const orderedRowSchema = v.union([
   v.pipe(
     v.tupleWithRest([v.literal(0), insertedNodesSchema], nodeRefSchema),
@@ -30,6 +30,27 @@ const orderedRowSchema = v.union([
     v.tupleWithRest([v.literal(2), nodeRefSchema], nodeRefSchema),
     v.maxLength(6),
   ),
+  // New nodes whose ids the batch counts: their types, or one type.
+  v.pipe(
+    v.tupleWithRest(
+      [
+        v.literal(4),
+        v.union([
+          v.string(),
+          v.array(
+            v.union([
+              v.string(),
+              v.tuple([v.string(), v.pipe(v.number(), v.integer())]),
+            ]),
+          ),
+        ]),
+      ],
+      nodeRefSchema,
+    ),
+    v.maxLength(5),
+  ),
+  // An insert of letters (see `text.ts` in `@docukit/docnode`).
+  v.string(),
 ]);
 
 /** The state patch: `[3, node, key, value, ...]`, the last row. Keys are strings. */
