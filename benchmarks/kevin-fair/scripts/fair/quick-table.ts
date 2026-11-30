@@ -4,15 +4,18 @@
 //  - Two groups, because every subject of a process must run the same rows (they share one seeded random generator,
 //    and the harness stops at the first row a subject cannot run): text rows (B1.1-B1.7, B2.1-B2.4, B3.5, B4) with the
 //    versions that have `text()`, and tree rows (B1.8-B1.11, B3.1-B3.4) with every version. Yjs runs in both.
-//  - Timed cells (load without forced GC, memory, time, save): paired rounds as in quick-compare.ts, no waiting for a
+//  - Timed cells (load without forced GC, time, save; T pass): paired rounds as in quick-compare.ts, no waiting for a
 //    quiet machine, looks at 6 and 12 rounds with 99 % intervals; a row leaves when all its cells are decided. Against
 //    "the better Yjs": the larger of the two ratios, with the interval [max of the lower ends, max of the upper ends].
-//  - Exact cells (bytes per update, stored doc gzip and uncompressed): one pass (MODE=extra, no warm-up).
+//  - Memory (M pass): memFairWarm from its own processes (MODE=memory, MEM_ROUNDS pairs, default 6), forced GC allowed.
+//  - Exact cells (bytes per update, stored doc gzip and uncompressed; S pass): one seeded pass, no warm-up.
+//  - The machine-wide lock (machine.ts) for the whole command.
 //  - Yjs cache: Yjs does not change between runs, and Yjs 14 in B4 is most of the time (~9 s per pass). A run that
-//    measures Yjs stores its samples in out/yjs-cache.json, keyed by the rows, the harness files, the Yjs versions,
-//    Node and the warm-up; later runs reuse them and run only DocNode. Those comparisons are not paired (Welch's
-//    interval), so load that differs between the runs moves them; the table says the cache's date. `--fresh-yjs`
-//    measures Yjs again (do it for numbers that close a milestone, or when the machine's load changed a lot).
+//    measures Yjs stores its samples in out/yjs-cache.json, keyed by the fingerprint of every input (rows, harness
+//    files with the B4 trace, the Yjs versions, Node, the warm-up, the seeded id sources); later runs reuse them and run
+//    only DocNode. A cached reference never decides a timing cell (README rule 16): those cells say "no verdict: the
+//    reference was not measured in the same run". Sizes (exact) and memory may use it. `--fresh-yjs` measures Yjs again
+//    and gives the timing cells their verdicts.
 //
 // usage: node scripts/fair/quick-table.ts <name>=<ref> [<name>=<ref> ...] [--rows "[B4],[B1.1]"] [--fresh-yjs]
 //   example: node scripts/fair/quick-table.ts antes=origin/main despues=docnode/m2-4-text-move
@@ -27,6 +30,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { resolve } from "node:path";
+import { acquireLock, machineState } from "./machine.ts";
+import {
+  CLEAN,
+  FLAG_BIMODAL,
+  NO_VERDICT_UNPAIRED,
+  ROW_TEXT,
+  bimodal,
+  relevance,
+  warningOf,
+  type Rel,
+} from "./publish.ts";
 import { med } from "./stats.ts";
 import {
   W,
@@ -36,6 +50,7 @@ import {
   outcomeOf,
   paired,
   runRounds,
+  sizeOf,
   treeOf,
   valuesOf,
   TINY_MS,
@@ -93,10 +108,12 @@ const want = (r: string) => !rowsFlag || rowsFlag.includes(r);
 /** Timed columns: name, key of the sample. */
 const TIMED = [
   ["load", "loadNoGc exact"],
-  ["mem", "memFair"],
   ["time", "time exact"],
   ["save", "encodeTime exact"],
 ] as const;
+/** Memory: its own pass (MODE=memory), the second load. */
+const MEM_KEY = "memFairWarm";
+const MEM_ROUNDS = Number(process.env.MEM_ROUNDS ?? 6);
 const EXACT = ["bytes", "docGzip", "docRaw"] as const;
 const LOOKS = [
   { rounds: 6, level: 0.99 },
@@ -106,6 +123,9 @@ const LOOKS = [
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const DIR = resolve(process.env.OUT_DIR ?? `${W}/out/quick-table/${stamp}`);
 mkdirSync(DIR, { recursive: true });
+// The lock first: the bundles below have fixed names that another session's run would overwrite.
+acquireLock("quick-table");
+const machineStart = machineState();
 for (const v of versions) bundle(`qt-${v.name}`, v.tree);
 const lib = (name: string) => `qt-${name}`;
 
@@ -123,22 +143,26 @@ const fingerprint = (() => {
   const hash = createHash("sha1");
   const lib = `${W}/cb/js-lib-fair`;
   for (const f of readdirSync(lib).sort())
-    if (f.endsWith(".js") && f !== "b4-editing-trace.js")
-      hash.update(readFileSync(`${lib}/${f}`));
+    if (f.endsWith(".js")) hash.update(readFileSync(`${lib}/${f}`));
   for (const f of [
     "cb/benchmarks/yjs/factory.js",
     "cb/benchmarks/yjs14/factory.js",
     "cb/node_modules/yjs/package.json",
     "cb/benchmarks/yjs14/node_modules/yjs/package.json",
+    "scripts/fair/seeded-random.ts",
+    "scripts/fair/child.ts",
   ])
     if (existsSync(`${W}/${f}`)) hash.update(readFileSync(`${W}/${f}`));
-  hash.update(`${process.version} warm ${process.env.FAIR_WARM ?? "2"}`);
+  hash.update(
+    `method 2026-11-29 S/T/M · ${process.version} warm ${process.env.FAIR_WARM ?? "2"} mem ${MEM_ROUNDS}`,
+  );
   return hash.digest("hex").slice(0, 12);
 })();
 type CacheEntry = {
   date: string;
   loadMedian: number;
   samples: Record<string, Record<string, Sample[]>>;
+  mem: Record<string, Record<string, Sample[]>>;
   extra: Record<string, Record<string, Record<string, unknown>>>;
 };
 const CACHE_FILE = `${W}/out/yjs-cache.json`;
@@ -156,11 +180,15 @@ type Cell = {
   ci?: [number, number];
   rounds?: number;
   spread?: number;
-  values: Record<string, number>;
+  values: { docnode: number; yjs13: number; yjs14: number };
+  flags?: string[];
+  /** "same run" when the reference was measured in the same rounds, else "cache" (never decides a timing cell). */
+  pairing?: "same run" | "cache";
 };
 /** row -> column -> version -> cell */
 const cells: Record<string, Record<string, Record<string, Cell>>> = {};
 const loads: number[] = [];
+let capReached = false;
 
 /** One timed cell of a version against the better Yjs. */
 function timedCell(
@@ -185,17 +213,30 @@ function timedCell(
     Math.max(a.ci[0], b.ci[0]),
     Math.max(a.ci[1], b.ci[1]),
   ];
+  const memory = key === MEM_KEY;
   const tiny =
-    key !== "memFair" &&
+    !memory &&
     values.docnode < TINY_MS &&
     Math.min(values.yjs13, values.yjs14) < TINY_MS;
+  const flags: string[] = [];
+  if (!memory && bimodal([...mine.values()])) flags.push(FLAG_BIMODAL);
+  // A timing cell decides only against a reference measured in the same rounds (README rule 16).
+  const outcome = tiny
+    ? "tiny"
+    : yjsStore && !memory
+      ? NO_VERDICT_UNPAIRED
+      : capReached && !memory
+        ? "no verdict: busy machine"
+        : outcomeOf(ci);
   return {
-    outcome: tiny ? "tiny" : outcomeOf(ci),
+    outcome,
     pct,
     ci,
     rounds: Math.min(a.rounds, b.rounds),
     spread: Math.max(a.spread, b.spread),
     values,
+    flags,
+    pairing: yjsStore ? "cache" : "same run",
   };
 }
 
@@ -228,8 +269,14 @@ for (const g of groups) {
       store,
       done,
     );
-    loads.push(...seen);
-    groupLoads.push(...seen);
+    if (seen.capReached) {
+      capReached = true;
+      log(
+        "WARNING: block-replacement cap reached (busy machine): timing cells give no verdict",
+      );
+    }
+    loads.push(...seen.loads);
+    groupLoads.push(...seen.loads);
     done = look.rounds;
     for (const row of active)
       for (const [col, key] of TIMED)
@@ -245,8 +292,31 @@ for (const g of groups) {
         }),
       ),
     );
-    if (active.length === 0) break;
+    if (active.length === 0 || capReached) break;
   }
+  // Memory: its own processes, forced GC allowed there only.
+  log(`${g.id}: memory, ${MEM_ROUNDS} pairs`);
+  const memStore: Store = new Map();
+  runRounds(
+    `${DIR}/${g.id}-mem.json`,
+    subjects,
+    g.rows,
+    MEM_ROUNDS,
+    memStore,
+    0,
+    { MODE: "memory" },
+  );
+  let yjsMem: Store | undefined;
+  if (cached) {
+    yjsMem = new Map();
+    for (const [row, byLib] of Object.entries(cached.mem ?? {}))
+      yjsMem.set(row, new Map(Object.entries(byLib)));
+  }
+  for (const row of g.rows)
+    for (const v of g.versions) {
+      const c = timedCell(memStore, yjsMem, row, MEM_KEY, v.name, 0.95);
+      if (c) ((cells[row] ??= {}).mem ??= {})[v.name] = c;
+    }
   // Exact cells: one pass, one process per row.
   log(`${g.id}: bytes and stored doc`);
   const extra: Store = new Map();
@@ -259,12 +329,15 @@ for (const g of groups) {
       date: new Date().toISOString(),
       loadMedian: groupLoads.length ? med(groupLoads) : 0,
       samples: {},
+      mem: {},
       extra: {},
     };
     for (const row of g.rows)
       for (const y of YJS) {
         const list = store.get(row)?.get(y);
         if (list) (entry.samples[row] ??= {})[y] = list;
+        const memList = memStore.get(row)?.get(y);
+        if (memList) (entry.mem[row] ??= {})[y] = memList;
         const raw = extra.get(row)?.get(y)?.[0]?.raw;
         if (raw) (entry.extra[row] ??= {})[y] = raw;
       }
@@ -282,12 +355,7 @@ for (const g of groups) {
     for (const v of g.versions) {
       const m = get(lib(v.name));
       if (!m) continue;
-      const of = (raw: Record<string, unknown>, col: string) =>
-        col === "bytes"
-          ? Number(raw.updates)
-            ? Number(raw.bytes) / Number(raw.updates)
-            : NaN
-          : Number(raw[col]);
+      const of = sizeOf;
       for (const col of EXACT) {
         const values = {
           docnode: of(m, col),
@@ -320,7 +388,10 @@ const summary = {
     text: hasText(v.tree),
   })),
   looks: LOOKS,
+  memRounds: MEM_ROUNDS,
   load: { median: loadMedian, max: maxLoad },
+  machine: { start: machineStart, end: machineState() },
+  capReached,
   cells,
 };
 writeFileSync(`${DIR}/summary.json`, JSON.stringify(summary, null, 2));
@@ -342,30 +413,7 @@ for (const [row, byCol] of Object.entries(cells))
 writeFileSync(ledgerFile, JSON.stringify(ledger, null, 2));
 
 // ------------------------------------------------------------------ the artifact's table
-const ROW_TEXT: Record<string, [string, "hi" | "mid" | "lo"]> = {
-  "[B4]": ["editar un paper real (260.000 ediciones)", "hi"],
-  "[B1.1]": ["tipear al final", "mid"],
-  "[B1.2]": ["pegar un texto", "mid"],
-  "[B1.3]": ["tipear al revés", "lo"],
-  "[B1.4]": ["letras al azar", "mid"],
-  "[B1.5]": ["palabras al azar", "mid"],
-  "[B1.6]": ["pegar y borrar todo", "mid"],
-  "[B1.7]": ["insertar y borrar al azar", "mid"],
-  "[B2.1]": ["dos escriben a la vez al principio", "lo"],
-  "[B2.2]": ["dos escriben letras al azar", "mid"],
-  "[B2.3]": ["dos escriben palabras al azar", "mid"],
-  "[B2.4]": ["dos insertan y borran", "mid"],
-  "[B3.5]": ["465 escriben texto a la vez", "mid"],
-  "[B1.8]": ["agregar números al final", "lo"],
-  "[B1.9]": ["pegar una lista", "lo"],
-  "[B1.10]": ["agregar números al principio", "lo"],
-  "[B1.11]": ["números al azar", "lo"],
-  "[B3.1]": ["465 escriben un número", "lo"],
-  "[B3.2]": ["465 escriben un objeto", "lo"],
-  "[B3.3]": ["465 escriben un string", "lo"],
-  "[B3.4]": ["465 insertan en lista", "lo"],
-};
-const COLUMNS: [string, string, "hi" | "mid" | "lo"][] = [
+const COLUMNS: [string, string, Rel][] = [
   ["bytes", "bytes por update<br><small>sin comprimir</small>", "hi"],
   ["docGzip", "documento<br><small>gzip</small>", "hi"],
   ["docRaw", "documento<br><small>sin comprimir</small>", "hi"],
@@ -374,7 +422,6 @@ const COLUMNS: [string, string, "hi" | "mid" | "lo"][] = [
   ["time", "tiempo", "mid"],
   ["save", "guardar", "lo"],
 ];
-const RANK = { hi: 2, mid: 1, lo: 0 };
 const PILL = { hi: "alta", mid: "media", lo: "baja" };
 const es = (n: number, d: number) =>
   n.toLocaleString("es-AR", {
@@ -391,20 +438,22 @@ const unit = (col: string, v: number) => {
     return v >= 1e6 ? `${es(v / 1e6, 2)} MB` : `${es(v / 1e3, 1)} kB`;
   return `${es(v, 2)} ms`;
 };
+// A tie ("empate", class eq) and no verdict (class nv, with its visible warning) are never shown the same way.
 const WORD: Record<string, string> = {
   better: "gana",
   worse: "pierde",
   same: "empate",
-  inconclusive: "no concluyente",
+  inconclusive: "sin veredicto",
   tiny: "sin veredicto (las dos medias bajo 0,1 ms)",
+  [NO_VERDICT_UNPAIRED]: "sin veredicto (Yjs no se midió en la misma corrida)",
+  "no verdict: busy machine": "sin veredicto (máquina ocupada)",
 };
 const CLASS: Record<string, string> = {
   better: "good",
   worse: "bad",
   same: "eq",
-  inconclusive: "eq",
-  tiny: "eq",
 };
+let warned = 0;
 const commitOf = (name: string) =>
   versions.find((v) => v.name === name)!.tree.commit;
 const day = new Date(date).toLocaleString("es-AR", {
@@ -418,7 +467,7 @@ const tables = versions.map((v) => {
   const body = [...TEXT_ROWS, ...TREE_ROWS]
     .filter(want)
     .map((row) => {
-      const [text, rowRel] = ROW_TEXT[row]!;
+      const [text, rowRel] = ROW_TEXT[row] ?? [row, "lo" as Rel];
       const rounds = Math.max(
         0,
         ...TIMED.map(([col]) => cells[row]?.[col]?.[v.name]?.rounds ?? 0),
@@ -426,9 +475,9 @@ const tables = versions.map((v) => {
       const yjsNote = usedCache.length
         ? `Yjs del caché del ${usedCache.map((c) => new Date(c.date).toLocaleString("es-AR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })).join(" y ")} (carga ${usedCache.map((c) => es(c.loadMedian, 1)).join(" y ")}; no en pares)`
         : "Yjs en la misma corrida, en pares";
-      const ageTip = `Medido el ${day} · modo rápido · ${v.name} = ${v.tree.label} (${commitOf(v.name)}) contra Yjs 13 y Yjs 14 · ${rounds ? `${rounds} rondas, 2 pasadas de calentamiento` : "sin rondas"} · ${yjsNote} · carga mediana ${es(loadMedian, 1)} (máx. ${es(maxLoad, 1)}) · bytes y tamaño: exactos`;
+      const ageTip = `Medido el ${day} · modo rápido · ${v.name} = ${v.tree.label} (${commitOf(v.name)}) contra Yjs 13 y Yjs 14 · ${rounds ? `${rounds} rondas, 2 pasadas de calentamiento, sin GC forzado` : "sin rondas"} · memoria en procesos aparte, ${MEM_ROUNDS} rondas · ${yjsNote} · carga mediana ${es(loadMedian, 1)} (máx. ${es(maxLoad, 1)}) · bytes y tamaño: exactos, ids con semilla`;
       const first = `<td><b>${row.slice(1, -1)}</b> <span class="sub">${text}</span> <span class="pill ${rowRel}">${PILL[rowRel]}</span> <span class="age" data-date="${date}" data-tip="${ageTip}" tabindex="0"></span></td>`;
-      const tds = COLUMNS.map(([col, , colRel]) => {
+      const tds = COLUMNS.map(([col]) => {
         const c = cells[row]?.[col]?.[v.name];
         if (!c) {
           const why =
@@ -437,12 +486,20 @@ const tables = versions.map((v) => {
               : "Sin dato";
           return `<td class="na" data-tip="${why}" tabindex="0">—</td>`;
         }
-        const dim = Math.min(RANK[rowRel], RANK[colRel]) === 0 ? " dim" : "";
+        const dim = relevance(row, col) === "lo" ? " dim" : "";
         const margin = c.ci
           ? ` · margen [${sgnPct(c.ci[0])}, ${sgnPct(c.ci[1])}] · ${c.rounds} rondas`
           : " · exacto";
-        const tip = `DocNode ${unit(col, c.values.docnode)} · Yjs 13 ${unit(col, c.values.yjs13)} · Yjs 14 ${unit(col, c.values.yjs14)} · ${WORD[c.outcome]}${margin}`;
-        return `<td class="pc ${CLASS[c.outcome]}${dim}" data-tip="${tip}" tabindex="0">${sgnPct(c.pct)}</td>`;
+        const warning = c.ci
+          ? warningOf({
+              outcome: c.outcome === "tiny" ? "tiny" : c.outcome,
+              ci: c.ci,
+              flags: c.flags,
+            })
+          : undefined;
+        if (warning) warned++;
+        const tip = `DocNode ${unit(col, c.values.docnode)} · Yjs 13 ${unit(col, c.values.yjs13)} · Yjs 14 ${unit(col, c.values.yjs14)} · ${WORD[c.outcome] ?? c.outcome}${margin}`;
+        return `<td class="pc ${CLASS[c.outcome] ?? "nv"}${dim}" data-tip="${tip}" tabindex="0">${sgnPct(c.pct)}${warning ? `<br><small class="warn">${warning}</small>` : ""}</td>`;
       }).join("");
       return `<tr>${first}${tds}</tr>`;
     })
@@ -450,7 +507,11 @@ const tables = versions.map((v) => {
   return `<div class="scroll cmp-t" data-s="${v.name}"${v === versions[0] ? "" : " hidden"}><table class="pct"><thead>${head}</thead><tbody>\n${body}\n</tbody></table></div>`;
 });
 const buttons = `<div class="subjects" role="group" aria-label="Versión de DocNode">${versions.map((v, i) => `<button type="button" data-s="${v.name}" aria-pressed="${i === 0}">${v.name}</button>`).join("")}</div>`;
-writeFileSync(`${DIR}/table.html`, `${buttons}\n${tables.join("\n")}\n`);
+const footer = `<p class="note">${warned ? `⚠ ${warned} celda${warned > 1 ? "s" : ""} con aviso` : CLEAN.es}</p>`;
+writeFileSync(
+  `${DIR}/table.html`,
+  `${buttons}\n${tables.join("\n")}\n${footer}\n`,
+);
 
 console.log(`\nwrote ${DIR}/summary.json and table.html`);
 console.log(
@@ -462,7 +523,7 @@ for (const v of versions) {
     const line = COLUMNS.map(([col]) => {
       const c = cells[row]?.[col]?.[v.name];
       return c
-        ? `${col} ${c.pct.toFixed(0)}%${c.outcome === "inconclusive" ? "?" : ""}`
+        ? `${col} ${c.pct.toFixed(0)}%${CLASS[c.outcome] ? "" : "?"}`
         : `${col} -`;
     }).join(" | ");
     console.log(`${row} ${line}`);

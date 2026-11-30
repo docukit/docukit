@@ -1,7 +1,10 @@
-// App-shaped documents probe (synthetic, seeded content). `make` builds and saves a document; `measure` loads it in a
-// fresh process and times load / save, with FAIR_IC=1 also the thread's instruction count of each window.
-// node --expose-gc --max-old-space-size=2048 <bundle> make <kind> <file>
-// node --expose-gc --max-old-space-size=2048 <bundle> measure <kind> <file> <out.json>
+// App-shaped documents probe (synthetic, seeded content). `make` builds and saves a document (docs.ts runs it with
+// seeded-random.ts, so DocNode's own ids are the same in every run); `measure` loads it in a fresh process and times
+// load / save, with FAIR_IC=1 also the thread's instruction count of each window, and never forces a GC (T pass);
+// `memory` measures the heap of a first and a second load in its own process, with forced GC (M pass).
+// node --max-old-space-size=2048 --import <seeded-random.ts> <bundle> make <kind> <file>
+// node --max-old-space-size=2048 <bundle> measure <kind> <file> <out.json>
+// node --expose-gc --max-old-space-size=2048 <bundle> memory <kind> <file> <out.json>
 // env FAIR_WARM (default 2): warm-up loads and saves before the measured ones.
 // kinds: explorer-ulid (file-explorer tree, 2,000 nodes, ULID ids from a custom generator), explorer
 // (same tree, DocNode's default ids), lexical (~10,000 docnode-lexical nodes).
@@ -173,11 +176,12 @@ if (mode === "make") {
   const text = make(kind);
   writeFileSync(file, text);
   writeFileSync(file + ".id", lastRootId);
-} else {
+} else if (mode === "memory") {
   const text = readFileSync(file, "utf8");
-  const g = (globalThis as any).gc as () => void;
-  // Warm-up (FAIR_WARM, default 2): load and save the same document first, so the code is already optimized.
   const id = readFileSync(file + ".id", "utf8");
+  const g = (globalThis as { gc?: () => void }).gc;
+  if (!g) throw new Error("memory mode needs --expose-gc");
+  // The same warm-up as the timing process, so compiled code is not counted as document memory.
   for (let w = 0; w < Number(process.env.FAIR_WARM ?? 2); w++) {
     const warm = Doc.fromJSON({ ...configs[kind](), id }, JSON.parse(text));
     warm.forceCommit();
@@ -186,22 +190,46 @@ if (mode === "make") {
   g();
   g();
   const h0 = process.memoryUsage().heapUsed;
+  let json: unknown = JSON.parse(text);
+  const doc = Doc.fromJSON({ ...configs[kind](), id }, json as never);
+  doc.forceCommit();
+  json = undefined;
+  g();
+  g();
+  const memFair = process.memoryUsage().heapUsed - h0;
+  // Data memory without the code compiled on the first load: a second load.
+  g();
+  g();
+  const h2 = process.memoryUsage().heapUsed;
+  let json2: unknown = JSON.parse(text);
+  const doc2 = Doc.fromJSON({ ...configs[kind](), id }, json2 as never);
+  doc2.forceCommit();
+  json2 = undefined;
+  g();
+  g();
+  const memWarm = process.memoryUsage().heapUsed - h2;
+  Object.assign(globalThis, { keep: doc, keep2: doc2 });
+  writeFileSync(out, JSON.stringify({ kind, memFair, memWarm }));
+} else {
+  const text = readFileSync(file, "utf8");
+  // Timing (T pass): no forced GC anywhere, warm-up included; memory is the `memory` mode, in another process.
+  // Warm-up (FAIR_WARM, default 2): load and save the same document first, so the code is already optimized.
+  const id = readFileSync(file + ".id", "utf8");
+  for (let w = 0; w < Number(process.env.FAIR_WARM ?? 2); w++) {
+    const warm = Doc.fromJSON({ ...configs[kind](), id }, JSON.parse(text));
+    warm.forceCommit();
+    JSON.stringify(warm.toJSON());
+  }
   const i0 = ins();
   const t0 = performance.now();
   let json: any = JSON.parse(text);
   const tp = performance.now();
   const ip = ins();
-  const doc = Doc.fromJSON(
-    { ...configs[kind](), id: readFileSync(file + ".id", "utf8") },
-    json,
-  );
+  const doc = Doc.fromJSON({ ...configs[kind](), id }, json);
   doc.forceCommit();
   const t1 = performance.now();
   const i1 = ins();
   json = undefined;
-  g();
-  g();
-  const h1 = process.memoryUsage().heapUsed;
   const nodes = (doc as any)._nodeMap.size;
   const j0 = ins();
   const t2 = performance.now();
@@ -212,21 +240,6 @@ if (mode === "make") {
   const t3 = performance.now();
   const i3 = ins();
   const gz = gzipSync(Buffer.from(saved), { level: 9 }).length;
-  // Data memory without the code compiled on the first load: a second load.
-  g();
-  g();
-  const h2 = process.memoryUsage().heapUsed;
-  let json2: any = JSON.parse(text);
-  const doc2 = Doc.fromJSON(
-    { ...configs[kind](), id: readFileSync(file + ".id", "utf8") },
-    json2,
-  );
-  doc2.forceCommit();
-  json2 = undefined;
-  g();
-  g();
-  const memWarm = (process.memoryUsage().heapUsed - h2) / nodes;
-  (globalThis as any).keep2 = doc2;
   const r: Record<string, unknown> = {
     kind,
     nodes,
@@ -238,8 +251,6 @@ if (mode === "make") {
     fromJSON: t1 - tp,
     toJSON: ts - t2,
     stringify: t3 - ts,
-    memFair: h1 - h0,
-    memWarm: memWarm * nodes,
     roundTrip: saved === text,
   };
   if (IC)

@@ -9,13 +9,15 @@
 //   --smoke: 5 rounds, one run, no instructions. It names the cells that may have changed by more than 15 %, with no
 //   numbers, so that nobody reads it as a result: short runs move with GC and JIT timing (rules 5 and 6 in the
 //   README). Small probes may flag, never decide. Confirm with a full run.
-// env: OUT_DIR (default out/docnode-compare), ROUNDS (30), IC_ROUNDS (15), QUIET_LOAD (4): before each run, wait up to
-//   30 minutes for the 1-minute load average to drop under it, so that a busy machine does not burn the run.
+// env: OUT_DIR (default out/docnode-compare), ROUNDS (30), IC_ROUNDS (15).
+// It holds the machine-wide lock (machine.ts) from the bundles to the end, never waits for a quiet machine and never
+// repeats a run: run.ts replaces whole paired blocks by its fixed rule, and a run that reaches the replacement cap
+// gives "no verdict: busy machine" (README rule 10). A decided cell also needs a margin of at most ±5 points (rule 16).
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
-import { loadavg } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { acquireLock } from "./machine.ts";
 import { mean, num } from "./stats.ts";
 
 const W = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -29,7 +31,6 @@ if (!baseTree || !newTree)
 const DIR = resolve(process.env.OUT_DIR ?? `${W}/out/docnode-compare`);
 const ROUNDS = process.env.ROUNDS ?? "30";
 const IC_ROUNDS = process.env.IC_ROUNDS ?? "15";
-const QUIET_LOAD = Number(process.env.QUIET_LOAD ?? 4);
 const BASE = "dc-base",
   NEW = "dc-new";
 const ROWS = "[B1.8],[B1.9],[B1.10],[B1.11],[B3.1],[B3.2],[B3.3],[B3.4]";
@@ -41,6 +42,8 @@ const COLS = [
 ] as const;
 mkdirSync(DIR, { recursive: true });
 mkdirSync(`${W}/bundles`, { recursive: true });
+// The lock first: the bundles below have fixed names that another session's run would overwrite.
+acquireLock("docnode-compare.ts");
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 const node = (
   script: string,
@@ -65,31 +68,19 @@ for (const [name, tree] of [
   )
     throw new Error(`could not bundle ${tree}`);
 
-const sleep = (ms: number) =>
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const waitQuiet = () => {
-  const until = Date.now() + 30 * 60_000;
-  while (loadavg()[0] > QUIET_LOAD && Date.now() < until) {
-    log(`load ${loadavg()[0].toFixed(1)} > ${QUIET_LOAD}: waiting`);
-    sleep(30_000);
-  }
-};
-// run.ts exits with 3 when the machine was busy (rule 10): wait and repeat, up to 3 times. A run still busy keeps
-// `meta.repeat`, and ic-compare.ts gives its cells "no verdict: busy machine".
+// run.ts exits with 3 when it reached its block-replacement cap (rule 10): that run keeps `meta.repeat`, and
+// ic-compare.ts gives its cells "no verdict: busy machine".
 const run = (out: string, env: Record<string, string>) => {
-  for (let i = 1; i <= 3; i++) {
-    waitQuiet();
-    log("start", out, i > 1 ? `(try ${i})` : "");
-    const status = node(`${W}/scripts/fair/run.ts`, [], {
-      OUT: out,
-      SUBJECTS: `${BASE},${NEW}`,
-      ROWS,
-      ...env,
-    });
-    if (status === 0) return true;
-    if (status !== 3) throw new Error(`run.ts failed (${status}) for ${out}`);
-  }
-  return false;
+  log("start", out);
+  const status = node(`${W}/scripts/fair/run.ts`, [], {
+    OUT: out,
+    SUBJECTS: `${BASE},${NEW}`,
+    ROWS,
+    ...env,
+  });
+  if (status === 3) return false;
+  if (status !== 0) throw new Error(`run.ts failed (${status}) for ${out}`);
+  return true;
 };
 
 if (smoke) {
@@ -145,5 +136,5 @@ for (const [row, cols] of Object.entries<any>(summary.kevin))
   }
 if (!ok)
   console.log(
-    '\nWARNING: the machine stayed busy (load > 6 in more than a quarter of the processes) in at least one run. Its cells say "no verdict: busy machine"; run again on a quiet machine.',
+    '\nWARNING: at least one run reached its block-replacement cap (busy machine). Its cells say "no verdict: busy machine".',
   );

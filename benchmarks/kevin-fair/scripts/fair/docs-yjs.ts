@@ -1,9 +1,11 @@
 // App-shaped documents probe for Yjs (same content as the DocNode probe: docs-yjs-tree.ts, the same seeded tree).
-// node --expose-gc --max-old-space-size=2048 docs-yjs.ts make <yjs13|yjs14> <kind> <file>
-// node --expose-gc --max-old-space-size=2048 docs-yjs.ts measure <yjs13|yjs14> <kind> <file> <out.json>
+// node --max-old-space-size=2048 --import <seeded-random.ts> docs-yjs.ts make <yjs13|yjs14> <kind> <file>
+// node --max-old-space-size=2048 docs-yjs.ts measure <yjs13|yjs14> <kind> <file> <out.json>
+// node --expose-gc --max-old-space-size=2048 docs-yjs.ts memory <yjs13|yjs14> <kind> <file> <out.json>
 // env FAIR_WARM (default 2): warm-up loads and saves before the measured ones.
-// `measure` has the same windows as the DocNode probe, in a fresh process: load the stored doc (applyUpdateV2),
-// memory (first load and, after a throw-away load, the warm one), then save (encodeStateAsUpdateV2 of the loaded doc), gzip.
+// `measure` (T pass, never forces a GC) has the same windows as the DocNode probe, in a fresh process: load the stored
+// doc (applyUpdateV2), then save (encodeStateAsUpdateV2 of the loaded doc), gzip. `memory` (M pass, its own process,
+// forced GC): the heap of a first load and of a second one.
 import { readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { resolve } from "node:path";
@@ -60,49 +62,55 @@ if (mode === "make") {
 } else {
   const bytes = new Uint8Array(readFileSync(file));
   const nodes = Number(readFileSync(file + ".nodes", "utf8"));
-  const g = (globalThis as any).gc as () => void;
   // Warm-up (FAIR_WARM, default 2): load and save the same document first, so the code is already optimized.
   for (let w = 0; w < Number(process.env.FAIR_WARM ?? 2); w++) {
     const warm = new Y.Doc();
     Y.applyUpdateV2(warm, bytes);
     Y.encodeStateAsUpdateV2(warm);
   }
-  g();
-  g();
-  const h0 = process.memoryUsage().heapUsed;
-  const t0 = performance.now();
-  const doc = new Y.Doc();
-  Y.applyUpdateV2(doc, bytes);
-  const t1 = performance.now();
-  g();
-  g();
-  const h1 = process.memoryUsage().heapUsed;
-  const t2 = performance.now();
-  const saved: Uint8Array = Y.encodeStateAsUpdateV2(doc);
-  const t3 = performance.now();
-  const gz = gzipSync(saved, { level: 9 }).length;
-  g();
-  g();
-  const h2 = process.memoryUsage().heapUsed;
-  const doc2 = new Y.Doc();
-  Y.applyUpdateV2(doc2, bytes);
-  g();
-  g();
-  const memWarm = process.memoryUsage().heapUsed - h2;
-  (globalThis as any).keep2 = doc2;
-  (globalThis as any).keep = doc;
-  writeFileSync(
-    out,
-    JSON.stringify({
-      kind,
-      nodes,
-      raw: saved.length,
-      gzip: gz,
-      load: t1 - t0,
-      save: t3 - t2,
-      memFair: h1 - h0,
-      memWarm,
-    }),
-  );
+  if (mode === "memory") {
+    const g = (globalThis as { gc?: () => void }).gc;
+    if (!g) throw new Error("memory mode needs --expose-gc");
+    g();
+    g();
+    const h0 = process.memoryUsage().heapUsed;
+    const doc = new Y.Doc();
+    Y.applyUpdateV2(doc, bytes);
+    g();
+    g();
+    const memFair = process.memoryUsage().heapUsed - h0;
+    g();
+    g();
+    const h2 = process.memoryUsage().heapUsed;
+    const doc2 = new Y.Doc();
+    Y.applyUpdateV2(doc2, bytes);
+    g();
+    g();
+    const memWarm = process.memoryUsage().heapUsed - h2;
+    Object.assign(globalThis, { keep: doc, keep2: doc2 });
+    writeFileSync(out, JSON.stringify({ kind, memFair, memWarm }));
+  } else {
+    // Timing: no forced GC anywhere.
+    const t0 = performance.now();
+    const doc = new Y.Doc();
+    Y.applyUpdateV2(doc, bytes);
+    const t1 = performance.now();
+    const t2 = performance.now();
+    const saved: Uint8Array = Y.encodeStateAsUpdateV2(doc);
+    const t3 = performance.now();
+    const gz = gzipSync(saved, { level: 9 }).length;
+    Object.assign(globalThis, { keep: doc });
+    writeFileSync(
+      out,
+      JSON.stringify({
+        kind,
+        nodes,
+        raw: saved.length,
+        gzip: gz,
+        load: t1 - t0,
+        save: t3 - t2,
+      }),
+    );
+  }
 }
 process.exit(0);

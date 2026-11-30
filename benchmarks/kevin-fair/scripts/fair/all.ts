@@ -1,8 +1,11 @@
-// The whole fair measurement, one process at a time: runs A and B (Kevin rows + G1.8 and G1.9), the GC diagnostics
-// pass, the bytes pass, the instruction pass, then the statistics. Repeats a run when the machine was busy (exit code
-// 3 of run.ts); a run still busy after the last try keeps `meta.repeat`, and its cells get "no verdict: busy machine".
+// Full tier (README "Full method"): the whole fair measurement, one process at a time, under the machine-wide lock:
+// runs A and B (T pass, Kevin rows + G1.8 and G1.9), the GC diagnostics pass, the sizes pass (S), the memory pass (M),
+// the instruction pass, then the statistics. Nothing waits for a quiet machine and no run is repeated: run.ts replaces
+// whole paired blocks by its fixed rule, and a run that reaches the replacement cap keeps `meta.repeat`, so its cells
+// get "no verdict: busy machine".
 // usage: SUBJECTS=yjs13,yjs14,<base>,<new> BASE=<base> NEW=<new> node scripts/fair/all.ts [steps]
-//   steps = comma list of: runs,gc,extra,ic,compare (default: all of these), and the optional confirmation steps:
+//   steps = comma list of: runs,gc,sizes,mem,ic,compare (default: all of these; `extra` = `sizes`), and the optional
+//   confirmation steps:
 //     confirm: a separate 60 + 60 round run (same protocol, same rows) for the cells named in CONFIRM, for example
 //              CONFIRM="B1.11:save,G1.9:time" (columns: loadNoGc, time, save). Decides those cells on its own with
 //              97.5 % intervals; the report shows both.
@@ -11,7 +14,8 @@
 //   Run `compare` again after `confirm` or `heap2`.
 // env: W (work folder, default: benchmarks/kevin-fair), OUT_DIR (default: $W/out/fair), SUBJECTS (required: the Yjs
 //      names plus bundle names in $W/bundles), BASE and NEW (the two DocNode bundles of the instruction pass),
-//      ROUNDS (30), GC_ROUNDS (30), EXTRA_ROUNDS (5), IC_ROUNDS (15), CONFIRM_ROUNDS (60), CONFIRM,
+//      ROUNDS (30), GC_ROUNDS (30), MEM_ROUNDS (15 pairs; to calibrate among 5/15/30, README rule 8), SEEDS (the
+//      inputs of the sizes pass, default "1"), IC_ROUNDS (15), CONFIRM_ROUNDS (60), CONFIRM,
 //      TEXT_SUBJECTS (the Yjs names plus the bundles that have `text()`): adds the text set (B1.1-B1.7, B2.1-B2.4,
 //      B3.5, B4). A separate set because every subject of a process must run the same rows: they share one seeded
 //      random generator, and the harness stops at the first row a subject cannot run.
@@ -20,11 +24,14 @@ import { spawnSync } from "node:child_process";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { acquireLock } from "./machine.ts";
 import { phase } from "./wall.ts";
 const W =
   process.env.W ?? resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const DIR = process.env.OUT_DIR ?? `${W}/out/fair`;
-const steps = (process.argv[2] ?? "runs,gc,extra,ic,compare").split(",");
+const steps = (process.argv[2] ?? "runs,gc,sizes,mem,ic,compare")
+  .split(",")
+  .map((s) => (s === "extra" ? "sizes" : s));
 const SUBJECTS = process.env.SUBJECTS;
 if (!SUBJECTS)
   throw new Error("set SUBJECTS, e.g. SUBJECTS=yjs13,yjs14,base,new");
@@ -38,7 +45,7 @@ const TEXT_ROWS =
 const TEXT_SUBJECTS = process.env.TEXT_SUBJECTS;
 const ROUNDS = process.env.ROUNDS ?? "30",
   GC_ROUNDS = process.env.GC_ROUNDS ?? "30",
-  EXTRA_ROUNDS = process.env.EXTRA_ROUNDS ?? "5",
+  MEM_ROUNDS = process.env.MEM_ROUNDS ?? "15",
   IC_ROUNDS = process.env.IC_ROUNDS ?? "15",
   CONFIRM_ROUNDS = process.env.CONFIRM_ROUNDS ?? "60";
 const IC_SUBJECTS =
@@ -48,28 +55,21 @@ const IC_SUBJECTS =
     : "");
 mkdirSync(DIR, { recursive: true });
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
-const run = (out: string, env: Record<string, string>, maxTries = 3) => {
-  for (let i = 1; i <= maxTries; i++) {
-    log("start", out, i > 1 ? `(try ${i})` : "");
-    const r = spawnSync(process.execPath, [`${W}/scripts/fair/run.ts`], {
-      env: { ...process.env, W, OUT: out, ...env },
-      stdio: "inherit",
-    });
-    if (r.status === 0) return;
-    if (r.status !== 3)
-      throw new Error(`run.ts failed (${r.status}) for ${out}`);
-    if (i === maxTries) {
-      // Never used for a verdict: compare.ts reads `meta.repeat` and marks the cells "no verdict: busy machine".
-      log(
-        "WARNING: still busy after",
-        maxTries,
-        "tries; its cells get no verdict (busy machine):",
-        out,
-      );
-      return;
-    }
-    log("busy machine: repeating", out);
-  }
+if (steps.some((s) => s !== "compare")) acquireLock("all.ts (full method)");
+const run = (out: string, env: Record<string, string>) => {
+  log("start", out);
+  const r = spawnSync(process.execPath, [`${W}/scripts/fair/run.ts`], {
+    env: { ...process.env, W, OUT: out, ...env },
+    stdio: "inherit",
+  });
+  if (r.status === 3)
+    // Never used for a verdict: compare.ts reads `meta.repeat` and marks the cells "no verdict: busy machine".
+    log(
+      "WARNING: block-replacement cap reached; its cells get no verdict (busy machine):",
+      out,
+    );
+  else if (r.status !== 0)
+    throw new Error(`run.ts failed (${r.status}) for ${out}`);
 };
 const sets = [
   { id: "kevin", subjects: SUBJECTS, rows: KEVIN_ROWS },
@@ -116,17 +116,28 @@ if (steps.includes("gc"))
         LABEL: `${s.id} GC diagnostics`,
       });
   });
-if (steps.includes("extra"))
-  phase(DIR, "bytes", () => {
-    for (const ab of ["A", "B"])
-      for (const s of sets)
-        run(`${DIR}/${s.id}-x${ab}.json`, {
-          SUBJECTS: s.subjects,
-          ROWS: s.rows,
-          ROUNDS: EXTRA_ROUNDS,
-          MODE: "extra",
-          LABEL: `${s.id} bytes ${ab}`,
-        });
+if (steps.includes("sizes"))
+  // S pass: one process per row, no warm-up, seeded ids; one round per seed (SEEDS).
+  phase(DIR, "sizes", () => {
+    for (const s of sets)
+      run(`${DIR}/${s.id}-x.json`, {
+        SUBJECTS: s.subjects,
+        ROWS: s.rows,
+        MODE: "extra",
+        LABEL: `${s.id} sizes`,
+      });
+  });
+if (steps.includes("mem"))
+  // M pass: memFairWarm in its own processes, forced GC allowed there only.
+  phase(DIR, "memory", () => {
+    for (const s of sets)
+      run(`${DIR}/${s.id}-mem.json`, {
+        SUBJECTS: s.subjects,
+        ROWS: s.rows,
+        ROUNDS: MEM_ROUNDS,
+        MODE: "memory",
+        LABEL: `${s.id} memory`,
+      });
   });
 if (steps.includes("ic")) {
   // Instructions: DocNode against DocNode only (BASE vs NEW), B1 rows. Never used against Yjs.
@@ -184,8 +195,8 @@ if (steps.includes("compare"))
     const files = (id: string) => ({
       A: `${DIR}/${id}-A.json`,
       B: `${DIR}/${id}-B.json`,
-      xA: `${DIR}/${id}-xA.json`,
-      xB: `${DIR}/${id}-xB.json`,
+      x: `${DIR}/${id}-x.json`,
+      mem: `${DIR}/${id}-mem.json`,
       gc: `${DIR}/${id}-gc.json`,
       h2A: `${DIR}/h2-${id}-A.json`,
       h2B: `${DIR}/h2-${id}-B.json`,

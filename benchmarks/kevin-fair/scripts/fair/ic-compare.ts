@@ -1,9 +1,37 @@
 // DocNode against DocNode (NEW against BASE): time and thread instructions, same statistics.
 // A change counts as better / worse only if time and instructions point the same way (both "better" or both "worse").
-// A run still busy after its retries (meta.repeat) gives "no verdict: busy machine".
+// A run that reached its block-replacement cap (meta.repeat) gives "no verdict: busy machine". A decided time cell also
+// needs its margin (README rule 16: ±2 points for high-relevance cells, ±5 for the rest), else it is inconclusive; the
+// bimodality alert is a flag only.
 // usage: BASE=<base> NEW=<new> node ic-compare.ts <dir>   (needs kevin-A/B, ic-A/B and, if present, docs-A/B, docs-ic-A/B)
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { judge, roundMap, num, NO_OUTCOME_TINY } from "./stats.ts";
+import {
+  FLAG_BIMODAL,
+  bimodal,
+  flagMargin,
+  fullMargin,
+  marginOf,
+} from "./publish.ts";
+import {
+  judge,
+  roundMap,
+  num,
+  allValues,
+  DECIDED,
+  NO_OUTCOME_TINY,
+  type Judged,
+  type Runs,
+} from "./stats.ts";
+/** The publishing rules on a time cell: margin, then the bimodality alert. */
+const publishable = (t: Judged, limit: number, lib: Runs, ref: Runs) => {
+  if (t.ci && DECIDED.has(t.outcome) && marginOf(t.ci) > limit) {
+    t.outcome = "inconclusive";
+    t.flags.push(flagMargin(limit));
+  }
+  if (bimodal(allValues(lib)) || bimodal(allValues(ref)))
+    t.flags.push(FLAG_BIMODAL);
+  return t;
+};
 const DIR = process.argv[2]!,
   NEW = process.env.NEW!,
   BASE = process.env.BASE!;
@@ -58,10 +86,13 @@ if (kA && kB && iA && iB)
         r.startsWith(row.slice(0, row.indexOf("]") + 1)),
       ) ?? row;
     for (const [col, tk, ik] of KCOLS as [string, string, string][]) {
-      const t = judge(
-        series(kA, kB, full, NEW, tk),
-        { [BASE]: series(kA, kB, full, BASE, tk) },
-        { tiny: true, busy: busy(kA, kB) },
+      const lib = series(kA, kB, full, NEW, tk),
+        ref = series(kA, kB, full, BASE, tk);
+      const t = publishable(
+        judge(lib, { [BASE]: ref }, { tiny: true, busy: busy(kA, kB) }),
+        fullMargin(full, col),
+        lib,
+        ref,
       );
       const i = judge(
         series(iA, iB, row, NEW, ik),
@@ -91,10 +122,13 @@ if (dA && dB && diA && diB)
           );
         return { A: get(a), B: get(b) };
       };
-      const t = judge(
-        g(dA, dB, NEW, col),
-        { [BASE]: g(dA, dB, BASE, col) },
-        { tiny: true, busy: busy(dA, dB) },
+      const lib = g(dA, dB, NEW, col),
+        ref = g(dA, dB, BASE, col);
+      const t = publishable(
+        judge(lib, { [BASE]: ref }, { tiny: true, busy: busy(dA, dB) }),
+        5,
+        lib,
+        ref,
       );
       const i = judge(
         g(diA, diB, NEW, col + "Ins"),

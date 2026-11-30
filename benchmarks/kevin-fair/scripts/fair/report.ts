@@ -25,6 +25,8 @@ const ICON: Record<string, string> = {
   inconclusive: "🟡 inconclusive",
   "no verdict: A/B drift": "⛔ no verdict: A/B drift",
   "no verdict: busy machine": "⛔ no verdict: busy machine",
+  "no verdict: unpaired reference": "⛔ no verdict: unpaired reference",
+  "equal (small)": "⚪ equal (small)",
   reference: "ref",
 };
 const word = (o: string) => ICON[o] ?? o;
@@ -66,7 +68,7 @@ P(
 );
 P();
 P(
-  "Outcomes: 🟢 better / 🔴 worse = the whole interval beyond −2 % / +2 %; ⚪ equivalent = wholly inside ±2 %; 🟡 inconclusive = otherwise; ⛔ no verdict: A/B drift (A and B on opposite sides of ±2 %, or the interval of their difference wholly outside ±2 points) or busy machine (load > 6 in more than 25 % of the processes after the retries). Both means < 0.1 ms: only the absolute difference. Flags (⚑, never change the outcome): **low precision** (a mean's interval reaches more than 5 % from it), **fragile** (leaving one matched round out moves the % by more than 2 points), **higher allocation during load** (≥ 2× the reference's bytes, no GC cost implied). † = the GC diagnostics pass saw a GC pause inside the window in a share of rounds that differs from the reference by more than 20 points: the outcome holds **in the fixed benchmark sequence; size sensitive to GC placement**.",
+  "Outcomes: 🟢 better / 🔴 worse = the whole interval beyond −2 % / +2 %; ⚪ equivalent = wholly inside ±2 %; 🟡 inconclusive = otherwise; ⛔ no verdict: A/B drift (A and B on opposite sides of ±2 %, or the interval of their difference wholly outside ±2 points) or busy machine (the run reached its block-replacement cap), or unpaired reference (the reference was not measured in the same runs and rounds). A decided timing cell also needs its margin: ±2 points for high-relevance cells, ±5 for the rest (README rule 16); otherwise it is inconclusive. Sizes are exact for the seeded input(s). Both means < 0.1 ms: only the absolute difference. Flags (⚑, never change the outcome): **bimodal samples (alert)** (a jump > 30 % of the median with ≥ 10 % of the samples on each side), **low precision** (a mean's interval reaches more than 5 % from it), **fragile** (leaving one matched round out moves the % by more than 2 points), **higher allocation during load** (≥ 2× the reference's bytes, no GC cost implied). † = the GC diagnostics pass saw a GC pause inside the window in a share of rounds that differs from the reference by more than 20 points: the outcome holds **in the fixed benchmark sequence; size sensitive to GC placement**.",
 );
 P();
 

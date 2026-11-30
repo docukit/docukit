@@ -1,41 +1,53 @@
-// Quick mode: the default way to check a DocNode change (a few minutes). The full method (docnode-compare.ts, ~25-60
-// min) is for important changes, when asked, and to close a milestone.
+// Per-change tier (README "Per change"): the default way to check a DocNode change, 3-5 minutes. The full method
+// (docnode-compare.ts, all.ts) is for important changes, when asked, and to close a milestone.
 //
-// What it does differently from the full method, and why it stays honest:
-//  - Rows: only the rows the change can move, picked from the files it changes (ROW_MAP below). `--rows` overrides.
-//  - No waiting for a quiet machine and no repeated runs: every round runs BASE and NEW one after the other (run.ts
-//    alternates their order), and the verdict uses each round's pair, so load that hits both cancels out. The load is
-//    recorded and shown.
-//  - Stops when it knows: it looks at 10, 20 and 40 rounds. A cell is decided when its interval is wholly beyond
-//    -2 % / +2 % (better / worse) or wholly inside +-2 % (same). Rows whose cells are all decided leave the next rounds.
-//    The first two looks use 99 % intervals and the last one 95 %, so that looking three times does not make a wrong
-//    verdict much more likely than one look at 95 %. A cell still undecided says how far its interval reaches: "no
-//    change beyond +-X %" is often all a quick check needs.
-//  - The same two warm-up passes as the full method. One pass was tried and left code unoptimized (2026-11-28, same
-//    tree: B1.9 save +129 %, B1.8 time +15 % against two passes), which changes what is measured.
-//  - Statistic: the mean of ln(NEW / BASE) over two-round blocks (a block holds both orders), with a Student t
-//    interval. With few blocks the interval is wide, so only clear changes decide early.
-//  - Instructions: after the time rounds, 10 paired rounds count the thread's instructions (FAIR_IC=1). They do not
-//    move with the machine's load, so their interval is narrow where time's is not. The verdict is "better" / "worse" /
-//    "same" only when time and instructions agree, as in the full method; otherwise both readings are shown.
-//  - No bytes: they are exact, measure them once with the extra pass.
+// What it does, and why it stays honest:
+//  - Rows: only the rows the change can move, picked from the files it changes (quick.ts rowsFor). `--rows` overrides.
+//  - The machine-wide lock (machine.ts) for the whole command, so no other benchmark runs between its looks.
+//  - Sizes (S pass): bytes per update and stored doc, one seeded pass, exact for that input.
+//  - Time (T pass): paired BASE/NEW rounds, no forced GC, no waiting for a quiet machine: every round runs BASE and NEW
+//    one after the other (run.ts alternates their order) and the statistic uses each round's pair, so load that hits
+//    both cancels out. run.ts replaces a whole paired block when its fixed rule says so (README rule 10).
+//  - Looks at 10, 20 and 40 pairs, with 99 %, 99 % and 97 % intervals, so that looking three times does not make a
+//    wrong verdict much more likely than one look. A cell decides only when its interval is wholly beyond -2 % / +2 %
+//    (better / worse) or wholly inside +-2 % (same) AND its margin is at most +-5 points. Rows whose cells are all
+//    decided leave the next looks. An undecided cell says how far its interval reaches.
+//  - The same two warm-up passes as the full method (one pass left code unoptimized: B1.9 save +129 %).
+//  - Statistic: the mean of ln(NEW / BASE) over two-round blocks (a block holds both orders), Student t interval.
+//  - Instructions: after the time rounds, 10 paired rounds count the thread's instructions (FAIR_IC=1). The verdict is
+//    "better" / "worse" / "same" only when time and instructions agree; otherwise both readings are shown.
+//  - Bimodality alert (README rule 13) on every time cell; it never changes the verdict.
 //
-// usage: node scripts/fair/quick-compare.ts <base> <new> [--rows "[B1.8],[B3.1]"]
+// usage: node scripts/fair/quick-compare.ts <base> <new> [--rows "[B1.8],[B3.1]"] [--smoke]
 //   <base>, <new>: a git ref of the DocuKit repository (a branch, a tag, a commit) or a DocuKit checkout directory.
 // env: OUT_DIR (default out/quick-compare/<date>), FAIR_WARM (2).
 // Writes OUT_DIR/quick-summary.json and adds every cell to out/measured.json (date, commit, mode, rounds, interval,
 // spread, load), which the artifact's "updated" column reads.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { acquireLock, machineState } from "./machine.ts";
+import {
+  CHANGE_MARGIN,
+  CLEAN,
+  FLAG_BIMODAL,
+  bimodal,
+  flagMargin,
+  marginOf,
+  warningOf,
+} from "./publish.ts";
 import { med } from "./stats.ts";
 import {
+  SIZE_COLS,
   W,
   bundle,
   changedFiles,
   log,
   outcomeOf,
   paired,
+  rowsFor,
   runRounds as runPaired,
+  sizeOf,
+  sizes,
   treeOf,
   valuesOf,
   TINY_MS,
@@ -48,47 +60,16 @@ const flag = (name: string) => {
   return at < 0 ? undefined : args.splice(at, 2)[1];
 };
 const rowsFlag = flag("--rows");
+// --smoke: proves the command works (4 pairs = 2 blocks, the fewest the statistic needs; 4 instruction rounds); prints "not a result" and writes no ledger.
+const smokeAt = args.indexOf("--smoke");
+const SMOKE = smokeAt >= 0;
+if (SMOKE) args.splice(smokeAt, 1);
 const [baseArg, newArg] = args;
 if (!baseArg || !newArg)
   throw new Error(
     'usage: node scripts/fair/quick-compare.ts <base> <new> [--rows "[B1.8],[B3.1]"]',
   );
 
-/** The rows of the fair harness that DocNode runs, by kind. */
-const TREE_ROWS = [
-  "[B1.8]",
-  "[B1.9]",
-  "[B1.10]",
-  "[B1.11]",
-  "[B3.1]",
-  "[B3.2]",
-  "[B3.3]",
-  "[B3.4]",
-];
-const TEXT_ROWS = [
-  "[B1.1]",
-  "[B1.2]",
-  "[B1.3]",
-  "[B1.4]",
-  "[B1.5]",
-  "[B1.6]",
-  "[B1.7]",
-  "[B2.1]",
-  "[B2.2]",
-  "[B2.3]",
-  "[B2.4]",
-  "[B3.5]",
-  "[B4]",
-];
-/**
- * Which rows a changed file of packages/docnode/src can move. A file that is not listed moves every row. Text rows
- * run only where the adapter finds the tree's text (otherwise the child reports "not supported" and they are skipped).
- */
-const ROW_MAP: [RegExp, string[]][] = [
-  [/\/text\.ts$/, TEXT_ROWS],
-  [/\/exports\/compat\.ts$/, []],
-  [/\/types\.ts$/, []],
-];
 /** Column, its time key and its instruction key. */
 const COLS = [
   ["time", "time exact", "time ins"],
@@ -96,26 +77,19 @@ const COLS = [
   ["loadNoGc", "loadNoGc exact", "loadNoGc ins"],
 ] as const;
 /** Rounds of the instruction pass. */
-const IC_ROUNDS = 10;
-/** Cumulative rounds of each look, and the interval level used there. */
-const LOOKS = [
-  { rounds: 10, level: 0.99 },
-  { rounds: 20, level: 0.99 },
-  { rounds: 40, level: 0.95 },
-];
+const IC_ROUNDS = SMOKE ? 4 : 10;
+/** Cumulative pairs of each look, and the interval level used there. */
+const LOOKS = SMOKE
+  ? [{ rounds: 4, level: 0.99 }]
+  : [
+      { rounds: 10, level: 0.99 },
+      { rounds: 20, level: 0.99 },
+      { rounds: 40, level: 0.97 },
+    ];
 const base = treeOf(baseArg);
 const next = treeOf(newArg);
 const changed = changedFiles(base, next);
-let rows: string[];
-if (rowsFlag) rows = rowsFlag.split(",");
-else {
-  const picked = new Set<string>();
-  for (const file of changed) {
-    const hit = ROW_MAP.find(([re]) => re.test(file));
-    for (const row of hit ? hit[1] : TREE_ROWS) picked.add(row);
-  }
-  rows = [...TREE_ROWS, ...TEXT_ROWS].filter((r) => picked.has(r));
-}
+const rows = rowsFlag ? rowsFlag.split(",") : rowsFor(changed);
 log(
   `changed: ${changed.length ? changed.join(", ") : "nothing in packages/docnode/src"}`,
 );
@@ -128,15 +102,42 @@ log(`rows: ${rows.join(",")}`);
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const DIR = resolve(process.env.OUT_DIR ?? `${W}/out/quick-compare/${stamp}`);
 mkdirSync(DIR, { recursive: true });
+// The lock first: the bundles below have fixed names that another session's run would overwrite.
+acquireLock("quick-compare");
+const machineStart = machineState();
 const BASE = "qc-base",
   NEW = "qc-new";
 bundle(BASE, base);
 bundle(NEW, next);
 
+// Sizes: exact for the seeded input.
+log(`sizes: ${rows.join(",")}`);
+const sized = sizes(`${DIR}/sizes.json`, [BASE, NEW], rows);
+const sizeCells: Record<string, Record<string, unknown>> = {};
+for (const row of rows) {
+  const b = sized.get(row)?.get(BASE),
+    n = sized.get(row)?.get(NEW);
+  if (!b || !n) continue;
+  for (const col of SIZE_COLS) {
+    const bv = sizeOf(b, col),
+      nv = sizeOf(n, col);
+    if (!Number.isFinite(bv) || !Number.isFinite(nv) || !bv) continue;
+    const pct = (nv / bv - 1) * 100;
+    (sizeCells[row] ??= {})[col] = {
+      base: bv,
+      new: nv,
+      pct,
+      verdict: outcomeOf([pct, pct]),
+    };
+  }
+}
+
 const samples: Store = new Map();
 /** The same for the instruction pass. */
 const icSamples: Store = new Map();
 const loads: number[] = [];
+let replaced = 0;
+let capReached = false;
 let done = 0;
 let active = [...rows];
 type Cell = {
@@ -149,33 +150,44 @@ type Cell = {
   newMs: number;
   spread: number;
   maxLoad: number;
+  flags: string[];
 };
 const cells: Record<string, Record<string, Cell>> = {};
 const icCells: Record<string, Record<string, Cell>> = {};
 
 /**
- * The cell of one row and column from the samples so far. `tiny`: time, where two means under 0.1 ms give no
- * outcome; instruction counts have no such floor.
+ * The cell of one row and column from the samples so far. `time`: the time pass, where two means under 0.1 ms give no
+ * outcome, a margin above ±5 points gives no verdict, and the bimodality alert is checked.
  */
 function judgeCell(
   store: Store,
   row: string,
   key: string,
   level: number,
-  tiny: boolean,
+  time: boolean,
 ): Cell | undefined {
-  const p = paired(
-    valuesOf(store, row, NEW, key),
-    valuesOf(store, row, BASE, key),
-    level,
-  );
+  const nv = valuesOf(store, row, NEW, key),
+    bv = valuesOf(store, row, BASE, key);
+  const p = paired(nv, bv, level);
   if (!p) return undefined;
   const roundLoads = (store.get(row)?.get(NEW) ?? []).map((s) => s.load1min);
+  const flags: string[] = [];
+  let verdict =
+    time && p.refMean < TINY_MS && p.libMean < TINY_MS
+      ? "no outcome (both < 0.1 ms)"
+      : outcomeOf(p.ci);
+  if (time) {
+    if (verdict !== "inconclusive" && marginOf(p.ci) > CHANGE_MARGIN) {
+      verdict = "inconclusive";
+      flags.push(flagMargin(CHANGE_MARGIN));
+    }
+    if (bimodal([...nv.values()]) || bimodal([...bv.values()]))
+      flags.push(FLAG_BIMODAL);
+    if (capReached && verdict !== "no outcome (both < 0.1 ms)")
+      verdict = "no verdict: busy machine";
+  }
   return {
-    verdict:
-      tiny && p.refMean < TINY_MS && p.libMean < TINY_MS
-        ? "no outcome (both < 0.1 ms)"
-        : outcomeOf(p.ci),
+    verdict,
     pct: p.pct,
     ci: p.ci,
     level,
@@ -184,9 +196,11 @@ function judgeCell(
     newMs: p.libMean,
     spread: p.spread,
     maxLoad: Math.max(...roundLoads),
+    flags,
   };
 }
-const decided = (c: Cell | undefined) => !!c && c.verdict !== "inconclusive";
+const decided = (c: Cell | undefined) =>
+  !!c && c.verdict !== "inconclusive" && !c.verdict.startsWith("no verdict");
 
 /** Runs `count` paired rounds of `list` (`ic`: the instruction pass, apart from the time pass as in the full method). */
 function runRounds(
@@ -197,14 +211,21 @@ function runRounds(
   offset: number,
   ic: boolean,
 ) {
-  const seen = runPaired(out, [BASE, NEW], list, count, store, offset, {
+  const r = runPaired(out, [BASE, NEW], list, count, store, offset, {
     FAIR_IC: ic ? "1" : "0",
   });
-  if (!ic) loads.push(...seen);
+  replaced += r.replaced;
+  if (r.capReached) {
+    capReached = true;
+    log(
+      "WARNING: run.ts reached its block-replacement cap (busy machine): no cell of this check decides",
+    );
+  }
+  if (!ic) loads.push(...r.loads);
 }
 
 for (const look of LOOKS) {
-  log(`rounds ${done + 1}-${look.rounds}: ${active.join(",")}`);
+  log(`pairs ${done + 1}-${look.rounds}: ${active.join(",")}`);
   runRounds(
     `${DIR}/look-${look.rounds}.json`,
     active,
@@ -221,6 +242,7 @@ for (const look of LOOKS) {
       if (cell) cells[row]![col] = cell;
     }
   }
+  if (capReached) break;
   active = active.filter(
     (row) =>
       samples.has(row) && !COLS.every(([col]) => decided(cells[row]?.[col])),
@@ -229,10 +251,9 @@ for (const look of LOOKS) {
 }
 
 // Instructions: the thread's instruction count does not move with the machine's load, so a few rounds give a narrow
-// interval where time cannot. A cell is "better" / "worse" / "same" only when time and instructions agree (as in
-// ic-compare.ts); otherwise both readings are shown.
+// interval where time cannot. A cell is "better" / "worse" / "same" only when time and instructions agree.
 const measured = rows.filter((row) => samples.has(row));
-if (measured.length > 0) {
+if (measured.length > 0 && !capReached) {
   log(`instructions, ${IC_ROUNDS} rounds: ${measured.join(",")}`);
   runRounds(`${DIR}/ic.json`, measured, IC_ROUNDS, icSamples, 0, true);
   for (const row of measured) {
@@ -247,7 +268,7 @@ if (measured.length > 0) {
 /** One verdict from time and instructions. */
 function verdictOf(time: Cell | undefined, ins: Cell | undefined) {
   if (!time) return "no data";
-  if (time.verdict.startsWith("no outcome")) return time.verdict;
+  if (time.verdict.startsWith("no ")) return time.verdict;
   if (ins && time.verdict === ins.verdict && time.verdict !== "inconclusive")
     return time.verdict;
   return "inconclusive";
@@ -256,6 +277,7 @@ function verdictOf(time: Cell | undefined, ins: Cell | undefined) {
 const date = new Date().toISOString();
 const loadMedian = loads.length ? med(loads) : 0;
 const warm = Number(process.env.FAIR_WARM ?? 2);
+const machineEnd = machineState();
 const results: Record<string, Record<string, unknown>> = {};
 for (const row of rows)
   for (const [col] of COLS) {
@@ -265,7 +287,7 @@ for (const row of rows)
     (results[row] ??= {})[col] = { verdict: verdictOf(time, ins), time, ins };
   }
 const summary = {
-  mode: "quick",
+  mode: "per change",
   date,
   base: { ref: base.label, commit: base.commit },
   new: { ref: next.label, commit: next.commit },
@@ -274,6 +296,10 @@ const summary = {
   warm,
   icRounds: IC_ROUNDS,
   load: { median: loadMedian, max: loads.length ? Math.max(...loads) : 0 },
+  machine: { start: machineStart, end: machineEnd },
+  replacedBlocks: replaced,
+  capReached,
+  sizes: sizeCells,
   cells: results,
 };
 writeFileSync(`${DIR}/quick-summary.json`, JSON.stringify(summary, null, 2));
@@ -288,7 +314,7 @@ for (const [row, byCol] of Object.entries(cells))
     const ins = icCells[row]?.[col];
     (ledger[row] ??= {})[col] = {
       date,
-      mode: "quick",
+      mode: "per change",
       base: base.commit,
       new: next.commit,
       verdict: verdictOf(c, ins),
@@ -299,6 +325,7 @@ for (const [row, byCol] of Object.entries(cells))
         level: c.level,
         rounds: c.rounds,
         spread: c.spread,
+        flags: c.flags,
       },
       ins: ins && {
         verdict: ins.verdict,
@@ -312,7 +339,7 @@ for (const [row, byCol] of Object.entries(cells))
       warm,
     };
   }
-writeFileSync(ledgerFile, JSON.stringify(ledger, null, 2));
+if (!SMOKE) writeFileSync(ledgerFile, JSON.stringify(ledger, null, 2));
 
 const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)} %`;
 /** A reading of one cell: its change when decided, else how far it can have moved or which way it leans. */
@@ -329,15 +356,27 @@ const reading = (c: Cell | undefined) => {
     : `leans better (${pct(hi)} to ${pct(lo)})`;
 };
 console.log(
-  `\nQUICK: ${next.label} (${next.commit}) against ${base.label} (${base.commit})`,
+  `\n${SMOKE ? "SMOKE (4 pairs, not a result) · " : ""}PER CHANGE: ${next.label} (${next.commit}) against ${base.label} (${base.commit})`,
 );
 console.log(
-  `load median ${loadMedian.toFixed(1)} · warm-up ${warm} · time up to ${LOOKS.at(-1)!.rounds} rounds, instructions ${IC_ROUNDS} · not the full method: for important changes run docnode-compare.ts\n`,
+  `load median ${loadMedian.toFixed(1)} · thermal ${machineEnd.thermal} · warm-up ${warm} · time up to ${LOOKS.at(-1)!.rounds} pairs, instructions ${IC_ROUNDS} · replaced blocks ${replaced}${capReached ? " (CAP REACHED)" : ""}\n`,
 );
+if (Object.keys(sizeCells).length) {
+  console.log("Sizes (exact for the seeded input):\n");
+  console.log("| Row | Column | BASE | NEW | % |");
+  console.log("|---|---|---|---|---|");
+  for (const [row, byCol] of Object.entries(sizeCells))
+    for (const [col, v] of Object.entries<any>(byCol))
+      console.log(
+        `| ${row} | ${col} | ${v.base.toFixed(1)} | ${v.new.toFixed(1)} | ${pct(v.pct)} |`,
+      );
+  console.log("");
+}
 console.log(
-  "| Row | Column | Verdict | Time | Time interval | Instructions | Rounds |",
+  "| Row | Column | Verdict | Time | Time interval | Instructions | Pairs |",
 );
 console.log("|---|---|---|---|---|---|---|");
+const warnings: string[] = [];
 for (const row of rows)
   for (const [col] of COLS) {
     const c = cells[row]?.[col];
@@ -346,7 +385,11 @@ for (const row of rows)
       console.log(`| ${row} | ${col} | no data | | | | |`);
       continue;
     }
+    const verdict = verdictOf(c, ins);
+    const w = warningOf({ outcome: verdict, ci: c.ci, flags: c.flags }, "en");
+    if (w) warnings.push(`${row} ${col}: ${w}`);
     console.log(
-      `| ${row} | ${col} | ${verdictOf(c, ins)} | ${reading(c)} | [${pct(c.ci[0])}, ${pct(c.ci[1])}] ${Math.round(c.level * 100)} % | ${reading(ins)} | ${c.rounds} + ${ins?.rounds ?? 0} |`,
+      `| ${row} | ${col} | ${verdict} | ${reading(c)} | [${pct(c.ci[0])}, ${pct(c.ci[1])}] ${Math.round(c.level * 100)} % | ${reading(ins)} | ${c.rounds} + ${ins?.rounds ?? 0} |`,
     );
   }
+console.log(warnings.length ? `\n${warnings.join("\n")}` : `\n${CLEAN.en}`);

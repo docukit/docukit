@@ -1,11 +1,17 @@
 // Statistics of the Kevin rows: reads the config written by all.ts and writes the summary JSON.
 // usage: node compare.ts <config.json> <summary.json>
-// config: { sets: [{ id, A, B, xA, xB, gc?, h2A?, h2B?, cA?, cB?, yjs: [the two Yjs of that set],
+// config: { sets: [{ id, A, B, x (or xA, xB), mem, gc?, h2A?, h2B?, cA?, cB?, yjs: [the two Yjs of that set],
 //           rename?: {rowTitle: newTitle} }], confirm?: <confirm.json> }
-// For every library x row x column: mean and median (all rounds of A and B), min/max, % against the better Yjs (13 or
-// 14, the lowest mean), the pooled interval, the outcome and its flags (stats.ts). Timed columns also get the GC
-// diagnostics of the separate FAIR_GC=1 pass, and, when those runs exist, the second heap history and the
-// confirmation run of the named cells.
+// For every library x row x column: mean and median, min/max, % against the better Yjs (13 or 14, the lowest mean).
+//  - Sizes (S pass, exact): the % of the seeded input; with several seeds, the mean and the range. Better / worse beyond
+//    +-2 %, else equivalent.
+//  - Timing (T pass, runs A and B): the pooled interval, the outcome and its flags (stats.ts), then the publishing rules
+//    (publish.ts): a pairing record (the reference must come from the same runs, same rounds; else "no verdict:
+//    unpaired reference"), the margin a verdict needs (+-2 points for high-relevance cells, +-5 for the rest; else
+//    inconclusive) and the bimodality alert. Also the GC diagnostics of the separate FAIR_GC=1 pass and, when those
+//    runs exist, the second heap history and the confirmation run of the named cells.
+//  - Memory (M pass, its own run): memFairWarm, the same interval with one run; the byte difference is shown too, and
+//    "equal (small)" only when MEM_SMALL_BYTES is set and the whole byte interval lies inside +-MEM_SMALL_BYTES.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import {
   judge,
@@ -14,10 +20,20 @@ import {
   spread,
   num,
   mean,
+  med,
+  outcomeOf,
   crossHistory,
   DECIDED,
   type Runs,
 } from "./stats.ts";
+import {
+  FLAG_BIMODAL,
+  NO_VERDICT_UNPAIRED,
+  bimodal,
+  flagMargin,
+  fullMargin,
+  marginOf,
+} from "./publish.ts";
 
 type Col = {
   key: string;
@@ -25,7 +41,7 @@ type Col = {
   window?: string;
   label: string;
   unit: "ms" | "B";
-  src: "run" | "extra";
+  src: "run" | "extra" | "mem";
   get: (raw: Record<string, unknown>, row: string) => number | undefined;
 };
 const rawGet =
@@ -79,7 +95,7 @@ const COLS: Col[] = [
     key: "mem",
     label: "memory (memFairWarm)",
     unit: "B",
-    src: "run",
+    src: "mem",
     get: rawGet("memFairWarm"),
   },
   {
@@ -103,7 +119,7 @@ const COLS: Col[] = [
     key: "memFair",
     label: "memFair (1st load)",
     unit: "B",
-    src: "run",
+    src: "mem",
     get: rawGet("memFair"),
   },
   {
@@ -125,6 +141,28 @@ const GC_SHARE_POINTS = 20;
 const ALLOC_RATIO = 2;
 const QUALIFIER =
   "in the fixed benchmark sequence; size sensitive to GC placement";
+/** "equal (small)" threshold for memory, in bytes; unset = off until calibrated (README rule 8). */
+const MEM_SMALL = process.env.MEM_SMALL_BYTES
+  ? Number(process.env.MEM_SMALL_BYTES)
+  : undefined;
+/** The run ids a timing cell compares, and whether both subjects have exactly the same rounds in each run. */
+function pairingOf(a: any, b: any, row: string, lib: string, ref: string) {
+  const rounds = (run: any, l: string) =>
+    (run?.timing?.[row]?.[l]?.samples ?? [])
+      .map((s: any) => s.round)
+      .sort((x: number, y: number) => x - y)
+      .join(",");
+  const A = a?.meta?.runId as string | undefined,
+    B = b?.meta?.runId as string | undefined;
+  let why: string | undefined;
+  if (!A || !B) why = "a run has no run id (made before 2026-11-29)";
+  else if (
+    rounds(a, lib) !== rounds(a, ref) ||
+    rounds(b, lib) !== rounds(b, ref)
+  )
+    why = "the subjects do not have the same rounds";
+  return { A, B, ok: !why, why };
+}
 const cfg = JSON.parse(readFileSync(process.argv[2]!, "utf8"));
 const out: any = {
   method: "fair",
@@ -169,8 +207,9 @@ for (const set of cfg.sets) {
   const files = {
     A: load(set.A),
     B: load(set.B),
-    xA: load(set.xA),
-    xB: load(set.xB),
+    xA: load(set.x ?? set.xA),
+    xB: load(set.x ? undefined : set.xB),
+    mem: load(set.mem),
     gc: load(set.gc),
     h2A: load(set.h2A),
     h2B: load(set.h2B),
@@ -217,11 +256,51 @@ for (const set of cfg.sets) {
           col.get(raw, row),
         ),
       });
-      const [a, b] = col.src === "extra" ? [xA, xB] : [A, B];
+      const [a, b] =
+        col.src === "extra"
+          ? [xA, xB]
+          : col.src === "mem"
+            ? [files.mem, undefined]
+            : [A, B];
       const busy = !!(a?.meta?.repeat || b?.meta?.repeat);
       const all = Object.fromEntries(libs.map((l) => [l, series(a, b, l)]));
       const yjs = set.yjs.filter((y: string) => allValues(all[y]!).length);
       if (!yjs.length) continue;
+      if (col.src === "extra") {
+        // Exact for the seeded input(s): no interval, no rounds.
+        const bestX = yjs.reduce((x: string, y: string) =>
+          mean(allValues(all[y]!)) < mean(allValues(all[x]!)) ? y : x,
+        );
+        const refMean = mean(allValues(all[bestX]!));
+        for (const lib of libs) {
+          const p = allValues(all[lib]!);
+          if (!p.length) continue;
+          const isYjs = yjs.includes(lib);
+          const m = mean(p);
+          const pct = (m / refMean - 1) * 100;
+          ((out.cells[title] ??= {})[col.key] ??= {})[lib] = {
+            mean: m,
+            median: med(p),
+            n: p.length,
+            min: Math.min(...p),
+            max: Math.max(...p),
+            spread: spread(p),
+            ref: bestX,
+            refMean,
+            pct,
+            ci: null,
+            exact: true,
+            outcome: isYjs
+              ? lib === bestX
+                ? "reference"
+                : "other Yjs"
+              : outcomeOf(pct, pct),
+            flags: [],
+            text: isYjs ? "" : outcomeOf(pct, pct),
+          };
+        }
+        continue;
+      }
       const refs = (src: Record<string, Runs>) =>
         Object.fromEntries(yjs.map((y: string) => [y, src[y]!]));
       const best = yjs.reduce((x: string, y: string) =>
@@ -244,6 +323,32 @@ for (const set of cfg.sets) {
         if (isYjs) {
           cell.outcome = lib === best ? "reference" : "other Yjs";
           cell.flags = [];
+        }
+        if (!isYjs && col.src === "run" && col.window && j.ref) {
+          // Publishing rules (README rule 16): same runs, margin, bimodality alert.
+          cell.pairing = pairingOf(a, b, key, lib, j.ref);
+          if (!cell.pairing.ok) cell.outcome = NO_VERDICT_UNPAIRED;
+          const limit = fullMargin(title, col.key);
+          if (j.ci && DECIDED.has(cell.outcome) && marginOf(j.ci) > limit) {
+            cell.outcome = "inconclusive";
+            cell.flags.push(flagMargin(limit));
+          }
+          if (bimodal(p) || bimodal(allValues(all[j.ref]!)))
+            cell.flags.push(FLAG_BIMODAL);
+        }
+        if (!isYjs && col.src === "mem" && j.ci && j.refMean) {
+          // Bytes too: for small memory cells a % says little.
+          const diff: [number, number] = [
+            (j.ci[0] / 100) * j.refMean,
+            (j.ci[1] / 100) * j.refMean,
+          ];
+          cell.diffBytes = { mean: j.mean - j.refMean, ci: diff };
+          if (
+            MEM_SMALL !== undefined &&
+            diff[0] >= -MEM_SMALL &&
+            diff[1] <= MEM_SMALL
+          )
+            cell.outcome = "equal (small)";
         }
         if (col.window && !isYjs) {
           // GC diagnostics: shown, never change the outcome; only qualify it.

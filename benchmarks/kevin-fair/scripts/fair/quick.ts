@@ -24,19 +24,120 @@ export const log = (...a: unknown[]) =>
 
 export const MIN_PCT = 2;
 export const TINY_MS = 0.1;
-/** Two-sided Student t quantiles by degrees of freedom (1-29), for 95 % and 99 %. */
-const T: Record<number, number[]> = {
-  0.95: [
-    12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
-    2.201, 2.179, 2.16, 2.145, 2.131, 2.12, 2.11, 2.101, 2.093, 2.086, 2.08,
-    2.074, 2.069, 2.064, 2.06, 2.056, 2.052, 2.048, 2.045,
-  ],
-  0.99: [
-    63.657, 9.925, 5.841, 4.604, 4.032, 3.707, 3.499, 3.355, 3.25, 3.169, 3.106,
-    3.055, 3.012, 2.977, 2.947, 2.921, 2.898, 2.878, 2.861, 2.845, 2.831, 2.819,
-    2.807, 2.797, 2.787, 2.779, 2.771, 2.763, 2.756,
-  ],
-};
+/** ln Γ(x) (Lanczos, g = 7), for the Student t distribution below. */
+function lnGamma(x: number): number {
+  const c = [
+    0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+    771.32342877765313, -176.61502916214059, 12.507343278686905,
+    -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7,
+  ];
+  if (x < 0.5)
+    return Math.log(Math.PI / Math.sin(Math.PI * x)) - lnGamma(1 - x);
+  x -= 1;
+  let a = c[0]!;
+  const t = x + 7.5;
+  for (let i = 1; i < 9; i++) a += c[i]! / (x + i);
+  return (
+    0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a)
+  );
+}
+/** The continued fraction of the regularized incomplete beta function (Numerical Recipes, betacf). */
+function betaFraction(a: number, b: number, x: number) {
+  const TINY = 1e-300;
+  let c = 1,
+    d = 1 - ((a + b) * x) / (a + 1);
+  if (Math.abs(d) < TINY) d = TINY;
+  d = 1 / d;
+  let h = d;
+  for (let m = 1; m <= 300; m++) {
+    const m2 = 2 * m;
+    for (const aa of [
+      (m * (b - m) * x) / ((a - 1 + m2) * (a + m2)),
+      (-(a + m) * (a + b + m) * x) / ((a + m2) * (a + 1 + m2)),
+    ]) {
+      d = 1 + aa * d;
+      if (Math.abs(d) < TINY) d = TINY;
+      c = 1 + aa / c;
+      if (Math.abs(c) < TINY) c = TINY;
+      d = 1 / d;
+      h *= d * c;
+    }
+    if (Math.abs(d * c - 1) < 3e-14) break;
+  }
+  return h;
+}
+/** The regularized incomplete beta function I_x(a, b). */
+function incompleteBeta(x: number, a: number, b: number) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const front = Math.exp(
+    lnGamma(a + b) -
+      lnGamma(a) -
+      lnGamma(b) +
+      a * Math.log(x) +
+      b * Math.log(1 - x),
+  );
+  return x < (a + 1) / (a + b + 2)
+    ? (front * betaFraction(a, b, x)) / a
+    : 1 - (front * betaFraction(b, a, 1 - x)) / b;
+}
+/** The two-sided Student t quantile: P(|T| <= t) = level with `df` degrees of freedom (bisection). */
+export function tQuantile(level: number, df: number) {
+  const tail = (t: number) => incompleteBeta(df / (df + t * t), df / 2, 0.5);
+  let lo = 0,
+    hi = 1e4;
+  for (let i = 0; i < 200; i++) {
+    const mid = (lo + hi) / 2;
+    if (tail(mid) > 1 - level) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/** The fair harness rows DocNode runs, by kind. */
+export const TREE_ROWS = [
+  "[B1.8]",
+  "[B1.9]",
+  "[B1.10]",
+  "[B1.11]",
+  "[B3.1]",
+  "[B3.2]",
+  "[B3.3]",
+  "[B3.4]",
+];
+export const TEXT_ROWS = [
+  "[B1.1]",
+  "[B1.2]",
+  "[B1.3]",
+  "[B1.4]",
+  "[B1.5]",
+  "[B1.6]",
+  "[B1.7]",
+  "[B2.1]",
+  "[B2.2]",
+  "[B2.3]",
+  "[B2.4]",
+  "[B3.5]",
+  "[B4]",
+];
+/**
+ * Which rows a changed file of packages/docnode/src can move. A file that is not listed moves every tree row. Text rows
+ * run only where the adapter finds the tree's text (otherwise the child reports "not supported" and they are skipped).
+ */
+const ROW_MAP: [RegExp, string[]][] = [
+  [/\/text\.ts$/, TEXT_ROWS],
+  [/\/exports\/compat\.ts$/, []],
+  [/\/types\.ts$/, []],
+];
+/** The rows the changed files can move, in the harness order. */
+export function rowsFor(changed: string[]) {
+  const picked = new Set<string>();
+  for (const file of changed) {
+    const hit = ROW_MAP.find(([re]) => re.test(file));
+    for (const row of hit ? hit[1] : TREE_ROWS) picked.add(row);
+  }
+  return [...TREE_ROWS, ...TEXT_ROWS].filter((r) => picked.has(r));
+}
 
 export type Tree = {
   label: string;
@@ -131,6 +232,8 @@ export type Sample = {
   round: number;
   load1min: number;
   raw: Record<string, unknown>;
+  /** The run.ts run the sample comes from: a timing comparison pairs samples of one run only. */
+  runId?: string;
 };
 /** row (short name, `[B1.8]`) -> library -> samples, with rounds numbered across runs. */
 export type Store = Map<string, Map<string, Sample[]>>;
@@ -138,7 +241,8 @@ export type Store = Map<string, Map<string, Sample[]>>;
 /**
  * Runs `count` rounds of `rows` for `subjects` with run.ts (each round runs every subject once, in alternating
  * order, with two warm-up passes) and adds the samples to `store`, numbering rounds from `offset`. Returns the
- * loads seen. `env`: more variables for run.ts (FAIR_IC, MODE).
+ * loads seen and whether run.ts reached its block-replacement cap (then nothing of this run may decide). `env`: more
+ * variables for run.ts (FAIR_IC, MODE, DEADLINE).
  */
 export function runRounds(
   out: string,
@@ -162,7 +266,7 @@ export function runRounds(
     },
     stdio: ["ignore", "inherit", "inherit"],
   }).status;
-  // 3 = "busy machine" for the full method; here the rounds are paired, so they count.
+  // 3 = the block-replacement cap was reached (README rule 10): the samples it kept are valid, but too few to decide.
   if (status !== 0 && status !== 3)
     throw new Error(`run.ts failed (${status})`);
   const data = JSON.parse(readFileSync(out, "utf8"));
@@ -175,12 +279,50 @@ export function runRounds(
         const raw: Record<string, unknown> = {};
         for (const [k, v] of Object.entries<unknown>(s.raw))
           raw[k.replace(name, row)] = v;
-        list.push({ ...s, round: s.round + offset, raw });
+        list.push({
+          ...s,
+          round: s.round + offset,
+          raw,
+          runId: data.meta.runId,
+        });
       }
     }
   }
-  return (data.meta.loads as { load1min: number }[]).map((l) => l.load1min);
+  return {
+    loads: (data.meta.loads as { load1min: number }[]).map((l) => l.load1min),
+    capReached: !!data.meta.capReached,
+    replaced: (data.meta.replaced ?? []).length as number,
+  };
 }
+
+/**
+ * The sizes pass (S, README rule 9): one process per subject and row, no warm-up, ids from the seeded sources
+ * (seeded-random.ts), so the same trees give the same bytes in every run. Returns row -> subject -> raw sizes.
+ */
+export function sizes(out: string, subjects: string[], rows: string[]) {
+  const store: Store = new Map();
+  runRounds(out, subjects, rows, 1, store, 0, {
+    MODE: "extra",
+    FAIR_WARM: "0",
+  });
+  const bySubject = new Map<string, Map<string, Record<string, unknown>>>();
+  for (const [row, byLib] of store)
+    for (const [lib, list] of byLib)
+      if (list[0])
+        (bySubject.get(row) ?? bySubject.set(row, new Map()).get(row)!).set(
+          lib,
+          list[0].raw,
+        );
+  return bySubject;
+}
+/** The exact size columns of the S pass: bytes per update (uncompressed) and the stored doc (gzip, uncompressed). */
+export const SIZE_COLS = ["bytes", "docGzip", "docRaw"] as const;
+export const sizeOf = (raw: Record<string, unknown>, col: string) =>
+  col === "bytes"
+    ? Number(raw.updates)
+      ? Number(raw.bytes) / Number(raw.updates)
+      : NaN
+    : Number(raw[col]);
 
 /** The values of one library in one cell, by round. */
 export function valuesOf(store: Store, row: string, lib: string, key: string) {
@@ -231,7 +373,7 @@ export function paired(
   const sd = Math.sqrt(
     logs.reduce((a, c) => a + (c - mean) ** 2, 0) / (logs.length - 1),
   );
-  const t = T[level]![Math.min(logs.length - 1, 29) - 1]!;
+  const t = tQuantile(level, logs.length - 1);
   const half = (t * sd) / Math.sqrt(logs.length);
   const ratios = full.map((b) => (b.l / b.r - 1) * 100);
   const avg = (m: Map<number, number>) =>
@@ -281,7 +423,7 @@ export function unpaired(
     se === 0
       ? 29
       : (vx + vy) ** 2 / (vx ** 2 / (x.length - 1) + vy ** 2 / (y.length - 1));
-  const t = T[level]![Math.max(1, Math.min(Math.floor(df), 29)) - 1]!;
+  const t = tQuantile(level, Math.max(1, df));
   const avg = (m: Map<number, number>) =>
     [...m.values()].reduce((a, c) => a + c, 0) / m.size;
   const ratios = [...lib.values()].map((v) => (v / Math.exp(my) - 1) * 100);
