@@ -99,6 +99,12 @@ function follows(id: string, next: string) {
   );
 }
 
+/** Whether `next` is of the session of `id`. */
+function sameSession(id: string, next: string) {
+  const dot = id.lastIndexOf(".");
+  return next.lastIndexOf(".") === dot && next.startsWith(id.slice(0, dot));
+}
+
 /**
  * The first node or letter that a draft inserts, where the count starts (see
  * the format above), or else the first node id of the form `session.clock`
@@ -587,6 +593,8 @@ function readLetters(
   let next: string | 0 = 0;
   let node: string | 0 = 0;
   let key: string | undefined;
+  // The clock of `prev` when the row leaves out `next` (see the loop), else -1.
+  let prevClock = -1;
   const comma = anchors.indexOf(",");
   if (anchors.startsWith("@")) {
     if (comma < 0) throw invalid(`its row ${index} does not name a key`);
@@ -598,10 +606,9 @@ function readLetters(
     // `next` left out: the letter made right after `prev`, or the end of the
     // text if that is the row's own first letter (see below).
     prev = refIn(anchors, prefix, base, index);
-    const prevClock = clockOf(prev);
+    prevClock = clockOf(prev);
     if (prevClock < 0 || prevClock >= MAX_CLOCK)
       throw invalid(`its row ${index} has no letter after '${prev}'`);
-    next = idAfter(prev, 1);
   } else {
     const before = anchors.slice(0, comma);
     const after = anchors.slice(comma + 1);
@@ -625,9 +632,16 @@ function readLetters(
     if (length < 1 || clock < 0 || clock + length - 1 > MAX_CLOCK)
       throw invalid(`its row ${index} does not insert letters of a session`);
     const letters = text.slice(at, at + length);
-    // A letter is never its own neighbour: `next` left out as the row's first
-    // letter is the end of the text.
-    if (i === 0 && next === first) next = 0;
+    // A letter is never its own neighbour: a left out `next` that would be
+    // the row's first letter is the end of the text, and stays `0`. The
+    // clocks are compared first, so typing at the end builds no id.
+    if (
+      i === 0 &&
+      prev !== 0 &&
+      prevClock >= 0 &&
+      !(clock === prevClock + 1 && sameSession(prev, first))
+    )
+      next = idAfter(prev, 1);
     if (i > 0)
       ordered.push([4, first, prev, key === undefined ? next : 0, letters]);
     else if (key === undefined) ordered.push([4, first, prev, next, letters]);
