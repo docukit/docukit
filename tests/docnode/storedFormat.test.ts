@@ -19,6 +19,7 @@ import {
   Text,
   checkUndoManager,
   humanReadableOperations,
+  idColumns,
   idsOf,
   loadAndSave,
   intColumnOf,
@@ -49,7 +50,10 @@ const ROOT_ID = "01kc52hq510g6y44jhq0wqrjb3";
 type StoredTypes = [name: string, ...keys: string[]][];
 
 /** The `letters` column of a stored document. */
-const lettersOf = (json: JsonDoc) => (json.length === 3 ? [] : json[12]);
+const lettersOf = (json: JsonDoc) => {
+  const doc = readable(json);
+  return doc.length === 3 ? [] : doc[11];
+};
 
 describe("stored format", () => {
   test("the root, then the other nodes in preorder as columns", () => {
@@ -550,14 +554,17 @@ describe("texts keep the ids of their letters in a column", () => {
       [0, 0, 1, 0, 10, 1],
       // No integers.
       "",
-      // "Hola": clocks 1-4 of the first session (odd: 2 * 1 + 1), length 4.
-      // ",": the next session (even: 2 * 1), clock 0, length 1.
-      // " mundo": the session before (2 * -1), clock 5 (0 after "Hola"),
-      // and 0: the rest of the string.
-      // "chau": clocks 12-15 of the same session (2 * 1 + 1: 1 after the
-      // 11 that follows " mundo"), the rest of its string.
-      [3, 4, 2, 0, 1, -2, 0, 0, 3, 0],
+      // Runs of a session, a clock and a length. "Hola": clocks 1-4 of the
+      // first session (1 after the paragraph's 0), length 4. ",": the next
+      // session, clock 0, length 1. " mundo": the session before, clock 5
+      // (0 after "Hola"), and 0: the rest of the string. "chau": clocks
+      // 12-15 of the same session (1 after the 11 that follows " mundo"),
+      // the rest of its string.
+      [0, 1, 4, 1, 0, 1, -1, 0, 0, 0, 1, 0],
     ]);
+    // Three columns, each with repeats once: sessions 0, 1, -1, 0; clocks
+    // 1, 0 and 1 more of it, 1; lengths 4, 1, 0 and 1 more of it.
+    expect(a.toJSON()[12]).toBe("-32-,3113,F311");
     expect(loadAndSave(a)).toStrictEqual(a.toJSON());
   });
 
@@ -585,7 +592,7 @@ describe("texts keep the ids of their letters in a column", () => {
     node.state.body.delete(1, 1);
     doc.forceCommit();
     // Clocks 1-3 again, though "a" and "bc" are runs apart.
-    expect(lettersOf(doc.toJSON())).toStrictEqual([3, 0]);
+    expect(lettersOf(doc.toJSON())).toStrictEqual([0, 1, 0]);
     expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
   });
 
@@ -597,7 +604,7 @@ describe("texts keep the ids of their letters in a column", () => {
     const json = doc.toJSON();
     expect(intsOf(json)).toStrictEqual([1]);
     // Clock 2, after the paragraphs at 0 and 1.
-    expect(lettersOf(json)).toStrictEqual([5, 0]);
+    expect(lettersOf(json)).toStrictEqual([0, 2, 0]);
     expect(loadAndSave(doc)).toStrictEqual(json);
   });
 
@@ -628,7 +635,7 @@ describe("texts keep the ids of their letters in a column", () => {
       [sessionOf(doc)],
       [],
       "",
-      [1, 0],
+      [0, 0, 0],
     ]);
     expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
   });
@@ -657,14 +664,18 @@ describe("texts keep the ids of their letters in a column", () => {
       "",
       [],
     ]);
-    // Not always numbers: what `JSON.parse` of a stored document could return.
+    // Not always a string: what `JSON.parse` of a stored document could
+    // return.
     Reflect.set(json, 12, letters);
     return json;
   };
 
   test("a loaded text has the ids of its letters", () => {
     // Letters at clocks 1-2 and 5-6 of `s`.
-    const doc = Doc.fromJSON(paragraphConfig, withLetters([3, 2, 5, 0]));
+    const doc = Doc.fromJSON(
+      paragraphConfig,
+      withLetters(idColumns([0, 1, 2, 0, 2, 0])),
+    );
     // A row that names "c" (`s.4`: clock 5) inserts after it.
     doc.applyOperations(["t.0", "s.4,0|X"]);
     expect(first(doc).state.body.get()).toBe("abcXd");
@@ -675,19 +686,23 @@ describe("texts keep the ids of their letters in a column", () => {
 
   test.each([
     [5, "its letters are not valid."],
+    // Not three columns, or columns of different lengths.
+    ["-,-", "its letters are not valid."],
+    ["-,--,-", "its letters are not valid."],
+    ["!,-,-", "it has a column that is not valid."],
     [undefined, "it has fewer letter runs than texts."],
-    [[], "it has fewer letter runs than texts."],
-    [[1, 0, 1, 0], "it has more letter runs than texts."],
-    [[1.5, 0], "it has a letter run that is not valid."],
-    [["1", 0], "it has a letter run that is not valid."],
-    [[1], "it has a letter run that is not valid."],
+    [",,", "it has fewer letter runs than texts."],
+    [idColumns([0, 0, 0, 0, 0, 0]), "it has more letter runs than texts."],
     // Runs of 2 and 1 letters leave one out.
-    [[1, 2, 1, 1], "it has a letter run that is not valid."],
-    [[1, 5], "it has a letter run that is not valid."],
-    [[1, -1], "it has a letter run that is not valid."],
-    [[2, 0, 0], "it has a letter run that is not valid."],
-    [[-3, 0], "it has a letter run that is not valid."],
-    [[2 * (MAX_CLOCK - 2) + 1, 0], "it has a letter run that is not valid."],
+    [idColumns([0, 0, 2, 0, 0, 1]), "it has a letter run that is not valid."],
+    [idColumns([0, 0, 5]), "it has a letter run that is not valid."],
+    [idColumns([0, 0, -1]), "it has a letter run that is not valid."],
+    [idColumns([1, 0, 0]), "it has a letter run that is not valid."],
+    [idColumns([0, -1, 0]), "it has a letter run that is not valid."],
+    [
+      idColumns([0, MAX_CLOCK - 2, 0]),
+      "it has a letter run that is not valid.",
+    ],
   ])("letters %j that do not fit throw", (letters, message) => {
     expect(() =>
       Doc.fromJSON(paragraphConfig, withLetters(letters)),
@@ -695,7 +710,7 @@ describe("texts keep the ids of their letters in a column", () => {
   });
 
   test("a run can end at the largest clock, and a length can be the rest", () => {
-    const json = withLetters([2 * (MAX_CLOCK - 3) + 1, 4]);
+    const json = withLetters(idColumns([0, MAX_CLOCK - 3, 4]));
     expect(first(Doc.fromJSON(paragraphConfig, json)).state.body.get()).toBe(
       "abcd",
     );

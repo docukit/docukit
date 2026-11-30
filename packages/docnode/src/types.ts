@@ -155,7 +155,8 @@ export type TextEngine = {
   lettersWriter(sessionIndex: (session: number) => number): {
     /** Writes the id runs of the non-empty text of the node's key. */
     write(node: DocNode, key: string): void;
-    readonly column: number[];
+    /** A session, a clock and a length for each run (see `writeIdColumns`). */
+    readonly runs: number[];
   };
   /**
    * Reads the `letters` column of a stored document, one text at a time.
@@ -197,7 +198,7 @@ export type JsonDoc =
       ids: string,
       ints?: string,
       custom?: string[],
-      letters?: number[],
+      letters?: string,
     ];
 
 /**

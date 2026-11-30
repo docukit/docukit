@@ -339,6 +339,22 @@ export const sessionsColumn = (sessions: string[]) => {
   return `${column(sessions.map((session) => session.length))},${text}`;
 };
 
+/** Runs of a session, a clock and a length each, as three columns "a,b,c". */
+export const idColumns = (runs: number[]) =>
+  [0, 1, 2]
+    .map((k) => signedColumn(runs.filter((_, at) => at % 3 === k)))
+    .join(",");
+
+/** The runs of `idColumns`, a session, a clock and a length each. */
+const readIdColumns = (text: string) => {
+  const [sessions, clocks, lengths] = text.split(",").map(readSignedColumn);
+  return lengths!.flatMap((length, run) => [
+    sessions![run]!,
+    clocks![run]!,
+    length,
+  ]);
+};
+
 /**
  * A stored document with its columns as lists, easier to read: `ids` has,
  * for each run, its session (minus the previous run's), its first clock
@@ -399,7 +415,7 @@ export function readable(json: JsonDoc): ReadableDoc {
     ids,
   ];
   if (ints || letters) doc.push(ints ?? "");
-  if (letters) doc.push(letters);
+  if (letters) doc.push(readIdColumns(letters));
   return doc;
 }
 
@@ -435,7 +451,7 @@ export function packed(doc: ReadableDoc): JsonDoc {
   ];
   if (ints !== undefined || custom.length > 0 || letters) json.push(ints ?? "");
   if (custom.length > 0 || letters) json.push(custom);
-  if (letters) json.push(letters);
+  if (letters) json.push(idColumns(letters));
   return json;
 }
 
