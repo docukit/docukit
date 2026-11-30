@@ -359,12 +359,14 @@ export type ReadableDoc =
       sessions: string[],
       ids: (number | string)[],
       ints?: string,
+      letters?: number[],
     ];
 
 export function readable(json: JsonDoc): ReadableDoc {
   if (json.length === 3) return json;
   const [id, type, state, types, typeColumn, children, states, values] = json;
-  const [, , , , , , , , sessionsText, idColumns, ints, custom = []] = json;
+  const [, , , , , , , , sessionsText, idColumns, ints, custom = [], letters] =
+    json;
   const sessions: string[] = [];
   const comma = sessionsText.indexOf(",");
   let at = comma + 1;
@@ -396,7 +398,8 @@ export function readable(json: JsonDoc): ReadableDoc {
     sessions,
     ids,
   ];
-  if (ints) doc.push(ints);
+  if (ints || letters) doc.push(ints ?? "");
+  if (letters) doc.push(letters);
   return doc;
 }
 
@@ -404,7 +407,7 @@ export function readable(json: JsonDoc): ReadableDoc {
 export function packed(doc: ReadableDoc): JsonDoc {
   if (doc.length === 3) return doc;
   const [id, type, state, types, typeColumn, children, states, values] = doc;
-  const [, , , , , , , , sessions, ids, ints] = doc;
+  const [, , , , , , , , sessions, ids, ints, letters] = doc;
   const custom: string[] = [];
   const columns: [number[], number[], number[]] = [[], [], []];
   for (let at = 0; at < ids.length; ) {
@@ -430,8 +433,9 @@ export function packed(doc: ReadableDoc): JsonDoc {
     sessionsColumn(sessions),
     columns.map(signedColumn).join(","),
   ];
-  if (ints !== undefined || custom.length > 0) json.push(ints ?? "");
-  if (custom.length > 0) json.push(custom);
+  if (ints !== undefined || custom.length > 0 || letters) json.push(ints ?? "");
+  if (custom.length > 0 || letters) json.push(custom);
+  if (letters) json.push(letters);
   return json;
 }
 
