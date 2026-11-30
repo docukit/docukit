@@ -191,23 +191,29 @@ const startOf = (
 ) => (first === expected ? "" : String(refOf(first, prefix, dot, base)));
 
 /**
- * The session (with its dot) of the last whole letter id that the batch's
- * letter rows wrote as `prev` or `next`: a whole id of the same session is
- * written as `.clock` (see the format above). Reset for each batch.
+ * The session (with its dot) of the last whole letter id that the letter
+ * rows of a batch wrote as `prev` or `next`: a whole id of the same session
+ * is written as `.clock` (see the format above). One for each batch.
  */
-let lastSession = "";
+type LastSession = { session: string };
 
 /**
- * `id` as the `prev` or `next` of a letter row (see `lastSession`). A letter's
+ * `id` as the `prev` or `next` of a letter row (see `LastSession`). A letter's
  * id is always `session.clock`.
  */
-function anchorOf(id: string, prefix: string, dot: number, base: number) {
+function anchorOf(
+  id: string,
+  prefix: string,
+  dot: number,
+  base: number,
+  seen: LastSession,
+) {
   const ref = refOf(id, prefix, dot, base);
   if (typeof ref === "number") return String(ref);
   const at = ref.lastIndexOf(".");
   const session = ref.slice(0, at + 1);
-  if (session === lastSession) return ref.slice(at);
-  lastSession = session;
+  if (session === seen.session) return ref.slice(at);
+  seen.session = session;
   return ref;
 }
 
@@ -223,6 +229,7 @@ function letterRowOf(
   prefix: string,
   dot: number,
   base: number,
+  seen: LastSession,
 ) {
   const [, , prev, next, , node, key] = op;
   let row = starts === "" ? "" : `${starts}>`;
@@ -235,7 +242,7 @@ function letterRowOf(
       typeof ref === "string" && (clockOf(ref) < 0 || /[,|>"]/.test(ref));
     row += `@${quoted ? JSON.stringify(ref) : ref},${key}`;
   } else {
-    if (prev !== 0) row += anchorOf(prev, prefix, dot, base);
+    if (prev !== 0) row += anchorOf(prev, prefix, dot, base, seen);
     // `next` is left out when it is the letter made right after `prev`, and
     // also when it is `0` (the end of the text) and the letter made right
     // after `prev` is the row's own first one: typing at the end.
@@ -243,7 +250,7 @@ function letterRowOf(
       prev === 0 ||
       (next === 0 ? !follows(prev, op[1]) : !follows(prev, next))
     )
-      row += `,${next === 0 ? 0 : anchorOf(next, prefix, dot, base)}`;
+      row += `,${next === 0 ? 0 : anchorOf(next, prefix, dot, base, seen)}`;
   }
   return `${row}|${text}`;
 }
@@ -456,7 +463,6 @@ function valuesOf(
 
 /** A draft as it travels (see the format above). */
 export function encodeOperations(draft: DraftOperations): Operations {
-  lastSession = "";
   const head = headOf(draft);
   const dot = head.lastIndexOf(".");
   const base = clockAt(head, dot);
@@ -473,6 +479,7 @@ export function encodeOperations(draft: DraftOperations): Operations {
         : rowOf(only, prefix, dot, base)),
     ];
   const rows: [string, ...OperationsRow[]] = [head];
+  const seen = { session: "" };
   // The next id of the count (see the format above).
   let expected = head;
   // The last node of a counted row, until an insert reads the next id: most
@@ -505,7 +512,7 @@ export function encodeOperations(draft: DraftOperations): Operations {
       last = run;
       run = ordered[++i + 1];
     }
-    rows.push(letterRowOf(op, starts, text, prefix, dot, base));
+    rows.push(letterRowOf(op, starts, text, prefix, dot, base, seen));
     expected = idAfter(last[1], last[4].length);
   }
   if (patch) rows.push(patch);
@@ -566,16 +573,22 @@ function refIn(ref: string, prefix: string, base: number, index: number) {
   return nodeOf(Number(ref), prefix, base);
 }
 
-/** A `prev` or `next` of a letter row (see `lastSession`). */
-function anchorIn(ref: string, prefix: string, base: number, index: number) {
+/** A `prev` or `next` of a letter row (see `LastSession`). */
+function anchorIn(
+  ref: string,
+  prefix: string,
+  base: number,
+  index: number,
+  seen: LastSession,
+) {
   if (ref.startsWith(".")) {
-    if (lastSession === "")
+    if (seen.session === "")
       throw invalid(`its row ${index} names '${ref}' before a session`);
-    return ownId(lastSession + ref.slice(1));
+    return ownId(seen.session + ref.slice(1));
   }
   const id = refIn(ref, prefix, base, index);
   // A whole id: the session of the `.clock` after it.
-  if (ref.includes(".")) lastSession = id.slice(0, id.lastIndexOf(".") + 1);
+  if (ref.includes(".")) seen.session = id.slice(0, id.lastIndexOf(".") + 1);
   return id;
 }
 
@@ -601,6 +614,7 @@ function readLetters(
   base: number,
   expected: string,
   ordered: OrderedOperation[],
+  seen: LastSession,
 ) {
   // A node named by a JSON string (see `letterRowOf`) is read first, and
   // left as `"` in the row: it can have the characters that split a row.
@@ -643,15 +657,15 @@ function readLetters(
   } else if (comma < 0) {
     // `next` left out: the letter made right after `prev`, or the end of the
     // text if that is the row's own first letter (see below).
-    prev = anchorIn(anchors, prefix, base, index);
+    prev = anchorIn(anchors, prefix, base, index, seen);
     prevClock = clockOf(prev);
     if (prevClock < 0 || prevClock >= MAX_CLOCK)
       throw invalid(`its row ${index} has no letter after '${prev}'`);
   } else {
     const before = anchors.slice(0, comma);
     const after = anchors.slice(comma + 1);
-    if (before !== "") prev = anchorIn(before, prefix, base, index);
-    if (after !== "0") next = anchorIn(after, prefix, base, index);
+    if (before !== "") prev = anchorIn(before, prefix, base, index, seen);
+    if (after !== "0") next = anchorIn(after, prefix, base, index, seen);
   }
   let at = 0;
   for (let i = 0; i < starts.length; i++) {
@@ -917,12 +931,12 @@ export function decodeOperations(operations: Operations): DraftOperations {
   const base = clockAt(head, dot);
   const prefix = head.slice(0, dot + 1);
   const ordered: OrderedOperation[] = [];
-  lastSession = "";
   if (isFlat(operations)) {
     readRow(operations, 1, 1, prefix, base, ordered, 0, head);
     return [ordered, new Map()];
   }
   let patch: StatePatch = new Map();
+  const seen = { session: "" };
   let inserted = 0;
   let expected = head;
   // The last node of a counted row, until a row reads the next id (see
@@ -938,7 +952,7 @@ export function decodeOperations(operations: Operations): DraftOperations {
       counted = undefined;
     }
     if (typeof row === "string") {
-      expected = readLetters(row, index, prefix, base, expected, ordered);
+      expected = readLetters(row, index, prefix, base, expected, ordered, seen);
       continue;
     }
     if (!isRow(row)) throw invalid(`its row ${index} is not an operation`);
