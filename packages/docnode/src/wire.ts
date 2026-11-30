@@ -58,8 +58,10 @@ import { ownId, ownKey } from "./utils.js";
 //   and `next` are letters as the nodes above (a number, or a whole id, which
 //   has a `.`), `prev` empty for the start of the text and `next` `0` for its
 //   end. `"prev|text"` leaves out a `next` that is the letter made right
-//   after `prev`. `"@node,key|text"` inserts into the empty text of `key` of
-//   `node` (`0` for the root).
+//   after `prev`; when that letter is the row's own first one (typing at the
+//   end of a text, which `next` cannot be), it is `0`, the end.
+//   `"@node,key|text"` inserts into the empty text of `key` of `node` (`0`
+//   for the root).
 //   The letters of a row take the next clocks of the count; a row whose
 //   letters start elsewhere (an undo, which puts letters back with their
 //   ids, or batches joined by `mergeOperations` that skip one) says where
@@ -95,6 +97,12 @@ function follows(id: string, next: string) {
     clockAt(next, dot) === clock + 1 &&
     next.startsWith(id.slice(0, dot))
   );
+}
+
+/** Whether `next` is of the session of `id`. */
+function sameSession(id: string, next: string) {
+  const dot = id.lastIndexOf(".");
+  return next.lastIndexOf(".") === dot && next.startsWith(id.slice(0, dot));
 }
 
 /**
@@ -204,7 +212,13 @@ function letterRowOf(
     row += `@${quoted ? JSON.stringify(ref) : ref},${key}`;
   } else {
     if (prev !== 0) row += refOf(prev, prefix, dot, base);
-    if (prev === 0 || next === 0 || !follows(prev, next))
+    // `next` is left out when it is the letter made right after `prev`, and
+    // also when it is `0` (the end of the text) and the letter made right
+    // after `prev` is the row's own first one: typing at the end.
+    if (
+      prev === 0 ||
+      (next === 0 ? !follows(prev, op[1]) : !follows(prev, next))
+    )
       row += `,${next === 0 ? 0 : refOf(next, prefix, dot, base)}`;
   }
   return `${row}|${text}`;
@@ -579,6 +593,8 @@ function readLetters(
   let next: string | 0 = 0;
   let node: string | 0 = 0;
   let key: string | undefined;
+  // The clock of `prev` when the row leaves out `next` (see the loop), else -1.
+  let prevClock = -1;
   const comma = anchors.indexOf(",");
   if (anchors.startsWith("@")) {
     if (comma < 0) throw invalid(`its row ${index} does not name a key`);
@@ -587,12 +603,12 @@ function readLetters(
     else if (ref !== "0") node = refIn(ref, prefix, base, index);
     key = ownKey(anchors.slice(comma + 1));
   } else if (comma < 0) {
-    // `next` left out: the letter made right after `prev`.
+    // `next` left out: the letter made right after `prev`, or the end of the
+    // text if that is the row's own first letter (see below).
     prev = refIn(anchors, prefix, base, index);
-    const prevClock = clockOf(prev);
+    prevClock = clockOf(prev);
     if (prevClock < 0 || prevClock >= MAX_CLOCK)
       throw invalid(`its row ${index} has no letter after '${prev}'`);
-    next = idAfter(prev, 1);
   } else {
     const before = anchors.slice(0, comma);
     const after = anchors.slice(comma + 1);
@@ -616,6 +632,16 @@ function readLetters(
     if (length < 1 || clock < 0 || clock + length - 1 > MAX_CLOCK)
       throw invalid(`its row ${index} does not insert letters of a session`);
     const letters = text.slice(at, at + length);
+    // A letter is never its own neighbour: a left out `next` that would be
+    // the row's first letter is the end of the text, and stays `0`. The
+    // clocks are compared first, so typing at the end builds no id.
+    if (
+      i === 0 &&
+      prev !== 0 &&
+      prevClock >= 0 &&
+      !(clock === prevClock + 1 && sameSession(prev, first))
+    )
+      next = idAfter(prev, 1);
     if (i > 0)
       ordered.push([4, first, prev, key === undefined ? next : 0, letters]);
     else if (key === undefined) ordered.push([4, first, prev, next, letters]);
