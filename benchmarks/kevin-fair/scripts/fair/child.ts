@@ -1,6 +1,7 @@
 // One benchmark process: one library, all the rows, upstream harness copy `cb/js-lib-fair`.
 // usage (env W = work folder, default: benchmarks/kevin-fair): node --max-old-space-size=2048 [--expose-gc] child.ts <time|memory|extra> <subject> <rows> <out.json>
-//  time  : (T) upstream columns + exact windows + loadNoGc (+ ins when FAIR_IC=1). Never forces a GC; run.ts starts it
+//  time  : (T) upstream columns + exact windows + loadNoGc (+ ins when FAIR_IC=1), and in the measured pass only the
+//          repeated save and load windows (saveRep, loadRep: README rule 18). Never forces a GC; run.ts starts it
 //          without --expose-gc. The factory is the library's own, not wrapped.
 //  memory: (M, needs --expose-gc) the same passes, then memFair + memFairWarm from a clean heap; only those are kept.
 //  extra : (S) one row per process; wraps applyUpdate/getEncodedState to count the update stream and the stored doc
@@ -135,11 +136,15 @@ try {
   console.info = () => {};
   console.log = () => {};
   try {
+    // Repeated windows only in the measured pass of the timing process: the warm-up passes stay as they were (and
+    // short), and the memory and sizes passes do not need them.
+    lib.setRepeat?.(false);
     for (let w = 0; w < WARM; w++) {
       mark(`warm-up pass ${w + 1} start`);
       await lib.runBenchmarks(inner, wanted);
     }
     lib.resetResults();
+    lib.setRepeat?.(mode === "time");
     mark("measured pass start");
     await lib.runBenchmarks(factory, wanted);
     mark("measured pass end");

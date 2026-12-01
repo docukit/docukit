@@ -112,9 +112,12 @@ for (const row of rows) {
   }
 }
 
+// save and load: the repeated windows (README rule 18); "once": the single window of each process, shown too.
 const COLS = [
   ["time", "time"],
-  ["save", "encodeTime"],
+  ["save", "saveRep"],
+  ["load", "loadRep"],
+  ["save once", "encodeTime"],
   ["loadNoGc", "loadNoGc"],
 ] as const;
 /** Per pair (round): NEW / BASE - 1, in %. */

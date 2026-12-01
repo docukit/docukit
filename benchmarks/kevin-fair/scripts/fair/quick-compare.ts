@@ -17,6 +17,8 @@
 //  - Instructions: after the time rounds, 10 paired rounds count the thread's instructions (FAIR_IC=1). The verdict is
 //    "better" / "worse" / "same" only when time and instructions agree; otherwise both readings are shown.
 //  - Bimodality alert (README rule 13) on every time cell; it never changes the verdict.
+//  - Save and load decide with the repeated windows (saveRep, loadRep: the mean of up to 50 runs in each process,
+//    README rule 18). The upstream save window (encodeTime) and the single load window (loadNoGc) are shown only.
 //
 // usage: node scripts/fair/quick-compare.ts <base> <new> [--rows "[B1.8],[B3.1]"] [--smoke]
 //   <base>, <new>: a git ref of the DocuKit repository (a branch, a tag, a commit) or a DocuKit checkout directory.
@@ -70,11 +72,21 @@ if (!baseArg || !newArg)
     'usage: node scripts/fair/quick-compare.ts <base> <new> [--rows "[B1.8],[B3.1]"]',
   );
 
-/** Column, its time key and its instruction key. */
+/** Deciding columns: name, time key and instruction key. save and load are the repeated windows (README rule 18). */
 const COLS = [
   ["time", "time exact", "time ins"],
-  ["save", "encodeTime exact", "encodeTime ins"],
-  ["loadNoGc", "loadNoGc exact", "loadNoGc ins"],
+  ["save", "saveRep exact", "saveRep ins"],
+  ["load", "loadRep exact", "loadRep ins"],
+] as const;
+/** Shown only, never a verdict: the upstream save window and the single load window of each process. */
+const SECONDARY = [
+  ["save once", "encodeTime exact"],
+  ["loadNoGc", "loadNoGc exact"],
+] as const;
+/** Repetitions per process of the repeated windows (recorded by the harness). */
+const COUNTS = [
+  ["save", "saveRep count"],
+  ["load", "loadRep count"],
 ] as const;
 /** Rounds of the instruction pass. */
 const IC_ROUNDS = SMOKE ? 4 : 10;
@@ -153,6 +165,7 @@ type Cell = {
   flags: string[];
 };
 const cells: Record<string, Record<string, Cell>> = {};
+const secondaryCells: Record<string, Record<string, Cell>> = {};
 const icCells: Record<string, Record<string, Cell>> = {};
 
 /**
@@ -242,6 +255,19 @@ for (const look of LOOKS) {
       if (cell) cells[row]![col] = cell;
     }
   }
+  for (const row of active) {
+    secondaryCells[row] ??= {};
+    for (const [col, key] of SECONDARY) {
+      const cell = judgeCell(samples, row, key, look.level, true);
+      if (cell)
+        secondaryCells[row]![col] = {
+          ...cell,
+          verdict: cell.verdict.startsWith("no outcome")
+            ? cell.verdict
+            : "shown only",
+        };
+    }
+  }
   if (capReached) break;
   active = active.filter(
     (row) =>
@@ -286,6 +312,16 @@ for (const row of rows)
     const ins = icCells[row]?.[col];
     (results[row] ??= {})[col] = { verdict: verdictOf(time, ins), time, ins };
   }
+/** Repetitions per process: min and max over every sample of the row (BASE and NEW). */
+const repetitions: Record<string, Record<string, [number, number]>> = {};
+for (const row of rows)
+  for (const [col, key] of COUNTS) {
+    const all = [NEW, BASE].flatMap((l) => [
+      ...valuesOf(samples, row, l, key).values(),
+    ]);
+    if (all.length)
+      (repetitions[row] ??= {})[col] = [Math.min(...all), Math.max(...all)];
+  }
 const summary = {
   mode: "per change",
   date,
@@ -301,6 +337,8 @@ const summary = {
   capReached,
   sizes: sizeCells,
   cells: results,
+  repetitions,
+  secondary: secondaryCells,
 };
 writeFileSync(`${DIR}/quick-summary.json`, JSON.stringify(summary, null, 2));
 
@@ -315,6 +353,7 @@ for (const [row, byCol] of Object.entries(cells))
     (ledger[row] ??= {})[col] = {
       date,
       mode: "per change",
+      key: COLS.find(([name]) => name === col)?.[1],
       base: base.commit,
       new: next.commit,
       verdict: verdictOf(c, ins),
@@ -392,4 +431,31 @@ for (const row of rows)
       `| ${row} | ${col} | ${verdict} | ${reading(c)} | [${pct(c.ci[0])}, ${pct(c.ci[1])}] ${Math.round(c.level * 100)} % | ${reading(ins)} | ${c.rounds} + ${ins?.rounds ?? 0} |`,
     );
   }
+if (Object.keys(secondaryCells).length) {
+  console.log(
+    "\nShown only, no verdict (save once = upstream encodeTime; loadNoGc = the single load window):\n",
+  );
+  console.log("| Row | Column | Time | Time interval | Pairs |");
+  console.log("|---|---|---|---|---|");
+  for (const row of rows)
+    for (const [col] of SECONDARY) {
+      const c = secondaryCells[row]?.[col];
+      if (!c) continue;
+      const [lo, hi] = c.ci;
+      console.log(
+        `| ${row} | ${col} | ${c.verdict.startsWith("no outcome") ? c.verdict : `${pct(c.pct)}, margin ±${marginOf(c.ci).toFixed(1)} points`} | [${pct(lo)}, ${pct(hi)}] ${Math.round(c.level * 100)} % | ${c.rounds} |`,
+      );
+    }
+}
+if (Object.keys(repetitions).length)
+  console.log(
+    `\nRepetitions per process (save, load): ${Object.entries(repetitions)
+      .map(
+        ([row, r]) =>
+          `${row} ${Object.values(r)
+            .map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`))
+            .join(" / ")}`,
+      )
+      .join(" · ")}`,
+  );
 console.log(warnings.length ? `\n${warnings.join("\n")}` : `\n${CLEAN.en}`);

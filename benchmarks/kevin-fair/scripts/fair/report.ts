@@ -73,7 +73,7 @@ P(
 P();
 
 const TIMED = [
-  ["loadNoGc", "load"],
+  ["load", "load"],
   ["time", "time"],
   ["save", "save"],
 ] as const;
@@ -91,7 +91,7 @@ if (S) {
       .replace("20√N clients concurrently ", "20√N ")
       .replace(" (Yjs: XmlElement / Node)", " (Yjs nodes)");
   const libs = (S.sets.kevin.libs as string[]).filter((l) => !YJS.has(l));
-  const main = ["loadNoGc", "mem", "time", "save", "bytes", "doc", "docRaw"];
+  const main = ["load", "mem", "time", "save", "bytes", "doc", "docRaw"];
   const units: Record<string, string> = Object.fromEntries(
     S.cols.map((c: any) => [c.key, c.unit]),
   );
@@ -107,7 +107,7 @@ if (S) {
   P("## Outcomes per library");
   P();
   P(
-    "Cells = rows × columns (bytes, stored doc gzip and uncompressed, load without forced GC, memory, time, save). G1.8 and G1.9 included.",
+    "Cells = rows × columns (bytes, stored doc gzip and uncompressed, load, memory, time, save). G1.8 and G1.9 included.",
   );
   P();
   P(
@@ -134,20 +134,20 @@ if (S) {
   P("## One table per library");
   P();
   P(
-    "Columns: **bytes/update** = uncompressed, as DocSync sends them; **stored doc** = the saved document, with gzip and uncompressed; **load** = the inner window `load + check` without the harness's forced GC (the outcome column); **load, Kevin** = upstream `parseTime` (no forced GC since rule 15), shown as % only; **memory** = `memFairWarm`; **time** = the whole row (it includes neither save nor load); **save** = `encodeTime`.",
+    "Columns: **bytes/update** = uncompressed, as DocSync sends them; **stored doc** = the saved document, with gzip and uncompressed; **load** = `load + check` repeated in the same process after the upstream load window, mean of one run (`loadRep`, rule 18; the outcome column); **load once** = the single inner window `load + check` (`loadNoGc`), shown as % only; **load, Kevin** = upstream `parseTime` (no forced GC since rule 15), shown as % only; **memory** = `memFairWarm`; **time** = the whole row (it includes neither save nor load); **save** = `getEncodedState` repeated after the upstream save window, mean of one run (`saveRep`, rule 18); **save once** = upstream `encodeTime`, shown as % only.",
   );
   P();
   for (const lib of libs) {
     P(`### ${name(lib)}`);
     P();
     P(
-      "| Row | bytes/update | stored doc (gzip) | stored doc (uncompressed) | load | load, Kevin (% only) | memory | time | save |",
+      "| Row | bytes/update | stored doc (gzip) | stored doc (uncompressed) | load | load once (% only) | load, Kevin (% only) | memory | time | save | save once (% only) |",
     );
-    P("|---|---|---|---|---|---|---|---|---|");
+    P("|---|---|---|---|---|---|---|---|---|---|---|");
     for (const r of rows) {
       const c = (k: string, v = true) => cell(S.cells[r]?.[k]?.[lib], v);
       P(
-        `| ${short(r)} | ${c("bytes")} | ${c("doc")} | ${c("docRaw")} | ${c("loadNoGc")} | ${c("loadKevin", false)} | ${c("mem")} | ${c("time")} | ${c("save")} |`,
+        `| ${short(r)} | ${c("bytes")} | ${c("doc")} | ${c("docRaw")} | ${c("load")} | ${c("loadNoGc", false)} | ${c("loadKevin", false)} | ${c("mem")} | ${c("time")} | ${c("save")} | ${c("saveOnce", false)} |`,
       );
     }
     P();
@@ -171,7 +171,7 @@ if (S) {
             ? `${f1(c.pctA)} / ${f1(c.pctB)}`
             : "";
         const notes = [...(c.flags ?? [])];
-        if (k === "loadNoGc" && c.gc)
+        if (k === "load" && c.gc)
           notes.push(
             `${c.gc.allocMB.toFixed(1)} MB allocated during load (ref ${c.gcRef.allocMB.toFixed(1)} MB); GC pause inside in ${c.gc.pauseRounds}/${c.gc.n} rounds (ref ${c.gcRef.pauseRounds}/${c.gcRef.n})`,
           );
@@ -186,7 +186,7 @@ if (S) {
         );
       }
     P();
-    if (rows.some((r) => S.cells[r]?.loadNoGc?.[lib]?.gc)) {
+    if (rows.some((r) => S.cells[r]?.load?.[lib]?.gc)) {
       P(`#### ${name(lib)}: GC diagnostics (separate FAIR_GC=1 pass)`);
       P();
       P(
@@ -206,8 +206,7 @@ if (S) {
           const note = [
             g.busy ? "from a busy run" : "",
             c.gcPlacement ? "size sensitive to GC placement" : "",
-            k === "loadNoGc" &&
-            c.flags?.includes("higher allocation during load")
+            k === "load" && c.flags?.includes("higher allocation during load")
               ? "higher allocation during load"
               : "",
           ]
@@ -223,9 +222,9 @@ if (S) {
   P("### Reference: mean (median) of the better Yjs in each cell");
   P();
   P(
-    "| Row | bytes/update | stored doc (gzip) | stored doc (uncompressed) | load | load, Kevin | memory | time | save |",
+    "| Row | bytes/update | stored doc (gzip) | stored doc (uncompressed) | load | load once | load, Kevin | memory | time | save | save once |",
   );
-  P("|---|---|---|---|---|---|---|---|---|");
+  P("|---|---|---|---|---|---|---|---|---|---|---|");
   for (const r of rows) {
     const c = (k: string) => {
       const entry = Object.entries<any>(S.cells[r]?.[k] ?? {}).find(
@@ -236,7 +235,7 @@ if (S) {
         : "—";
     };
     P(
-      `| ${short(r)} | ${c("bytes")} | ${c("doc")} | ${c("docRaw")} | ${c("loadNoGc")} | ${c("loadKevin")} | ${c("mem")} | ${c("time")} | ${c("save")} |`,
+      `| ${short(r)} | ${c("bytes")} | ${c("doc")} | ${c("docRaw")} | ${c("load")} | ${c("loadNoGc")} | ${c("loadKevin")} | ${c("mem")} | ${c("time")} | ${c("save")} | ${c("saveOnce")} |`,
     );
   }
   P();

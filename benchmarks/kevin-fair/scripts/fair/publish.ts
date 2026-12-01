@@ -41,6 +41,7 @@ const COL_REL: Record<string, Rel> = {
   memFair: "mid",
   time: "mid",
   save: "lo",
+  saveOnce: "lo",
   loadKevin: "lo",
 };
 const RANK: Record<Rel, number> = { hi: 2, mid: 1, lo: 0 };

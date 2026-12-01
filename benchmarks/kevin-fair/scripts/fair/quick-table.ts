@@ -4,7 +4,8 @@
 //  - Two groups, because every subject of a process must run the same rows (they share one seeded random generator,
 //    and the harness stops at the first row a subject cannot run): text rows (B1.1-B1.7, B2.1-B2.4, B3.5, B4) with the
 //    versions that have `text()`, and tree rows (B1.8-B1.11, B3.1-B3.4) with every version. Yjs runs in both.
-//  - Timed cells (load without forced GC, time, save; T pass): paired rounds as in quick-compare.ts, no waiting for a
+//  - Timed cells (load, time, save; T pass; load and save are the repeated windows loadRep and saveRep, README rule 18,
+//    and the single windows loadNoGc and encodeTime are shown only, in the cell's tooltip): paired rounds as in quick-compare.ts, no waiting for a
 //    quiet machine, looks at 6 and 12 rounds with 99 % intervals; a row leaves when all its cells are decided. Against
 //    "the better Yjs": the larger of the two ratios, with the interval [max of the lower ends, max of the upper ends].
 //  - Memory (M pass): memFairWarm from its own processes (MODE=memory, MEM_ROUNDS pairs, default 6), forced GC allowed.
@@ -105,11 +106,16 @@ const TREE_ROWS = [
   "[B3.4]",
 ];
 const want = (r: string) => !rowsFlag || rowsFlag.includes(r);
-/** Timed columns: name, key of the sample. */
+/** Timed columns: name, key of the sample. load and save are the repeated windows (README rule 18). */
 const TIMED = [
-  ["load", "loadNoGc exact"],
+  ["load", "loadRep exact"],
   ["time", "time exact"],
-  ["save", "encodeTime exact"],
+  ["save", "saveRep exact"],
+] as const;
+/** Shown only (outcome "shown only"), in the tooltip of the deciding column: the single window of each process. */
+const ONCE = [
+  ["loadOnce", "loadNoGc exact", "load", "cargar una vez"],
+  ["saveOnce", "encodeTime exact", "save", "guardar una vez"],
 ] as const;
 /** Memory: its own pass (MODE=memory), the second load. */
 const MEM_KEY = "memFairWarm";
@@ -284,6 +290,16 @@ for (const g of groups) {
           const c = timedCell(store, yjsStore, row, key, v.name, look.level);
           if (c) ((cells[row] ??= {})[col] ??= {})[v.name] = c;
         }
+    for (const row of active)
+      for (const [col, key] of ONCE)
+        for (const v of g.versions) {
+          const c = timedCell(store, yjsStore, row, key, v.name, look.level);
+          if (c)
+            ((cells[row] ??= {})[col] ??= {})[v.name] = {
+              ...c,
+              outcome: c.outcome === "tiny" ? "tiny" : "shown only",
+            };
+        }
     active = active.filter((row) =>
       TIMED.some(([col]) =>
         g.versions.some((v) => {
@@ -417,10 +433,10 @@ const COLUMNS: [string, string, Rel][] = [
   ["bytes", "bytes por update<br><small>sin comprimir</small>", "hi"],
   ["docGzip", "documento<br><small>gzip</small>", "hi"],
   ["docRaw", "documento<br><small>sin comprimir</small>", "hi"],
-  ["load", "cargar<br><small>sin GC forzado</small>", "hi"],
+  ["load", "cargar<br><small>media de hasta 50 repeticiones</small>", "hi"],
   ["mem", "memoria", "mid"],
   ["time", "tiempo", "mid"],
-  ["save", "guardar", "lo"],
+  ["save", "guardar<br><small>media de hasta 50 repeticiones</small>", "lo"],
 ];
 const PILL = { hi: "alta", mid: "media", lo: "baja" };
 const es = (n: number, d: number) =>
@@ -498,7 +514,13 @@ const tables = versions.map((v) => {
             })
           : undefined;
         if (warning) warned++;
-        const tip = `DocNode ${unit(col, c.values.docnode)} · Yjs 13 ${unit(col, c.values.yjs13)} · Yjs 14 ${unit(col, c.values.yjs14)} · ${WORD[c.outcome] ?? c.outcome}${margin}`;
+        const once = ONCE.find(([, , main]) => main === col);
+        const onceCell = once ? cells[row]?.[once[0]]?.[v.name] : undefined;
+        const onceText =
+          once && onceCell && onceCell.outcome !== "tiny"
+            ? ` · ${once[3]} (solo se muestra): ${sgnPct(onceCell.pct)}`
+            : "";
+        const tip = `DocNode ${unit(col, c.values.docnode)} · Yjs 13 ${unit(col, c.values.yjs13)} · Yjs 14 ${unit(col, c.values.yjs14)} · ${WORD[c.outcome] ?? c.outcome}${margin}${onceText}`;
         return `<td class="pc ${CLASS[c.outcome] ?? "nv"}${dim}" data-tip="${tip}" tabindex="0">${sgnPct(c.pct)}${warning ? `<br><small class="warn">${warning}</small>` : ""}</td>`;
       }).join("");
       return `<tr>${first}${tds}</tr>`;

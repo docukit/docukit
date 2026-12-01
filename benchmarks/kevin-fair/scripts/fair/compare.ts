@@ -10,6 +10,9 @@
 //    unpaired reference"), the margin a verdict needs (+-2 points for high-relevance cells, +-5 for the rest; else
 //    inconclusive) and the bimodality alert. Also the GC diagnostics of the separate FAIR_GC=1 pass and, when those
 //    runs exist, the second heap history and the confirmation run of the named cells.
+//  - Save and load decide with the repeated windows (`load` = loadRep, `save` = saveRep: the mean of up to 50 runs in
+//    each process, README rule 18). The single windows (`loadNoGc`, `saveOnce` = upstream encodeTime, `loadKevin` =
+//    upstream parseTime) are computed the same way and marked `shownOnly`: tables show them, never as a verdict.
 //  - Memory (M pass, its own run): memFairWarm, the same interval with one run; the byte difference is shown too, and
 //    "equal (small)" only when MEM_SMALL_BYTES is set and the whole byte interval lies inside +-MEM_SMALL_BYTES.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -37,6 +40,8 @@ import {
 
 type Col = {
   key: string;
+  /** Computed like the others, but tables show it only, never as a verdict. */
+  shownOnly?: true;
   /** The harness window of a timed column (for the GC diagnostics keys). */
   window?: string;
   label: string;
@@ -76,15 +81,25 @@ const COLS: Col[] = [
     get: (r) => r.docRaw as number | undefined,
   },
   {
+    key: "load",
+    window: "loadRep",
+    label: "load (repeated, mean per process)",
+    unit: "ms",
+    src: "run",
+    get: rawGet("loadRep exact"),
+  },
+  {
     key: "loadNoGc",
+    shownOnly: true,
     window: "loadNoGc",
-    label: "load without forced GC",
+    label: "load once, without forced GC (shown only)",
     unit: "ms",
     src: "run",
     get: rawGet("loadNoGc exact"),
   },
   {
     key: "loadKevin",
+    shownOnly: true,
     window: "parseTime",
     label: "load, Kevin (parseTime)",
     unit: "ms",
@@ -108,8 +123,17 @@ const COLS: Col[] = [
   },
   {
     key: "save",
+    window: "saveRep",
+    label: "save (repeated, mean per process)",
+    unit: "ms",
+    src: "run",
+    get: rawGet("saveRep exact"),
+  },
+  {
+    key: "saveOnce",
+    shownOnly: true,
     window: "encodeTime",
-    label: "save",
+    label: "save once, upstream encodeTime (shown only)",
     unit: "ms",
     src: "run",
     get: rawGet("encodeTime exact"),
@@ -166,7 +190,12 @@ function pairingOf(a: any, b: any, row: string, lib: string, ref: string) {
 const cfg = JSON.parse(readFileSync(process.argv[2]!, "utf8"));
 const out: any = {
   method: "fair",
-  cols: COLS.map(({ key, label, unit }) => ({ key, label, unit })),
+  cols: COLS.map(({ key, label, unit, shownOnly }) => ({
+    key,
+    label,
+    unit,
+    shownOnly,
+  })),
   sets: {},
   cells: {},
   meta: { runs: {} },
@@ -363,10 +392,14 @@ for (const set of cfg.sets) {
               if (DECIDED.has(cell.outcome)) cell.qualifier = QUALIFIER;
               else cell.flags.push("GC placement differs");
             }
-            if (col.key === "loadNoGc" && g.allocMB >= ALLOC_RATIO * gr.allocMB)
+            if (
+              (col.key === "load" || col.key === "loadNoGc") &&
+              g.allocMB >= ALLOC_RATIO * gr.allocMB
+            )
               cell.flags.push("higher allocation during load");
           }
         }
+        if (col.shownOnly) cell.shownOnly = true;
         cell.text = cell.qualifier
           ? `${cell.outcome} ${cell.qualifier}`
           : cell.outcome;

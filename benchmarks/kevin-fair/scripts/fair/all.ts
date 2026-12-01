@@ -7,7 +7,7 @@
 //   steps = comma list of: runs,gc,sizes,mem,ic,compare (default: all of these; `extra` = `sizes`), and the optional
 //   confirmation steps:
 //     confirm: a separate 60 + 60 round run (same protocol, same rows) for the cells named in CONFIRM, for example
-//              CONFIRM="B1.11:save,G1.9:time" (columns: loadNoGc, time, save). Decides those cells on its own with
+//              CONFIRM="B1.11:save,G1.9:time" (columns: load, time, save). Decides those cells on its own with
 //              97.5 % intervals; the report shows both.
 //     heap2:   runs A and B again (30 + 30) with a predefined second heap history: heap-preload.ts allocates 16 MB of
 //              short-lived objects at process start. The report shows both histories and the cross-history outcome.

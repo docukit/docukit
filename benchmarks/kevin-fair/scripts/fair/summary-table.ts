@@ -37,13 +37,18 @@ const COLUMNS: [string, string, Rel][] = [
   ["bytes", "bytes por update<br><small>sin comprimir</small>", "hi"],
   ["doc", "documento<br><small>gzip</small>", "hi"],
   ["docRaw", "documento<br><small>sin comprimir</small>", "hi"],
-  ["loadNoGc", "cargar<br><small>sin GC forzado</small>", "hi"],
+  ["load", "cargar<br><small>media de hasta 50 repeticiones</small>", "hi"],
   ["mem", "memoria", "mid"],
   ["time", "tiempo", "mid"],
-  ["save", "guardar", "lo"],
+  ["save", "guardar<br><small>media de hasta 50 repeticiones</small>", "lo"],
 ];
+/** Shown only, in the tooltip of the deciding cell: the single window of each process (README rule 18). */
+const ONCE: Record<string, [string, string]> = {
+  load: ["loadNoGc", "cargar una vez"],
+  save: ["saveOnce", "guardar una vez"],
+};
 const EXACT = new Set(["bytes", "doc", "docRaw"]);
-const TIMING = new Set(["loadNoGc", "time", "save"]);
+const TIMING = new Set(["load", "time", "save"]);
 const PILL = { hi: "alta", mid: "media", lo: "baja" };
 const es = (n: number, d: number) =>
   n.toLocaleString("es-AR", {
@@ -105,6 +110,10 @@ for (const row of wanted) {
     else if (!x.pairing.ok) refused.push(`${row} ${col}: ${x.pairing.why}`);
   }
 }
+if (!full.some((f) => S.cells[f]?.load))
+  refused.push(
+    "no repeated load cell: the summary was made before the repeated save and load windows (README rule 18)",
+  );
 if (timingCells === 0)
   refused.push(
     `"${LIB}" has no timing cell in this summary (subjects: ${Object.keys(S.cells[full[0]!]?.time ?? {}).join(", ")})`,
@@ -116,7 +125,10 @@ if (refused.length) {
   process.exit(1);
 }
 let warned = 0;
-const runs = Object.values<any>(S.meta.runs).filter((r) => r.rounds >= 30);
+// `meta.runs` is keyed by set (kevin, g, text) and then by run (A, B, gc, ...); older summaries had the runs at once.
+const runs = Object.values<any>(S.meta.runs)
+  .flatMap((r) => ("rounds" in r ? [r] : Object.values(r)))
+  .filter((r) => r.rounds >= 30);
 const started = runs.map((r) => r.started).sort()[0];
 const loads = runs.map((r) => r.loadSummary.median);
 const maxLoad = Math.max(...runs.map((r) => r.loadSummary.max));
@@ -131,7 +143,7 @@ const body = wanted
   .map((row) => {
     const name = full.find((f) => f.startsWith(row));
     const [text, rowRel] = ROW_TEXT[row] ?? [row, "lo" as Rel];
-    const ageTip = `Medido el ${day} · método completo · ${LABEL} contra ${row.startsWith("[G") ? "Yjs 13 XmlElement y Yjs 14 Node" : "Yjs 13 y Yjs 14"} · 30 + 30 rondas, 2 pasadas de calentamiento, sin GC forzado, pasada de GC aparte · memoria en procesos aparte · carga mediana ${loads.map((l) => es(l, 1)).join(" a ")} (máx. ${es(maxLoad, 1)}) · bytes y tamaño: exactos, ids con semilla`;
+    const ageTip = `Medido el ${day} · método completo · ${LABEL} contra ${row.startsWith("[G") ? "Yjs 13 XmlElement y Yjs 14 Node" : "Yjs 13 y Yjs 14"} · 30 + 30 rondas, 2 pasadas de calentamiento, sin GC forzado, pasada de GC aparte · memoria en procesos aparte · carga mediana ${es(Math.min(...loads), 1)} a ${es(Math.max(...loads), 1)} (máx. ${es(maxLoad, 1)}) · bytes y tamaño: exactos, ids con semilla`;
     const first = `<td><b>${row.slice(1, -1)}</b> <span class="sub">${text}</span> <span class="pill ${rowRel}">${PILL[rowRel]}</span> <span class="age" data-date="${started}" data-tip="${ageTip}" tabindex="0"></span></td>`;
     const tds = COLUMNS.map(([col]) => {
       const c = name ? S.cells[name]?.[col] : undefined;
@@ -176,8 +188,17 @@ const body = wanted
         .filter((k) => k in YJS_NAME)
         .map((k) => `${YJS_NAME[k]} ${unit(col, c[k].mean)}`)
         .join(" · ");
-      const tip = `DocNode ${unit(col, x.mean)} · ${yjs} · ${word}${margin}${flags}${dagger}`;
-      return `<td class="pc ${cls}${dim}" data-tip="${tip}" tabindex="0">${sgnPct(x.pct)}${dagger ? " †" : ""}${warning ? `<br><small class="warn">${warning}</small>` : ""}</td>`;
+      const once = ONCE[col];
+      const onceCell =
+        once && name ? S.cells[name]?.[once[0]]?.[LIB] : undefined;
+      const onceText =
+        once && onceCell?.pct != null
+          ? ` · ${once[1]} (solo se muestra): ${sgnPct(onceCell.pct)}`
+          : "";
+      // Warnings go in the tooltip; the cell itself only shows ⚠ for no verdict, so the table stays readable.
+      const tip = `DocNode ${unit(col, x.mean)} · ${yjs} · ${word}${margin}${flags}${dagger}${onceText}${warning ? ` · ${warning}` : ""}`;
+      const mark = cls === "nv" ? ` <span class="nvmark">⚠</span>` : "";
+      return `<td class="pc ${cls}${dim}" data-tip="${tip}" tabindex="0">${sgnPct(x.pct)}${dagger ? " †" : ""}${mark}</td>`;
     }).join("");
     return `<tr>${first}${tds}</tr>`;
   })

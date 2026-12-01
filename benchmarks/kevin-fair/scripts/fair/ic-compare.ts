@@ -73,9 +73,13 @@ const [kA, kB, iA, iB] = [
   load("ic-A.json"),
   load("ic-B.json"),
 ];
+// save and load decide with the repeated windows (README rule 18); the single windows (save once = upstream
+// encodeTime, loadNoGc, loadKevin = upstream parseTime) are computed too, and shown only.
 const KCOLS = [
   ["time", "time exact", "time ins"],
-  ["save", "encodeTime exact", "encodeTime ins"],
+  ["save", "saveRep exact", "saveRep ins"],
+  ["load", "loadRep exact", "loadRep ins"],
+  ["save once", "encodeTime exact", "encodeTime ins"],
   ["loadNoGc", "loadNoGc exact", "loadNoGc ins"],
   ["loadKevin", "parseTime exact", "parseTime ins"],
 ];

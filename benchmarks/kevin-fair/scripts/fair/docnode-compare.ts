@@ -34,11 +34,12 @@ const IC_ROUNDS = process.env.IC_ROUNDS ?? "15";
 const BASE = "dc-base",
   NEW = "dc-new";
 const ROWS = "[B1.8],[B1.9],[B1.10],[B1.11],[B3.1],[B3.2],[B3.3],[B3.4]";
-// Columns that decide. Kevin's load (`parseTime`) never decides (rule 2).
+// Columns that decide: save and load are the repeated windows (rule 18). The single windows (encodeTime, loadNoGc,
+// Kevin's parseTime) never decide; fair-ic-summary.json keeps them as "save once", "loadNoGc" and "loadKevin".
 const COLS = [
   ["time", "time exact"],
-  ["save", "encodeTime exact"],
-  ["loadNoGc", "loadNoGc exact"],
+  ["save", "saveRep exact"],
+  ["load", "loadRep exact"],
 ] as const;
 mkdirSync(DIR, { recursive: true });
 mkdirSync(`${W}/bundles`, { recursive: true });

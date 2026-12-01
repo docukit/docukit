@@ -1,13 +1,14 @@
 --- js-lib/b1.js
 +++ js-lib-fair/b1.js
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
 -import { setBenchmarkResult, gen, N, benchmarkTime, logMemoryUsed, getMemUsed, runBenchmark } from './utils.js'
-+// FAIR COPY of upstream b1.js (JavaScript like upstream): adds an inner (loadNoGc) window around load + check.
-+import { setBenchmarkResult, gen, N, benchmarkTime, logMemoryUsed, getMemUsed, runBenchmark, innerStart, innerEnd } from './utils.js'
++// FAIR COPY of upstream b1.js (JavaScript like upstream): adds an inner (loadNoGc) window around load + check, and
++// repeated save and load windows after the upstream ones (saveRep, loadRep).
++import { setBenchmarkResult, gen, N, benchmarkTime, logMemoryUsed, getMemUsed, runBenchmark, innerStart, innerEnd, benchmarkRepeat } from './utils.js'
  import * as prng from 'lib0/prng'
  import * as math from 'lib0/math'
  import * as t from 'lib0/testing'
-@@ -34,7 +35,7 @@
+@@ -34,20 +36,27 @@
          check(doc1, doc2)
        })
        const updateSize = doc1Updates.reduce((a, b) => a + b.length, 0)
@@ -16,7 +17,10 @@
        benchmarkTime(crdtFactory.getName(), `${id} (encodeTime)`, () => {
          encodedState = doc1.getEncodedState()
        })
-@@ -44,8 +45,10 @@
+       // @ts-ignore
+       const documentSize = encodedState.length
+       setBenchmarkResult(crdtFactory.getName(), `${id} (docSize)`, `${documentSize} bytes`)
++      benchmarkRepeat(crdtFactory.getName(), `${id} (saveRep)`, () => { doc1.getEncodedState() })
      }
      benchmarkTime(crdtFactory.getName(), `${id} (parseTime)`, () => {
        const startHeapUsed = getMemUsed()
@@ -26,17 +30,24 @@
 +      innerEnd(__inner, crdtFactory.getName(), `${id} (loadNoGc)`)
        logMemoryUsed(crdtFactory.getName(), id, startHeapUsed)
      })
++    benchmarkRepeat(crdtFactory.getName(), `${id} (loadRep)`, () => {
++      const doc = crdtFactory.load(() => {}, encodedState)
++      check(doc2, doc)
++    })
    }
+ 
+   await runBenchmark('[B1.1] Append N characters', filter, benchmarkName => {
 --- js-lib/b2.js
 +++ js-lib-fair/b2.js
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
 -import { setBenchmarkResult, gen, N, benchmarkTime, runBenchmark, logMemoryUsed, getMemUsed } from './utils.js'
-+// FAIR COPY of upstream b2.js (JavaScript like upstream): adds an inner (loadNoGc) window around load + check.
-+import { setBenchmarkResult, gen, N, benchmarkTime, runBenchmark, logMemoryUsed, getMemUsed, innerStart, innerEnd } from './utils.js'
++// FAIR COPY of upstream b2.js (JavaScript like upstream): adds an inner (loadNoGc) window around load + check, and
++// repeated save and load windows after the upstream ones (saveRep, loadRep).
++import { setBenchmarkResult, gen, N, benchmarkTime, runBenchmark, logMemoryUsed, getMemUsed, innerStart, innerEnd, benchmarkRepeat } from './utils.js'
  import * as prng from 'lib0/prng'
  import * as math from 'lib0/math'
  import { createMutex } from 'lib0/mutex'
-@@ -35,7 +36,7 @@
+@@ -35,7 +37,7 @@
          })
          check(doc1, doc2)
        })
@@ -45,7 +56,12 @@
        setBenchmarkResult(crdtFactory.getName(), `${id} (updateSize)`, `${avgUpdateSize} bytes`)
        benchmarkTime(crdtFactory.getName(), `${id} (encodeTime)`, () => {
          encodedState = doc1.getEncodedState()
-@@ -47,8 +48,10 @@
+@@ -43,14 +45,21 @@
+       // @ts-ignore
+       const documentSize = encodedState.length
+       setBenchmarkResult(crdtFactory.getName(), `${id} (docSize)`, `${documentSize} bytes`)
++      benchmarkRepeat(crdtFactory.getName(), `${id} (saveRep)`, () => { doc1.getEncodedState() })
+     }
      benchmarkTime(crdtFactory.getName(), `${id} (parseTime)`, () => {
        const startHeapUsed = getMemUsed()
        // eslint-disable-next-line
@@ -55,17 +71,29 @@
 +      innerEnd(__inner, crdtFactory.getName(), `${id} (loadNoGc)`)
        logMemoryUsed(crdtFactory.getName(), id, startHeapUsed)
      })
++    benchmarkRepeat(crdtFactory.getName(), `${id} (loadRep)`, () => {
++      const doc = crdtFactory.load(() => {}, encodedState)
++      check(doc, doc2)
++    })
    }
+ 
+   await runBenchmark('[B2.1] Concurrently insert string of length N at index 0', filter, benchmarkName => {
 --- js-lib/b3.js
 +++ js-lib-fair/b3.js
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
 -import { setBenchmarkResult, benchmarkTime, N, logMemoryUsed, getMemUsed, runBenchmark } from './utils.js'
-+// FAIR COPY of upstream b3.js (JavaScript like upstream): adds an inner (loadNoGc) window around load + check.
-+import { setBenchmarkResult, benchmarkTime, N, logMemoryUsed, getMemUsed, runBenchmark, innerStart, innerEnd } from './utils.js'
++// FAIR COPY of upstream b3.js (JavaScript like upstream): adds an inner (loadNoGc) window around load + check, and
++// repeated save and load windows after the upstream ones (saveRep, loadRep).
++import { setBenchmarkResult, benchmarkTime, N, logMemoryUsed, getMemUsed, runBenchmark, innerStart, innerEnd, benchmarkRepeat } from './utils.js'
  import * as t from 'lib0/testing'
  import * as math from 'lib0/math'
  import { createMutex } from 'lib0/mutex'
-@@ -60,8 +61,10 @@
+@@ -56,14 +58,21 @@
+       // @ts-ignore
+       const documentSize = encodedState.length
+       setBenchmarkResult(crdtFactory.getName(), `${id} (docSize)`, `${documentSize} bytes`)
++      benchmarkRepeat(crdtFactory.getName(), `${id} (saveRep)`, () => { docs[0].getEncodedState() })
+     }
      benchmarkTime(crdtFactory.getName(), `${id} (parseTime)`, () => {
        const startHeapUsed = getMemUsed()
        // eslint-disable-next-line
@@ -75,17 +103,32 @@
 +      innerEnd(__inner, crdtFactory.getName(), `${id} (loadNoGc)`)
        logMemoryUsed(crdtFactory.getName(), id, startHeapUsed)
      })
++    benchmarkRepeat(crdtFactory.getName(), `${id} (loadRep)`, () => {
++      const doc = crdtFactory.load(() => {}, encodedState)
++      check([doc, docs[0]])
++    })
    }
+ 
+   await runBenchmark('[B3.1] 20√N clients concurrently set number in Map', filter, benchmarkName => {
 --- js-lib/b4.js
 +++ js-lib-fair/b4.js
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
 -import { setBenchmarkResult, benchmarkTime, logMemoryUsed, getMemUsed, tryGc, runBenchmark } from './utils.js'
-+// FAIR COPY of upstream b4.js (JavaScript like upstream): adds an inner (loadNoGc) window around load + check.
-+import { setBenchmarkResult, benchmarkTime, logMemoryUsed, getMemUsed, tryGc, runBenchmark, innerStart, innerEnd } from './utils.js'
++// FAIR COPY of upstream b4.js (JavaScript like upstream): adds an inner (loadNoGc) window around load + check, and
++// repeated save and load windows after the upstream ones (saveRep, loadRep).
++import { setBenchmarkResult, benchmarkTime, logMemoryUsed, getMemUsed, tryGc, runBenchmark, innerStart, innerEnd, benchmarkRepeat } from './utils.js'
  import * as t from 'lib0/testing'
  import { CrdtFactory, AbstractCrdt } from './index.js' // eslint-disable-line
  // @ts-ignore
-@@ -39,8 +40,10 @@
+@@ -31,6 +33,7 @@
+       benchmarkTime(crdtFactory.getName(), `${id} (encodeTime)`, () => {
+         encodedState = doc1.getEncodedState()
+       })
++      benchmarkRepeat(crdtFactory.getName(), `${id} (saveRep)`, () => { doc1.getEncodedState() })
+     })()
+     const documentSize = encodedState.byteLength
+     setBenchmarkResult(crdtFactory.getName(), `${id} (docSize)`, `${documentSize} bytes`)
+@@ -39,11 +42,17 @@
        // @ts-ignore we only store doc so it is not garbage collected
        let doc = null // eslint-disable-line
        benchmarkTime(crdtFactory.getName(), `${id} (parseTime)`, () => {
@@ -96,6 +139,13 @@
        })
        logMemoryUsed(crdtFactory.getName(), id, startHeapUsed)
      })()
++    benchmarkRepeat(crdtFactory.getName(), `${id} (loadRep)`, () => {
++      const doc = crdtFactory.load(() => {}, encodedState)
++      check(doc)
++    })
+   }
+ 
+   await runBenchmark('[B4] Apply real-world editing dataset', filter, benchmarkName =>
 --- js-lib/index.js
 +++ js-lib-fair/index.js
 @@ -1,7 +1,8 @@
@@ -113,7 +163,7 @@
  export * from './b1.js'
 --- js-lib/utils.js
 +++ js-lib-fair/utils.js
-@@ -1,3 +1,13 @@
+@@ -1,3 +1,15 @@
 +// FAIR COPY of upstream js-lib/utils.js (crdt-benchmarks @796f7025). Prints 2 decimals instead of rounding. JavaScript
 +// because the upstream harness is plain JS and this copy must stay line-for-line comparable with it.
 +// Changes (the upstream time columns are NOT changed):
@@ -124,10 +174,12 @@
 +//    pause time that fell inside it (`... gc`) and the window minus those pauses (`... noGcPause`).
 +//  - resetResults() forgets every result and GC window, so that warm-up passes (scripts/fair/child.ts) are not kept.
 +//  - getMemUsed/logMemoryUsed/tryGc never force a GC, and memUsed is not kept (see below).
++//  - benchmarkRepeat (only after setRepeat(true)) runs a window again many times and records the mean of one run as
++//    `(saveRep exact)` / `(loadRep exact)`, with `... count` (and per-run `... ins`, `... alloc`, `... gc`).
  import * as prng from 'lib0/prng'
  import * as metric from 'lib0/metric'
  import * as math from 'lib0/math'
-@@ -40,13 +50,70 @@
+@@ -40,13 +52,97 @@
    }
  }
  
@@ -150,8 +202,8 @@
 +  for (const w of gcWindows) {
 +    let pause = 0
 +    for (const [a, b] of gcEntries) pause += Math.max(0, Math.min(b, w.t1) - Math.max(a, w.t0))
-+    benchmarkResults[`${w.key} gc)`] = { [w.libname]: pause }
-+    benchmarkResults[`${w.key} noGcPause)`] = { [w.libname]: w.t1 - w.t0 - pause }
++    benchmarkResults[`${w.key} gc)`] = { [w.libname]: pause / w.n }
++    benchmarkResults[`${w.key} noGcPause)`] = { [w.libname]: (w.t1 - w.t0 - pause) / w.n }
 +  }
 +}
 +/** Forgets the results and GC windows recorded so far (after the warm-up passes). */
@@ -166,11 +218,11 @@
 +  if (ins !== undefined) benchmarkResults[`${rowOf(id)} (${columnOf(id)} ins)`] = { [libname]: ins }
 +}
 +
-+const recordGc = (libname, id, t0, t1, a0) => {
++const recordGc = (libname, id, t0, t1, a0, n = 1) => {
 +  const a1 = allocated()
 +  const key = `${rowOf(id)} (${columnOf(id)}`
-+  benchmarkResults[`${key} alloc)`] = { [libname]: a1 - a0 }
-+  gcWindows.push({ key, libname, t0, t1 })
++  benchmarkResults[`${key} alloc)`] = { [libname]: (a1 - a0) / n }
++  gcWindows.push({ key, libname, t0, t1, n })
 +}
 +
  export const benchmarkTime = (libname, id, f) => {
@@ -186,8 +238,8 @@
 +  if (GC) recordGc(libname, id, start, end, a0)
 +  setBenchmarkResult(libname, id, `${time.toFixed(2)} ms`)
 +  record(libname, id, time, IC ? Number(i1.ins - i0.ins) : undefined)
- }
- 
++}
++
 +/** Inner window (see header). Use as `const a = innerStart(); ...; innerEnd(a, libname, id)`. */
 +export const innerStart = () => ({ a0: GC && allocated(), i0: IC && IC(), t0: perf.now() })
 +export const innerEnd = (a, libname, id) => {
@@ -195,12 +247,39 @@
 +  const i1 = IC && IC()
 +  if (GC) recordGc(libname, id, a.t0, t1, a.a0)
 +  record(libname, id, t1 - a.t0, IC ? Number(i1.ins - a.i0.ins) : undefined)
+ }
+ 
++// Repeated window (README rule 18): after a row's upstream save and load windows, the same operation runs again in
++// the same process, back to back, and the mean of one run is recorded. Rule fixed before any result: at most REP_MAX
++// runs, no new run once REP_BUDGET_MS have passed, at least REP_MIN runs. A GC the runs cause stays in the time.
++const REP_MIN = 5
++const REP_MAX = 50
++const REP_BUDGET_MS = 200
++let repeatOn = false
++/** scripts/fair/child.ts turns it on for the measured pass of the timing process only (not in the warm-up passes). */
++export const setRepeat = on => { repeatOn = on }
++export const benchmarkRepeat = (libname, id, f) => {
++  if (!repeatOn) return
++  const a0 = GC && allocated()
++  const i0 = IC && IC()
++  const start = perf.now()
++  let end = start
++  let n = 0
++  while (n < REP_MIN || (n < REP_MAX && end - start < REP_BUDGET_MS)) {
++    f()
++    n++
++    end = perf.now()
++  }
++  const i1 = IC && IC()
++  if (GC) recordGc(libname, id, start, end, a0, n)
++  record(libname, id, (end - start) / n, IC ? Number(i1.ins - i0.ins) / n : undefined)
++  benchmarkResults[`${rowOf(id)} (${columnOf(id)} count)`] = { [libname]: n }
 +}
 +
  /**
   * @param {string} name
   * @param {function(string):boolean} filter
-@@ -66,32 +133,14 @@
+@@ -66,32 +162,14 @@
  
  export const cpy = o => JSON.parse(JSON.stringify(o))
  
