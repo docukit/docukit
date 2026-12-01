@@ -51,11 +51,15 @@
 
 ## Performance Numbers
 
-Both commands live in `benchmarks/kevin-fair/` on the `bench/kevin-fair` branch until milestone 4 brings them to `main`.
+The commands live in `benchmarks/kevin-fair/` on the `bench/kevin-fair` branch until milestone 4 brings them to `main`. Its README has the method, the options and the output files.
 
-- **Every change, and PR descriptions:** `scripts/fair/quick-compare.ts <base-ref> <new-ref>` (~3–4 min). Mark its numbers "quick" and report its readings as it prints them, including "no change beyond ±X %".
-- **Important changes, only when the owner asks, and to close a milestone:** `scripts/fair/docnode-compare.ts`, the whole fair method (25–60 min). The artifact's tables come from it.
+- **Trying an idea:** `scripts/fair/prototype.ts` (~60 s). Sizes decide; timings only orient, never as a result.
+- **Every change, and PR descriptions:** `scripts/fair/quick-compare.ts <base-ref> <new-ref>` (3–5 min). Mark its numbers "quick" and report its readings as it prints them, including "no change beyond ±X %".
+- **The artifact's tables while a milestone is open:** `scripts/fair/quick-table.ts antes=<ref> despues=<ref>` (~10 min).
+- **Important changes, only when the owner asks, and to close a milestone:** the full method (30–60 min; text and B4 about 2 h). `scripts/fair/docnode-compare.ts <base> <new>` for DocNode against DocNode; `scripts/fair/all.ts` with Yjs 13 and 14, then `scripts/fair/summary-table.ts` for the artifact's table.
+- Load and save are repeated up to 50 times in the same process, and those repeated windows decide. A single load or save is shown only.
 - Never report numbers from ad-hoc scripts, fewer rounds, one run, or `--smoke`. Short runs move with GC and JIT timing. They may only say "this may have changed, confirm it", without numbers.
+- Run one measurement at a time, and check the machine is free first: a busy machine gives "no verdict".
 
 ## TypeScript Rules
 
