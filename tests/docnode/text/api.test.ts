@@ -168,8 +168,8 @@ describe("text()", () => {
     paragraph(doc, "Hola");
     doc.forceCommit();
     const json = doc.toJSON();
-    expect(json[7]).toStrictEqual(["Hola"]);
-    const loaded = Doc.fromJSON(config, json);
+    expect(json[6]).toStrictEqual(["Hola"]);
+    const loaded = Doc.fromJSON({ ...config, id: doc.root.id }, json);
     loaded.forceCommit();
     expect([bodies(loaded), first(loaded).state.body.length]).toStrictEqual([
       ["Hola"],
@@ -179,14 +179,14 @@ describe("text()", () => {
     const edit = (doc: Doc) =>
       decode(batchOf(doc, () => first(doc).state.body.insert(4, "!")))[0][0];
     expect(edit(loaded)?.slice(2)).toStrictEqual(edit(doc)?.slice(2));
-    expect(loaded.toJSON()[7]).toStrictEqual(["Hola!"]);
+    expect(loaded.toJSON()[6]).toStrictEqual(["Hola!"]);
   });
 
   test("loading a document records its texts as the batch that made them", () => {
     const doc = textDoc();
     const [made] = batchesOf(doc, () => paragraph(doc, "Hola"));
     const loaded = Doc.fromJSON(
-      { ...config, undoManager: { maxUndoSteps: 10 } },
+      { ...config, id: doc.root.id, undoManager: { maxUndoSteps: 10 } },
       doc.toJSON(),
     );
     const batches: Operations[] = [];

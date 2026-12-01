@@ -84,7 +84,10 @@ export function orderedServer(setup: (doc: Doc) => void) {
   server.forceCommit();
   log.push(...batchesOf(server, () => setup(server)));
   const replica = (options?: Partial<DocConfig>) => {
-    const doc = Doc.fromJSON({ ...config, ...options }, server.toJSON());
+    const doc = Doc.fromJSON(
+      { ...config, ...options, id: server.root.id },
+      server.toJSON(),
+    );
     doc.forceCommit();
     return doc;
   };

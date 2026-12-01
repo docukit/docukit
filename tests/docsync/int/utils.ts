@@ -465,6 +465,7 @@ const createClientUtils = async (
 
           const deserializedDoc = client["_docBinding"].deserialize(
             result.docResult.serializedDoc,
+            docId,
           );
 
           const actualDocChildren: string[] = [];

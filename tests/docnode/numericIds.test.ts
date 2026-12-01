@@ -28,7 +28,7 @@ describe("each node keeps its id as numbers", () => {
 
   test("a node of another session, from operations or a stored document", () => {
     const a = textDoc();
-    const b = Doc.fromJSON(config, a.toJSON());
+    const b = Doc.fromJSON({ ...config, id: a.root.id }, a.toJSON());
     b.forceCommit();
     const sent: Operations[] = [];
     b.onChange(({ operations }) => sent.push(operations));
@@ -47,7 +47,7 @@ describe("each node keeps its id as numbers", () => {
 
     // A loaded document's own session is first; then the stored ones, in
     // the order its nodes have them.
-    const loaded = Doc.fromJSON(config, a.toJSON());
+    const loaded = Doc.fromJSON({ ...config, id: a.root.id }, a.toJSON());
     loaded.forceCommit();
     assertDoc(loaded, ["b1", "b2", "a1"]);
     const loadedNodes: DocNode[] = [];
@@ -76,7 +76,7 @@ describe("each node keeps its id as numbers", () => {
     // no clock.
     const ids = ["s.-0", "s.é", "s.123456789", ".0", "x."];
     const loaded = Doc.fromJSON(
-      config,
+      { ...config, id: "01kc52hq510g6y44jhq0wqrjb3" },
       fromLegacyJson([
         "01kc52hq510g6y44jhq0wqrjb3",
         "root",

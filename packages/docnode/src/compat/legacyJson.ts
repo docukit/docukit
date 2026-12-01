@@ -14,18 +14,19 @@ export type LegacyJsonDoc = [
 
 /**
  * Converts a document in the legacy format (`LegacyJsonDoc`) so that
- * `Doc.fromJSON` can load it.
+ * `Doc.fromJSON` can load it. The new format does not have the document id:
+ * it is the first item of the legacy document.
  *
  * @example
  * ```ts
- * const doc = Doc.fromJSON(config, fromLegacyJson(stored));
+ * const doc = Doc.fromJSON({ ...config, id: stored[0] }, fromLegacyJson(stored));
  * ```
  */
 export function fromLegacyJson(legacy: LegacyJsonDoc): JsonDoc {
-  const [id, type, legacyState, legacyChildren] = legacy;
+  const [, type, legacyState, legacyChildren] = legacy;
   const state: Record<string, Json> = {};
   for (const key in legacyState) state[key] = parse(legacyState[key]!);
-  if (!legacyChildren?.length) return [id, type, state];
+  if (!legacyChildren?.length) return [type, state];
   const types: [name: string, ...keys: string[]][] = [];
   const typeIndexes = new Map<string, number>();
   const typeColumn: number[] = [];
@@ -74,7 +75,6 @@ export function fromLegacyJson(legacy: LegacyJsonDoc): JsonDoc {
   // Each id is written as it is: a run of length 0 (see `IdsWriter`).
   const zeros = writeIdColumns(ids.flatMap(() => [0, 0, 0]));
   const json: JsonDoc = [
-    id,
     type,
     state,
     types,

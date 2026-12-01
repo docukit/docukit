@@ -182,11 +182,13 @@ export type JsonDocNode<T extends NodeDefinition = NodeDefinition> = [
 /**
  * A document saved with `doc.toJSON()`, ready to load with `Doc.fromJSON`.
  * It is plain JSON. Its layout is internal, so store it as it is.
+ *
+ * It does not have the document id: store the id next to it, as the key you
+ * look it up by, and give it back to `Doc.fromJSON`.
  */
 export type JsonDoc =
-  | [id: string, type: string, state: Record<string, Json>]
+  | [type: string, state: Record<string, Json>]
   | [
-      id: string,
       type: string,
       state: Record<string, Json>,
       types: [name: string, ...keys: string[]][],

@@ -354,6 +354,7 @@ describe("undoManager", () => {
 
     const replacement = Doc.fromJSON(
       {
+        id: source.root.id,
         type: "root",
         extensions: [TextExtension],
         undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
@@ -393,6 +394,7 @@ describe("undoManager", () => {
 
       const replacement = Doc.fromJSON(
         {
+          id: source.root.id,
           type: "root",
           extensions: [TextExtension],
           undoManager: { maxUndoSteps: 10, mergeInterval: 500 },
@@ -1334,7 +1336,11 @@ describe("batching", () => {
 });
 
 describe("a move whose anchors were deleted concurrently", () => {
-  const config = { type: "root", extensions: [TextExtension] };
+  const config = {
+    id: "01kc52hq510g6y44jhq0wqrjb3",
+    type: "root",
+    extensions: [TextExtension],
+  };
   const initial = (...values: string[]) => {
     const doc = new Doc(config);
     doc.root.append(...text(doc, ...values));

@@ -101,10 +101,13 @@ doc.dispose(); // Release and lock the document to be garbage-collected
                 SERIALIZATION
  ===============================================*/
 
-const jsonDoc = doc.toJSON(); // Get the JSON representation of the doc
+const jsonDoc = doc.toJSON(); // Get the JSON representation of the doc (without its id)
 
-// Create a new doc from the given JSON:
-const doc2 = Doc.fromJSON({ extensions: [{ nodes: [MyNodeDef] }] }, jsonDoc);
+// Create a new doc from the given JSON and the id it was stored with:
+const doc2 = Doc.fromJSON(
+  { extensions: [{ nodes: [MyNodeDef] }], id: doc.root.id },
+  jsonDoc,
+);
 
 const jsonDocNode = docnode.toJSON(); // Get the JSON of the node. Useful for debugging
 

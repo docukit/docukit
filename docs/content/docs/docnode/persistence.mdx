@@ -16,8 +16,12 @@ doc.onChange(() => {
   // JSON is the easiest format because it's supported out of the box, but
   // you are free to implement your own serializer (e.g. HTML)
   const jsonDoc = doc.toJSON();
+  // The JSON does not have the document id: send it next to it.
   // Choose the method you want to send the document to your server
-  fetch("/save", { method: "POST", body: jsonDoc });
+  fetch("/save", {
+    method: "POST",
+    body: JSON.stringify({ docId: doc.root.id, jsonDoc }),
+  });
 });
 ```
 
@@ -32,8 +36,9 @@ Cons
 - If two clients edit the same document at the same time, the server will have to discard the operations of one of them.
 
 <Callout type="info">
-  The root node ID is also the document ID. You can read it from the JSON as
-  `const docId = jsonDoc[0]`.
+  The root node ID is also the document ID (`doc.root.id`). The JSON does not
+  have it, like a Yjs update does not have the doc's `guid`: store it next to
+  the JSON and pass it to `Doc.fromJSON` as `config.id`.
 </Callout>
 
 ## Strategy 2: Send operations (DIY)
@@ -116,7 +121,7 @@ app.post("/save", async (req, res) => {
   };
 
   const stored = await getJsonDoc(docId);
-  const doc = Doc.fromJSON(docConfig, stored);
+  const doc = Doc.fromJSON({ ...docConfig, id: docId }, stored);
   for (const ops of operations) doc.applyOperations(ops);
   doc.forceCommit();
   const saved = doc.toJSON();
