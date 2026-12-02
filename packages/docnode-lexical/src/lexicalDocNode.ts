@@ -208,8 +208,10 @@ function $kindOf(type: string): Kind {
 /**
  * Writes the JSON of a Lexical node of `kind` into its DocNode, but not its
  * text (see `LexicalDocNode`): each prop that changed, and the other props
- * in `j`. A text node stored before `t` (its `j` has a `text`) keeps its text
- * in `j`: the last write wins, as before `t` (see `writeLexicalNode`).
+ * in `j`. Values that JSON cannot store are left out, as JSON.stringify
+ * does (see `toJson`). A text node stored before `t` (its `j` has a `text`)
+ * keeps its text in `j`: the last write wins, as before `t` (see
+ * `writeLexicalNode`).
  *
  * Lexical can mark nodes dirty while initializing plugins even when their
  * serialized content did not change. Those updates write nothing: during
@@ -236,14 +238,12 @@ export function writeLexicalJson(
       (kind === "element" && name === "children")
     )
       continue;
-    // `undefined` is left out, as JSON.stringify does.
-    if (isJson(value)) rest[name] = value;
+    const stored = toJson(value);
+    if (stored !== undefined) rest[name] = stored;
   }
   const valueOf = (name: string, key: keyof typeof PROPS) => {
-    const value = json[name];
-    return value !== undefined && isJson(value)
-      ? value
-      : PROPS[key].fromJSON(undefined);
+    const stored = toJson(json[name]);
+    return stored === undefined ? PROPS[key].fromJSON(undefined) : stored;
   };
   // The value the DocNode has: `j` holds the old documents' props.
   const current = (name: string, value: unknown) =>
@@ -274,16 +274,24 @@ export function writeLexicalJson(
   if (!equalJson(j, rest)) state.j.set(rest);
 }
 
-function isJson(value: unknown): value is Json {
-  if (typeof value !== "object" || value === null)
-    return (
-      value === null ||
-      typeof value === "string" ||
-      typeof value === "number" ||
-      typeof value === "boolean"
-    );
-  if (Array.isArray(value)) return value.every(isJson);
-  return Object.values(value).every(isJson);
+/**
+ * `value` as JSON stores it: without the `undefined` props of its objects,
+ * and `null` for an `undefined` in an array, as JSON.stringify does.
+ * `undefined` for a value JSON cannot store (`undefined`, a function, a
+ * symbol, a bigint).
+ */
+function toJson(value: unknown): Json | undefined {
+  if (value === null || typeof value === "string" || typeof value === "boolean")
+    return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (Array.isArray(value)) return value.map((item) => toJson(item) ?? null);
+  if (typeof value !== "object") return undefined;
+  const object: Record<string, Json> = {};
+  for (const [name, item] of Object.entries(value)) {
+    const stored = toJson(item);
+    if (stored !== undefined) object[name] = stored;
+  }
+  return object;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
