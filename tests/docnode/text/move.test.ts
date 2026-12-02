@@ -165,9 +165,11 @@ describe("rows of a move", () => {
     // "bc" between "e" and "f"; back between "a" and "d".
     expect(operations.slice(1)).toStrictEqual([6, 1, 2, 4, 5]);
     expect(inverseOperations.slice(1)).toStrictEqual([6, 1, 2, -1, 3]);
-    // "f", the head, to the start: before "a", made five letters before it.
+    // "f", the head, to the start: the row names the text (the paragraph,
+    // made right before "a", six clocks before the head), not "a", which
+    // another replica may delete at the same time.
     const one = batchOf(doc, () => body.moveTo(5, 1, body, 0));
-    expect(one.slice(1)).toStrictEqual([6, 1, 0, 0, -5]);
+    expect(one.slice(1)).toStrictEqual([6, 1, 0, [-6, "body"]]);
   });
 
   test("letters into an empty text of the root", () => {

@@ -60,8 +60,9 @@ import { ownId, ownKey } from "./utils.js";
 //   end. `"prev|text"` leaves out a `next` that is the letter made right
 //   after `prev`; when that letter is the row's own first one (typing at the
 //   end of a text, which `next` cannot be), it is `0`, the end.
-//   `"@node,key|text"` inserts into the empty text of `key` of `node` (`0`
-//   for the root). A whole id as `prev` or `next` whose session is the one
+//   `"@node,key|text"` inserts at the start of the text of `key` of `node`
+//   (`0` for the root), empty or not: an insert at the start names its text,
+//   so that a deleted first letter does not take it with it. A whole id as `prev` or `next` whose session is the one
 //   of the whole `prev` or `next` before it in the batch is `.clock`: a
 //   batch that types between another session's letters writes that session
 //   once, as Loro's peer table does.
@@ -78,8 +79,8 @@ import { ownId, ownKey } from "./utils.js";
 // - Deleting letters is `[5, first, last]`, and moving them `[6, first, last,
 //   prev, next]`, without their trailing zeros, with the letters as above:
 //   the letters keep their ids, so the row does not write them. `[6, first,
-//   last, [node, key]]` moves them into the empty text of `key` of `node`
-//   (`0` for the root).
+//   last, [node, key]]` moves them to the start of the text of `key` of
+//   `node` (`0` for the root).
 
 /** The tag of the state patch row. */
 const PATCH = 3;

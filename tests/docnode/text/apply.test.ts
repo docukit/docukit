@@ -137,8 +137,8 @@ describe("applying letter rows", () => {
           body.insert(0, "¡");
         },
       ),
-      // "¡" went before "H", which A deleted: it has no anchor left.
-    ).toStrictEqual([["ola! mundo"], ["ola! mundo"], ["ola! mundo"]]);
+      // "¡" went at the start of the text: A's delete of "H" does not take it.
+    ).toStrictEqual([["¡ola! mundo"], ["¡ola! mundo"], ["¡ola! mundo"]]);
   });
 
   test("letters that are here already are left as they are", () => {

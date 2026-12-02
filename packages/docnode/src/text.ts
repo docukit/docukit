@@ -375,14 +375,14 @@ function cut(state: TextState, index: number, length: number) {
 }
 
 /**
- * The node of a text as an insert of letters into an empty text names it:
- * `0` for the root, else its id.
+ * The node of a text as an insert of letters at its start names it: `0` for
+ * the root, else its id.
  */
 const nodeRef = (node: DocNode) => (node === node.doc.root ? 0 : node.id);
 
 /**
  * The inserts that put `runs` back with their ids, in order: the first
- * between `prev` and `next` (or into the empty text of the node's key), each
+ * between `prev` and `next` (or at the start of the node's text), each
  * other one after the one before.
  */
 function insertsOf(
@@ -395,7 +395,8 @@ function insertsOf(
   const inserts: TextOperation[] = [];
   for (const run of runs) {
     const first = idOf(doc, run, 0);
-    if (prev === 0 && next === 0)
+    // At the start: the row names its text (see `insertLetters`).
+    if (prev === 0)
       inserts.push([4, first, 0, 0, run.text, nodeRef(state.node), state.key]);
     else inserts.push([4, first, prev, next, run.text]);
     prev = idOf(doc, run, run.text.length - 1);
@@ -433,7 +434,10 @@ function insertLetters(
   const doc = node.doc;
   const run = new Run(s, c, text, state);
   const first = idOf(doc, run, 0);
-  if (state.length === 0)
+  // At the start, the row names its text instead of the letter after it: a
+  // letter that another replica deletes at the same time must not take the
+  // insert with it (the start of a text cannot be deleted).
+  if (index === 0)
     doc["_operations"][0].push([
       4,
       first,
@@ -447,7 +451,7 @@ function insertLetters(
     doc["_operations"][0].push([
       4,
       first,
-      index > 0 ? letterAt(state, index - 1) : 0,
+      letterAt(state, index - 1),
       index < state.length ? letterAt(state, index) : 0,
       text,
     ]);
@@ -807,7 +811,8 @@ function rangeOf(doc: Doc, first: string, last: string | 0) {
 
 /**
  * The move of the letters from `first` to `last` between `prev` and `next`
- * of the text, or into it if both are `0`: it is empty.
+ * of the text, or to its start if `prev` is `0` (the row names the text, see
+ * `insertLetters`).
  */
 const moveOf = (
   state: TextState,
@@ -816,7 +821,7 @@ const moveOf = (
   prev: string | 0,
   next: string | 0,
 ): LettersMoveOperation =>
-  prev === 0 && next === 0
+  prev === 0
     ? [6, first, last, 0, 0, nodeRef(state.node), state.key]
     : [6, first, last, prev, next];
 
