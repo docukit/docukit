@@ -167,9 +167,10 @@ describe("rows of a move", () => {
     // "f", the head, to the start: the row names the text (the paragraph,
     // made right before "a", six clocks before the head), not "a", which
     // another replica may delete at the same time.
-    // It is the last letter: `7`.
+    // It is the last letter: `7`, which names it as `last` too (a `0`
+    // there is a move of one text).
     const one = batchOf(doc, () => body.moveTo(5, 1, body, 0));
-    expect(one.slice(1)).toStrictEqual([7, "-6,body", 1, 0, [-6, "body"]]);
+    expect(one.slice(1)).toStrictEqual([7, "-6,body", 1, 1, [-6, "body"]]);
   });
 
   test("letters into an empty text of the root", () => {
