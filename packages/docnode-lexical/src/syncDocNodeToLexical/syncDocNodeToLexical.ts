@@ -21,6 +21,7 @@ import {
   getIsApplyingOwnChanges,
   setIsApplyingOwnChanges,
 } from "../syncLexicalToDocNode.js";
+import { $splitNormalized, type Normalized } from "../normalization.js";
 import type { KeyBinding } from "../types.js";
 import {
   captureSelectionTransformState,
@@ -31,6 +32,7 @@ export function syncDocNodeToLexical(
   doc: Doc,
   editor: LexicalEditor,
   keyBinding: KeyBinding,
+  normalized: Normalized,
 ) {
   // Sync DocNode → Lexical using operations
   const unregisterDocListener = doc.onChange(({ operations, diff }) => {
@@ -50,6 +52,7 @@ export function syncDocNodeToLexical(
 
       editor.update(
         () => {
+          $splitNormalized(doc, keyBinding, normalized);
           $applyDocNodeOperations(
             doc,
             decodeOperations(operations),
