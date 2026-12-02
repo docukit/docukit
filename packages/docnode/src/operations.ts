@@ -131,6 +131,7 @@ export const onInsertRange = (
   target: DocNode,
   position: "append" | "before",
   nodes: DocNode[],
+  after?: string,
 ) => {
   let newNext: DocNode | undefined;
   let newPrev: DocNode | undefined;
@@ -147,7 +148,7 @@ export const onInsertRange = (
       newParent = target.parent!;
       break;
   }
-  insertRows(doc, nodes, newParent, newPrev, newNext);
+  insertRows(doc, nodes, newParent, newPrev, newNext, after);
 };
 
 /**
@@ -159,7 +160,8 @@ export const onInsertRange = (
  * tree, the order a stored document lists them in, where they make one run
  * of ids (see `IdsWriter`). With one row for all the paragraphs of a paste
  * and then one for the children of each, a stored document had a run for
- * every node.
+ * every node. `after` is the letter of the first row (see
+ * `InsertOperation`).
  */
 function insertRows(
   doc: Doc,
@@ -167,6 +169,7 @@ function insertRows(
   parent: DocNode,
   prev: DocNode | undefined,
   next: DocNode | undefined,
+  after?: string,
 ) {
   // A new parent is deleted as a whole: its children need no undo.
   const undo = !doc["_diff"].inserted.has(parent.id);
@@ -179,13 +182,15 @@ function insertRows(
       node["_takeId"]();
       written.push([node.id, node.type]);
     }
-    doc["_operations"][0].push([
+    const row: InsertOperation = [
       0,
       written,
       parent === doc.root ? 0 : parent.id,
       prev?.id ?? 0,
       next?.id ?? 0,
-    ]);
+    ];
+    if (after !== undefined && start === 0) row.push(after);
+    doc["_operations"][0].push(row);
     const last = nodes[end]!;
     // A delete for each row, as a replica that applies the rows has.
     if (undo)
@@ -352,6 +357,19 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
             nodes.push(doc["_insertedNode"](entry[0], entry[1]));
         }
         if (nodes.length === 0) break;
+        const parent = operation[2] ? doc.getNodeById(operation[2]) : doc.root;
+        // After the text that has the letter `after` now, if it is a
+        // sibling: another replica may have moved the letter to the text of
+        // a node it inserted at the same time (see `insertNodesAfter`).
+        const after = operation[5];
+        const holder =
+          after === undefined
+            ? undefined
+            : doc["_textEngine"]?.holder(doc, after);
+        if (holder?.parent && holder.parent === parent) {
+          doc["_insertRange"](holder, "after", nodes, after);
+          break;
+        }
         const prev = operation[3] ? doc.getNodeById(operation[3]) : undefined;
         if (prev) {
           doc["_insertRange"](prev, "after", nodes);
@@ -362,7 +380,6 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
           doc["_insertRange"](next, "before", nodes);
           break;
         }
-        const parent = operation[2] ? doc.getNodeById(operation[2]) : doc.root;
         if (parent) doc["_insertRange"](parent, "append", nodes);
         break;
       case 1:
@@ -530,12 +547,18 @@ const copyDeletedToDiff = (node: DocNode) => {
   }
 };
 
+/**
+ * An insert of nodes into `parent`, right after `prev`, or if it is gone
+ * right before `next`. With `after`, right after the node whose text has
+ * that letter, if it is a child of `parent` (see `insertNodesAfter`).
+ */
 export type InsertOperation = [
   operation: 0,
   nodes: [id: string, type: string][],
   parent: string | 0,
   prev: string | 0,
   next: string | 0,
+  after?: string,
 ];
 
 type DeleteOperation = [operation: 1, start: string, end: string | 0];
@@ -693,6 +716,8 @@ export type OrderedRow =
       parent?: NodeRef,
       prev?: NodeRef,
       next?: NodeRef,
+      /** The letter it follows (see `InsertOperation`). */
+      after?: NodeRef,
     ]
   /** One node, without the list. */
   | readonly [
@@ -702,6 +727,7 @@ export type OrderedRow =
       parent?: NodeRef,
       prev?: NodeRef,
       next?: NodeRef,
+      after?: NodeRef,
     ]
   /**
    * New nodes whose ids continue the count of the batch, without them: a
@@ -715,6 +741,7 @@ export type OrderedRow =
       parent?: NodeRef,
       prev?: NodeRef,
       next?: NodeRef,
+      after?: NodeRef,
     ]
   | readonly [op: 1, start: NodeRef, end?: NodeRef]
   | readonly [
