@@ -208,7 +208,8 @@ function $kindOf(type: string): Kind {
 /**
  * Writes the JSON of a Lexical node of `kind` into its DocNode, but not its
  * text (see `LexicalDocNode`): each prop that changed, and the other props
- * in `j`.
+ * in `j`. A text node stored before `t` (its `j` has a `text`) keeps its text
+ * in `j`: the last write wins, as before `t` (see `writeLexicalNode`).
  *
  * Lexical can mark nodes dirty while initializing plugins even when their
  * serialized content did not change. Those updates write nothing: during
@@ -223,20 +224,21 @@ export function writeLexicalJson(
 ) {
   const { state } = docNode;
   const splits = splitsOf(kind, json.type);
+  const j = state.j.get();
+  const textInJ = kind === "text" && Object.hasOwn(j, "text");
   const rest: Record<string, Json> = {};
   for (const [name, value] of Object.entries(json)) {
     if (
       name === "type" ||
       name === "version" ||
       splits.has(name) ||
-      (kind === "text" && name === "text") ||
+      (kind === "text" && name === "text" && !textInJ) ||
       (kind === "element" && name === "children")
     )
       continue;
     // `undefined` is left out, as JSON.stringify does.
     if (isJson(value)) rest[name] = value;
   }
-  const j = state.j.get();
   const valueOf = (name: string, key: keyof typeof PROPS) => {
     const value = json[name];
     return value !== undefined && isJson(value)
