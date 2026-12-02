@@ -11,10 +11,9 @@ import {
   type LexicalEditor,
   type LexicalNode,
   type NodeKey,
-  type SerializedLexicalNode,
 } from "lexical";
 
-import { LexicalDocNode } from "../lexicalDocNode.js";
+import { LexicalDocNode, serializedOf } from "../lexicalDocNode.js";
 import {
   getIsApplyingOwnChanges,
   setIsApplyingOwnChanges,
@@ -31,7 +30,7 @@ export function syncDocNodeToLexical(
   keyBinding: KeyBinding,
 ) {
   // Sync DocNode → Lexical using operations
-  const unregisterDocListener = doc.onChange(({ operations }) => {
+  const unregisterDocListener = doc.onChange(({ operations, diff }) => {
     // Skip if this editor is currently applying its own changes to Doc
     // This prevents reapplying changes when using a shared Doc
     if (getIsApplyingOwnChanges(editor)) {
@@ -51,6 +50,7 @@ export function syncDocNodeToLexical(
           $applyDocNodeOperations(
             doc,
             decodeOperations(operations),
+            diff.updated,
             keyBinding,
             selectionState,
           );
@@ -78,11 +78,12 @@ export function syncDocNodeToLexical(
 function $applyDocNodeOperations(
   doc: Doc,
   operations: ReturnType<typeof decodeOperations>,
+  updated: Set<string>,
   keyBinding: KeyBinding,
   selectionState: ReturnType<typeof captureSelectionTransformState>,
 ): void {
   const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
-  const [orderedOps, statePatch] = operations;
+  const [orderedOps] = operations;
   const lexicalRoot = $getRoot();
 
   // Helper: Get Lexical node by DocNode ID
@@ -109,8 +110,7 @@ function $applyDocNodeOperations(
         continue;
       }
 
-      const serialized = docNode.state.j.get();
-      const lexicalNode = $parseSerializedNode(serialized);
+      const lexicalNode = $parseSerializedNode(serializedOf(docNode));
 
       // Update mappings
       const lexicalKey = lexicalNode.getKey();
@@ -271,9 +271,10 @@ function $applyDocNodeOperations(
     }
   }
 
-  // Apply state patches (update node properties)
-  // updateFromJSON() safely updates properties while preserving children
-  for (const docNodeId of statePatch.keys()) {
+  // Apply the nodes whose state changed: their JSON, or the text of a
+  // TextNode (`diff.updated` has both). updateFromJSON() safely updates
+  // properties while preserving children.
+  for (const docNodeId of updated) {
     const lexicalKey = docNodeIdToLexicalKey.get(docNodeId);
     if (!lexicalKey) {
       continue;
@@ -288,8 +289,7 @@ function $applyDocNodeOperations(
     if (!docNode?.is(LexicalDocNode)) {
       continue;
     }
-    const serialized = docNode.state.j.get() as SerializedLexicalNode;
-    lexicalNode.getWritable().updateFromJSON(serialized);
+    lexicalNode.getWritable().updateFromJSON(serializedOf(docNode));
   }
 
   transformSelection(selectionState);

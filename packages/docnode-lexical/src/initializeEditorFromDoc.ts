@@ -8,7 +8,7 @@ import {
   type LexicalNode,
 } from "lexical";
 
-import { LexicalDocNode } from "./lexicalDocNode.js";
+import { LexicalDocNode, serializedOf } from "./lexicalDocNode.js";
 import type { KeyBinding } from "./types.js";
 
 /**
@@ -37,9 +37,7 @@ export function initializeEditorFromDoc(
         parentDocNode.children().forEach((child) => {
           if (!child.is(LexicalDocNode))
             throw new Error("Expected child to be a LexicalDocNode");
-          const serializedLexicalNode = child.state.j.get();
-
-          const lexicalNode = $parseSerializedNode(serializedLexicalNode);
+          const lexicalNode = $parseSerializedNode(serializedOf(child));
           lexicalKeyToDocNodeId.set(lexicalNode.getKey(), child.id);
           docNodeIdToLexicalKey.set(child.id, lexicalNode.getKey());
 
