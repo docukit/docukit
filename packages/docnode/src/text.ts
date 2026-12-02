@@ -858,9 +858,11 @@ type Part = { state: TextState; index: number; length: number };
  * - `7` and `8` name the text of their letters when they were made, the
  *   `sourceKey` of `source`. While `last` is still in it, the move goes on
  *   to its end: it also takes the letters that other replicas typed after
- *   `last` at the same time. If `last` is gone, it goes to the end of the
- *   text of `first` while `first` is still in the source text, and is
- *   dropped if not: with no tombstones, where `last` was is not known.
+ *   `last` at the same time. A `last` of `0` (a single letter, or a move
+ *   of one text, see `moveTo`) is `first`. If `last` is gone, it goes to
+ *   the end of the text of `first` while `first` is still in the source
+ *   text, and is dropped if not: with no tombstones, where `last` was is
+ *   not known.
  * - `8` also starts at the start of the source text while `first` is still
  *   in it: it takes what others typed at its start. If `first` is now in
  *   the target text, at or after the target, it starts at the target: the
@@ -1002,7 +1004,9 @@ const moveTag = (toEnd: boolean, fromStart: boolean) =>
  * Moves `length` letters from `index` of `source` to `target`, where they
  * start at `to` after the move, with their ids. Both nodes are in the
  * document: it records the move, its inverse (a move back) and the changes
- * of both texts.
+ * of both texts. `oneText` (the last letters of `source`) leaves `last` out
+ * of the move, not of its inverse: from `first` to the end of the text that
+ * has it (see `moveTo`).
  */
 function moveLetters(
   source: TextState,
@@ -1010,6 +1014,7 @@ function moveLetters(
   length: number,
   target: TextState,
   to: number,
+  oneText = false,
 ) {
   const doc = source.node.doc;
   const first = letterAt(source, index);
@@ -1021,7 +1026,7 @@ function moveLetters(
       moveTag(index + length === source.length, index === 0),
       target,
       first,
-      last,
+      oneText ? 0 : last,
       at > 0 ? letterAt(target, at - 1) : 0,
       at < target.length ? letterAt(target, at) : 0,
       source,
@@ -1148,12 +1153,20 @@ export class TextMethods {
    * after the cursor into the empty text of a new paragraph; Backspace at the
    * start of a paragraph moves all of its letters to the end of the one
    * before. Both nodes must be in the document.
+   *
+   * A move of the last letters of the text with `oneText` takes only the
+   * letters of one text: on a replica where another replica moved some of
+   * them to other texts at the same time, it moves the letters from the
+   * first one to the end of the text that has it now. An editor whose text
+   * nodes split a text by format (Lexical) moves the rest of a split this
+   * way: the rest of another person's split, in a sibling node, stays there.
    */
   readonly moveTo = (
     index: number,
     length: number,
     target: TextMethods,
     targetIndex: number,
+    { oneText = false }: { oneText?: boolean } = {},
   ) => {
     const { _node: node, _key: key } = this;
     const { _node: targetNode, _key: targetKey } = target;
@@ -1169,6 +1182,10 @@ export class TextMethods {
         );
       const source = stateOf(node, key);
       checkRange(source, index, length, "move");
+      if (oneText && index + length !== source.length)
+        throw new RangeError(
+          "A move of one text takes the last letters of the text.",
+        );
       const state = stateOf(targetNode, targetKey);
       // In this text, `targetIndex` is after the letters leave.
       const at =
@@ -1177,7 +1194,7 @@ export class TextMethods {
           : targetIndex;
       checkIndex(state, at, "target index");
       if (length === 0 || (state === source && targetIndex === index)) return;
-      moveLetters(source, index, length, state, targetIndex);
+      moveLetters(source, index, length, state, targetIndex, oneText);
     });
   };
 
@@ -1290,7 +1307,8 @@ const engine: TextEngine = {
         if (at >= index && at <= index + length) return;
         if (at > index) at -= length;
       }
-      return moveLetters(state, index, length, into, at);
+      // Without `last`, it names `first` only again (see `moveTo`).
+      return moveLetters(state, index, length, into, at, last === 0);
     }
     // Strictly into a part: dropped. Right before or after one is fine.
     for (const { state, index, length } of parts)

@@ -92,7 +92,10 @@ import { ownId, ownKey } from "./utils.js";
 //   may type at the same time. `8` moves a whole text (Backspace at the
 //   start of a paragraph): also the letters before `first` in it. Both name
 //   that text right after the tag, `"node,key"` as in `"@node,key|text"`:
-//   `[7, "node,key", first, last, prev, next]`. A move whose letters
+//   `[7, "node,key", first, last, prev, next]`. A `7` or `8` with `last`
+//   `0` moves only the letters of the text that has `first`, to its end
+//   (`moveTo`'s `oneText`): the `0` is shorter than a letter, and needs no
+//   tag of its own. A move whose letters
 //   another replica moved to other texts at the same time moves in parts,
 //   and such a delete is dropped (see `partsOf` in `text.ts`).
 
