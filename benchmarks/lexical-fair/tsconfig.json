@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "lib": ["es2024", "dom"],
+    "paths": {
+      "#subject": ["./src/adapters/yjs.ts"],
+      "lexical": ["./node_modules/lexical/dist/index.d.ts"],
+      "@lexical/*": ["./node_modules/@lexical/*/dist/index.d.ts"],
+      "ulid": ["./node_modules/ulid/dist/index.d.ts"],
+      "@docukit/docnode": [
+        "../kevin-fair/trees/lexmain/packages/docnode/src/exports/index.ts"
+      ],
+      "@docukit/docnode-lexical": [
+        "../kevin-fair/trees/lexmain/packages/docnode-lexical/src/exports/index.ts"
+      ]
+    }
+  },
+  "include": ["run.ts", "classification.ts", "src/**/*.ts"]
+}

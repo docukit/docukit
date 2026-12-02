@@ -216,6 +216,8 @@ export const rootEslintConfig = tseslint.config(
       "**/next-env.d.ts",
       // Research scripts outside the workspace (see benchmarks/kevin-fair/README.md).
       "benchmarks/kevin-fair",
+      // Lexical benchmark with its own package.json and lockfile (see benchmarks/lexical-fair/README.md).
+      "benchmarks/lexical-fair",
     ],
   },
 );

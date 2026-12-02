@@ -8,6 +8,8 @@ const config: KnipConfig = {
     "docs/src/components/ui/**",
     // Research scripts outside the workspace (see benchmarks/kevin-fair/README.md).
     "benchmarks/kevin-fair/**",
+    // Lexical benchmark with its own package.json and lockfile (see benchmarks/lexical-fair/README.md).
+    "benchmarks/lexical-fair/**",
   ],
   // TODO: maybe I should ignore specifically for each package instead of the whole monorepo
   // Dependencies that are used in the package.json scripts
