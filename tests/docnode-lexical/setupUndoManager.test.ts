@@ -84,11 +84,13 @@ describe("setupUndoManager doc undo manager", () => {
       REDO_COMMAND,
       COMMAND_PRIORITY_HIGH,
     );
-    expect(listenerCount(doc)).toBe(1);
+    // The built-in undo manager listens apart from the change listeners.
+    expect(doc["_undoListener"]).toBeDefined();
+    expect(listenerCount(doc)).toBe(0);
 
     const off1 = setupUndoManager(editor, doc, emptyKeyBinding());
-    // +1 from the built-in undo manager, +1 from CAN_UNDO/REDO dispatcher.
-    expect(listenerCount(doc)).toBe(2);
+    // +1 from the CAN_UNDO/REDO dispatcher.
+    expect(listenerCount(doc)).toBe(1);
     expect(
       commandListenerCount(editor, UNDO_COMMAND, COMMAND_PRIORITY_HIGH),
     ).toBe(initialUndoHandlerCount + 1);
@@ -103,7 +105,8 @@ describe("setupUndoManager doc undo manager", () => {
 
     off1();
     // The CAN_* dispatcher is gone; doc.undoManager's listener stays.
-    expect(listenerCount(doc)).toBe(1);
+    expect(listenerCount(doc)).toBe(0);
+    expect(doc["_undoListener"]).toBeDefined();
     expect(
       commandListenerCount(editor, UNDO_COMMAND, COMMAND_PRIORITY_HIGH),
     ).toBe(initialUndoHandlerCount);
@@ -113,7 +116,7 @@ describe("setupUndoManager doc undo manager", () => {
 
     const off2 = setupUndoManager(editor, doc, emptyKeyBinding());
     // Only the CAN_* dispatcher is added.
-    expect(listenerCount(doc)).toBe(2);
+    expect(listenerCount(doc)).toBe(1);
 
     // The history survived the remount → UNDO_COMMAND reverts the doc change
     // through doc.undoManager.
@@ -417,15 +420,14 @@ describe("setupUndoManager doc undo manager", () => {
   it("doc.undoManager listener is GC'd once its Doc becomes unreferenced", async () => {
     let weakRef!: WeakRef<object>;
 
-    // IIFE so all local refs (doc, editor, listener array) drop after the scope.
+    // IIFE so all local refs (doc, editor) drop after the scope.
     (() => {
       const doc = createLexicalDoc();
       const editor = makeEditor();
       const off = setupUndoManager(editor, doc, emptyKeyBinding());
 
       // Snapshot the listener closure registered by doc.undoManager.
-      const listeners = Array.from(doc["_changeListeners"]);
-      weakRef = new WeakRef(listeners[0]!);
+      weakRef = new WeakRef(doc["_undoListener"]!);
 
       off();
       // Note: we deliberately do NOT call doc.dispose(). Once doc has no

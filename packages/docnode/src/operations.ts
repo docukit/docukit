@@ -474,6 +474,8 @@ export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
   // unshift): `abort` before this reverses a copy.
   doc["_inverseOperations"][0].reverse();
   doc["_lifeCycleStage"] = "change";
+  // The undo manager first: change listeners may ask it what it can undo.
+  doc["_undoListener"]?.(doc["_transactionFlags"]);
   const listeners = doc["_changeListeners"];
   if (listeners.size === 0) return;
   const event = changeEvent(doc);

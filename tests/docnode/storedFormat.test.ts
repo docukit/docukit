@@ -7,6 +7,7 @@ import {
   text as text_,
   type ChangeEvent,
   type DocConfig,
+  type Diff,
   type DocNode,
   type Extension,
   type JsonDoc,
@@ -1375,15 +1376,93 @@ describe("the load is recorded only if someone will use it", () => {
     expect(events.map((event) => inserts(doc, event))).toStrictEqual([
       loadedInserts,
     ]);
+    expect(events[0]!.diff.inserted.size).toBe(3);
   });
 
-  test("an enabled undo manager records it, a disabled one does not", () => {
-    const withUndo = load({ ...config, undoManager: { maxUndoSteps: 10 } });
-    withUndo.doc.forceCommit();
-    expect(withUndo.records()).toBe(1);
-    const withoutUndo = load({ ...config, undoManager: { maxUndoSteps: 0 } });
-    withoutUndo.doc.forceCommit();
-    expect(withoutUndo.records()).toBe(0);
+  test("a change listener that reads nothing still records it", () => {
+    const { doc, records } = load();
+    doc.onChange(() => undefined);
+    doc.forceCommit();
+    expect(records()).toBe(1);
+  });
+
+  test("an undo manager alone does not record it: the load skips undo", () => {
+    const { doc, records } = load({
+      ...config,
+      undoManager: { maxUndoSteps: 10 },
+    });
+    expect(doc["_undoListener"]).toBeDefined();
+    expect(doc["_changeListeners"].size).toBe(0);
+    doc.forceCommit();
+    expect(records()).toBe(0);
+    expect(doc["_unrecordedLoad"]).toBe(false);
+    expect(doc.undoManager.canUndo()).toBe(false);
+    // The next change is undoable, and its undo leaves the load.
+    const loaded = idsOf(doc);
+    doc.root.append(...text(doc, "3"));
+    doc.forceCommit();
+    doc.undoManager.undo();
+    expect(idsOf(doc)).toStrictEqual(loaded);
+    expect(records()).toBe(0);
+  });
+
+  test("with an undo manager alone, a change in the load's transaction records it", () => {
+    const { doc, records } = load({
+      ...config,
+      undoManager: { maxUndoSteps: 10 },
+    });
+    doc.root.append(...text(doc, "3"));
+    doc.forceCommit();
+    expect(records()).toBe(1);
+    // That transaction skips undo, as the load.
+    expect(doc.undoManager.canUndo()).toBe(false);
+  });
+
+  test("reading the load's event does not load the document again", () => {
+    let registers = 0;
+    const Counted: Extension = { register: () => void registers++ };
+    const { doc } = load({ ...config, extensions: [TextExtension, Counted] });
+    const sizes: number[] = [];
+    doc.onChange((event) => sizes.push(event.diff.inserted.size));
+    const events: ChangeEvent[] = [];
+    doc.onChange((event) => events.push(event));
+    doc.forceCommit();
+    expect(inserts(doc, events[0]!)).toStrictEqual(loadedInserts);
+    expect(sizes).toStrictEqual([3]);
+    expect(registers).toBe(1);
+  });
+
+  test("an event read after the document changed shows the load as it was", () => {
+    const { doc, records } = load();
+    const events: ChangeEvent[] = [];
+    doc.onChange((event) => events.push(event));
+    doc.forceCommit();
+    doc.root.append(...text(doc, "3"));
+    doc.forceCommit();
+    expect(records()).toBe(1);
+    expect(events.map((event) => inserts(doc, event))).toStrictEqual([
+      loadedInserts,
+      ["INSERT: 2 --> 3 <-- undefined | PARENT: ROOT"],
+    ]);
+  });
+
+  test("a normalize event read after a later commit shows the load as it was", () => {
+    const events: { diff: Diff }[] = [];
+    const { doc } = load({
+      ...config,
+      strictMode: false,
+      extensions: [
+        TextExtension,
+        { register: (doc) => doc.onNormalize((event) => events.push(event)) },
+      ],
+    });
+    doc.forceCommit();
+    doc.root.append(...text(doc, "3"));
+    doc.forceCommit();
+    // Empty at the document's first commit, then the load, then "3".
+    expect(events.map(({ diff }) => diff.inserted.size)).toStrictEqual([
+      0, 3, 1,
+    ]);
   });
 
   test("a change in the load's transaction comes after the recorded load", () => {

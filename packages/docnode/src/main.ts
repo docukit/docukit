@@ -659,6 +659,13 @@ export class Doc {
   private _strictMode: boolean;
   protected _nodeMap = new Map<string, DocNode>();
   protected _changeListeners = new Set<(ev: ChangeEvent) => void>();
+  /**
+   * The listener of an enabled undo manager. It is not in `_changeListeners`:
+   * it needs only the flags (it reads `_inverseOperations` itself) and it
+   * ignores a load, so a load with no other listener is not recorded (see
+   * `_recordLoad`).
+   */
+  protected _undoListener: ((flags: TransactionFlags) => void) | undefined;
   private _normalizeListeners = new Set<(ev: { diff: Diff }) => void>();
   private _lifeCycleStage:
     | "init"
@@ -1116,7 +1123,6 @@ export class Doc {
     if (this._lifeCycleStage === "change")
       throw new Error("You can't trigger an update inside a change event");
     if (this._unrecordedLoad) {
-      // An enabled undo manager is a change listener.
       if (this._normalizeListeners.size > 0 || this._changeListeners.size > 0)
         this._recordLoad();
       else this._unrecordedLoad = false;
@@ -1668,11 +1674,11 @@ export class Doc {
    * records when a tree is appended to the root (an insert per list of
    * children, in the order a walk finds them, their state, `diff.inserted`
    * and the inverse delete). Like Yjs, which builds its update only when
-   * someone listens (`Transaction.js`), it runs only when someone will use
+   * someone listens (`Transaction.js`), it runs only when someone may use
    * it: when the load's transaction commits with normalize or change
-   * listeners (an enabled undo manager is one), or before anything else
-   * changes the document in that transaction, since later operations and
-   * `abort` build on it.
+   * listeners (the undo manager is not one: it ignores a load, which skips
+   * undo), or before anything else changes the document in that
+   * transaction, since later operations and `abort` build on it.
    */
   protected _recordLoad() {
     this._unrecordedLoad = false;

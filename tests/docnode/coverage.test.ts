@@ -166,7 +166,7 @@ describe("undoManager.ts coverage", () => {
     let popCount = 0;
 
     expect(undoManager.isEnabled).toBe(false);
-    expect(doc["_changeListeners"].size).toBe(0);
+    expect(doc["_undoListener"]).toBeUndefined();
 
     const removePushListener = undoManager.onPush(() => {
       pushCount++;
@@ -203,7 +203,9 @@ describe("undoManager.ts coverage", () => {
     const doc = createTextDocWithUndo(2);
     const undoManager = doc.undoManager;
     expect(undoManager.isEnabled).toBe(true);
-    expect(doc["_changeListeners"].size).toBe(1);
+    // It listens apart from the change listeners (see `_recordLoad`).
+    expect(doc["_undoListener"]).toBeDefined();
+    expect(doc["_changeListeners"].size).toBe(0);
 
     doc.root.append(...text(doc, "1"));
     doc.forceCommit();

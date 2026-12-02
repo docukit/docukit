@@ -51,8 +51,9 @@ export class UndoManager {
     this._mergeInterval = options?.mergeInterval ?? 500;
     if (!this.isEnabled) return;
 
-    this._doc.onChange((event) => {
-      if (event.flags?.skipUndo) return;
+    // Not a change listener: a load, which skips undo, needs no record for it.
+    this._doc["_undoListener"] = (flags) => {
+      if (flags.skipUndo) return;
       const item: UndoStackItem = {
         operations: this._doc["_inverseOperations"],
         meta: new Map(),
@@ -92,7 +93,7 @@ export class UndoManager {
         this._txType = "update";
         this._pushHandlers.forEach((h) => h({ meta: item.meta, type: "undo" }));
       }
-    });
+    };
   }
 
   get isEnabled() {
