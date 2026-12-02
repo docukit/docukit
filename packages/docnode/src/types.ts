@@ -149,6 +149,11 @@ export type TextEngine = {
   move(doc: Doc, operation: LettersMoveOperation): void;
   /** The node whose text has the letter `id`, if it is in the document. */
   holder(doc: Doc, id: string): DocNode | undefined;
+  /** Where the letter `id` is (see `Doc.getLetterById`). */
+  letter(
+    doc: Doc,
+    id: string,
+  ): { node: DocNode; key: string; index: number } | undefined;
   /**
    * Writes the `letters` column of a stored document (see `JsonDoc`), one
    * text at a time. `sessionIndex` gives the index in the stored `sessions`
