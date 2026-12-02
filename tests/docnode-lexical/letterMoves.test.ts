@@ -226,6 +226,19 @@ describe("text nodes that two people split at the same time", () => {
       ["Revenue ", "grew 4%{1}", " in {2}", "Q3."],
     ]);
   });
+
+  test("a format of the start of a text node moves only the letters it formats", () => {
+    const [a] = createTextPeers("The fox jumped.");
+    const node = a!.doc.root.first!.first!;
+    format(a!, [0, 0], 0, 7, "bold");
+    expect(node.is(LexicalDocNode) && node.state.t.get()).toBe(" jumped.");
+    expect(letterOperationsSent(a!)).toStrictEqual(["move"]);
+    // So a bold that another person gives the rest at the same time stays.
+    const all = ["The fox jumped.{1}"];
+    expect(
+      serverOrders("The fox jumped.", formatAt(0, 7), formatAt(4, 15)),
+    ).toStrictEqual([all, all]);
+  });
 });
 
 describe("text nodes that Lexical merges while it applies a change", () => {
