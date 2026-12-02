@@ -1,4 +1,9 @@
-import { $getRoot, type RangeSelection } from "lexical";
+import {
+  $getRoot,
+  REDO_COMMAND,
+  UNDO_COMMAND,
+  type RangeSelection,
+} from "lexical";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -152,4 +157,20 @@ test("an empty paragraph keeps its caret while another person types in it", () =
   expect(
     a!.editor.getEditorState().read(() => $getRoot().getTextContent()),
   ).toBe("Hello\n\nx");
+});
+
+describe("undo and redo, after another person typed before the selection", () => {
+  test("put back the selection by its letters", () => {
+    const [a, b] = createParagraphPeers(["Hello"], 2, { undo: true });
+    select(a!, "He[ll]o");
+    editAt(a!, "He[ll]o", type("X"));
+    sync([a!, b!]);
+    editAt(b!, "|HeXo", type("Oh "));
+    sync([a!, b!]);
+    expect(markedTextOf(a!)).toBe("Oh HeX|o");
+    a!.editor.dispatchCommand(UNDO_COMMAND, undefined);
+    expect(markedTextOf(a!)).toBe("Oh He[ll]o");
+    a!.editor.dispatchCommand(REDO_COMMAND, undefined);
+    expect(markedTextOf(a!)).toBe("Oh HeX|o");
+  });
 });
