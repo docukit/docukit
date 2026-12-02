@@ -1223,16 +1223,31 @@ const engine: TextEngine = {
         : anchorTarget(doc, operation[3], operation[4]);
     if (!target) return;
     const { state: into, index: to } = target;
-    // Into the moved letters, or right before or after them: dropped. For a
-    // range of one text, that changes nothing.
+    if (parts.length === 1) {
+      const { state, index, length } = parts[0]!;
+      let at = to;
+      if (state === into) {
+        // Into the moved letters, or right before or after them: no change.
+        if (at >= index && at <= index + length) return;
+        if (at > index) at -= length;
+      }
+      return moveLetters(state, index, length, into, at);
+    }
+    // Strictly into a part: dropped. Right before or after one is fine.
     for (const { state, index, length } of parts)
-      if (state === into && to >= index && to <= index + length) return;
-    // The parts go one after the other, in order. One before the target in
-    // its text moves the target back.
+      if (state === into && to > index && to < index + length) return;
+    // The parts go one after the other, in order. Moving one can move the
+    // next ones in their texts: each is found again by its first letter.
+    const firsts = parts.map(({ state, index }) => letterAt(state, index));
     let at = to;
-    for (const { state, index, length } of parts) {
+    for (let i = 0; i < parts.length; i++) {
+      const { state, index } = indexOf(doc, firsts[i]!)!;
+      const { length } = parts[i]!;
+      // One before the target in its text moves the target back.
       if (state === into && at > index) at -= length;
-      moveLetters(state, index, length, into, at);
+      // Already in place, right where the part before ends.
+      if (state !== into || index !== at)
+        moveLetters(state, index, length, into, at);
       at += length;
     }
   },
