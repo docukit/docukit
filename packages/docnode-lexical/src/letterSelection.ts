@@ -9,7 +9,7 @@ import {
 } from "lexical";
 
 import { LexicalDocNode } from "./lexicalDocNode.js";
-import type { KeyBinding } from "./types.js";
+import type { KeyBinding, PresenceSelection } from "./types.js";
 
 // A selection kept by its letters, as `@lexical/y` keeps it with relative
 // positions of Yjs: each text point by the ids (`idAt`) of the letters
@@ -54,6 +54,44 @@ export function $letterSelection(
     collapsed: selection.isCollapsed(),
   };
 }
+
+/**
+ * A point as presence and the undo manager keep it (see
+ * `PresenceSelection`): its DocNode and offset, and the letters around it.
+ * `undefined` if its node has no DocNode yet.
+ */
+export function $presencePoint(
+  point: PointType,
+  doc: Doc | undefined,
+  keyBinding: KeyBinding,
+): PresenceSelection["anchor"] | undefined {
+  const key = keyBinding.lexicalKeyToDocNodeId.get(point.key);
+  if (key === undefined) return undefined;
+  const letters = doc && $lettersAt(point, doc, keyBinding);
+  return {
+    key,
+    offset: point.offset,
+    ...(letters?.prev === undefined ? {} : { prev: letters.prev }),
+    ...(letters?.next === undefined ? {} : { next: letters.next }),
+  };
+}
+
+/**
+ * Where a point of presence or of the undo manager (see `$presencePoint`)
+ * is now, by its letters (see `$pointOf`, the letter before it first).
+ * `undefined` without them, or when they are gone. The point comes from
+ * another client: its letters are checked.
+ */
+export function $presencePointOf(
+  point: { prev?: unknown; next?: unknown },
+  doc: Doc | undefined,
+  keyBinding: KeyBinding,
+) {
+  const letters = { prev: letterOf(point.prev), next: letterOf(point.next) };
+  return doc && $pointOf(letters, false, doc, keyBinding);
+}
+
+const letterOf = (id: unknown) => (typeof id === "string" ? id : undefined);
 
 /** The letters around a text point (no letters if it cannot have them). */
 function $lettersAt(
