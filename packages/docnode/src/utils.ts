@@ -92,10 +92,8 @@ export function withTransaction(
     queueMicrotask(doc["_commitTask"]);
   }
 
-  // What changes the document next builds on the record of a load, and a
-  // load's event read later must see the document as the load left it.
+  // What changes the document next builds on the record of a load.
   if (doc["_unrecordedLoad"]) doc["_recordLoad"]();
-  else doc["_unreadLoad"]?.();
   try {
     return fn();
   } catch (errorInUpdate) {

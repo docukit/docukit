@@ -431,7 +431,17 @@ const hasChanges = (doc: Doc) => {
 const normalize = (doc: Doc) => {
   const listeners = doc["_normalizeListeners"];
   if (listeners.size === 0) return;
-  for (const listener of listeners) listener({ diff: doc["_diff"] });
+  // A load is recorded only if a listener reads the diff (or changes the
+  // document, which builds on the record: see `withTransaction`).
+  const event = doc["_unrecordedLoad"]
+    ? {
+        get diff() {
+          if (doc["_unrecordedLoad"]) doc["_recordLoad"]();
+          return doc["_diff"];
+        },
+      }
+    : { diff: doc["_diff"] };
+  for (const listener of listeners) listener(event);
 };
 
 /**
@@ -459,44 +469,24 @@ const changeEvent = (doc: Doc): ChangeEvent => {
   };
 };
 
-/**
- * The change event of a load (see `Doc._recordLoad`) for change listeners
- * only: its record is built the first time a listener reads `diff`,
- * `operations` or `inverseOperations`, or before anything else changes the
- * document, so it is the document as the load left it. A listener that only
- * looks at `flags` (the undo manager, as a load skips undo) builds nothing.
- */
-export const triggerLoadListeners = (doc: Doc) => {
-  type LoadRecord = ReturnType<Doc["_takeLoadRecord"]>;
-  let record: LoadRecord | undefined;
-  const read = () => (record ??= doc["_takeLoadRecord"]());
-  doc["_unreadLoad"] = read;
-  let encoded: Operations | undefined;
-  let inverseEncoded: Operations | undefined;
-  const event: ChangeEvent = {
-    get operations() {
-      return (encoded ??= encodeOperations(read().operations));
-    },
-    get inverseOperations() {
-      return (inverseEncoded ??= encodeOperations(read().inverseOperations));
-    },
-    get diff() {
-      return read().diff;
-    },
-    flags: doc["_transactionFlags"],
-  };
-  doc["_lifeCycleStage"] = "change";
-  for (const listener of doc["_changeListeners"]) listener(event);
-};
-
 /** We trigger listeners at the end of each update if there were operations (i.e. something changed) */
 export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
-  if (!ignoreEmptyDiff && !hasChanges(doc)) return;
+  if (!ignoreEmptyDiff && !doc["_unrecordedLoad"] && !hasChanges(doc)) return;
   doc["_lifeCycleStage"] = "normalize";
   normalize(doc);
   if (doc["_strictMode"]) {
     doc["_lifeCycleStage"] = "normalize2";
     normalize(doc);
+  }
+  // A load that no normalize listener read nor built on: the change event
+  // records it only if a listener reads it.
+  if (doc["_unrecordedLoad"]) {
+    doc["_lifeCycleStage"] = "change";
+    const listeners = doc["_changeListeners"];
+    if (listeners.size === 0) return;
+    const event = doc["_loadEvent"]();
+    for (const listener of listeners) listener(event);
+    return;
   }
   if (!hasChanges(doc)) return;
   // Inverses are recorded in order, normalize listeners included, and undo

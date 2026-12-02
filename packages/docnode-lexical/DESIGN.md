@@ -318,7 +318,7 @@ DocNode's normalization can enforce Lexical constraints:
 ```typescript
 const LexicalDocNodeExtension: Extension = {
   register(doc) {
-    doc.onNormalize(({ diff }) => {
+    doc.onNormalize(() => {
       // Enforce Lexical-specific rules
       // E.g., root must have at least one paragraph
       if (doc.root.children.length === 0) {

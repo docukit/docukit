@@ -1371,13 +1371,14 @@ describe("the load is recorded only if someone will use it", () => {
     const events: ChangeEvent[] = [];
     doc.onChange((event) => events.push(event));
     doc.forceCommit();
-    // The event builds the record when it is read, once.
-    expect(records()).toBe(0);
+    // The event builds the record when it is read, from what was loaded, in
+    // a copy of the document: the document itself records nothing.
+    const normalizedSizes: number[] = [];
     expect(events.map((event) => inserts(doc, event))).toStrictEqual([
       loadedInserts,
     ]);
     expect(events[0]!.diff.inserted.size).toBe(3);
-    expect(records()).toBe(1);
+    expect(records()).toBe(0);
     // The same batches as a load recorded at its commit (a normalize
     // listener needs it there), but for the head: each `load()` stores a
     // document of its own session.
@@ -1386,18 +1387,41 @@ describe("the load is recorded only if someone will use it", () => {
       strictMode: false,
       extensions: [
         TextExtension,
-        { register: (doc) => doc.onNormalize(() => undefined) },
+        {
+          register: (doc) =>
+            doc.onNormalize(({ diff }) =>
+              normalizedSizes.push(diff.inserted.size),
+            ),
+        },
       ],
     });
     const eagerEvents: ChangeEvent[] = [];
     eager.doc.onChange((event) => eagerEvents.push(event));
     eager.doc.forceCommit();
+    // Empty at the document's first commit, then the load.
+    expect(normalizedSizes).toStrictEqual([0, 3]);
     const [, ...rows] = events[0]!.operations;
     const [, ...eagerRows] = eagerEvents[0]!.operations;
     expect(rows).toStrictEqual(eagerRows);
     const [, ...inverseRows] = events[0]!.inverseOperations;
     const [, ...eagerInverseRows] = eagerEvents[0]!.inverseOperations;
     expect(inverseRows).toStrictEqual(eagerInverseRows);
+  });
+
+  test("a normalize listener that does not read the diff records nothing", () => {
+    let normalized = 0;
+    const { doc, records } = load({
+      ...config,
+      strictMode: false,
+      extensions: [
+        TextExtension,
+        { register: (doc) => doc.onNormalize(() => normalized++) },
+      ],
+    });
+    // Once at the document's first commit, once for the load.
+    doc.forceCommit();
+    expect(normalized).toBe(2);
+    expect(records()).toBe(0);
   });
 
   test("an undo manager does not record it: the load skips undo", () => {
@@ -1415,15 +1439,15 @@ describe("the load is recorded only if someone will use it", () => {
     const events: ChangeEvent[] = [];
     doc.onChange((event) => events.push(event));
     doc.forceCommit();
-    // The change records the load first, from the document the load left.
+    // A change after the commit records nothing of the load: its event reads
+    // what was loaded, which does not change.
     doc.root.append(...text(doc, "3"));
-    expect(records()).toBe(1);
     doc.forceCommit();
+    expect(records()).toBe(0);
     expect(events.map((event) => inserts(doc, event))).toStrictEqual([
       loadedInserts,
       ["INSERT: 2 --> 3 <-- undefined | PARENT: ROOT"],
     ]);
-    expect(records()).toBe(1);
   });
 
   test("a change in the load's transaction comes after the recorded load", () => {
