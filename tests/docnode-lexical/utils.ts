@@ -1,4 +1,9 @@
-import { Doc, type JsonDoc, type Operations } from "@docukit/docnode";
+import {
+  Doc,
+  _INTERNAL_decodeOperations as decodeOperations,
+  type JsonDoc,
+  type Operations,
+} from "@docukit/docnode";
 import {
   LexicalDocNode,
   createLexicalDocNodeConfig,
@@ -80,7 +85,18 @@ export function createTextPeers(text: string, count = 2): Peer[] {
 
 /** `count` replicas of one paragraph per text, each with one text node. */
 export function createParagraphPeers(texts: string[], count = 2): Peer[] {
-  const json = seedOf(texts).doc.toJSON();
+  return createPeers(() => {
+    $getRoot().append(
+      ...texts.map((text) =>
+        $createParagraphNode().append($createTextNode(text)),
+      ),
+    );
+  }, count);
+}
+
+/** `count` replicas of the editor `$build` makes. */
+export function createPeers($build: () => void, count = 2): Peer[] {
+  const json = seedOf($build).doc.toJSON();
   return Array.from({ length: count }, () => createPeer(json));
 }
 
@@ -89,7 +105,9 @@ export function createParagraphPeers(texts: string[], count = 2): Peer[] {
  * text in `j`, and `t` is empty.
  */
 export function createLegacyTextPeers(text: string, count = 2): Peer[] {
-  const seed = seedOf([text]);
+  const seed = seedOf(() => {
+    $getRoot().append($createParagraphNode().append($createTextNode(text)));
+  });
   const node = seed.doc.root.first!.first!;
   if (!node.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
   node.state.j.set({ ...node.state.j.get(), text });
@@ -99,20 +117,21 @@ export function createLegacyTextPeers(text: string, count = 2): Peer[] {
   return Array.from({ length: count }, () => createPeer(json));
 }
 
-/** A replica with one paragraph per text, each with one text node. */
-function seedOf(texts: string[]) {
+/** A replica of the editor `$build` makes. */
+function seedOf($build: () => void) {
   const seed = createPeer(["root", {}]);
-  seed.editor.update(
-    () => {
-      $getRoot().append(
-        ...texts.map((text) =>
-          $createParagraphNode().append($createTextNode(text)),
-        ),
-      );
-    },
-    { discrete: true },
-  );
+  update(seed, $build);
   return seed;
+}
+
+/** The inserts, deletes and moves of nodes the peer sent, in order. */
+export function nodeOperationsSent(peer: Peer) {
+  const kinds = ["insert", "delete", "move"];
+  return peer.sent.flatMap((batch) =>
+    decodeOperations(batch)[0].flatMap(
+      (operation) => kinds[operation[0]] ?? [],
+    ),
+  );
 }
 
 /**
@@ -143,10 +162,10 @@ export function $paragraphAt(index: number) {
   return paragraph;
 }
 
-/** The first text node of the paragraph at `index`. */
-export function $textAt(index: number) {
-  const text = $paragraphAt(index).getFirstChild();
-  if (!$isTextNode(text)) throw new Error(`No text in paragraph ${index}`);
+/** The text node at `child` of the paragraph at `index`. */
+export function $textAt(index: number, child = 0) {
+  const text = $paragraphAt(index).getChildAtIndex(child);
+  if (!$isTextNode(text)) throw new Error(`No text at ${index}, ${child}`);
   return text;
 }
 

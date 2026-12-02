@@ -1,0 +1,90 @@
+import { $createParagraphNode, $createTextNode, $getRoot } from "lexical";
+import { describe, expect, test } from "vitest";
+
+import {
+  $paragraphAt,
+  $textAt,
+  createParagraphPeers,
+  createPeers,
+  nodeOperationsSent,
+  paragraphsOf,
+  sync,
+  update,
+  type Peer,
+} from "./utils.js";
+
+/** A paragraph with a bold "one" and a plain "two". */
+const $oneTwo = () => {
+  $getRoot().append(
+    $createParagraphNode().append(
+      $createTextNode("one").toggleFormat("bold"),
+      $createTextNode("two"),
+    ),
+  );
+};
+
+/** A paragraph with a bold "one", and a paragraph with a plain "two". */
+const $oneAndTwo = () => {
+  $getRoot().append(
+    $createParagraphNode().append($createTextNode("one").toggleFormat("bold")),
+    $createParagraphNode().append($createTextNode("two")),
+  );
+};
+
+/**
+ * Types `text` after the first letter of a text node, in its format (as the
+ * cursor of an editor in the browser does).
+ */
+const typeIn = (peer: Peer, paragraph: number, child: number, text: string) =>
+  update(peer, () => {
+    const node = $textAt(paragraph, child);
+    const selection = node.select(1, 1);
+    selection.format = node.getFormat();
+    selection.insertText(text);
+  });
+
+describe("a node that moves keeps its DocNode", () => {
+  test("moving a paragraph to the end is one move", () => {
+    const [a, b] = createParagraphPeers(["1", "2", "3", "4", "5"]);
+    update(a!, () => $getRoot().append($paragraphAt(0)));
+    expect(nodeOperationsSent(a!)).toStrictEqual(["move"]);
+    sync([a!, b!]);
+    expect(paragraphsOf(b!)).toStrictEqual(["2", "3", "4", "5", "1"]);
+  });
+
+  test("swapping two paragraphs is one move", () => {
+    const [a, b] = createParagraphPeers(["1", "2", "3"]);
+    update(a!, () => $paragraphAt(0).insertBefore($paragraphAt(1)));
+    expect(nodeOperationsSent(a!)).toStrictEqual(["move"]);
+    sync([a!, b!]);
+    expect(paragraphsOf(b!)).toStrictEqual(["2", "1", "3"]);
+  });
+
+  test("a text node moved to another paragraph keeps what another person types in it", () => {
+    const [a, b] = createPeers($oneAndTwo);
+    update(a!, () => $paragraphAt(1).append($textAt(0)));
+    typeIn(b!, 0, 0, "!");
+    expect(nodeOperationsSent(a!)).toStrictEqual(["move"]);
+    sync([a!, b!]);
+    expect(paragraphsOf(a!)).toStrictEqual(["", "twoo!ne"]);
+    expect(paragraphsOf(b!)).toStrictEqual(["", "twoo!ne"]);
+  });
+
+  test("Enter that moves a text node to a new paragraph keeps what another person types in it", () => {
+    const [a, b] = createPeers($oneTwo);
+    update(a!, () => $textAt(0, 0).select(3, 3).insertParagraph());
+    typeIn(b!, 0, 1, "!");
+    sync([a!, b!]);
+    expect(paragraphsOf(a!)).toStrictEqual(["one", "t!wo"]);
+    expect(paragraphsOf(b!)).toStrictEqual(["one", "t!wo"]);
+  });
+
+  test("Backspace that joins two paragraphs keeps what another person types in the second one", () => {
+    const [a, b] = createPeers($oneAndTwo);
+    update(a!, () => $textAt(1).select(0, 0).deleteCharacter(true));
+    typeIn(b!, 1, 0, "!");
+    sync([a!, b!]);
+    expect(paragraphsOf(a!)).toStrictEqual(["onet!wo"]);
+    expect(paragraphsOf(b!)).toStrictEqual(["onet!wo"]);
+  });
+});
