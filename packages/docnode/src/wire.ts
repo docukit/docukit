@@ -95,9 +95,10 @@ import { ownId, ownKey } from "./utils.js";
 //   `[7, "node,key", first, last, prev, next]`. A `7` or `8` with `last`
 //   `0` moves only the letters of the text that has `first`, to its end
 //   (`moveTo`'s `oneText`): the `0` is shorter than a letter, and needs no
-//   tag of its own. A move whose letters
-//   another replica moved to other texts at the same time moves in parts,
-//   and such a delete is dropped (see `partsOf` in `text.ts`).
+//   tag of its own (a `7` or `8` of one letter names it as `last` too). A
+//   move whose letters another replica moved to other texts at the same
+//   time moves in parts, and such a delete is dropped (see `partsOf` in
+//   `text.ts`).
 
 /** The tag of the state patch row. */
 const PATCH = 3;

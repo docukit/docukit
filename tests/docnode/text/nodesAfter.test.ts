@@ -215,6 +215,13 @@ describe("the rest of a split moved as one text", () => {
     expectRace(setup, splitRestAt(2), splitAt(4), ["ab", "cd", "ef"]);
   });
 
+  test("takes the rest of its text where another replica moved it", () => {
+    // The other split moves "bcdef" first: the rest "ef" is still one text.
+    const setup = boxOf("abcdef");
+    expectRace(setup, splitRestAt(1), splitRestAt(4), ["a", "bcd", "ef"]);
+    expectRace(setup, splitRestAt(4), splitRestAt(1), ["a", "bcd", "ef"]);
+  });
+
   test("names its first letter only, and an undo moves it back", () => {
     const doc = textDoc();
     checkUndoManager(2, doc, () => {
