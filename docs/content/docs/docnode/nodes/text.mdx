@@ -65,6 +65,16 @@ p.state.body.moveTo(5, 6, next.state.body, 0);
 
 `targetIndex` counts in the target after the letters leave, as in Loro's `MovableList.move`. Both nodes must be in the document. A move is also smaller to send: Enter in a paragraph of 200 letters is about 50 bytes as a move, and about 150 as a delete and an insert.
 
+What other people do at the same time:
+
+| They…                                                                       | Your move or delete…                                                                                                                                                                                     |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| type right after the letters you move, and they were the end of the text    | takes their letters too (Enter keeps the whole tail).                                                                                                                                                    |
+| type at the start of a text whose letters you all move                      | takes their letters too (Backspace keeps the whole paragraph).                                                                                                                                           |
+| move some of your letters to other texts (Enter, a format that splits text) | applies to each part. A delete takes every text in between. A move takes the texts of nodes with the same parent; if its last letter is now under another parent, it stops at the end of its first text. |
+| delete the last letter of a move that went to the end of its text           | moves what is left, up to the end of the text.                                                                                                                                                           |
+| split the text right where your move of its tail starts                     | is dropped: their split already put the letters apart.                                                                                                                                                   |
+
 ## What changed
 
 In a [normalize or change event](/docs/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docs/operations-and-diff#diff). `changes()` says what changed in the transaction, whether the change was local, remote or an undo. It is a delta, the format of [Quill](https://quilljs.com/docs/delta), which Yjs and Loro also use: from the start of the text, letters kept (`retain`), inserted and deleted.
