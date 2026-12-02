@@ -40,7 +40,9 @@ describe("a text of many runs", () => {
     const { doc, body } = docWithParagraph();
     randomEdits(body, 2000);
     doc.forceCommit();
-    const loaded = first(Doc.fromJSON(config, doc.toJSON())).state.body;
+    const loaded = first(
+      Doc.fromJSON({ ...config, id: doc.root.id }, doc.toJSON()),
+    ).state.body;
     expect(loaded.get()).toBe(body.get());
     const expected = randomEdits(body, 500, 2);
     expect(randomEdits(loaded, 500, 2)).toBe(expected);

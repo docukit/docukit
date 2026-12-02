@@ -6,7 +6,8 @@ export type DocBinding<
   O extends object = object,
 > = {
   create(type: string, id: string): { doc: D; docId: string };
-  deserialize(serializedDoc: S): D;
+  /** Loads a stored document. `docId` is the id it is stored with. */
+  deserialize(serializedDoc: S, docId: string): D;
   serialize(doc: D): S;
   onChange(
     doc: D,

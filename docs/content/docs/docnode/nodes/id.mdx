@@ -86,10 +86,12 @@ const doc = new Doc({
 
 When importing a document from JSON, DocNode validates node IDs using `nodeIdGenerator.validate`:
 
-- **With `extractTime`**: only the root node ID is validated (non-root nodes use the compact format).
+- **With `extractTime`**: only the document ID (`config.id`) is validated (non-root nodes use the compact format).
 - **Without `extractTime`**: all node IDs are validated.
+
+The stored JSON does not have the document ID, so `Doc.fromJSON` requires `config.id`: store the ID next to the JSON, for example as its key.
 
 ```ts
 // This will throw "Invalid node id: ..." if any ID fails validation
-const doc = Doc.fromJSON(config, jsonDoc);
+const doc = Doc.fromJSON({ ...config, id: docId }, jsonDoc);
 ```

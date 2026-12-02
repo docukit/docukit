@@ -69,7 +69,7 @@ describe("operations format", () => {
       [3, [1, 5], "value", ["a", "a1", "a2", "b", "b1"]],
     ]);
     // One run: session 0, clock 0, 5 nodes.
-    expect(readable(doc.toJSON())[9]).toStrictEqual([0, 0, 5]);
+    expect(readable(doc.toJSON())[8]).toStrictEqual([0, 0, 5]);
     const replica = new Doc({ ...config, id: doc.root.id });
     replica.applyOperations(batch!);
     expect(replica.toJSON()).toStrictEqual(doc.toJSON());
@@ -160,7 +160,7 @@ describe("operations format", () => {
 
   test("a node that does not continue the count is written with its id", () => {
     const doc = textDoc();
-    const replica = Doc.fromJSON(config, doc.toJSON());
+    const replica = Doc.fromJSON({ ...config, id: doc.root.id }, doc.toJSON());
     const [a, , c] = batchesOf(
       doc,
       commits(
@@ -267,7 +267,7 @@ describe("operations format", () => {
 
   test("other nodes are whole ids, and a batch without nodes of a session has no head", () => {
     const doc = textDoc();
-    const replica = Doc.fromJSON(config, doc.toJSON());
+    const replica = Doc.fromJSON({ ...config, id: doc.root.id }, doc.toJSON());
     replica.forceCommit();
     const [inserted] = batchesOf(doc, () =>
       doc.root.append(...text(doc, "a", "b")),
@@ -504,8 +504,8 @@ describe("a batch that does not follow the format", () => {
         doc.root.append(...text(doc, "a"));
         doc.forceCommit();
         const json = readable(doc.toJSON());
-        Reflect.set(json, 9, ["__proto__"]);
-        Doc.fromJSON(config, packed(json));
+        Reflect.set(json, 8, ["__proto__"]);
+        Doc.fromJSON({ ...config, id: doc.root.id }, packed(json));
       },
     ],
     [
@@ -543,7 +543,10 @@ describe("applying operations", () => {
     const node = sender.createNode(Maybe);
     sender.root.append(node);
     sender.forceCommit();
-    const receiver = Doc.fromJSON(maybeConfig, sender.toJSON());
+    const receiver = Doc.fromJSON(
+      { ...maybeConfig, id: sender.root.id },
+      sender.toJSON(),
+    );
     receiver.forceCommit();
     return { sender, node, receiver };
   };

@@ -124,8 +124,8 @@ type JsonWithoutId = [
  */
 export function prettifyJson(json: JsonDoc): JsonWithoutId {
   const doc = readable(json);
-  const [, type, rootState, types = [], typeColumn = [], children = [0]] = doc;
-  const [, , , , , , states = [], packedValues = []] = doc;
+  const [type, rootState, types = [], typeColumn = [], children = [0]] = doc;
+  const [, , , , , states = [], packedValues = []] = doc;
   // A run of places of the integer column, `-n`, is n places.
   const values = packedValues.flatMap((value) =>
     typeof value === "number" && value < 0 && (value | 0) === value
@@ -192,7 +192,7 @@ export const intWidthOf = (json: JsonDoc) =>
 
 /** The integer column of a stored document, if it has one. */
 export const intColumnOf = (json: JsonDoc) =>
-  json.length === 3 ? undefined : json[10];
+  json.length === 2 ? undefined : json[9];
 
 /**
  * Runs `callback` with base64 as a runtime without the native `toBase64` and
@@ -224,7 +224,7 @@ export function withBase64<T>(
 }
 
 /** The ids column of `doc` stored. */
-export const idsOf = (doc: Doc) => readable(doc.toJSON())[9];
+export const idsOf = (doc: Doc) => readable(doc.toJSON())[8];
 
 // The columns of a stored document, read and written here on their own,
 // without DocNode's code: varints of 5 bits per character of the alphabet of
@@ -362,9 +362,8 @@ const readIdColumns = (text: string) => {
  * of a custom generator, as it is.
  */
 export type ReadableDoc =
-  | [id: string, type: string, state: Record<string, Json>]
+  | [type: string, state: Record<string, Json>]
   | [
-      id: string,
       type: string,
       state: Record<string, Json>,
       types: [name: string, ...keys: string[]][],
@@ -379,9 +378,9 @@ export type ReadableDoc =
     ];
 
 export function readable(json: JsonDoc): ReadableDoc {
-  if (json.length === 3) return json;
-  const [id, type, state, types, typeColumn, children, states, values] = json;
-  const [, , , , , , , , sessionsText, idColumns, ints, custom = [], letters] =
+  if (json.length === 2) return json;
+  const [type, state, types, typeColumn, children, states, values] = json;
+  const [, , , , , , , sessionsText, idColumns, ints, custom = [], letters] =
     json;
   const sessions: string[] = [];
   const comma = sessionsText.indexOf(",");
@@ -403,7 +402,6 @@ export function readable(json: JsonDoc): ReadableDoc {
     else ids.push(runSessions![run]!, runClocks![run]!, length);
   });
   const doc: ReadableDoc = [
-    id,
     type,
     state,
     types,
@@ -421,9 +419,9 @@ export function readable(json: JsonDoc): ReadableDoc {
 
 /** A `ReadableDoc` as `toJSON` writes it. */
 export function packed(doc: ReadableDoc): JsonDoc {
-  if (doc.length === 3) return doc;
-  const [id, type, state, types, typeColumn, children, states, values] = doc;
-  const [, , , , , , , , sessions, ids, ints, letters] = doc;
+  if (doc.length === 2) return doc;
+  const [type, state, types, typeColumn, children, states, values] = doc;
+  const [, , , , , , , sessions, ids, ints, letters] = doc;
   const custom: string[] = [];
   const columns: [number[], number[], number[]] = [[], [], []];
   for (let at = 0; at < ids.length; ) {
@@ -438,7 +436,6 @@ export function packed(doc: ReadableDoc): JsonDoc {
     }
   }
   const json: JsonDoc = [
-    id,
     type,
     state,
     types,
@@ -462,7 +459,11 @@ export const nextNodeId = (doc: Doc) =>
 /** `doc` stored, loaded in a new document with its nodes, and stored again. */
 export const loadAndSave = (doc: Doc) => {
   const loaded = Doc.fromJSON(
-    { type: doc.root.type, extensions: [{ nodes: [...doc["_nodeDefs"]] }] },
+    {
+      id: doc.root.id,
+      type: doc.root.type,
+      extensions: [{ nodes: [...doc["_nodeDefs"]] }],
+    },
     doc.toJSON(),
   );
   loaded.forceCommit();
@@ -671,9 +672,15 @@ export function checkUndoManager(
   const IS_TEST_NODE = false;
   const jsonDoc = doc.toJSON();
   const nodes = Array.from(doc["_nodeDefs"]);
+  const id = doc.root.id;
   // This document will replay all doc operations in a single update
   const doc2 = Doc.fromJSON(
-    { type: "root", extensions: [{ nodes }], undoManager: { maxUndoSteps: 1 } },
+    {
+      id,
+      type: "root",
+      extensions: [{ nodes }],
+      undoManager: { maxUndoSteps: 1 },
+    },
     jsonDoc,
   );
   const undoManager2 = doc2.undoManager;
@@ -681,6 +688,7 @@ export function checkUndoManager(
   // This document will replay all doc operations in different updates
   const doc3 = Doc.fromJSON(
     {
+      id,
       type: "root",
       extensions: [{ nodes }],
       undoManager: { maxUndoSteps: 10000000, mergeInterval: 0 },
@@ -690,7 +698,10 @@ export function checkUndoManager(
   const undoManager3 = doc3.undoManager;
 
   // This document will replay all operations, but twice each operation
-  const doc4 = Doc.fromJSON({ type: "root", extensions: [{ nodes }] }, jsonDoc);
+  const doc4 = Doc.fromJSON(
+    { id, type: "root", extensions: [{ nodes }] },
+    jsonDoc,
+  );
 
   const changeEvents: ChangeEvent[] = [];
   const snapshots: unknown[] = [getStateSnapshot(doc, IS_TEST_NODE)];
@@ -968,7 +979,7 @@ const _sessionSort = (a: string, b: string): number => {
  * own. Returns the three documents.
  */
 export function applyInServerOrder(
-  config: DocConfig,
+  config: DocConfig & { id: string },
   initial: JsonDoc,
   first: (doc: Doc) => void,
   second: (doc: Doc) => void,

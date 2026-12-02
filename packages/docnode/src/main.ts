@@ -1237,8 +1237,7 @@ export class Doc {
       )
         if ((mask & 1) === 1) rootState[rootType.keys[k]!] = values[at++]!;
     // The letters of a text of the root are in a column of the long form.
-    if (!root.first && !letters?.runs.length)
-      return [root.id, root.type, rootState];
+    if (!root.first && !letters?.runs.length) return [root.type, rootState];
     values.length = 0;
     const ints: Ints = { list: [], bits: 0 };
     const types: StoredType[] = [];
@@ -1300,7 +1299,6 @@ export class Doc {
     }
     ids.flush();
     const json: JsonDoc = [
-      root.id,
       root.type,
       rootState,
       types.map((type) => [type.name, ...type.keys]),
@@ -1352,15 +1350,12 @@ export class Doc {
    * State values are not copied: the document keeps the values of `jsonDoc`
    * (each through its definition's `fromJSON`), so do not change them in
    * place afterwards.
+   *
+   * `config.id` is required: a stored document does not have its id (see
+   * `JsonDoc`), and the ids of its nodes are read from it.
    */
-  static fromJSON(config: DocConfig, jsonDoc: JsonDoc): Doc {
-    const id = jsonDoc[0];
-    if (config.id && config.id !== id) {
-      throw new Error(
-        `Attempted to create a document with id '${config.id}' that does not match the root node id '${id}'.`,
-      );
-    }
-    const doc = new Doc({ ...config, id });
+  static fromJSON(config: DocConfig & { id: string }, jsonDoc: JsonDoc): Doc {
+    const doc = new Doc(config);
     withTransaction(doc, () => doc._readJson(jsonDoc));
     return doc;
   }
@@ -1374,17 +1369,18 @@ export class Doc {
    * load that throws halfway leaves the document as it was.
    */
   private _readJson(json: JsonDoc) {
-    const [id, rootType, rootState] = json;
+    const id = this.root.id;
+    const [rootType, rootState] = json;
     const root = this._storedNode(id, rootType, -1, 0);
-    const nodes = json.length === 3 ? undefined : json;
-    const sessions = nodes ? readStoredSessions(nodes[8]) : [];
+    const nodes = json.length === 2 ? undefined : json;
+    const sessions = nodes ? readStoredSessions(nodes[7]) : [];
     // The index in `NodeIds` of each stored session.
     const nodeIds = this._nodeIds;
     const sessionIndexes = sessions.map(
       (session) => nodeIds?.register(session) ?? -1,
     );
     const letters = this._textEngine?.lettersReader(
-      nodes?.[12],
+      nodes?.[11],
       sessionIndexes,
     );
     const rootDefinition = this._resolvedNodeDefs.get(rootType)!;
@@ -1415,24 +1411,24 @@ export class Doc {
    * `NodeIds` of each.
    */
   private _readNodes(
-    json: Exclude<JsonDoc, { length: 3 }>,
+    json: Exclude<JsonDoc, { length: 2 }>,
     root: DocNode,
     map: Map<string, DocNode>,
     sessions: string[],
     sessionIndexes: number[],
     letters: LettersReader | undefined,
   ) {
-    const [, rootType, , storedTypes, , , , values, , idColumns] = json;
+    const [rootType, , storedTypes, , , , values, , idColumns] = json;
     // Each column is read up to the numbers its nodes need, so a stored
     // document cannot ask for more than `MAX_STORED_NODES`.
-    const typeColumn = readColumn(json[4], MAX_STORED_NODES);
-    const [, , , , , , , , , , intColumn, custom = []] = json;
+    const typeColumn = readColumn(json[3], MAX_STORED_NODES);
+    const [, , , , , , , , , intColumn, custom = []] = json;
     const ints =
       intColumn === undefined || intColumn === ""
         ? undefined
         : readInts(intColumn);
     const count = typeColumn.length;
-    const children = readColumn(json[5], count + 1);
+    const children = readColumn(json[4], count + 1);
     if (children.length !== count + 1)
       throw new Error(
         "Invalid stored document: its columns do not have matching lengths.",
@@ -1451,7 +1447,7 @@ export class Doc {
     let masksPerNode = 1;
     for (const { keys } of types)
       masksPerNode = Math.max(masksPerNode, Math.ceil(keys.length / MASK_BITS));
-    const states = readColumn(json[6], count * masksPerNode);
+    const states = readColumn(json[5], count * masksPerNode);
     const nodeIds = this._nodeIds;
     const {
       sessions: runSessions,

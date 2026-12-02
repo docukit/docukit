@@ -298,7 +298,10 @@ describe("applying letter rows", () => {
     const docA = replica();
     send(edit(docA, () => first(docA).state.body.insert(4, ",")));
     // B loads the server's snapshot, as DocSync does, then both edit.
-    const docB = Doc.fromJSON(config, server.toJSON());
+    const docB = Doc.fromJSON(
+      { ...config, id: server.root.id },
+      server.toJSON(),
+    );
     docB.forceCommit();
     const batchesA = edit(docA, () => first(docA).state.body.insert(5, "!"));
     const batchesB = edit(docB, () => first(docB).state.body.delete(0, 1));

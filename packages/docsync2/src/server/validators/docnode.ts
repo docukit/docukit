@@ -121,7 +121,6 @@ const stateSchema = v.record(v.string(), jsonSchema);
 // children would match any document and keep only its root.
 const columns = [
   v.string(),
-  v.string(),
   stateSchema,
   v.array(v.tupleWithRest([v.string()], v.string())),
   v.string(),
@@ -132,7 +131,7 @@ const columns = [
   v.string(),
 ] as const;
 const serializedDocSchema: v.GenericSchema<unknown, JsonDoc> = v.union([
-  v.strictTuple([v.string(), v.string(), stateSchema]),
+  v.strictTuple([v.string(), stateSchema]),
   v.strictTuple(columns),
   // With the integer column.
   v.strictTuple([...columns, v.string()]),
