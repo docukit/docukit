@@ -359,6 +359,22 @@ describe("a move of a whole text", () => {
     expectRace("", setup, a, b, ["X", "", "Ycd"]);
     expectRace("", setup, b, a, ["Xc", "", "Yd"]);
   });
+
+  test("of a whole text starts at its start if its first letter is gone", () => {
+    const setup = (doc: Doc) => {
+      paragraph(doc, "ab");
+      paragraph(doc, "cde");
+    };
+    const join = (doc: Doc) => {
+      const node = nodeAt(doc, 1);
+      if (node.is(Paragraph)) backspace(node);
+    };
+    const remove = (doc: Doc) => bodyAt(doc, 1).delete(0, 1);
+    expectRace("", setup, remove, join, ["abde"]);
+    // With its last letter gone too, nothing is left to say which text.
+    const removeAll = (doc: Doc) => bodyAt(doc, 1).delete(0, 3);
+    expectRace("", setup, removeAll, join, ["ab"]);
+  });
 });
 
 describe("the undo of a move", () => {
