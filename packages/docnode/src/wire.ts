@@ -1,6 +1,7 @@
 import type {
   DraftOperations,
   InsertOperation,
+  LettersMoveOperation,
   MoveOperation,
   Operations,
   OrderedOperation,
@@ -16,10 +17,11 @@ import { ownId, ownKey } from "./utils.js";
 // plain JSON read on its own. For example, a bold letter typed in the middle
 // of a text node of a large document:
 //
-//   ["P9EkhUALr.vCp",[4,["l",2],-157540,-3],"@1,t|j",7,-237,-381,[2],3,"f",1]
+//   ["P9EkhUALr.vCp",[9,["l",2],-157540,-3],"@1,t|j",7,-237,-381,[2],3,"f",1]
 //    head            two new nodes after   "j" in    the letters    node 1
 //                    node -3 of node       node 1    after it go    is bold
-//                    -157540               (text t)  to node 2
+//                    -157540, after the    (text t)  to node 2
+//                    letter before -237
 //
 // - `head` is the id of the first node or letter that the batch inserts, or
 //   else of the first node of the form `session.clock` (see `clockAt`) that
@@ -70,6 +72,11 @@ import { ownId, ownKey } from "./utils.js";
 //   node is its type, without the list. Any other node (one an undo puts
 //   back, one of a custom generator, or one after a gap) is written, and
 //   does not move the count.
+// - An insert that follows a letter right before the first letter of the
+//   next row that moves letters (`6`, `7` or `8`, below) leaves it out, with
+//   `9` in place of `4`: `[9, types, parent, prev, next]`. When an editor
+//   splits a text node, it inserts the new nodes after the last letter that
+//   the text keeps, and then moves the letters after it to them.
 // - The state patch, if any, is the last row: `[3, node, key, value, ...]`,
 //   a triple per key a node changed, the value as JSON. `[node, count], key,
 //   values` sets `key` on `count` nodes one right after the other, a value
@@ -139,6 +146,18 @@ const PATCH = 3;
 /** The tag of a row that inserts nodes whose ids continue the count. */
 const COUNTED = 4;
 
+/**
+ * The tag of a counted row whose insert follows the letter right before the
+ * first letter of the next move of letters (see the format above).
+ */
+const FOLLOWING = 9;
+
+/** Whether `tag` is the tag of a counted row, in its brackets or not. */
+const isCountedTag = (tag: Json | undefined) =>
+  tag === COUNTED ||
+  tag === FOLLOWING ||
+  (isList(tag) && (tag[0] === COUNTED || tag[0] === FOLLOWING));
+
 /** The clock of `id` if it is `session.clock` (see `clockAt`), else -1. */
 const clockOf = (id: string) => clockAt(id, id.lastIndexOf("."));
 
@@ -189,8 +208,10 @@ function headOf(draft: DraftOperations) {
  * clock of the node of the last step (`last`, -1 until the steps start), the
  * session of the last whole letter id of a letter row (`session`, see
  * `anchorOf`), the last key of a text it named (`key`), how many nodes a
- * reader has inserted (`inserted`, see `countNodes`), and the clock after
- * the last id of the count it inserted (`top`, see `raise`).
+ * reader has inserted (`inserted`, see `countNodes`), the clock after the
+ * last id of the count it inserted (`top`, see `raise`), and the inserts a
+ * reader read that wait for the letter they follow (`waiting`, see
+ * `FOLLOWING`).
  */
 type Batch = {
   prefix: string;
@@ -201,6 +222,7 @@ type Batch = {
   key: string | undefined;
   inserted: number;
   top: number;
+  waiting: InsertOperation[];
 };
 
 /** The parts of the head of a batch, before its first node (see `Batch`). */
@@ -216,6 +238,7 @@ function batchOf(head: string): Batch {
     key: undefined,
     inserted: 0,
     top: base,
+    waiting: [],
   };
 }
 
@@ -391,15 +414,22 @@ function isCounted(list: InsertOperation[1], expected: string) {
   return true;
 }
 
-/** An insert of nodes whose ids continue the count, as a row (see above). */
-function countedRowOf(op: InsertOperation, batch: Batch) {
+/**
+ * An insert of nodes whose ids continue the count, as a row (see above):
+ * `following` if its letter is right before the first letter of the next
+ * move of letters (see `FOLLOWING`).
+ */
+function countedRowOf(op: InsertOperation, following: boolean, batch: Batch) {
+  const tag = following ? FOLLOWING : COUNTED;
   const list = op[1];
   const parent = refOf(op[2], batch);
   const prev = refOf(op[3], batch);
   const next = refOf(op[4], batch);
   // One node is its type, without the list.
-  if (list.length === 1)
-    return withLetter([COUNTED, list[0]![1], parent, prev, next], op, batch);
+  if (list.length === 1) {
+    const row = [tag, list[0]![1], parent, prev, next];
+    return following ? trimmed(row) : withLetter(row, op, batch);
+  }
   const types: (string | number)[] = [];
   for (let at = 0; at < list.length; ) {
     const type = list[at]![1];
@@ -410,7 +440,8 @@ function countedRowOf(op: InsertOperation, batch: Batch) {
     if (count > 1) types.push(count);
     at += count;
   }
-  return withLetter([COUNTED, types, parent, prev, next], op, batch);
+  const row = [tag, types, parent, prev, next];
+  return following ? trimmed(row) : withLetter(row, op, batch);
 }
 
 /**
@@ -602,6 +633,18 @@ function moveRunRowOf(first: MoveOperation, nodes: string[], batch: Batch) {
   ]);
 }
 
+/** The index of the first move of letters from `ordered[at]` on, if any. */
+function nextMoveOf(ordered: readonly OrderedOperation[], at: number) {
+  while (at < ordered.length && !isLettersMove(ordered[at])) at++;
+  return at;
+}
+
+/** Whether an ordered operation moves letters. */
+const isLettersMove = (
+  op: OrderedOperation | undefined,
+): op is LettersMoveOperation =>
+  op?.[0] === 6 || op?.[0] === 7 || op?.[0] === 8;
+
 /** A draft as it travels (see the format above). */
 export function encodeOperations(draft: DraftOperations): Operations {
   const head = headOf(draft);
@@ -614,6 +657,8 @@ export function encodeOperations(draft: DraftOperations): Operations {
   // The last node of a counted row, until an insert reads the next id: most
   // batches have no insert after it, and need not write that id.
   let counted: string | undefined;
+  // The index of the next move of letters, once an insert follows a letter.
+  let moves = -1;
   for (let i = 0; i < ordered.length; i++) {
     const op = ordered[i]!;
     if (counted !== undefined && (op[0] === 0 || op[0] === 4)) {
@@ -621,7 +666,13 @@ export function encodeOperations(draft: DraftOperations): Operations {
       counted = undefined;
     }
     if (op[0] === 0 && isCounted(op[1], expected)) {
-      rows.push(countedRowOf(op, batch));
+      let following = false;
+      if (op[5] !== undefined) {
+        if (moves <= i) moves = nextMoveOf(ordered, i + 1);
+        const move = ordered[moves];
+        following = isLettersMove(move) && follows(op[5], move[1]);
+      }
+      rows.push(countedRowOf(op, following, batch));
       counted = op[1][op[1].length - 1]![0];
       raise(batch, counted, 1);
       continue;
@@ -666,7 +717,7 @@ function lengthOf(row: readonly Json[]) {
   const tag = row[0];
   if (tag === 1 || tag === 5) return 3;
   if (tag === 0 || tag === 2) return isList(row[1]) ? 5 : 6;
-  if (tag === COUNTED) return 5;
+  if (tag === COUNTED || tag === FOLLOWING) return 5;
   // `7` and `8` name their text first.
   const from = tag === 6 ? 0 : 1;
   return from + (isList(row[from + 3]) ? 4 : 5);
@@ -1037,7 +1088,7 @@ function readRow(
     ordered.push(op);
     // The letter it follows is one more item.
     if (op.length === 6) end++;
-  } else if (tag === COUNTED) {
+  } else if (tag === COUNTED || tag === FOLLOWING) {
     const dot = expected.lastIndexOf(".");
     const session = expected.slice(0, dot + 1);
     let clock = clockAt(expected, dot);
@@ -1071,8 +1122,18 @@ function readRow(
         nodes.push([session + numberToBase64(clock++), type]);
     }
     end = at + 4;
-    const op = insertOf(nodes, row, at + 2, end, bracketed, batch);
+    const following = tag === FOLLOWING;
+    const op = insertOf(
+      nodes,
+      row,
+      at + 2,
+      end,
+      bracketed && !following,
+      batch,
+    );
     ordered.push(op);
+    // Its letter comes with the next move of letters.
+    if (following) batch.waiting.push(op);
     // The letter it follows is one more item.
     if (op.length === 6) end++;
   } else if (tag === 1 || tag === 5) {
@@ -1109,6 +1170,15 @@ function readRow(
     const source = tag === 6 ? undefined : textIn(second, batch, index);
     const from = source ? at + 1 : at;
     const first = nodeOf(row[from + 1], batch);
+    if (batch.waiting.length > 0) {
+      // The letter right before `first` (see `FOLLOWING`).
+      const clock = clockOf(first);
+      if (clock < 1)
+        throw invalid(`its row ${index} moves no letter after another`);
+      const letter = idAfter(first, -1);
+      for (const op of batch.waiting) op.push(letter);
+      batch.waiting.length = 0;
+    }
     const last = idOf(row[from + 2], batch);
     const text = row[from + 3];
     let prev = "";
@@ -1214,9 +1284,7 @@ export function decodeOperations(operations: Operations): DraftOperations {
     const tag = operations[at];
     if (
       counted !== undefined &&
-      (typeof tag === "string" ||
-        tag === COUNTED ||
-        (isList(tag) && tag[0] === COUNTED))
+      (typeof tag === "string" || isCountedTag(tag))
     ) {
       expected = idAfter(counted, 1);
       counted = undefined;
@@ -1245,15 +1313,14 @@ export function decodeOperations(operations: Operations): DraftOperations {
     } else at = readRow(operations, at, index, batch, ordered, expected, false);
     // The count goes on after the nodes of a counted row.
     const op = ordered[ordered.length - 1]!;
-    if (
-      (tag === COUNTED || (isList(tag) && tag[0] === COUNTED)) &&
-      op[0] === 0
-    ) {
+    if (isCountedTag(tag) && op[0] === 0) {
       counted = op[1][op[1].length - 1]![0];
       raise(batch, counted, 1);
     } else
       for (let k = from; k < ordered.length; k++) raiseOf(batch, ordered[k]!);
   }
+  if (batch.waiting.length > 0)
+    throw invalid("an insert follows a letter before no move of letters");
   return [ordered, patch];
 }
 

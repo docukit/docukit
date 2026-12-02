@@ -459,6 +459,12 @@ describe("a batch that does not follow the format", () => {
     [batch("s.0", [2, [1]]), "its row 1 is not an operation"],
     [batch("s.0", [4, "text", 0, 0, 0, 2, 0]), "row 1 has items after"],
     [batch("s.0", [4, "text", 0, 0, 0, 0]), "0 is not a node"],
+    [batch("s.0", [9, "text", 0, 0, 0, 2]), "row 1 has items after"],
+    [batch("s.0", [9, "text"]), "follows a letter before no move of letters"],
+    [
+      batch("s.0", [9, "text"], [6, "x.-"]),
+      "row 2 moves no letter after another",
+    ],
     [batch("s.0", [4, [["text", 1e6 + 1]]]), "more than 1000000"],
     [batch("s.zzzzzzzz", [4, [["text", 2]]]), "counts nodes past the last"],
     // Each node counts, those before a run too, before the run is expanded.
