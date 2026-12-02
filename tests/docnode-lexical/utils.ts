@@ -1,5 +1,19 @@
-import { Doc } from "@docukit/docnode";
-import { createLexicalDocNodeConfig } from "@docukit/docnode-lexical";
+import { Doc, type JsonDoc, type Operations } from "@docukit/docnode";
+import {
+  LexicalDocNode,
+  createLexicalDocNodeConfig,
+  syncLexicalWithDoc,
+} from "@docukit/docnode-lexical";
+import {
+  $createParagraphNode,
+  $createTextNode,
+  $getRoot,
+  createEditor,
+  type LexicalEditor,
+  type ParagraphNode,
+  type TextNode,
+} from "lexical";
+import { expect } from "vitest";
 
 export const createLexicalDoc = ({
   enableUndoManager = true,
@@ -21,3 +35,156 @@ export const createLexicalDoc = ({
   doc.forceCommit();
   return doc;
 };
+
+/**
+ * A replica: a document, its editor, the batches its own edits made, and the
+ * document it started from.
+ */
+export type Peer = {
+  doc: Doc;
+  editor: LexicalEditor;
+  sent: Operations[];
+  start: JsonDoc;
+};
+
+const peerConfig = {
+  ...createLexicalDocNodeConfig({ type: "root" }),
+  id: "01kc52hq510g6y44jhq0wqrjb3",
+};
+
+function createPeer(json: JsonDoc): Peer {
+  const doc = Doc.fromJSON(peerConfig, json);
+  doc.forceCommit();
+  const editor = createEditor({
+    namespace: "test",
+    onError: (error) => {
+      throw error;
+    },
+  });
+  syncLexicalWithDoc(editor, doc);
+  const peer: Peer = { doc, editor, sent: [], start: json };
+  doc.onChange(({ operations }) => {
+    if (!applying.has(peer)) peer.sent.push(operations);
+  });
+  return peer;
+}
+
+const applying = new WeakSet<Peer>();
+
+/** `count` replicas of a paragraph with one text node of `text`. */
+export function createTextPeers(text: string, count = 2): Peer[] {
+  const json = seedOf(text).doc.toJSON();
+  return Array.from({ length: count }, () => createPeer(json));
+}
+
+/**
+ * `createTextPeers` of a document stored before `t`: its text node has its
+ * text in `j`, and `t` is empty.
+ */
+export function createLegacyTextPeers(text: string, count = 2): Peer[] {
+  const seed = seedOf(text);
+  const node = seed.doc.root.first!.first!;
+  if (!node.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
+  node.state.j.set({ ...node.state.j.get(), text });
+  node.state.t.set("");
+  seed.doc.forceCommit();
+  const json = seed.doc.toJSON();
+  return Array.from({ length: count }, () => createPeer(json));
+}
+
+/** A replica with a paragraph with one text node of `text`. */
+function seedOf(text: string) {
+  const seed = createPeer(["root", {}]);
+  seed.editor.update(
+    () => {
+      $getRoot().append($createParagraphNode().append($createTextNode(text)));
+    },
+    { discrete: true },
+  );
+  return seed;
+}
+
+/**
+ * Replaces the letters from `start` to `end` of the paragraph's first text
+ * node with `text`, with the cursor (or selection) there, as typing does.
+ */
+export function typeAt(peer: Peer, start: number, end: number, text: string) {
+  peer.editor.update(
+    () => {
+      const node = $getRoot()
+        .getFirstChildOrThrow<ParagraphNode>()
+        .getFirstChildOrThrow<TextNode>();
+      node.select(start, end).insertText(text);
+    },
+    { discrete: true },
+  );
+}
+
+/** Deletes the letters from `start` to `end` of the paragraph's first text node. */
+export function deleteAt(peer: Peer, start: number, end: number) {
+  peer.editor.update(
+    () => {
+      $getRoot()
+        .getFirstChildOrThrow<ParagraphNode>()
+        .getFirstChildOrThrow<TextNode>()
+        .select(start, end)
+        .removeText();
+    },
+    { discrete: true },
+  );
+}
+
+/**
+ * Sends the batches of each peer to the others, the peers in order (the
+ * server order). The edits must not touch the same letters: a central server
+ * would also rebase the peers that have batches it did not confirm yet.
+ */
+export function sync(peers: Peer[]) {
+  for (const from of peers) {
+    for (const batch of from.sent)
+      for (const to of peers) if (to !== from) apply(to, batch);
+    from.sent.length = 0;
+  }
+}
+
+/**
+ * Base mode: the server applies the batches of `first`, then those of
+ * `second`, on the document both started from. `first` gets the batches of
+ * `second` on top of its own; `second` starts again from that document,
+ * applies the batches of `first`, then its own pending ones on top. Returns
+ * that new replica of `second`, which has the server's document.
+ */
+export function serverOrder(first: Peer, second: Peer): Peer {
+  const rebased = createPeer(second.start);
+  for (const batch of first.sent) apply(rebased, batch);
+  for (const batch of second.sent) {
+    apply(first, batch);
+    apply(rebased, batch);
+  }
+  first.sent.length = 0;
+  second.sent.length = 0;
+  return rebased;
+}
+
+/** Applies a batch of another replica to `to`. */
+function apply(to: Peer, batch: Operations) {
+  applying.add(to);
+  to.doc.applyOperations(batch);
+  to.doc.forceCommit();
+  applying.delete(to);
+}
+
+/**
+ * The text of the editor, and of the document, which must be the same: `t`,
+ * or the `text` of `j` in a document stored before `t`.
+ */
+export function textOf(peer: Peer) {
+  const editorText = peer.editor
+    .getEditorState()
+    .read(() => $getRoot().getTextContent());
+  const node = peer.doc.root.first?.first;
+  if (!node?.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
+  const json = node.state.j.get();
+  expect("text" in json ? json.text : node.state.t.get()).toBe(editorText);
+  return editorText;
+}

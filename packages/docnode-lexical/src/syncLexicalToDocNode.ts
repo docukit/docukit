@@ -1,12 +1,16 @@
 import { type Doc, type DocNode } from "@docukit/docnode";
 import {
   $getRoot,
+  $getSelection,
   $isElementNode,
+  $isRangeSelection,
+  $isTextNode,
   COLLABORATION_TAG,
   type ElementNode,
   type LexicalEditor,
   type LexicalNode,
   type NodeKey,
+  type SerializedLexicalNode,
 } from "lexical";
 
 import { LexicalDocNode } from "./lexicalDocNode.js";
@@ -208,18 +212,8 @@ function $syncNodeContent(
     return;
   }
 
-  const serialized = lexicalNode.exportJSON();
   const lexicalDocNode = docNode as DocNode<typeof LexicalDocNode>;
-
-  // Lexical can mark nodes dirty while initializing plugins even when their
-  // serialized content did not change. Avoid turning those normalization
-  // updates into local DocNode operations: during stale-while-revalidate, a
-  // redundant local state operation could overwrite newer server content.
-  // Compare the already-parsed JSON values structurally so object key order
-  // does not create a false difference.
-  if (!areJsonValuesEqual(lexicalDocNode.state.j.get(), serialized)) {
-    lexicalDocNode.state.j.set(serialized);
-  }
+  writeLexicalNode(lexicalDocNode, lexicalNode);
 
   // Recurse into children if element
   if ($isElementNode(lexicalNode)) {
@@ -275,6 +269,134 @@ function areJsonValuesEqual(left: unknown, right: unknown): boolean {
 }
 
 /**
+ * Writes a Lexical node into its DocNode: its JSON in `j`, and the text of a
+ * `TextNode` in `t`, with the smallest edit (`set` keeps the start and the
+ * end the old and the new text share). A text node stored before `t` (its
+ * `j` has a `text`) keeps its text in `j`, as `$serializedOf` reads it: the
+ * last write wins, as before `t`. Moving its text to `t` would make each
+ * replica insert the whole text, so two people's first edits would write it
+ * twice.
+ *
+ * Lexical can mark nodes dirty while initializing plugins even when their
+ * serialized content did not change. Avoid turning those normalization
+ * updates into local DocNode operations: during stale-while-revalidate, a
+ * redundant local state operation could overwrite newer server content.
+ * Compare the already-parsed JSON values structurally so object key order
+ * does not create a false difference.
+ */
+function writeLexicalNode(
+  docNode: DocNode<typeof LexicalDocNode>,
+  lexicalNode: LexicalNode,
+): void {
+  let serialized: SerializedLexicalNode;
+  if (
+    $isTextNode(lexicalNode) &&
+    !Object.hasOwn(docNode.state.j.get(), "text")
+  ) {
+    const { text, ...rest } = lexicalNode.exportJSON();
+    writeText(docNode, text, cursorIn(lexicalNode.getKey()));
+    serialized = rest;
+  } else serialized = lexicalNode.exportJSON();
+  if (!areJsonValuesEqual(docNode.state.j.get(), serialized)) {
+    docNode.state.j.set(serialized);
+  }
+}
+
+/**
+ * Where the cursor is in the text node of `key` after the edit, if it is a
+ * collapsed cursor there; `Infinity` otherwise.
+ */
+function cursorIn(key: NodeKey): number {
+  const selection = $getSelection();
+  return $isRangeSelection(selection) &&
+    selection.isCollapsed() &&
+    selection.anchor.type === "text" &&
+    selection.anchor.key === key
+    ? selection.anchor.offset
+    : Infinity;
+}
+
+/**
+ * Edits the text of `t` into `next` with one delete and one insert. When the
+ * text repeats letters, the same new text can come from edits in different
+ * places, so the cursor decides where the edit was, as in `@lexical/y`
+ * (lib0's `simpleDiffStringWithCursor`): typing or pasting ends at the
+ * cursor, and a delete leaves the cursor where it starts. Otherwise (a
+ * replaced selection), the shared start stops at the cursor first.
+ */
+function writeText(
+  docNode: DocNode<typeof LexicalDocNode>,
+  next: string,
+  cursor: number,
+): void {
+  const text = docNode.state.t;
+  const prev = text.get();
+  if (prev === next) return;
+  const grown = next.length - prev.length;
+  if (
+    grown > 0 &&
+    cursor >= grown &&
+    cursor <= next.length &&
+    next.startsWith(prev.slice(0, cursor - grown)) &&
+    next.endsWith(prev.slice(cursor - grown)) &&
+    !splitsPair(prev, cursor - grown)
+  ) {
+    text.insert(cursor - grown, next.slice(cursor - grown, cursor));
+    return;
+  }
+  if (
+    grown < 0 &&
+    cursor <= next.length &&
+    next === prev.slice(0, cursor) + prev.slice(cursor - grown) &&
+    !splitsPair(prev, cursor) &&
+    !splitsPair(prev, cursor - grown)
+  ) {
+    text.delete(cursor, -grown);
+    return;
+  }
+  let start = 0;
+  while (
+    start < prev.length &&
+    start < next.length &&
+    start < cursor &&
+    prev[start] === next[start]
+  )
+    start++;
+  // An edit cannot cut an emoji in half: the shared start and end stop
+  // before one, before the other side is measured.
+  if (splitsPair(prev, start)) start--;
+  let end = 0;
+  while (
+    start + end < prev.length &&
+    start + end < next.length &&
+    prev[prev.length - 1 - end] === next[next.length - 1 - end]
+  )
+    end++;
+  if (splitsPair(prev, prev.length - end)) end--;
+  while (
+    start + end < prev.length &&
+    start + end < next.length &&
+    prev[start] === next[start]
+  )
+    start++;
+  if (splitsPair(prev, start)) start--;
+  const removed = prev.length - start - end;
+  const inserted = next.slice(start, next.length - end);
+  // Inserting first keeps the new letters after the one at `start - 1`, as
+  // `text().set` does.
+  if (inserted) text.insert(start, inserted);
+  if (removed > 0) text.delete(start + inserted.length, removed);
+}
+
+/** Whether `index` falls between the two halves of a surrogate pair. */
+const splitsPair = (text: string, index: number) =>
+  index > 0 &&
+  isHighSurrogate(text.charCodeAt(index - 1)) &&
+  isLowSurrogate(text.charCodeAt(index));
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+/**
  * Create a new DocNode from a LexicalNode, and add each Lexical key with its
  * new DocNode to `created`: the DocNodes get their ids once inserted.
  */
@@ -285,8 +407,7 @@ function createDocNodeFromLexical(
 ): DocNode {
   const newDocNode = doc.createNode(LexicalDocNode);
 
-  const serialized = lexicalNode.exportJSON();
-  newDocNode.state.j.set(serialized);
+  writeLexicalNode(newDocNode, lexicalNode);
   created.push([lexicalNode.getKey(), newDocNode]);
 
   // Recursively create children if element

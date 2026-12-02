@@ -148,12 +148,12 @@ describe("lexical to docnode sync", () => {
     text.state.j.set({
       version: 1,
       type: "text",
-      text: "Initial",
       style: "",
       mode: "normal",
       format: 0,
       detail: 0,
     });
+    text.state.t.set("Initial");
     paragraph.append(text);
     doc.root.append(paragraph);
     doc.forceCommit();
@@ -202,8 +202,7 @@ describe("lexical to docnode sync", () => {
 
     expect(changeCount).toBe(1);
     expect(
-      (doc.root.first?.first as DocNode<typeof LexicalDocNode>).state.j.get()
-        .text,
+      (doc.root.first?.first as DocNode<typeof LexicalDocNode>).state.t.get(),
     ).toBe("Updated");
     unregister();
   });
@@ -311,7 +310,8 @@ describe("lexical to docnode sync", () => {
     expect(docText.is(LexicalDocNode)).toBe(true);
     const textJson = docText.state.j.get();
     expect(textJson.type).toBe("text");
-    expect((textJson as SerializedTextNode).text).toBe("Hello, world!");
+    expect(docText.state.t.get()).toBe("Hello, world!");
+    expect(textJson).not.toHaveProperty("text");
   });
 
   test("add multiple paragraphs", () => {
@@ -346,13 +346,11 @@ describe("lexical to docnode sync", () => {
     expect(doc.root.first!.next).toBeDefined();
 
     const docP1 = doc.root.first!;
-    const text1 = (docP1.first as DocNode<typeof LexicalDocNode>).state.j.get()
-      .text;
+    const text1 = (docP1.first as DocNode<typeof LexicalDocNode>).state.t.get();
     expect(text1).toBe("First");
 
     const docP2 = docP1.next!;
-    const text2 = (docP2.first as DocNode<typeof LexicalDocNode>).state.j.get()
-      .text;
+    const text2 = (docP2.first as DocNode<typeof LexicalDocNode>).state.t.get();
     expect(text2).toBe("Second");
   });
 
@@ -380,7 +378,7 @@ describe("lexical to docnode sync", () => {
 
     // Verify initial state
     const docText1 = doc.root.first!.first as DocNode<typeof LexicalDocNode>;
-    expect(docText1.state.j.get().text).toBe("Initial");
+    expect(docText1.state.t.get()).toBe("Initial");
 
     // Update the text
     editor.update(
@@ -397,7 +395,7 @@ describe("lexical to docnode sync", () => {
 
     // Verify updated state
     const docText2 = doc.root.first!.first as DocNode<typeof LexicalDocNode>;
-    expect(docText2.state.j.get().text).toBe("Updated");
+    expect(docText2.state.t.get()).toBe("Updated");
   });
 
   test("remove paragraph", () => {
@@ -440,7 +438,7 @@ describe("lexical to docnode sync", () => {
     expect(doc.root.first).toBeDefined();
     expect(doc.root.first!.next).toBeUndefined();
     const remaining = doc.root.first!.first as DocNode<typeof LexicalDocNode>;
-    expect(remaining.state.j.get().text).toBe("Second");
+    expect(remaining.state.t.get()).toBe("Second");
   });
 
   test("complex edit sequence", () => {
@@ -486,7 +484,7 @@ describe("lexical to docnode sync", () => {
     expect(doc.root.first!.next!.next).toBeDefined();
     const middleText = (
       doc.root.first!.next!.first as DocNode<typeof LexicalDocNode>
-    ).state.j.get().text;
+    ).state.t.get();
     expect(middleText).toBe("Middle");
 
     // Step 3: Remove middle paragraph
