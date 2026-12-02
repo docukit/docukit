@@ -889,8 +889,10 @@ export class Doc {
     return node;
   }
 
-  /** Internal utility used for all the high level insert methods. */
-  /** `after`: the letter the insert follows (see `insertNodesAfter`). */
+  /**
+   * Internal utility used for all the high level insert methods. `after`:
+   * the letter the insert follows (see `insertNodesAfter`).
+   */
   private _insertRange(
     target: DocNode,
     position: "append" | "prepend" | "before" | "after",
