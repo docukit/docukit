@@ -151,12 +151,9 @@ function $applyDocNodeOperations(
           }
         } else if (nextId !== 0) {
           const nextNode = getLexicalNode(nextId);
-          if (nextNode) {
-            // Insert all nodes before nextNode (in reverse order)
-            lexicalNodes.reverse().forEach((node) => {
-              nextNode.insertBefore(node);
-            });
-          }
+          // Each one right before nextNode, after the ones before it.
+          if (nextNode)
+            for (const node of lexicalNodes) nextNode.insertBefore(node);
         } else {
           // Append to parent
           const parent = getLexicalNode(parentId);
