@@ -8,10 +8,12 @@ import { describe, expect, test } from "vitest";
 import { checkUndoManager } from "../utils.js";
 import {
   Paragraph,
+  backspace,
   batchOf,
   bodies,
   concurrent,
   docWithParagraph,
+  enter,
   first,
   orderedServer,
   paragraph,
@@ -22,23 +24,6 @@ type Body = DocNode<typeof Paragraph>["state"]["body"];
 
 /** The paragraph after the first one. */
 const second = (doc: Doc) => first(doc).next as DocNode<typeof Paragraph>;
-
-/** Enter at `caret` of `node`: the letters after it go to a new paragraph. */
-function enter(doc: Doc, node: DocNode<typeof Paragraph>, caret: number) {
-  const next = doc.createNode(Paragraph);
-  node.insertAfter(next);
-  const body = node.state.body;
-  body.moveTo(caret, body.length - caret, next.state.body, 0);
-  return next;
-}
-
-/** Backspace at the start of `node`: its letters go to the one before. */
-function backspace(node: DocNode<typeof Paragraph>) {
-  const prev = node.prev as DocNode<typeof Paragraph>;
-  const body = node.state.body;
-  body.moveTo(0, body.length, prev.state.body, prev.state.body.length);
-  node.delete();
-}
 
 /** The change event of `edit` on `doc`. */
 function eventOf(doc: Doc, edit: () => void) {
@@ -136,11 +121,14 @@ describe("rows of a move", () => {
     const { operations, inverseOperations } = eventOf(doc, () =>
       enter(doc, node, 4),
     );
+    // `7`: the letters are the last ones of their text, so the move also
+    // takes what others type after them at the same time.
     expect(operations.slice(1)).toStrictEqual([
       [4, "p", 0, -11],
-      [6, -6, -1, [1, "body"]],
+      [7, -6, -1, [1, "body"]],
     ]);
-    // Back after "a", then the new node is deleted.
+    // Back after "a", then the new node is deleted (with what this
+    // transaction typed after the letters, so not `7`).
     expect(inverseOperations.slice(1)).toStrictEqual([
       [6, 1, 6, -1],
       [1, 7],
@@ -152,7 +140,16 @@ describe("rows of a move", () => {
     body.insert(0, "Hola mundo");
     const split = eventOf(doc, () => enter(doc, node, 4));
     const join = eventOf(doc, () => backspace(second(doc)));
-    expect(join.operations).toStrictEqual(split.inverseOperations);
+    // The same rows, but Backspace moves a whole text: `8`.
+    expect(join.operations.slice(1)).toStrictEqual([
+      [8, 1, 6, -1],
+      [1, 7],
+    ]);
+    expect(split.inverseOperations).toStrictEqual([
+      join.operations[0],
+      [6, 1, 6, -1],
+      [1, 7],
+    ]);
     expect(join.inverseOperations).toStrictEqual(split.operations);
   });
 
@@ -168,8 +165,9 @@ describe("rows of a move", () => {
     // "f", the head, to the start: the row names the text (the paragraph,
     // made right before "a", six clocks before the head), not "a", which
     // another replica may delete at the same time.
+    // It is the last letter: `7`.
     const one = batchOf(doc, () => body.moveTo(5, 1, body, 0));
-    expect(one.slice(1)).toStrictEqual([6, 1, 0, [-6, "body"]]);
+    expect(one.slice(1)).toStrictEqual([7, 1, 0, [-6, "body"]]);
   });
 
   test("letters into an empty text of the root", () => {

@@ -15,9 +15,18 @@ export const Paragraph = defineNode({
   state: { body: text(), bold: boolean(false), title: string("") },
 });
 
+/** A node without texts, that holds others. */
+export const Box = defineNode({ type: "box", state: {} });
+
+/** A node with two texts. */
+export const Pair = defineNode({
+  type: "pair",
+  state: { a: text(), b: text() },
+});
+
 export const config: DocConfig = {
   type: "root",
-  extensions: [{ nodes: [Paragraph] }],
+  extensions: [{ nodes: [Paragraph, Box, Pair] }],
 };
 
 /** An empty document of paragraphs. */
@@ -77,6 +86,57 @@ export function paragraphs(doc: Doc) {
     if (node.is(Paragraph)) nodes.push(node);
   });
   return nodes;
+}
+
+/** Every text of `doc` in document order: its nodes in preorder. */
+export function texts(doc: Doc) {
+  const all: string[] = [];
+  doc.root.descendants().forEach((node) => {
+    if (node.is(Paragraph)) all.push(node.state.body.get());
+    if (node.is(Pair)) all.push(node.state.a.get(), node.state.b.get());
+  });
+  return all;
+}
+
+/**
+ * Like `concurrent`, for edits anywhere in the document: the server gets `a`
+ * first, then `b`. Returns `texts` of the server and both replicas.
+ */
+export function race(
+  setup: (doc: Doc) => void,
+  a: (doc: Doc) => void,
+  b: (doc: Doc) => void,
+) {
+  const { server, replica, edit, send, rebase } = orderedServer(setup);
+  const [docA, docB] = [replica(), replica()];
+  const batchesA = edit(docA, a);
+  const batchesB = edit(docB, b);
+  send(batchesA);
+  send(batchesB);
+  for (const batch of batchesB) docA.applyOperations(batch);
+  docA.forceCommit();
+  return [server, docA, rebase(batchesB)].map(texts);
+}
+
+/** Enter at `caret` of `node`: the letters after it go to a new paragraph. */
+export function enter(
+  doc: Doc,
+  node: DocNode<typeof Paragraph>,
+  caret: number,
+) {
+  const next = doc.createNode(Paragraph);
+  node.insertAfter(next);
+  const body = node.state.body;
+  body.moveTo(caret, body.length - caret, next.state.body, 0);
+  return next;
+}
+
+/** Backspace at the start of `node`: its letters go to the one before. */
+export function backspace(node: DocNode<typeof Paragraph>) {
+  const prev = node.prev as DocNode<typeof Paragraph>;
+  const body = node.state.body;
+  body.moveTo(0, body.length, prev.state.body, prev.state.body.length);
+  node.delete();
 }
 
 /** The first paragraph of `doc`. */

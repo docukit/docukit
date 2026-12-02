@@ -84,7 +84,14 @@ import { ownId, ownKey } from "./utils.js";
 //   prev, next]`, without their trailing zeros, with the letters as above:
 //   the letters keep their ids, so the row does not write them. `[6, first,
 //   last, [node, key]]` moves them to the start of the text of `key` of
-//   `node` (`0` for the root).
+//   `node` (`0` for the root). `7` in place of `6` moves letters that are the
+//   last ones of their text (Enter, a split at the end of a word): the move
+//   also takes the letters after `last` in its text, which another replica
+//   may type at the same time (or the letters after `first`, if `last` is
+//   gone). `8` moves a whole text (Backspace at the start of a paragraph):
+//   also the letters before `first` in its text. A range whose letters
+//   another replica moved to other texts at the same time is deleted or
+//   moved in parts (see `partsOf` in `text.ts`).
 
 /** The tag of the state patch row. */
 const PATCH = 3;
@@ -328,17 +335,17 @@ function rowOf(
     ];
     return trimmed(row);
   }
-  if (op[0] === 6) {
+  if (op[0] === 6 || op[0] === 7 || op[0] === 8) {
     // Letters to the start of a text: its node and key, after the range.
     if (op[6] !== undefined)
       return [
-        6,
+        op[0],
         refOf(op[1], prefix, dot, base),
         refOf(op[2], prefix, dot, base),
         [refOf(op[5]!, prefix, dot, base), op[6]],
       ];
-    const row: [6, NodeRef, NodeRef?, NodeRef?, NodeRef?] = [
-      6,
+    const row: [6 | 7 | 8, NodeRef, NodeRef?, NodeRef?, NodeRef?] = [
+      op[0],
       refOf(op[1], prefix, dot, base),
       refOf(op[2], prefix, dot, base),
       refOf(op[3], prefix, dot, base),
@@ -863,7 +870,7 @@ function readRow(
       idOf(row[at + 5], prefix, base),
     ]);
     end = at + 5;
-  } else if (tag === 6) {
+  } else if (tag === 6 || tag === 7 || tag === 8) {
     const first = nodeOf(row[at + 1], prefix, base);
     const last = idOf(row[at + 2], prefix, base);
     const text = row[at + 3];
@@ -873,11 +880,11 @@ function readRow(
       if (text.length !== 2 || typeof key !== "string")
         throw invalid(`its row ${index} is not an operation`);
       const node = idOf(text[0], prefix, base);
-      ordered.push([6, first, last, 0, 0, node, ownKey(key)]);
+      ordered.push([tag, first, last, 0, 0, node, ownKey(key)]);
       end = at + 3;
     } else {
       ordered.push([
-        6,
+        tag,
         first,
         last,
         nodeOf(text, prefix, base),
