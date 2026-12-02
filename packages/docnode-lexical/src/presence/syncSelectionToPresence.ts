@@ -1,11 +1,15 @@
-import { $getNodeByKey, $getSelection, $isRangeSelection } from "lexical";
+import type { Doc } from "@docukit/docnode";
+import { $getSelection, $isRangeSelection } from "lexical";
+import { $presencePoint } from "../letterSelection.js";
 import type { KeyBinding, PresenceSelection } from "../types.js";
 
 /**
- * Reads the current editor selection, maps it to DocNode IDs, and sends it to
- * the presence channel so other clients can show this user's cursor.
+ * Reads the current editor selection, maps it to DocNode IDs and to the
+ * letters around each point (with `doc`, see `PresenceSelection`), and sends
+ * it to the presence channel so other clients can show this user's cursor.
  */
 export function syncSelectionToPresence(
+  doc: Doc | undefined,
   keyBinding: KeyBinding,
   setPresence: (selection: PresenceSelection | undefined) => void,
 ): void {
@@ -17,29 +21,9 @@ export function syncSelectionToPresence(
     return;
   }
 
-  const { anchor, focus } = selection;
-
-  // Ensure nodes exist
-  const anchorNode = $getNodeByKey(anchor.key);
-  const focusNode = $getNodeByKey(focus.key);
-
-  if (!anchorNode || !focusNode) {
-    setPresence(undefined);
-    return;
-  }
-
-  // Convert Lexical keys to DocNode IDs for cross-client compatibility
-  const anchorDocNodeId = keyBinding.lexicalKeyToDocNodeId.get(anchor.key);
-  const focusDocNodeId = keyBinding.lexicalKeyToDocNodeId.get(focus.key);
-
-  if (!anchorDocNodeId || !focusDocNodeId) {
-    // Node not yet mapped (e.g., newly created), skip
-    setPresence(undefined);
-    return;
-  }
-
-  setPresence({
-    anchor: { key: anchorDocNodeId, offset: anchor.offset },
-    focus: { key: focusDocNodeId, offset: focus.offset },
-  });
+  // DocNode IDs for cross-client compatibility. A node not yet mapped (e.g.,
+  // newly created) is skipped.
+  const anchor = $presencePoint(selection.anchor, doc, keyBinding);
+  const focus = $presencePoint(selection.focus, doc, keyBinding);
+  setPresence(anchor && focus && { anchor, focus });
 }

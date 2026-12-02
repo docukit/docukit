@@ -7,14 +7,24 @@ import {
   FOCUS_COMMAND,
   createEditor,
   type LexicalEditor,
+  type RangeSelection,
 } from "lexical";
 import { describe, expect, test, vi } from "vitest";
 import {
   syncPresence,
+  updatePresence,
   type KeyBinding,
   type PresenceSelection,
   type PresenceUser,
 } from "@docukit/docnode-lexical";
+import {
+  createParagraphPeers,
+  drawnCursorOf,
+  editAt,
+  presenceOf,
+  select,
+  syncTo,
+} from "./utils.js";
 
 const DEFAULT_COLORS = [
   "#2563eb",
@@ -132,5 +142,41 @@ describe("presence defaults", () => {
       focus: { key: "docnode-text", offset: 4 },
       name: "Anonymous",
     });
+  });
+});
+
+const type = (text: string) => (selection: RangeSelection) =>
+  selection.insertText(text);
+
+describe("remote cursors by their letters", () => {
+  test("a cursor stays in place while a third person types before it", () => {
+    const [owner, viewer, other] = createParagraphPeers(["Hello world"], 3, {
+      presence: true,
+    });
+    select(owner!, "Hello wor|ld");
+    const sent = presenceOf(owner!)!;
+    expect(sent.anchor).toMatchObject({ offset: 9 });
+    editAt(other!, "|Hello world", type("Oh, "));
+    syncTo(other!, viewer!);
+
+    // The owner did not send its cursor again: the viewer finds it by its
+    // letters. A cursor of a client before letters is its node and offset.
+    const { prev, next, ...old } = sent.anchor;
+    expect([prev, next]).toStrictEqual([
+      expect.any(String),
+      expect.any(String),
+    ]);
+    const fresh = { ...old, offset: 13 };
+    updatePresence(viewer!.editor, {
+      owner: { ...sent, name: "Owner", color: "#000" },
+      old: { anchor: old, focus: old, name: "Old", color: "#000" },
+      fresh: { anchor: fresh, focus: fresh, name: "Fresh", color: "#000" },
+    });
+    expect(drawnCursorOf(viewer!, "Owner")).toStrictEqual(
+      drawnCursorOf(viewer!, "Fresh"),
+    );
+    expect(drawnCursorOf(viewer!, "Old")).not.toStrictEqual(
+      drawnCursorOf(viewer!, "Fresh"),
+    );
   });
 });
