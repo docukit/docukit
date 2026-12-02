@@ -876,8 +876,9 @@ type Part = { state: TextState; index: number; length: number };
  *   Enter at the same place), and the move is dropped, so that it does not
  *   undo what the other replica did.
  *
- * Nothing if `first` is gone, if `last` is gone (but see above), or if
- * `last` comes before `first`.
+ * Nothing if `first` is gone (unless `8` and `last` is there: a whole text
+ * starts at the start of the text of `last`), if `last` is gone (but see
+ * above), or if `last` comes before `first`.
  */
 function partsOf(
   doc: Doc,
@@ -888,16 +889,20 @@ function partsOf(
   sourceKey: string | undefined,
   target: { state: TextState; index: number },
 ): Part[] | undefined {
-  const from = indexOf(doc, first);
+  const end = last === 0 ? undefined : indexOf(doc, last);
+  // A whole text starts at its start: if another replica deleted `first`,
+  // it is the text of `last`.
+  const from =
+    indexOf(doc, first) ??
+    (tag === 8 && end ? { ...end, index: 0 } : undefined);
   if (!from) return undefined;
-  const end = last === 0 ? from : indexOf(doc, last);
   const inSource = (at: { state: TextState }) =>
     at.state.key === sourceKey && nodeRef(at.state.node) === source;
   const firstInSource = inSource(from);
   // Without `last`, a `7` or `8` takes one text (see `moveTo`; one letter
   // names `last`): it goes to the end of the text that has `first` now.
   const toEnd = last === 0 ? tag !== 6 : end ? inSource(end) : firstInSource;
-  const to = end ?? (toEnd ? from : undefined);
+  const to = (last === 0 ? from : end) ?? (toEnd ? from : undefined);
   if (!to || (to.state === from.state && to.index < from.index))
     return undefined;
   if (tag === 7 && !firstInSource && from.index === 0) return undefined;
