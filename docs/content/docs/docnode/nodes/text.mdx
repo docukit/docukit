@@ -37,6 +37,7 @@ A text starts empty, and it takes no default value. It is plain text: formatting
 | `length`                                                  | The length of the text, without building the string.                                                  |
 | `moveTo(index, length, target, targetIndex, { oneText })` | Moves letters to another text of the document, or inside this one (see below).                        |
 | `insertNodesAfter(index, ...nodes)`                       | Inserts nodes after this text's node, following its letter at `index` (see below).                    |
+| `idAt(index)`                                             | The id of the letter at `index`, to keep a place such as a cursor (see below).                        |
 | `changes()`                                               | What changed in the text in this transaction (see below).                                             |
 | `getPrev()`                                               | `[changed, text]`: the text at the start of the transaction, like `getPrev` of other states.          |
 
@@ -103,6 +104,21 @@ run.state.text.insertNodesAfter(0, bold, rest);
 run.state.text.moveTo(1, 1, bold.state.text, 0);
 run.state.text.moveTo(1, 4, rest.state.text, 0, { oneText: true });
 ```
+
+## Places kept by letters
+
+A cursor kept as an index moves to the wrong place when someone else types before it. `idAt(index)` gives the id of a letter, and `doc.getLetterById(id)` finds it again: its node, the key of its text and its index there. The letter keeps its id when it moves to another text (Enter, Backspace), so the place follows it, like a relative position of Yjs. The id is a string, so it can be sent to other people (presence).
+
+```ts
+// A cursor at 5 in "Hello world": right after the letter at 4.
+const after = p.state.body.idAt(4);
+
+// Later, after other people edited the text:
+const letter = doc.getLetterById(after);
+if (letter) cursorAt(letter.node, letter.key, letter.index + 1);
+```
+
+A deleted letter is gone (there are no tombstones), and `getLetterById` gives `undefined`. Keep the letters on both sides of the place, and use the other one when one is gone.
 
 ## What changed
 

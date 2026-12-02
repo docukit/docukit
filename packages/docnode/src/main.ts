@@ -888,6 +888,25 @@ export class Doc {
     return this._nodeMap.get(docNodeId);
   }
 
+  /**
+   * Where the letter of `id` (see `TextMethods.idAt`) is now: the node and
+   * the key of its text, and its index there. It follows the letter when it
+   * moves to another text. `undefined` if the letter is not in the document
+   * (deleted, or never received).
+   *
+   * @example
+   * ```ts
+   * // A cursor after the letter at 4, kept while other people type.
+   * const after = p.state.body.idAt(4);
+   * // ...later
+   * const letter = doc.getLetterById(after);
+   * const cursor = letter && letter.index + 1;
+   * ```
+   */
+  getLetterById(id: string) {
+    return this._textEngine?.letter(this, id);
+  }
+
   // TODO: Subdocs. This is not implemented yet
   // getTopLevelDoc() {
   //   let current: Doc = this;
