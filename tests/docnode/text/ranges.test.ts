@@ -76,57 +76,15 @@ function expectRace(...[, setup, a, b, result]: Race) {
   expect(race(setup, a, b)).toStrictEqual(Array(3).fill(result));
 }
 
-describe("a delete of letters that another replica split", () => {
+describe("a delete of letters that another replica moved to other texts", () => {
+  // The letters between its parts may be letters nobody meant to delete.
   test.each<Race>([
     [
-      "deletes each part, across Enter",
+      "across Enter",
       (doc) => paragraph(doc, "abcdef"),
       enterAt(3, 0),
       (doc) => bodyAt(doc, 0).delete(2, 2),
-      ["ab", "ef"],
-    ],
-    [
-      "deletes the whole texts between",
-      (doc) => paragraph(doc, "abcdefgh"),
-      (doc) => {
-        enterAt(5, 0)(doc);
-        enterAt(2, 0)(doc);
-      },
-      (doc) => bodyAt(doc, 0).delete(1, 6),
-      ["a", "", "h"],
-    ],
-    [
-      "and skips the empty texts between",
-      (doc) => {
-        paragraph(doc, "abcdef");
-        paragraph(doc, "x");
-        paragraph(doc);
-        paragraph(doc);
-      },
-      (doc) => {
-        bodyAt(doc, 1).delete(0, 1);
-        bodyAt(doc, 0).moveTo(3, 3, bodyAt(doc, 3), 0);
-      },
-      (doc) => bodyAt(doc, 0).delete(2, 2),
-      ["ab", "", "", "ef"],
-    ],
-    [
-      "in document order, in nodes nested elsewhere",
-      (doc) => {
-        put(doc.root, put(doc.createNode(Box), loose(doc, "abc")));
-        const inner = put(doc.createNode(Box), loose(doc));
-        put(doc.root, put(doc.createNode(Box), inner));
-      },
-      (doc) => bodyAt(doc, 0, 0).moveTo(1, 2, bodyAt(doc, 1, 0, 0), 0),
-      (doc) => bodyAt(doc, 0, 0).delete(0, 2),
-      ["", "c"],
-    ],
-    [
-      "from a node to its child",
-      (doc) => put(paragraph(doc, "abc"), loose(doc)),
-      (doc) => bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 0, 0), 0),
-      (doc) => bodyAt(doc, 0).delete(0, 2),
-      ["", "c"],
+      ["abc", "def"],
     ],
     [
       "between two texts of one node",
@@ -138,11 +96,8 @@ describe("a delete of letters that another replica split", () => {
       },
       (doc) => pairAt(doc, 0).a.moveTo(3, 2, pairAt(doc, 0).b, 0),
       (doc) => pairAt(doc, 0).a.delete(2, 3),
-      ["he", "world"],
+      ["hel", "loworld"],
     ],
-  ])("%s", (...race) => expectRace(...race));
-
-  test.each<Race>([
     [
       "in a text before",
       (doc) => {
@@ -153,27 +108,20 @@ describe("a delete of letters that another replica split", () => {
       (doc) => bodyAt(doc, 1).delete(0, 2),
       ["bc", "a"],
     ],
-    [
-      "in the parent",
-      (doc) => put(paragraph(doc), loose(doc, "abc")),
-      (doc) => bodyAt(doc, 0, 0).moveTo(1, 2, bodyAt(doc, 0), 0),
-      (doc) => bodyAt(doc, 0, 0).delete(0, 2),
-      ["bc", "a"],
-    ],
-    [
-      "in a text before of the same node",
-      (doc) => {
-        const pair = doc.createNode(Pair);
-        doc.root.append(pair);
-        pair.state.b.insert(0, "hello");
-      },
-      (doc) => pairAt(doc, 0).b.moveTo(3, 2, pairAt(doc, 0).a, 0),
-      (doc) => pairAt(doc, 0).b.delete(2, 3),
-      ["lo", "hel"],
-    ],
-  ])("is dropped if its last letter is now %s", (...race) =>
-    expectRace(...race),
-  );
+  ])("is dropped, %s", (...race) => expectRace(...race));
+
+  test("does not delete the letters of a text between its parts", () => {
+    const setup = (doc: Doc) => {
+      paragraph(doc, "abcdef");
+      paragraph(doc, "KEEP");
+      paragraph(doc, "xyz");
+    };
+    const move = (doc: Doc) => bodyAt(doc, 0).moveTo(3, 3, bodyAt(doc, 2), 3);
+    const remove = (doc: Doc) => bodyAt(doc, 0).delete(2, 2);
+    expectRace("", setup, move, remove, ["abc", "KEEP", "xyzdef"]);
+    // The move of letters that are gone is dropped too.
+    expectRace("", setup, remove, move, ["abef", "KEEP", "xyz"]);
+  });
 });
 
 describe("a move of letters that another replica split", () => {
