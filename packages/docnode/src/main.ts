@@ -48,7 +48,7 @@ import {
 } from "./idGenerator.js";
 import { decodeTime, ulid } from "ulid";
 import { UndoManager } from "./undoManager.js";
-import { decodeOperations, encodeOperations } from "./wire.js";
+import { decodeOperations } from "./wire.js";
 import type { Letters, Splice } from "./text.js";
 
 /** Where a node keeps its document (see `DocNode.doc`). */
@@ -659,6 +659,13 @@ export class Doc {
   private _strictMode: boolean;
   protected _nodeMap = new Map<string, DocNode>();
   protected _changeListeners = new Set<(ev: ChangeEvent) => void>();
+  /**
+   * The listener of an enabled undo manager. It is not in `_changeListeners`:
+   * it needs only the flags (it reads `_inverseOperations` itself) and it
+   * ignores a load, so a load with no other listener is not recorded (see
+   * `_recordLoad`).
+   */
+  protected _undoListener: ((flags: TransactionFlags) => void) | undefined;
   private _normalizeListeners = new Set<(ev: { diff: Diff }) => void>();
   private _lifeCycleStage:
     | "init"
@@ -682,14 +689,6 @@ export class Doc {
   };
   /** Whether `fromJSON` loaded nodes that `_recordLoad` did not record yet. */
   protected _unrecordedLoad = false;
-  /**
-   * What `fromJSON` loaded, while the load is not recorded: a change event
-   * that nobody read at the commit builds its record from it later (see
-   * `ops.loadEvent`).
-   */
-  protected _loaded:
-    | { config: DocConfig & { id: string }; json: JsonDoc }
-    | undefined;
   protected _diff: Diff = {
     deleted: new Map(),
     inserted: new Set(),
@@ -979,10 +978,6 @@ export class Doc {
    *   - `operations`: operations applied in the transaction
    *   - `inverseOperations`: operations for undo
    *   - `diff`: summary of inserted, deleted, and moved nodes
-   *
-   *   They are built when first read. For the transaction of `Doc.fromJSON`,
-   *   reading one builds the record of every loaded node, so read (or
-   *   destructure) only what the listener uses.
    * @returns A function to unregister the listener.
    *
    * @example
@@ -1028,8 +1023,6 @@ export class Doc {
    * if the callback mutates the document on the second pass.
    *
    * @param callback - Function called with an object containing the `diff` of the transaction.
-   * For the transaction of `Doc.fromJSON`, reading `diff` builds the record of
-   * every loaded node: read (or destructure) it only if the listener uses it.
    *
    * Unlike the change event, the normalize event can only be invoked during
    * the register of an Extension, and it cannot be unregistered.
@@ -1038,7 +1031,7 @@ export class Doc {
    * ```ts
    * const MyExtension: Extension = {
    *   register: (doc) => {
-   *     doc.onNormalize(() => {
+   *     doc.onNormalize(({ diff }) => {
    *       // Ensure root has at least one child
    *       if (!doc.root.first) {
    *         doc.root.append(doc.createNode(MyNodeDef));
@@ -1129,13 +1122,14 @@ export class Doc {
   private _forceCommit(ignoreEmptyDiff = false) {
     if (this._lifeCycleStage === "change")
       throw new Error("You can't trigger an update inside a change event");
+    if (this._unrecordedLoad) {
+      if (this._normalizeListeners.size > 0 || this._changeListeners.size > 0)
+        this._recordLoad();
+      else this._unrecordedLoad = false;
+    }
     // End update stage before normalization
     this._lifeCycleStage = "idle";
     ops.maybeTriggerListeners(this, ignoreEmptyDiff);
-    // A load that no listener read stays unrecorded: its change event, if
-    // any, records it from what was loaded (see `_loadEvent`).
-    this._unrecordedLoad = false;
-    this._loaded = undefined;
     this._reset();
   }
 
@@ -1369,7 +1363,6 @@ export class Doc {
   static fromJSON(config: DocConfig & { id: string }, jsonDoc: JsonDoc): Doc {
     const doc = new Doc(config);
     withTransaction(doc, () => doc._readJson(jsonDoc));
-    if (doc._unrecordedLoad) doc._loaded = { config, json: jsonDoc };
     return doc;
   }
 
@@ -1681,15 +1674,14 @@ export class Doc {
    * records when a tree is appended to the root (an insert per list of
    * children, in the order a walk finds them, their state, `diff.inserted`
    * and the inverse delete). Like Yjs, which builds its update only when
-   * someone listens (`Transaction.js`), it runs only when someone uses it:
-   * when the load's transaction commits with normalize listeners or an undo
-   * manager that keeps it, when a change listener reads the load's event, or
-   * before anything else changes the document, since later operations and
-   * `abort` build on it.
+   * someone listens (`Transaction.js`), it runs only when someone may use
+   * it: when the load's transaction commits with normalize or change
+   * listeners (the undo manager is not one: it ignores a load, which skips
+   * undo), or before anything else changes the document in that
+   * transaction, since later operations and `abort` build on it.
    */
   protected _recordLoad() {
     this._unrecordedLoad = false;
-    this._loaded = undefined;
     const root = this.root;
     const inserts = this._operations[0];
     const patch = this._operations[1];
@@ -1727,43 +1719,6 @@ export class Doc {
       first!.id,
       last !== first ? last!.id : 0,
     ]);
-  }
-
-  /**
-   * The change event of a load that no normalize listener read (see
-   * `_recordLoad`): its record is built the first time a listener reads
-   * `diff`, `operations` or `inverseOperations`, from what `fromJSON` loaded,
-   * which does not change, into a copy of the document. So a listener that
-   * only looks at `flags` (the undo manager: a load skips undo) builds
-   * nothing, and neither does a change made to the document afterwards.
-   */
-  protected _loadEvent(): ChangeEvent {
-    const { config, json } = this._loaded!;
-    let record: Doc | undefined;
-    const read = () => {
-      if (!record) {
-        record = Doc.fromJSON(config, json);
-        record._recordLoad();
-        record._inverseOperations[0].reverse();
-        // The copy only lends its record: it never commits.
-        record._lifeCycleStage = "disposed";
-      }
-      return record;
-    };
-    let encoded: ops.Operations | undefined;
-    let inverseEncoded: ops.Operations | undefined;
-    return {
-      get operations() {
-        return (encoded ??= encodeOperations(read()._operations));
-      },
-      get inverseOperations() {
-        return (inverseEncoded ??= encodeOperations(read()._inverseOperations));
-      },
-      get diff() {
-        return read()._diff;
-      },
-      flags: this._transactionFlags,
-    };
   }
 
   /** The definition of a stored state, which must be registered. */

@@ -103,7 +103,7 @@ const FileExplorerBaseExtension: Extension = {
   nodes: [FileNode, FolderNode],
   // Ensure that files don't have children
   register: (doc) => {
-    doc.onNormalize(() => {
+    doc.onNormalize(({ diff }) => {
     // TODO: work in progress
   },
 };

@@ -431,17 +431,7 @@ const hasChanges = (doc: Doc) => {
 const normalize = (doc: Doc) => {
   const listeners = doc["_normalizeListeners"];
   if (listeners.size === 0) return;
-  // A load is recorded only if a listener reads the diff (or changes the
-  // document, which builds on the record: see `withTransaction`).
-  const event = doc["_unrecordedLoad"]
-    ? {
-        get diff() {
-          if (doc["_unrecordedLoad"]) doc["_recordLoad"]();
-          return doc["_diff"];
-        },
-      }
-    : { diff: doc["_diff"] };
-  for (const listener of listeners) listener(event);
+  for (const listener of listeners) listener({ diff: doc["_diff"] });
 };
 
 /**
@@ -471,22 +461,12 @@ const changeEvent = (doc: Doc): ChangeEvent => {
 
 /** We trigger listeners at the end of each update if there were operations (i.e. something changed) */
 export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
-  if (!ignoreEmptyDiff && !doc["_unrecordedLoad"] && !hasChanges(doc)) return;
+  if (!ignoreEmptyDiff && !hasChanges(doc)) return;
   doc["_lifeCycleStage"] = "normalize";
   normalize(doc);
   if (doc["_strictMode"]) {
     doc["_lifeCycleStage"] = "normalize2";
     normalize(doc);
-  }
-  // A load that no normalize listener read nor built on: the change event
-  // records it only if a listener reads it.
-  if (doc["_unrecordedLoad"]) {
-    doc["_lifeCycleStage"] = "change";
-    const listeners = doc["_changeListeners"];
-    if (listeners.size === 0) return;
-    const event = doc["_loadEvent"]();
-    for (const listener of listeners) listener(event);
-    return;
   }
   if (!hasChanges(doc)) return;
   // Inverses are recorded in order, normalize listeners included, and undo
@@ -494,6 +474,8 @@ export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
   // unshift): `abort` before this reverses a copy.
   doc["_inverseOperations"][0].reverse();
   doc["_lifeCycleStage"] = "change";
+  // The undo manager first: change listeners may ask it what it can undo.
+  doc["_undoListener"]?.(doc["_transactionFlags"]);
   const listeners = doc["_changeListeners"];
   if (listeners.size === 0) return;
   const event = changeEvent(doc);
