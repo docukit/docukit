@@ -76,6 +76,43 @@ class BannerNode extends ElementNode {
   }
 }
 
+type SerializedCardNode = SerializedElementNode & {
+  meta: { title: string; ignored?: string };
+};
+
+/** A custom element with an object prop that has an `undefined` prop. */
+class CardNode extends ElementNode {
+  __title: string;
+
+  static override getType() {
+    return "card";
+  }
+
+  static override clone(node: CardNode) {
+    return new CardNode(node.__title, node.__key);
+  }
+
+  constructor(title = "", key?: NodeKey) {
+    super(key);
+    this.__title = title;
+  }
+
+  static override importJSON(json: SerializedCardNode) {
+    return new CardNode().updateFromJSON(json);
+  }
+
+  override updateFromJSON(json: LexicalUpdateJSON<SerializedCardNode>) {
+    const self = super.updateFromJSON(json).getWritable();
+    self.__title = json.meta.title;
+    return self;
+  }
+
+  override exportJSON(): SerializedCardNode {
+    const meta = { title: this.getLatest().__title, ignored: undefined };
+    return { ...super.exportJSON(), meta };
+  }
+}
+
 /** Every core node, with props that are not their usual values. */
 function $buildCoreNodes() {
   $getRoot().append(
@@ -181,6 +218,18 @@ describe("the props of a Lexical node have keys of their own", () => {
       y: "banner",
       indent: 1,
       j: { color: "red", tag: "aside" },
+    });
+    expect(editorJsonOf(b!, nodes)).toStrictEqual(editorJsonOf(a!, nodes));
+  });
+
+  test("a custom prop keeps what JSON can store", () => {
+    const nodes = [CardNode];
+    const [a, b] = createPeers(() => undefined, 2, nodes);
+    update(a!, () => $getRoot().append(new CardNode("Saved title")));
+    sync([a!, b!]);
+    expect(storedAt(a!, 0)).toStrictEqual({
+      y: "card",
+      j: { meta: { title: "Saved title" } },
     });
     expect(editorJsonOf(b!, nodes)).toStrictEqual(editorJsonOf(a!, nodes));
   });
