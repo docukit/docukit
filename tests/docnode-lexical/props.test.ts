@@ -20,12 +20,14 @@ import type { JsonDoc } from "@docukit/docnode";
 import {
   $paragraphAt,
   $textAt,
+  createLegacyTextPeers,
   createPeer,
   createPeers,
   editorJsonOf,
   stateKeysSent,
   storedAt,
   sync,
+  textOf,
   update,
 } from "./utils.js";
 
@@ -325,5 +327,15 @@ describe("a document whose j holds the whole JSON of each node", () => {
     expect(storedAt(old, 1, 1)).toStrictEqual({ t: "wo!rld", f: 2 });
     sync([old, other]);
     expect(editorJsonOf(other)).toStrictEqual(editorJsonOf(old));
+  });
+
+  test("a text node stored before t moves its props, but keeps its text in j", () => {
+    const [old] = createLegacyTextPeers("Hello", 1);
+    update(old!, () => $textAt(0).select(5, 5).insertText("!"));
+    expect(storedAt(old!, 0, 0)).toStrictEqual({ j: { text: "Hello!" } });
+    update(old!, () => $textAt(0).toggleFormat("italic"));
+    expect(storedAt(old!, 0, 0)).toStrictEqual({ j: { text: "Hello!" }, f: 2 });
+    expect(textOf(old!)).toBe("Hello!");
+    editorJsonOf(old!);
   });
 });
