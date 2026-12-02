@@ -242,31 +242,24 @@ function $applyDocNodeOperations(
           }
         }
 
-        // Determine new position
+        // Determine new position. Inserting a node takes it out of its old
+        // parent; remove() would also remove an old parent left empty that
+        // cannot be empty (a list, a link), which the document keeps.
         if (prevId !== 0) {
-          const prevNode = getLexicalNode(prevId);
-          if (prevNode) {
-            nodesToMove.forEach((node) => {
-              node.remove();
-              prevNode.insertAfter(node);
-            });
+          let prevNode = getLexicalNode(prevId);
+          for (const node of nodesToMove) {
+            if (!prevNode) break;
+            prevNode.insertAfter(node);
+            prevNode = node;
           }
         } else if (nextId !== 0) {
           const nextNode = getLexicalNode(nextId);
-          if (nextNode) {
-            nodesToMove.reverse().forEach((node) => {
-              node.remove();
-              nextNode.insertBefore(node);
-            });
-          }
+          for (const node of nodesToMove) nextNode?.insertBefore(node);
         } else {
           // Append to parent
           const parent = getLexicalNode(parentId);
           if (parent && $isElementNode(parent)) {
-            nodesToMove.forEach((node) => {
-              node.remove();
-              parent.append(node);
-            });
+            parent.append(...nodesToMove);
           }
         }
         break;
