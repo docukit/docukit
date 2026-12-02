@@ -201,9 +201,23 @@ describe("a move of letters split into sibling texts", () => {
     const a = (doc: Doc) => bodyAt(doc, 0).moveTo(2, 1, bodyAt(doc, 1), 0);
     const b = (doc: Doc) => bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 2), 0);
     expectRace("", setup, a, b, ["a", "KEEP", "", "bcxyz"]);
+    expectRace("", setup, b, a, ["a", "KEEP", "c", "bxyz"]);
   });
 
   test.each<Race>([
+    [
+      "takes the whole texts between",
+      (doc) => {
+        paragraph(doc, "abcdefgh");
+        paragraph(doc, "xyz");
+      },
+      (doc) => {
+        enterAt(5, 0)(doc);
+        enterAt(2, 0)(doc);
+      },
+      (doc) => bodyAt(doc, 0).moveTo(1, 6, bodyAt(doc, 1), 0),
+      ["a", "", "h", "bcdefgxyz"],
+    ],
     [
       "skips siblings without letters",
       (doc) => {
@@ -211,14 +225,15 @@ describe("a move of letters split into sibling texts", () => {
         doc.root.append(doc.createNode(Box));
         paragraph(doc, "x");
         paragraph(doc);
+        paragraph(doc);
         paragraph(doc, "xyz");
       },
       (doc) => {
         bodyAt(doc, 2).delete(0, 1);
-        bodyAt(doc, 0).moveTo(3, 3, bodyAt(doc, 3), 0);
+        bodyAt(doc, 0).moveTo(3, 3, bodyAt(doc, 4), 0);
       },
-      (doc) => bodyAt(doc, 0).moveTo(2, 2, bodyAt(doc, 4), 0),
-      ["ab", "", "ef", "cdxyz"],
+      (doc) => bodyAt(doc, 0).moveTo(2, 2, bodyAt(doc, 5), 0),
+      ["ab", "", "", "ef", "cdxyz"],
     ],
     [
       "takes the next texts of the same node",
@@ -273,26 +288,76 @@ describe("a move of the last letters of a text", () => {
     expectRace("", setup, remove, enterAt(1, 0), ["a", "b"]);
   });
 
-  test("is dropped if its first letter starts a text now", () => {
+  test("is dropped if its first letter starts another text now", () => {
     // Both press Enter at the same place: one split, and an empty paragraph.
     expectRace("", setup, enterAt(1, 0), enterAt(1, 0), ["a", "", "bc"]);
   });
 
-  test("of a whole text also takes what another typed at its start", () => {
+  test("applies if its first letter starts its own text now", () => {
+    const remove = (doc: Doc) => bodyAt(doc, 0).delete(0, 1);
+    expectRace("", setup, remove, enterAt(1, 0), ["", "bc"]);
+    const twoTexts = (doc: Doc) => {
+      paragraph(doc, "ab");
+      paragraph(doc, "XY");
+    };
+    const removeA = (doc: Doc) => bodyAt(doc, 0).delete(0, 1);
+    const moveB = (doc: Doc) => bodyAt(doc, 0).moveTo(1, 1, bodyAt(doc, 1), 2);
+    expectRace("", twoTexts, removeA, moveB, ["", "XYb"]);
+  });
+
+  test("goes to the end only of its own text", () => {
+    const setup = (doc: Doc) => {
+      paragraph(doc, "abc");
+      paragraph(doc, "PX");
+      paragraph(doc, "Y");
+    };
+    const a = (doc: Doc) => bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 1), 1);
+    const b = (doc: Doc) => bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 2), 1);
+    expectRace("", setup, a, b, ["a", "PX", "Ybc"]);
+    expectRace("", setup, b, a, ["a", "PbcX", "Y"]);
+  });
+
+  test("is dropped if both its letters left its text and its last is gone", () => {
+    const setup = (doc: Doc) => {
+      paragraph(doc, "abc");
+      paragraph(doc, "XY");
+    };
+    const a = (doc: Doc) => {
+      bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 1), 0);
+      bodyAt(doc, 1).delete(1, 1);
+    };
+    const b = (doc: Doc) => bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 1), 2);
+    expectRace("", setup, a, b, ["a", "bXY"]);
+  });
+});
+
+describe("a move of a whole text", () => {
+  const join = (doc: Doc) => {
+    const node = nodeAt(doc, 1);
+    if (node.is(Paragraph)) backspace(node);
+  };
+
+  test("also takes what another typed at its start", () => {
     const setup = (doc: Doc) => {
       paragraph(doc, "ab");
       paragraph(doc, "cd");
     };
-    expectRace(
-      "",
-      setup,
-      (doc) => bodyAt(doc, 1).insert(0, "X"),
-      (doc) => {
-        const node = nodeAt(doc, 1);
-        if (node.is(Paragraph)) backspace(node);
-      },
-      ["abXcd"],
-    );
+    const type = (doc: Doc) => bodyAt(doc, 1).insert(0, "X");
+    // The other order depends on what an insert at the start of a text
+    // names (#172).
+    expectRace("", setup, type, join, ["abXcd"]);
+  });
+
+  test("starts at its first letter if another replica moved it away", () => {
+    const setup = (doc: Doc) => {
+      paragraph(doc, "X");
+      paragraph(doc, "cd");
+      paragraph(doc, "Y");
+    };
+    const a = (doc: Doc) => bodyAt(doc, 1).moveTo(0, 1, bodyAt(doc, 0), 1);
+    const b = (doc: Doc) => bodyAt(doc, 1).moveTo(0, 2, bodyAt(doc, 2), 1);
+    expectRace("", setup, a, b, ["X", "", "Ycd"]);
+    expectRace("", setup, b, a, ["Xc", "", "Yd"]);
   });
 });
 

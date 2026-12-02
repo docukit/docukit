@@ -2,6 +2,7 @@ import {
   type ChangeEvent,
   type Doc,
   type DocNode,
+  type Operations,
   _INTERNAL_decodeOperations as decode,
 } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
@@ -122,10 +123,11 @@ describe("rows of a move", () => {
       enter(doc, node, 4),
     );
     // `7`: the letters are the last ones of their text, so the move also
-    // takes what others type after them at the same time.
+    // takes what others type after them at the same time. It names that
+    // text first: the paragraph, eleven clocks before the head.
     expect(operations.slice(1)).toStrictEqual([
       [4, "p", 0, -11],
-      [7, -6, -1, [1, "body"]],
+      [7, "-11,body", -6, -1, [1, "body"]],
     ]);
     // Back after "a", then the new node is deleted (with what this
     // transaction typed after the letters, so not `7`).
@@ -140,9 +142,9 @@ describe("rows of a move", () => {
     body.insert(0, "Hola mundo");
     const split = eventOf(doc, () => enter(doc, node, 4));
     const join = eventOf(doc, () => backspace(second(doc)));
-    // The same rows, but Backspace moves a whole text: `8`.
+    // The same rows, but Backspace moves a whole text: `8`, of the new node.
     expect(join.operations.slice(1)).toStrictEqual([
-      [8, 1, 6, -1],
+      [8, "7,body", 1, 6, -1],
       [1, 7],
     ]);
     expect(split.inverseOperations).toStrictEqual([
@@ -167,12 +169,28 @@ describe("rows of a move", () => {
     // another replica may delete at the same time.
     // It is the last letter: `7`.
     const one = batchOf(doc, () => body.moveTo(5, 1, body, 0));
-    expect(one.slice(1)).toStrictEqual([7, 1, 0, [-6, "body"]]);
+    expect(one.slice(1)).toStrictEqual([7, "-6,body", 1, 0, [-6, "body"]]);
   });
 
   test("letters into an empty text of the root", () => {
     const decoded = decode(["a.0", 6, 1, 0, [0, "body"]]);
     expect(decoded[0]).toStrictEqual([[6, "a.0", 0, 0, 0, 0, "body"]]);
+  });
+
+  test("a move to the end, or of a whole text, names its text first", () => {
+    const rows: Operations = [
+      "a.0",
+      [7, "0,body", 1, 0, [0, "body"]],
+      [8, "b.1,body", 1, 0, "b.2"],
+      [7, '"x,y",body', 1, 2, [1, "body"]],
+      [8, "1,body", 1],
+    ];
+    expect(decode(rows)[0]).toStrictEqual([
+      [7, "a.0", 0, 0, 0, 0, "body", 0, "body"],
+      [8, "a.0", 0, "b.2", 0, undefined, undefined, "b.1", "body"],
+      [7, "a.0", "a.1", 0, 0, "a.0", "body", "x,y", "body"],
+      [8, "a.0", 0, 0, 0, undefined, undefined, "a.0", "body"],
+    ]);
   });
 });
 

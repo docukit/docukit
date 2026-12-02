@@ -532,24 +532,47 @@ type LettersDeleteOperation = [operation: 5, first: string, last: string | 0];
  * `key`, to the start of the text of that key of `node` (`0` for the root).
  * `7` moves the letters at the end of their text: with the letters after
  * `last` in its text (see `partsOf`). `8` moves a whole text: also with the
- * letters before `first` in its text.
+ * letters before `first` in its text. Both name that text, the `sourceKey`
+ * of `source`, as it was when the move was made.
  */
 export type LettersMoveOperation =
   | [
-      operation: 6 | 7 | 8,
+      operation: 6,
       first: string,
       last: string | 0,
       prev: string,
       next: string | 0,
     ]
   | [
-      operation: 6 | 7 | 8,
+      operation: 6,
       first: string,
       last: string | 0,
       prev: 0,
       next: 0,
       node: string | 0,
       key: string,
+    ]
+  | [
+      operation: 7 | 8,
+      first: string,
+      last: string | 0,
+      prev: string,
+      next: string | 0,
+      node: undefined,
+      key: undefined,
+      source: string | 0,
+      sourceKey: string,
+    ]
+  | [
+      operation: 7 | 8,
+      first: string,
+      last: string | 0,
+      prev: 0,
+      next: 0,
+      node: string | 0,
+      key: string,
+      source: string | 0,
+      sourceKey: string,
     ];
 
 /**
@@ -676,12 +699,8 @@ export type OrderedRow =
       next?: NodeRef,
     ]
   | readonly [op: 5, first: NodeRef, last?: NodeRef]
-  /**
-   * `7`: letters at the end of their text, `8`: a whole text (see
-   * `LettersMoveOperation`).
-   */
   | readonly [
-      op: 6 | 7 | 8,
+      op: 6,
       first: NodeRef,
       last?: NodeRef,
       prev?: NodeRef,
@@ -689,7 +708,26 @@ export type OrderedRow =
     ]
   /** A move of letters to the start of the text of `key` of `node`. */
   | readonly [
-      op: 6 | 7 | 8,
+      op: 6,
+      first: NodeRef,
+      last: NodeRef,
+      text: readonly [node: NodeRef, key: string],
+    ]
+  /**
+   * `7`: letters at the end of their text, `8`: a whole text (see
+   * `LettersMoveOperation`), with that text as `"node,key"` first.
+   */
+  | readonly [
+      op: 7 | 8,
+      source: string,
+      first: NodeRef,
+      last?: NodeRef,
+      prev?: NodeRef,
+      next?: NodeRef,
+    ]
+  | readonly [
+      op: 7 | 8,
+      source: string,
       first: NodeRef,
       last: NodeRef,
       text: readonly [node: NodeRef, key: string],
