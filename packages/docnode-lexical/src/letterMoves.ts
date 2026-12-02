@@ -134,6 +134,11 @@ function plan(changes: Change[]): LetterMoves | undefined {
     if (at >= 0) gains.push([change, at]);
   }
   if (pool.length * gains.length > MAX_MATCHES) return undefined;
+  // The node that got the most letters first: a letter typed in a node of
+  // its own when Lexical splits a text (a format kept from before) would
+  // otherwise take the same letter from the middle of the part that goes to
+  // the next node, and cut its move in three.
+  gains.sort(([a], [b]) => grown(b) - grown(a));
 
   const receivers: LetterMoves["receivers"] = [];
   const moved = new Set<Change>();
@@ -225,6 +230,10 @@ function fill(text: string, at: number, pool: Range[]): Segment[] {
     ...fill(text.slice(to + length), at + to + length, pool),
   ];
 }
+
+/** How many letters a change got. */
+const grown = (change: Change) =>
+  (change.next?.length ?? 0) - change.old.length;
 
 const sharedStart = (a: string, b: string) => {
   let length = 0;
