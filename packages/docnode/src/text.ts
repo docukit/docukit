@@ -899,10 +899,11 @@ function partsOf(
 const NO_KEYS: readonly string[] = [];
 
 /**
- * The non-empty texts between `from` and `to`, two texts of the document, in
- * document order: the order in which a stored document writes them, each
- * node in preorder, and the texts of a node in the order of its keys. Nothing
- * if `to` comes before `from`. It walks only the nodes between them.
+ * The non-empty texts between `from` and `to`, two texts of one node or of
+ * two siblings, in document order: the texts of a node in the order of its
+ * keys, then those of the next sibling. It looks only at the texts of these
+ * nodes, never at those of their children: a child is not part of the
+ * paragraph's text. Nothing if `to` comes before `from`.
  */
 function textsBetween(from: TextState, to: TextState) {
   const defs = from.node.doc["_resolvedNodeDefs"];
@@ -920,47 +921,22 @@ function textsBetween(from: TextState, to: TextState) {
       const value = valueAt(node, key);
       if (value instanceof TextState && value.length > 0) texts.push(value);
     }
-    node = nextInPreorder(node);
+    // `to` comes after: `node` has a next sibling.
+    node = node.next!;
     keys = keysOf(node);
     k = 0;
   }
 }
 
-/** The node after `node` in preorder, which must not be the last one. */
-function nextInPreorder(node: DocNode) {
-  if (node.first) return node.first;
-  let up = node;
-  while (!up.next) up = up.parent!;
-  return up.next;
-}
-
 /**
- * Whether `b` comes after `a` in preorder: two different nodes of the
- * document. From the nodes where their paths from the root part, it walks
- * the siblings between them only, from both sides at once.
+ * Whether `b` comes after `a`, two different siblings. It walks the
+ * siblings between them only, from both sides at once.
  */
 function comesAfter(a: DocNode, b: DocNode) {
-  const depthOf = (node: DocNode) => {
-    let depth = 0;
-    for (let up = node.parent; up; up = up.parent) depth++;
-    return depth;
-  };
-  let x = a;
-  let y = b;
-  let depthX = depthOf(x);
-  let depthY = depthOf(y);
-  for (; depthX > depthY; depthX--) x = x.parent!;
-  for (; depthY > depthX; depthY--) y = y.parent!;
-  // One is an ancestor of the other: it comes first.
-  if (x === y) return x === a;
-  while (x.parent !== y.parent) {
-    x = x.parent!;
-    y = y.parent!;
-  }
-  let next = x.next;
-  let prev = x.prev;
-  while (next !== y) {
-    if (prev === y) return false;
+  let next = a.next;
+  let prev = a.prev;
+  while (next !== b) {
+    if (prev === b) return false;
     next = next?.next;
     prev = prev?.prev;
   }
