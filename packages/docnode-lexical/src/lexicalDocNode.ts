@@ -6,8 +6,10 @@ import {
   type DocNode,
 } from "@docukit/docnode";
 import {
-  $isTextNode,
+  $getEditor,
   $parseSerializedNode,
+  getRegisteredNode,
+  TextNode,
   type LexicalNode,
   type SerializedLexicalNode,
 } from "lexical";
@@ -28,35 +30,39 @@ export const LexicalDocNode = defineNode({
   },
 });
 
-/** A new Lexical node from its DocNode (see `$readLexicalNode`). */
+/** A new Lexical node from its DocNode (see `$serializedOf`). */
 export function $createLexicalNode(docNode: DocNode<typeof LexicalDocNode>) {
-  const json = docNode.state.j.get();
-  return $setText($parseSerializedNode(json), json, docNode);
+  return $parseSerializedNode($serializedOf(docNode));
 }
 
-/** Updates a Lexical node from its DocNode (see `$readLexicalNode`). */
+/** Updates a Lexical node from its DocNode (see `$serializedOf`). */
 export function $updateLexicalNode(
   lexicalNode: LexicalNode,
   docNode: DocNode<typeof LexicalDocNode>,
 ) {
-  const json = docNode.state.j.get();
-  $setText(lexicalNode.getWritable().updateFromJSON(json), json, docNode);
+  lexicalNode.getWritable().updateFromJSON($serializedOf(docNode));
 }
 
 /**
- * Lexical reads a node from `j`, and a `TextNode` then takes the text of
- * `t`; a `j` that has a `text` of its own (a document written before `t`)
- * is read as it is. Setting the text after the rest, rather than reading a
- * copy of `j` with it, saves a copy of every node on load.
+ * The node's JSON as Lexical reads it: `j`, and for a `TextNode` the text of
+ * `t`. A `j` that has a `text` of its own (a document written before `t`) is
+ * read as it is. Only a text node's JSON is copied to add the text, and
+ * Lexical creates it with its text: setting the text afterwards would make
+ * Lexical write the node twice.
  */
-function $setText(
-  lexicalNode: LexicalNode,
-  json: SerializedLexicalNode,
-  docNode: DocNode<typeof LexicalDocNode>,
-) {
-  if ($isTextNode(lexicalNode) && !Object.hasOwn(json, "text"))
-    lexicalNode.setTextContent(docNode.state.t.get());
-  return lexicalNode;
+function $serializedOf(docNode: DocNode<typeof LexicalDocNode>) {
+  const json = docNode.state.j.get();
+  if (Object.hasOwn(json, "text") || !$isTextType(json.type)) return json;
+  return { ...json, text: docNode.state.t.get() };
+}
+
+/** Whether nodes of `type` are `TextNode`s in the current editor. */
+function $isTextType(type: string) {
+  const klass = getRegisteredNode($getEditor(), type)?.klass;
+  return (
+    klass !== undefined &&
+    (klass === TextNode || klass.prototype instanceof TextNode)
+  );
 }
 
 export function createLexicalDocNodeConfig(
