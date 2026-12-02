@@ -22,6 +22,7 @@ import {
   nodeOperationsSent,
   paragraphsOf,
   serverOrder,
+  serverOrders,
   sync,
   update,
   type Peer,
@@ -200,6 +201,30 @@ describe("letters that go to another text node keep their ids", () => {
     format(a!, [0, 0], 1, 3, "bold");
     sync([a!, b!]);
     expectBoth([a!, b!], ["a😀b😀c"]);
+  });
+});
+
+describe("text nodes that two people split at the same time", () => {
+  /** Toggles `type` on the letters from `start` to `end` of the text node. */
+  const formatAt =
+    (start: number, end: number, type: TextFormatType = "bold") =>
+    (peer: Peer) =>
+      format(peer, [0, 0], start, end, type);
+
+  test("keep the order of their letters, in either order", () => {
+    // Each new text node follows the letter before it, wherever the other
+    // person's split put that letter.
+    const boldB = formatAt(1, 2);
+    const boldC = formatAt(2, 3);
+    const both = ["A", "BC{1}", "DE"];
+    expect(serverOrders("ABCDE", boldB, boldC)).toStrictEqual([both, both]);
+    // A text node has one format: letters that both format get the last one.
+    const bold = formatAt(8, 15);
+    const italic = formatAt(11, 19, "italic");
+    expect(serverOrders("Revenue grew 4% in Q3.", bold, italic)).toStrictEqual([
+      ["Revenue ", "gre{1}", "w 4% in {2}", "Q3."],
+      ["Revenue ", "grew 4%{1}", " in {2}", "Q3."],
+    ]);
   });
 });
 
