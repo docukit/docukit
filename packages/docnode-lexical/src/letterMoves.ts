@@ -90,6 +90,9 @@ function $textChanges({ doc, keyBinding, dirtyLeaves }: Update): Change[] {
     const id = keyBinding.lexicalKeyToDocNodeId.get(key);
     const found = id === undefined ? undefined : doc.getNodeById(id);
     const docNode = found?.is(LexicalDocNode) ? found : undefined;
+    // A text node stored before `t` keeps its text in `j` (see
+    // `writeLexicalNode`): no letters move to or from it.
+    if (docNode && Object.hasOwn(docNode.state.j.get(), "text")) continue;
     const length = docNode?.state.t.length ?? 0;
     const node = $getNodeByKey(key);
     if ($isTextNode(node) && node.isAttached()) {
