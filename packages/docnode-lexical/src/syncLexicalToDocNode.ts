@@ -285,26 +285,35 @@ function $reconcileChildren(
     if (!stays.has(child)) sync.removed.push(child);
   }
 
+  // New children next to each other are inserted together: one row.
   let prev: DocNode | undefined;
+  let fresh: LexicalNode[] = [];
+  const $insertFresh = () => {
+    if (fresh.length === 0) return;
+    prev = $insertDocNodes(fresh, docParentNode, prev, sync);
+    fresh = [];
+  };
   // How many of the next children moved with one before them.
   let moving = 0;
   lexicalChildren.forEach((lexicalChild, i) => {
-    let docNode = docNodes[i];
-    if (docNode) {
-      if (moving) moving--;
-      else if (!kept.has(i))
-        moving = place(
-          docNode,
-          docParentNode,
-          prev,
-          (next, k) => next === docNodes[i + k],
-        );
-      $syncNodeContent(docNode, lexicalChild, sync);
-    } else {
-      docNode = $insertDocNode(lexicalChild, docParentNode, prev, sync);
+    const docNode = docNodes[i];
+    if (!docNode) {
+      fresh.push(lexicalChild);
+      return;
     }
+    $insertFresh();
+    if (moving) moving--;
+    else if (!kept.has(i))
+      moving = place(
+        docNode,
+        docParentNode,
+        prev,
+        (next, k) => next === docNodes[i + k],
+      );
+    $syncNodeContent(docNode, lexicalChild, sync);
     prev = docNode;
   });
+  $insertFresh();
 }
 
 /** The DocNode of a Lexical key, if it has one in the document. */
@@ -370,30 +379,27 @@ function longestIncreasing(order: number[]): Set<number> {
 }
 
 /**
- * Inserts the DocNode of a new Lexical node under `parent`, right after
- * `prev` or first, with its descendants. A descendant that already has a
- * DocNode is moved into it.
+ * Inserts the DocNodes of new Lexical nodes under `parent`, right after
+ * `prev` or first, with their descendants, and returns the last one. A
+ * descendant that already has a DocNode is moved into its new parent.
  */
-function $insertDocNode(
-  lexicalNode: LexicalNode,
+function $insertDocNodes(
+  lexicalNodes: LexicalNode[],
   parent: DocNode,
   prev: DocNode | undefined,
   sync: Sync,
-): DocNode {
+): DocNode | undefined {
   const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = sync.keyBinding;
   const created: [NodeKey, DocNode][] = [];
   const moved: Moved[] = [];
-  const newDocNode = createDocNodeFromLexical(
-    lexicalNode,
-    created,
-    moved,
-    sync,
+  const newDocNodes = lexicalNodes.map((lexicalNode) =>
+    createDocNodeFromLexical(lexicalNode, created, moved, sync),
   );
 
   if (prev) {
-    prev.insertAfter(newDocNode);
+    prev.insertAfter(...newDocNodes);
   } else {
-    parent.prepend(newDocNode);
+    parent.prepend(...newDocNodes);
   }
 
   // A node gets its id when it is inserted: map the keys only now.
@@ -418,7 +424,7 @@ function $insertDocNode(
     $syncNodeContent(docNode, child, sync);
   });
 
-  return newDocNode;
+  return newDocNodes.at(-1);
 }
 
 /**
