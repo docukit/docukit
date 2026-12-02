@@ -271,7 +271,11 @@ function areJsonValuesEqual(left: unknown, right: unknown): boolean {
 /**
  * Writes a Lexical node into its DocNode: its JSON in `j`, and the text of a
  * `TextNode` in `t`, with the smallest edit (`set` keeps the start and the
- * end the old and the new text share).
+ * end the old and the new text share). A text node stored before `t` (its
+ * `j` has a `text`) keeps its text in `j`, as `$serializedOf` reads it: the
+ * last write wins, as before `t`. Moving its text to `t` would make each
+ * replica insert the whole text, so two people's first edits would write it
+ * twice.
  *
  * Lexical can mark nodes dirty while initializing plugins even when their
  * serialized content did not change. Avoid turning those normalization
@@ -285,7 +289,10 @@ function writeLexicalNode(
   lexicalNode: LexicalNode,
 ): void {
   let serialized: SerializedLexicalNode;
-  if ($isTextNode(lexicalNode)) {
+  if (
+    $isTextNode(lexicalNode) &&
+    !Object.hasOwn(docNode.state.j.get(), "text")
+  ) {
     const { text, ...rest } = lexicalNode.exportJSON();
     writeText(docNode, text, cursorIn(lexicalNode.getKey()));
     serialized = rest;
