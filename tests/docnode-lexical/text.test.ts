@@ -1,4 +1,3 @@
-import { $getRoot, type ParagraphNode, type TextNode } from "lexical";
 import { describe, expect, test } from "vitest";
 
 import { LexicalDocNode } from "@docukit/docnode-lexical";
@@ -6,6 +5,7 @@ import {
   createTextPeers,
   deleteAt,
   serverOrder,
+  $textAt,
   sync,
   textOf,
   typeAt,
@@ -81,11 +81,7 @@ describe("the text of a text node is a text()", () => {
     const [a, b] = createTextPeers("Hello");
     a!.editor.update(
       () => {
-        $getRoot()
-          .getFirstChildOrThrow<ParagraphNode>()
-          .getFirstChildOrThrow<TextNode>()
-          .select(0, 5)
-          .formatText("bold");
+        $textAt(0).select(0, 5).formatText("bold");
       },
       { discrete: true },
     );
@@ -94,9 +90,7 @@ describe("the text of a text node is a text()", () => {
     for (const peer of [a!, b!]) {
       expect(textOf(peer)).toBe("Hello world");
       peer.editor.getEditorState().read(() => {
-        const node = $getRoot()
-          .getFirstChildOrThrow<ParagraphNode>()
-          .getFirstChildOrThrow<TextNode>();
+        const node = $textAt(0);
         expect(node.hasFormat("bold")).toBe(true);
       });
     }

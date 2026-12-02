@@ -33,11 +33,9 @@ import {
   type Klass,
   type LexicalEditor,
   type LexicalNode,
-  type ParagraphNode,
   type PointType,
   type RangeSelection,
   type SerializedLexicalNode,
-  type TextNode,
 } from "lexical";
 import { expect } from "vitest";
 
@@ -278,9 +276,7 @@ export function $textAt(index: number, child = 0) {
 export function typeAt(peer: Peer, start: number, end: number, text: string) {
   peer.editor.update(
     () => {
-      const node = $getRoot()
-        .getFirstChildOrThrow<ParagraphNode>()
-        .getFirstChildOrThrow<TextNode>();
+      const node = $textAt(0);
       node.select(start, end).insertText(text);
     },
     { discrete: true },
@@ -291,11 +287,7 @@ export function typeAt(peer: Peer, start: number, end: number, text: string) {
 export function deleteAt(peer: Peer, start: number, end: number) {
   peer.editor.update(
     () => {
-      $getRoot()
-        .getFirstChildOrThrow<ParagraphNode>()
-        .getFirstChildOrThrow<TextNode>()
-        .select(start, end)
-        .removeText();
+      $textAt(0).select(start, end).removeText();
     },
     { discrete: true },
   );

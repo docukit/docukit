@@ -42,7 +42,11 @@ const typeIn = (
     selection.insertText(text);
   });
 
-/** Toggles `format` on the letters from `start` to `end` of a text node. */
+/**
+ * Toggles `format` on the letters from `start` to `end` of a text node. The
+ * selection has the format of the node, as when the user selects it: Lexical
+ * toggles the format of the selection.
+ */
 const format = (
   peer: Peer,
   [paragraph, child]: [number, number],
@@ -50,9 +54,12 @@ const format = (
   end: number,
   type: TextFormatType,
 ) =>
-  update(peer, () =>
-    $textAt(paragraph, child).select(start, end).formatText(type),
-  );
+  update(peer, () => {
+    const node = $textAt(paragraph, child);
+    const selection = node.select(start, end);
+    selection.format = node.getFormat();
+    selection.formatText(type);
+  });
 
 /** Presses Enter at `offset` of a text node. */
 const enter = (
