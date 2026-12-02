@@ -1,7 +1,7 @@
 import { type DocNode } from "@docukit/docnode";
 import { $getNodeByKey, $isTextNode, type NodeKey } from "lexical";
 
-import { LexicalDocNode } from "./lexicalDocNode.js";
+import { hasTextPropsOf, LexicalDocNode } from "./lexicalDocNode.js";
 import type { KeyBinding } from "./types.js";
 
 // When Lexical splits a text node (formatting part of it, Enter in the
@@ -81,9 +81,41 @@ const MAX_MATCHES = 10_000;
  * letters move: then each text is written with the cursor diff.
  */
 export function $planLetterMoves(update: Update): LetterMoves | undefined {
+  $keepUnformatted(update);
   const moves = plan($textChanges(update));
   if (!moves || !rekey(moves, update.keyBinding)) return moves;
   return plan($textChanges(update));
+}
+
+/**
+ * When Lexical formats the start of a text node, it keeps the start in the
+ * node and puts the rest, in the old format, in a new node. The DocNode goes
+ * to the rest instead: only the letters whose format changes move, and a
+ * format that another person gives the rest at the same time stays.
+ */
+function $keepUnformatted({ doc, keyBinding, dirtyLeaves }: Update) {
+  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+  for (const key of dirtyLeaves) {
+    const node = $getNodeByKey(key);
+    const id = lexicalKeyToDocNodeId.get(key);
+    if (!$isTextNode(node) || id === undefined) continue;
+    const rest = node.getNextSibling();
+    if (!$isTextNode(rest) || lexicalKeyToDocNodeId.has(rest.getKey()))
+      continue;
+    const docNode = doc.getNodeById(id);
+    if (!docNode?.is(LexicalDocNode)) continue;
+    const old = docNode.state.t.get();
+    const start = node.getTextContent();
+    if (
+      old !== start + rest.getTextContent() ||
+      hasTextPropsOf(node, docNode) ||
+      !hasTextPropsOf(rest, docNode)
+    )
+      continue;
+    lexicalKeyToDocNodeId.delete(key);
+    lexicalKeyToDocNodeId.set(rest.getKey(), id);
+    docNodeIdToLexicalKey.set(id, rest.getKey());
+  }
 }
 
 /** The dirty text nodes whose length changed, or that left the editor. */

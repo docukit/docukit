@@ -194,6 +194,20 @@ export function $serializedOf(docNode: LexicalDocNode) {
   return Object.assign(json, state.j.get());
 }
 
+/**
+ * Whether a text node has the format, style, mode and detail of a DocNode
+ * (the props of `TextNode` that a split keeps, see `$keepUnformatted`).
+ */
+export function hasTextPropsOf(textNode: TextNode, docNode: LexicalDocNode) {
+  const { state } = docNode;
+  return (
+    textNode.getFormat() === state.f.get() &&
+    textNode.getStyle() === state.s.get() &&
+    textNode.getMode() === state.m.get() &&
+    textNode.getDetail() === state.d.get()
+  );
+}
+
 /** Whether nodes of `type` are text nodes or elements in the current editor. */
 function $kindOf(type: string): Kind {
   const klass = getRegisteredNode($getEditor(), type)?.klass;
