@@ -1181,6 +1181,29 @@ export class TextMethods {
     });
   };
 
+  /**
+   * Inserts `nodes` right after this text's node, following its letter at
+   * `index`: on a replica where another replica moved that letter to the
+   * text of a sibling node (one it inserted at the same time), they go right
+   * after that node instead. An editor whose text nodes split a text by
+   * format (Lexical) inserts the new ones this way, so that two people who
+   * split the same text at the same time keep the order of its letters.
+   * The node must be in the document.
+   */
+  readonly insertNodesAfter = (index: number, ...nodes: DocNode[]) => {
+    const { _node: node, _key: key } = this;
+    withTransaction(node.doc, () => {
+      if (!isAttached(node))
+        throw new Error(
+          "Nodes can only follow a letter of a node in the document.",
+        );
+      const state = stateOf(node, key);
+      if (!Number.isInteger(index) || index < 0 || index >= state.length)
+        throw outOfRange("index", index, state.length);
+      node.doc["_insertRange"](node, "after", nodes, letterAt(state, index));
+    });
+  };
+
   /** The change of this transaction (local, remote or undo), as a delta. */
   readonly changes = (): TextDelta => deltaOf(splicesOf(this._node, this._key));
 
@@ -1245,6 +1268,8 @@ const engine: TextEngine = {
     const range = rangeOf(doc, start, end);
     if (range) deleteLetters(range.state, range.index, range.length);
   },
+
+  holder: (doc, id) => find(doc, id)?.run.owner.node,
 
   move: (doc, operation) => {
     const [tag, first, last, , , , , source, sourceKey] = operation;

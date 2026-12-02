@@ -147,6 +147,8 @@ export type TextEngine = {
   delete(doc: Doc, start: string, end: string | 0): void;
   /** Applies a move of letters. */
   move(doc: Doc, operation: LettersMoveOperation): void;
+  /** The node whose text has the letter `id`, if it is in the document. */
+  holder(doc: Doc, id: string): DocNode | undefined;
   /**
    * Writes the `letters` column of a stored document (see `JsonDoc`), one
    * text at a time. `sessionIndex` gives the index in the stored `sessions`
