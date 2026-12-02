@@ -67,8 +67,9 @@ const NO_PROPS: Record<string, unknown> = {};
  *   `textFormat`, `textStyle`), and the props of the core elements (heading,
  *   list, list item, link, mark). Two people who change two props of a node
  *   both keep theirs.
- * - `j`: the other props (of custom nodes), if any. A document written
- *   before the keys has the whole JSON here, and it is read as it is.
+ * - `j`: the other props (of custom nodes), if any. A node of a document
+ *   written before the keys has its whole JSON here, and keeps it here (see
+ *   `writeLexicalJson`).
  * - `t`: the text of a `TextNode`, so that the edits of several people to
  *   the same text node all stay (see `text()`).
  */
@@ -209,15 +210,19 @@ function $kindOf(type: string): Kind {
  * Writes the JSON of a Lexical node of `kind` into its DocNode, but not its
  * text (see `LexicalDocNode`): each prop that changed, and the other props
  * in `j`. Values that JSON cannot store are left out, as JSON.stringify
- * does (see `toJson`). A text node stored before `t` (its `j` has a `text`)
- * keeps its text in `j`: the last write wins, as before `t` (see
- * `writeLexicalNode`).
+ * does (see `toJson`).
+ *
+ * A node of a document written before the keys (its `j` has the `type`)
+ * keeps writing its whole JSON in `j`, as before: the last write wins. A
+ * text node stored before `t` (its `j` has a `text`) also keeps its text
+ * there (see `writeLexicalNode`). Moving the props to the keys with the first
+ * change would copy every prop that is not the default: the copy of a prop
+ * another person changed at the same time would undo that change.
  *
  * Lexical can mark nodes dirty while initializing plugins even when their
  * serialized content did not change. Those updates write nothing: during
  * stale-while-revalidate, a redundant local state operation could overwrite
- * newer server content. A document written before the keys moves its props
- * to them only with a real change.
+ * newer server content.
  */
 export function writeLexicalJson(
   docNode: LexicalDocNode,
@@ -225,50 +230,41 @@ export function writeLexicalJson(
   kind: Kind,
 ) {
   const { state } = docNode;
-  const splits = splitsOf(kind, json.type);
   const j = state.j.get();
-  const textInJ = kind === "text" && Object.hasOwn(j, "text");
+  if (Object.hasOwn(j, "type")) {
+    const textInJ = Object.hasOwn(j, "text");
+    const whole: Record<string, Json> = {};
+    for (const [name, value] of Object.entries(json)) {
+      const stored = toJson(value);
+      if (
+        stored !== undefined &&
+        (name !== "text" || kind !== "text" || textInJ)
+      )
+        whole[name] = stored;
+    }
+    if (!equalJson(j, whole)) state.j.set(whole);
+    return;
+  }
+  const splits = splitsOf(kind, json.type);
   const rest: Record<string, Json> = {};
   for (const [name, value] of Object.entries(json)) {
     if (
       name === "type" ||
       name === "version" ||
       splits.has(name) ||
-      (kind === "text" && name === "text" && !textInJ) ||
+      (kind === "text" && name === "text") ||
       (kind === "element" && name === "children")
     )
       continue;
     const stored = toJson(value);
     if (stored !== undefined) rest[name] = stored;
   }
-  const valueOf = (name: string, key: keyof typeof PROPS) => {
-    const stored = toJson(json[name]);
-    return stored === undefined ? PROPS[key].fromJSON(undefined) : stored;
-  };
-  // The value the DocNode has: `j` holds the old documents' props.
-  const current = (name: string, value: unknown) =>
-    Object.hasOwn(j, name) ? j[name] : value;
-  let changed =
-    current("type", state.y.get()) !== json.type ||
-    current("version", state.v.get()) !== json.version;
-  for (const [name, key] of splits.values())
-    changed ||= !equalJson(current(name, state[key].get()), valueOf(name, key));
-  if (!changed) {
-    const old: Record<string, unknown> = {};
-    for (const name in j)
-      if (
-        name !== "type" &&
-        name !== "version" &&
-        name !== "children" &&
-        !splits.has(name)
-      )
-        old[name] = j[name];
-    if (equalJson(old, rest)) return;
-  }
   if (state.y.get() !== json.type) state.y.set(json.type);
   if (state.v.get() !== json.version) state.v.set(json.version);
   for (const [name, key] of splits.values()) {
-    const value = valueOf(name, key);
+    const stored = toJson(json[name]);
+    const value =
+      stored === undefined ? PROPS[key].fromJSON(undefined) : stored;
     if (!equalJson(state[key].get(), value)) state[key].set(value);
   }
   if (!equalJson(j, rest)) state.j.set(rest);

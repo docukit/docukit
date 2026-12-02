@@ -24,6 +24,7 @@ import {
   createPeer,
   createPeers,
   editorJsonOf,
+  serverOrder,
   stateKeysSent,
   storedAt,
   sync,
@@ -356,35 +357,81 @@ describe("a document whose j holds the whole JSON of each node", () => {
     expect(editorJsonOf(createPeer(OLD))).toStrictEqual(editorJsonOf(same!));
   });
 
-  test("a node keeps j until one of its props changes", () => {
+  test("a node keeps its whole JSON in j", () => {
     const old = createPeer(OLD);
     const other = createPeer(OLD);
+    const textJson = {
+      detail: 0,
+      format: 0,
+      mode: "normal",
+      style: "",
+      type: "text",
+      version: 1,
+    };
     update(old, () => $textAt(1, 1).select(2, 2).insertText("!"));
+    expect(storedAt(old, 1, 1)).toStrictEqual({ t: "wo!rld", j: textJson });
+    update(old, () => $textAt(1, 1).toggleFormat("italic"));
+    expect(stateKeysSent(old)).toStrictEqual([["j"]]);
     expect(storedAt(old, 1, 1)).toStrictEqual({
       t: "wo!rld",
-      j: {
-        detail: 0,
-        format: 0,
-        mode: "normal",
-        style: "",
-        type: "text",
-        version: 1,
-      },
+      j: { ...textJson, format: 2 },
     });
-    update(old, () => $textAt(1, 1).toggleFormat("italic"));
-    expect(stateKeysSent(old)).toStrictEqual([["f", "j"]]);
-    expect(storedAt(old, 1, 1)).toStrictEqual({ t: "wo!rld", f: 2 });
     sync([old, other]);
     expect(editorJsonOf(other)).toStrictEqual(editorJsonOf(old));
   });
 
-  test("a text node stored before t moves its props, but keeps its text in j", () => {
+  test("two changes of the same node: the last one wins, as before the keys", () => {
+    // A unbolds "Hello ", B colors it. Each writes the whole JSON in j.
+    expect(unboldAndColor(OLD, "unbold first")).toStrictEqual({
+      bold: true,
+      style: "color: red",
+    });
+    expect(unboldAndColor(OLD, "color first")).toStrictEqual({
+      bold: false,
+      style: "",
+    });
+  });
+
+  test("a text node stored before t keeps its whole JSON and its text in j", () => {
     const [old] = createLegacyTextPeers("Hello", 1);
+    const json = storedAt(old!, 0, 0);
     update(old!, () => $textAt(0).select(5, 5).insertText("!"));
-    expect(storedAt(old!, 0, 0)).toStrictEqual({ j: { text: "Hello!" } });
     update(old!, () => $textAt(0).toggleFormat("italic"));
-    expect(storedAt(old!, 0, 0)).toStrictEqual({ j: { text: "Hello!" }, f: 2 });
+    expect(storedAt(old!, 0, 0)).toStrictEqual({
+      j: { ...json?.j, text: "Hello!", format: 2 },
+    });
     expect(textOf(old!)).toBe("Hello!");
     editorJsonOf(old!);
   });
+
+  test("a document written now keeps both changes", () => {
+    const [same] = createPeers($buildSame, 1);
+    for (const order of ["unbold first", "color first"] as const)
+      expect(unboldAndColor(same!.start, order)).toStrictEqual({
+        bold: false,
+        style: "color: red",
+      });
+  });
 });
+
+/**
+ * Two replicas of `json`: one unbolds the first text of the second
+ * paragraph, the other colors it, and the server applies them in `order`.
+ * Both editors must end the same. Returns the format and style of the text.
+ */
+function unboldAndColor(json: JsonDoc, order: "unbold first" | "color first") {
+  const unbold = createPeer(json);
+  const color = createPeer(json);
+  update(unbold, () => $textAt(1, 0).toggleFormat("bold"));
+  update(color, () => $textAt(1, 0).setStyle("color: red"));
+  const [first, second] =
+    order === "unbold first" ? [unbold, color] : [color, unbold];
+  const rebased = serverOrder(first, second);
+  expect(editorJsonOf(first)).toStrictEqual(editorJsonOf(rebased));
+  return rebased.editor
+    .getEditorState()
+    .read(() => ({
+      bold: $textAt(1, 0).hasFormat("bold"),
+      style: $textAt(1, 0).getStyle(),
+    }));
+}
