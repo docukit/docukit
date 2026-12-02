@@ -220,6 +220,15 @@ describe("text nodes that two people split at the same time", () => {
     ]);
   });
 
+  test("formats of separate letters keep the order of the letters and both formats", () => {
+    // The rest after each format moves only the letters still in its text:
+    // it does not take the other person's new text nodes with it.
+    const runs = ["A", "B{1}", "C", "D{2}", "EF"];
+    expect(
+      serverOrders("ABCDEF", formatAt(1, 2), formatAt(3, 4, "italic")),
+    ).toStrictEqual([runs, runs]);
+  });
+
   test("a format of the start of a text node moves only the letters it formats", () => {
     const [a] = createTextPeers("The fox jumped.");
     const node = a!.doc.root.first!.first!;

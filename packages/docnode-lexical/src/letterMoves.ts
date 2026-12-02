@@ -36,7 +36,13 @@ type Change = {
  * of `source` (from `start`), or new letters (`text`).
  */
 type Segment = { at: number } & (
-  | { source: Change; start: number; length: number }
+  | {
+      source: Change;
+      start: number;
+      length: number;
+      /** A move of one text (see `$markSplitRests`). */
+      oneText?: true;
+    }
   | { text: string }
 );
 
@@ -82,9 +88,39 @@ const MAX_MATCHES = 10_000;
  */
 export function $planLetterMoves(update: Update): LetterMoves | undefined {
   const keptAt = $keepUnformatted(update);
-  const moves = plan($textChanges(update), keptAt);
-  if (!moves || !rekey(moves, update.keyBinding)) return moves;
-  return plan($textChanges(update), keptAt);
+  let moves = plan($textChanges(update), keptAt);
+  if (moves && rekey(moves, update.keyBinding))
+    moves = plan($textChanges(update), keptAt);
+  if (moves) $markSplitRests(moves);
+  return moves;
+}
+
+/**
+ * When Lexical formats a part of a text node, the rest after it goes, in the
+ * old format, to a new node right after it. Its move is a move of one text
+ * (`moveTo`'s `oneText`): if another person split the same text at the same
+ * time, the move does not cross their new nodes and take their letters with
+ * it. Other moves (a merge, the letters a format changes, Enter) take the
+ * letters of the siblings between (see `partsOf` in DocNode).
+ */
+function $markSplitRests(moves: LetterMoves) {
+  for (const { change, segments } of moves.receivers) {
+    const last = segments.at(-1);
+    if (change.docNode || !last || !("source" in last)) continue;
+    const { source } = last;
+    const node = $getNodeByKey(change.key);
+    const split = $getNodeByKey(source.key);
+    if (
+      source.docNode &&
+      $isTextNode(node) &&
+      $isTextNode(split) &&
+      split.isAttached() &&
+      node.getParent() === split.getParent() &&
+      last.start + last.length === source.old.length &&
+      hasTextPropsOf(node, source.docNode)
+    )
+      last.oneText = true;
+  }
 }
 
 /**
@@ -384,8 +420,14 @@ export function moveLetters(
         target.insert(segment.at, segment.text);
         continue;
       }
-      const { source, start, length } = segment;
-      textOf(source).moveTo(indexIn(source, start), length, target, segment.at);
+      const { source, start, length, oneText } = segment;
+      textOf(source).moveTo(
+        indexIn(source, start),
+        length,
+        target,
+        segment.at,
+        { oneText: oneText ?? false },
+      );
       const ranges = gone.get(source);
       if (ranges) ranges.push([start, length]);
       else gone.set(source, [[start, length]]);
