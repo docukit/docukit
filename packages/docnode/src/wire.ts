@@ -638,6 +638,7 @@ export function encodeOperations(draft: DraftOperations): Operations {
       continue;
     }
     // The inserts after it that go in its row (see the format above).
+    const from = i;
     let starts = startOf(op[1], expected, batch);
     let text = op[4];
     let last = op;
@@ -650,7 +651,7 @@ export function encodeOperations(draft: DraftOperations): Operations {
       run = ordered[++i + 1];
     }
     rows.push(letterRowOf(op, starts, text, batch));
-    for (let k = ordered.indexOf(op); k <= i; k++) raiseOf(batch, ordered[k]!);
+    for (let k = from; k <= i; k++) raiseOf(batch, ordered[k]!);
     expected = idAfter(last[1], last[4].length);
   }
   if (patch) rows.push(patch);
