@@ -58,7 +58,7 @@ export function $letterSelection(
 /**
  * A point as presence and the undo manager keep it (see
  * `PresenceSelection`): its DocNode and offset, and the letters around it.
- * `undefined` if its node has no DocNode yet.
+ * `undefined` if its node is not there or has no DocNode yet.
  */
 export function $presencePoint(
   point: PointType,
@@ -66,7 +66,7 @@ export function $presencePoint(
   keyBinding: KeyBinding,
 ): PresenceSelection["anchor"] | undefined {
   const key = keyBinding.lexicalKeyToDocNodeId.get(point.key);
-  if (key === undefined) return undefined;
+  if (key === undefined || !$getNodeByKey(point.key)) return undefined;
   const letters = doc && $lettersAt(point, doc, keyBinding);
   return {
     key,
@@ -107,7 +107,9 @@ function $lettersAt(
   const text = docNode.state.t;
   // A text node that Lexical merged with the next one (see `Normalized`)
   // has another text: its offsets are not those of the letters.
-  if (point.getNode().getTextContentSize() !== text.length) return none;
+  const node = $getNodeByKey(point.key);
+  if (!$isTextNode(node) || node.getTextContentSize() !== text.length)
+    return none;
   const { offset } = point;
   return {
     prev: offset > 0 ? text.idAt(offset - 1) : undefined,
