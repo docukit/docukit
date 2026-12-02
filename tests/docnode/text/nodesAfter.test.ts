@@ -78,6 +78,10 @@ function insertOf(doc: Doc, edit: () => void) {
   return insert;
 }
 
+/** Whether `item` of a batch is a row in brackets with `tag`. */
+const isTag = (item: unknown, tag: number) =>
+  Array.isArray(item) && item[0] === tag;
+
 /** The server and both replicas end with `result`. */
 function expectRace(
   setup: (doc: Doc) => void,
@@ -187,6 +191,54 @@ describe("the row of nodes inserted after a letter", () => {
     const list = insertOf(doc, () => body.insertNodesAfter(1, loose(doc), old));
     expect([alone[1].length, list[1].length]).toStrictEqual([1, 2]);
     for (const op of [alone, list]) expect(op[5]).toMatch(/\./);
+  });
+
+  test("leaves out a letter right before the letters that the next move takes", () => {
+    const doc = orderedServer(boxOf("abc")).replica();
+    const [box, piece] = [doc.root.first!.id, pieceAt(doc, 0).id];
+    const split = batchOf(doc, () => splitAt(1)(doc));
+    // `9` in place of `4`: the letter before "b", where the move starts.
+    expect(split[1]).toStrictEqual([9, "p", box, piece]);
+    const a = insertOf(doc, () => insertAfter(0)(doc))[5];
+    expect(decode(split)[0][0]).toStrictEqual([
+      0,
+      [[split[0], "p"]],
+      box,
+      piece,
+      0,
+      a,
+    ]);
+  });
+
+  test("leaves out the letter of each insert before the same move", () => {
+    const server = orderedServer(boxOf("abc"));
+    const doc = server.replica();
+    const body = pieceAt(doc, 0).state.body;
+    const batch = batchOf(doc, () => {
+      const [first, second] = [loose(doc), loose(doc)];
+      body.insertNodesAfter(0, first);
+      body.insertNodesAfter(0, second);
+      body.moveTo(1, 2, second.state.body, 0);
+    });
+    const tags = batch.filter((item) => item === 9 || isTag(item, 9));
+    expect(tags).toHaveLength(2);
+    const other = server.replica();
+    const a = insertOf(other, () => insertAfter(0)(other))[5];
+    const inserts = decode(batch)[0].filter((op) => op[0] === 0);
+    expect(inserts.map((op) => op[5])).toStrictEqual([a, a]);
+  });
+
+  test("names a letter that is not right before the letters the move takes", () => {
+    const doc = orderedServer(boxOf("abc")).replica();
+    const [box, piece] = [doc.root.first!.id, pieceAt(doc, 0).id];
+    const body = pieceAt(doc, 0).state.body;
+    const batch = batchOf(doc, () => {
+      const next = loose(doc);
+      body.insertNodesAfter(0, next);
+      body.moveTo(2, 1, next.state.body, 0);
+    });
+    const a = decode(batch)[0][0]![5];
+    expect(batch[1]).toStrictEqual([4, "p", box, piece, 0, a]);
   });
 
   test("of a subtree names the letter in its first row only", () => {
