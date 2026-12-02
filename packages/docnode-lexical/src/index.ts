@@ -18,7 +18,7 @@ export function syncLexicalWithDoc(
   options?: syncLexicalWithDocPresenceOptions,
 ): () => void {
   // The text nodes Lexical normalized while applying the document.
-  const normalized: Normalized = new Set();
+  const normalized: Normalized = { keys: new Set(), merges: new Map() };
 
   // 1. Set Lexical content to match DocNode and build key binding
   const keyBinding = initializeEditorFromDoc(editor, doc, normalized);
@@ -54,6 +54,7 @@ export function syncLexicalWithDoc(
     offUndoManager();
     keyBinding.lexicalKeyToDocNodeId.clear();
     keyBinding.docNodeIdToLexicalKey.clear();
-    normalized.clear();
+    normalized.keys.clear();
+    normalized.merges.clear();
   };
 }

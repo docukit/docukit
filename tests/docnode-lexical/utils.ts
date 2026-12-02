@@ -238,22 +238,27 @@ export function sync(peers: Peer[]) {
       for (const to of peers) if (to !== from) apply(to, batch);
     from.sent.length = 0;
   }
+  for (const peer of peers) peer.start = peer.doc.toJSON();
 }
 
 /**
  * Base mode: the server applies the batches of `first`, then those of
  * `second`, on the document both started from. `first` gets the batches of
  * `second` on top of its own; `second` starts again from that document,
- * applies the batches of `first`, then its own pending ones on top. Returns
- * that new replica of `second`, which has the server's document.
+ * applies the batches of `first`, then its own pending ones on top; the
+ * `others` get both. Returns that new replica of `second`, which has the
+ * server's document.
  */
-export function serverOrder(first: Peer, second: Peer): Peer {
+export function serverOrder(
+  first: Peer,
+  second: Peer,
+  others: Peer[] = [],
+): Peer {
   const rebased = createPeer(second.start);
-  for (const batch of first.sent) apply(rebased, batch);
-  for (const batch of second.sent) {
-    apply(first, batch);
-    apply(rebased, batch);
-  }
+  for (const batch of first.sent)
+    for (const to of [rebased, ...others]) apply(to, batch);
+  for (const batch of second.sent)
+    for (const to of [first, rebased, ...others]) apply(to, batch);
   first.sent.length = 0;
   second.sent.length = 0;
   return rebased;

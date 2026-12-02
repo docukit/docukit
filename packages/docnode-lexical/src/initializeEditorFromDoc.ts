@@ -31,7 +31,13 @@ export function initializeEditorFromDoc(
   const offNormalized = editor.registerUpdateListener(
     ({ editorState, normalizedNodes, dirtyLeaves }) => {
       editorState.read(() =>
-        $recordNormalized(normalized, keyBinding, normalizedNodes, dirtyLeaves),
+        $recordNormalized(
+          doc,
+          normalized,
+          keyBinding,
+          normalizedNodes,
+          dirtyLeaves,
+        ),
       );
     },
   );

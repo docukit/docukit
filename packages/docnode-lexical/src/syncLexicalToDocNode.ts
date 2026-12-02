@@ -23,7 +23,11 @@ import {
   type LetterMoves,
 } from "./letterMoves.js";
 import { SKIP_UNDO_TAG } from "./constants.js";
-import { $recordNormalized, type Normalized } from "./normalization.js";
+import {
+  $joinMerged,
+  $recordNormalized,
+  type Normalized,
+} from "./normalization.js";
 import type { KeyBinding } from "./types.js";
 
 // Track which editor is currently making changes to prevent reapplying own changes
@@ -64,6 +68,7 @@ export function syncLexicalToDocNode(
       if (tags.has(COLLABORATION_TAG)) {
         editorState.read(() =>
           $recordNormalized(
+            doc,
             normalized,
             keyBinding,
             normalizedNodes,
@@ -99,7 +104,7 @@ export function syncLexicalToDocNode(
               removed: [],
               forced: new Set(),
             };
-            if (normalized.size > 0) $addNormalized(sync, normalized);
+            if (normalized.keys.size > 0) $addNormalized(sync, normalized);
             // Structure first, letters next (both DocNodes of a move must
             // be in the document), deletes last.
             sync.letterMoves = $planLetterMoves(sync);
@@ -154,10 +159,12 @@ type Sync = {
 
 /**
  * Adds the text nodes Lexical merged or removed while applying the document
- * (see `Normalized`) to the update: their letters move to the node that got
- * them, and the DocNodes of the removed ones are deleted.
+ * (see `Normalized`) to the update: the letters of the merged ones move to
+ * the node they were merged into (see `$joinMerged`), and the DocNodes of
+ * the removed ones are deleted.
  */
 function $addNormalized(sync: Sync, normalized: Normalized) {
+  $joinMerged(sync.doc, normalized);
   const dirtyElements = new Map(sync.dirtyElements);
   const dirtyLeaves = new Set(sync.dirtyLeaves);
   const $addParent = (key: NodeKey | undefined) => {
@@ -166,7 +173,7 @@ function $addNormalized(sync: Sync, normalized: Normalized) {
     for (let node = $getNodeByKey(key); node; node = node.getParent())
       dirtyElements.set(node.getKey(), true);
   };
-  for (const key of normalized) {
+  for (const key of normalized.keys) {
     const node = $getNodeByKey(key);
     dirtyLeaves.add(key);
     if (node?.isAttached()) {
@@ -177,7 +184,8 @@ function $addNormalized(sync: Sync, normalized: Normalized) {
     const parent = docNodeOf(key, sync)?.parent;
     $addParent(parent && sync.keyBinding.docNodeIdToLexicalKey.get(parent.id));
   }
-  normalized.clear();
+  normalized.keys.clear();
+  normalized.merges.clear();
   sync.dirtyElements = dirtyElements;
   sync.dirtyLeaves = dirtyLeaves;
 }

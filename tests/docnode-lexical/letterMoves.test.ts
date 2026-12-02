@@ -1,4 +1,4 @@
-import { syncLexicalWithDoc } from "@docukit/docnode-lexical";
+import { LexicalDocNode, syncLexicalWithDoc } from "@docukit/docnode-lexical";
 import {
   $createParagraphNode,
   $createTextNode,
@@ -10,6 +10,7 @@ import {
 import { describe, expect, test } from "vitest";
 
 import {
+  $paragraphAt,
   $textAt,
   createLegacyTextPeers,
   createLexicalDoc,
@@ -20,6 +21,7 @@ import {
   docTextsOf,
   letterOperationsSent,
   paragraphsOf,
+  serverOrder,
   sync,
   update,
   type Peer,
@@ -187,22 +189,50 @@ describe("letters that go to another text node keep their ids", () => {
 
 describe("text nodes that Lexical merges while it applies a change", () => {
   /**
-   * Replicas of "one" in italic and "two" in bold. A removes the italic and
-   * B the bold: once both changes are applied, Lexical merges the two nodes.
+   * Replicas of a paragraph per pair of texts, the first in italic and the
+   * second in bold. A removes the italic and B the bold: once both changes
+   * are applied, Lexical merges the two nodes of each paragraph.
    */
-  const createMergingPeers = (count: number) => {
+  const createMergingPeers = (
+    count: number,
+    pairs: [string, string][] = [["one", "two"]],
+  ) => {
     const peers = createPeers(() => {
       $getRoot().append(
-        $createParagraphNode().append(
-          $createTextNode("one").toggleFormat("italic"),
-          $createTextNode("two").toggleFormat("bold"),
+        ...pairs.map(([first, second]) =>
+          $createParagraphNode().append(
+            $createTextNode(first).toggleFormat("italic"),
+            $createTextNode(second).toggleFormat("bold"),
+          ),
         ),
       );
     }, count);
-    format(peers[0]!, [0, 0], 0, 3, "italic");
-    format(peers[1]!, [0, 1], 0, 3, "bold");
+    pairs.forEach(([first, second], paragraph) => {
+      format(peers[0]!, [paragraph, 0], 0, first.length, "italic");
+      format(peers[1]!, [paragraph, 1], 0, second.length, "bold");
+    });
     return peers;
   };
+
+  /**
+   * Merging peers A, B and C of `pairs`, in sync: B and C edit at once. For
+   * each order a server can give their batches, the paragraphs of A, and of
+   * B and C once they have the server's document.
+   */
+  const afterServerOrders = (
+    pairs: [string, string][],
+    editB: (peer: Peer) => void,
+    editC: (peer: Peer) => void,
+  ) =>
+    [false, true].map((cFirst) => {
+      const [a, b, c] = createMergingPeers(3, pairs);
+      sync([a!, b!, c!]);
+      editB(b!);
+      editC(c!);
+      const [first, second] = cFirst ? [c!, b!] : [b!, c!];
+      const rebased = serverOrder(first, second, [a!]);
+      return [a!, first, rebased].map(paragraphsOf);
+    });
 
   test("are merged in the document by the next local edit", () => {
     const [a, b] = createMergingPeers(2);
@@ -221,5 +251,62 @@ describe("text nodes that Lexical merges while it applies a change", () => {
     typeIn(c!, [0, 1], 2, "X");
     sync([a!, b!, c!]);
     expectBoth([a!, b!, c!], ["onetwXo"]);
+  });
+
+  test("leave the editor when another person deletes them", () => {
+    const [a, b, c] = createMergingPeers(3);
+    sync([a!, b!, c!]);
+    update(c!, () => $paragraphAt(0).clear());
+    sync([a!, b!, c!]);
+    expectBoth([a!, b!, c!], [""]);
+    expect(docTextsOf(a!)).toStrictEqual([[]]);
+    update(b!, () => $paragraphAt(0).select().insertText("!"));
+    sync([a!, b!, c!]);
+    expectBoth([a!, b!, c!], ["!"]);
+  });
+
+  test("get a node inserted next to one of them before it moves", () => {
+    const [a, b, c] = createMergingPeers(3, [
+      ["one", "two"],
+      ["three", "four"],
+    ]);
+    // A batch of the document alone: insert "new" after "two", then move
+    // "two" to the end of the second paragraph.
+    const two = c!.doc.root.first!.last!;
+    const added = c!.doc.createNode(LexicalDocNode);
+    if (!two.is(LexicalDocNode)) throw new Error("Expected a text DocNode");
+    added.state.j.set(two.state.j.get());
+    added.state.t.insert(0, "new");
+    two.insertAfter(added);
+    two.move(c!.doc.root.last!, "append");
+    c!.doc.forceCommit();
+    sync([a!, b!, c!]);
+    expectBoth([a!, b!, c!], ["onenew", "threefourtwo"]);
+  });
+
+  test("keep what two people type in different ones at once", () => {
+    const pairs: [string, string][] = [
+      ["one ", "the"],
+      ["two ", "the"],
+    ];
+    const typeInFirst = (peer: Peer) => typeIn(peer, [0, 0], 5, "X");
+    const typeInSecond = (peer: Peer) => typeIn(peer, [1, 0], 7, "!");
+    const paragraphs = ["one tXhe", "two the!"];
+    expect(afterServerOrders(pairs, typeInSecond, typeInFirst)).toStrictEqual([
+      [paragraphs, paragraphs, paragraphs],
+      [paragraphs, paragraphs, paragraphs],
+    ]);
+  });
+
+  test("keep what two people type in the same merged node at once", () => {
+    const typeInOne = (peer: Peer) => typeIn(peer, [0, 0], 1, "X");
+    const typeInTwo = (peer: Peer) => typeIn(peer, [0, 0], 5, "Y");
+    const paragraphs = ["oXnetwYo"];
+    expect(
+      afterServerOrders([["one", "two"]], typeInOne, typeInTwo),
+    ).toStrictEqual([
+      [paragraphs, paragraphs, paragraphs],
+      [paragraphs, paragraphs, paragraphs],
+    ]);
   });
 });
