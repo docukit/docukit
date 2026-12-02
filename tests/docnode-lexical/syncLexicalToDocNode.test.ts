@@ -231,9 +231,8 @@ describe("lexical to docnode sync", () => {
 
     // Should sync to DocNode synchronously
     expect(doc.root.first).toBeDefined();
-    const docChild = doc.root.first!;
-    expect(docChild.is(LexicalDocNode)).toBe(true);
-    expect((docChild as DocNode<typeof LexicalDocNode>).state.y.get()).toBe(
+    const docChild = doc.root.first;
+    expect(docChild?.is(LexicalDocNode) && docChild.state.y.get()).toBe(
       "paragraph",
     );
   });
@@ -299,14 +298,14 @@ describe("lexical to docnode sync", () => {
 
     // Verify structure in DocNode
     expect(doc.root.first).toBeDefined();
-    const docParagraph = doc.root.first as DocNode<typeof LexicalDocNode>;
-    expect(docParagraph.is(LexicalDocNode)).toBe(true);
+    const docParagraph = doc.root.first;
+    expect(docParagraph?.is(LexicalDocNode)).toBe(true);
 
     // Only what is not Lexical's usual value is stored.
-    expect(docParagraph.toJSON()[2]).toStrictEqual({ y: "paragraph" });
-    const docText = docParagraph.first as DocNode<typeof LexicalDocNode>;
-    expect(docText.is(LexicalDocNode)).toBe(true);
-    expect(docText.toJSON()[2]).toStrictEqual({ t: "Hello, world!" });
+    expect(docParagraph?.toJSON()[2]).toStrictEqual({ y: "paragraph" });
+    const docText = docParagraph?.first;
+    expect(docText?.is(LexicalDocNode)).toBe(true);
+    expect(docText?.toJSON()[2]).toStrictEqual({ t: "Hello, world!" });
   });
 
   test("add multiple paragraphs", () => {
