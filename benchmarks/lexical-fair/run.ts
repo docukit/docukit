@@ -234,6 +234,27 @@ async function main() {
       subjects: specs.map(({ kind, name, label }) => ({ kind, name, label })),
       stageMs: {},
     };
+  // A partial run (`--only`) keeps the saved results of the stages it does not run, so `--only correctness` never
+  // wipes the sizes and timings.
+  const previous = readJson(join(outDir, "results.json"));
+  const carried: Record<string, string> = {};
+  if (
+    previous !== undefined &&
+    JSON.stringify(previous.subjects) === JSON.stringify(results.subjects)
+  ) {
+    const savedAt = String(
+      (previous.meta as { generatedAt?: unknown } | undefined)?.generatedAt,
+    );
+    const savedStageMs = (previous.stageMs ?? {}) as Record<string, number>;
+    for (const stage of STAGES) {
+      if (options.only.has(stage) || previous[stage] === undefined) continue;
+      results[stage] = previous[stage];
+      if (savedStageMs[stage] !== undefined)
+        results.stageMs[stage] = savedStageMs[stage];
+      carried[stage] = savedAt;
+    }
+  }
+  (results.meta as Record<string, unknown>).carriedOver = carried;
   const save = () =>
     writeFileSync(
       join(outDir, "results.json"),

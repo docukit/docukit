@@ -22,7 +22,7 @@ type Outcome = {
 type CaseResult = { id: string; outcomes: Outcome[] };
 type CatalogEntry = {
   id: string;
-  suite: "races" | "battery";
+  suite: "races" | "battery" | "peritext";
   title: string;
   source: string;
   story: string;
@@ -154,11 +154,15 @@ function correctnessRows(
   const cases = correctness?.cases ?? [];
   const races = cases.filter((result) => result.id.startsWith("races/"));
   const battery = cases.filter((result) => result.id.startsWith("battery/"));
+  const peritext = cases.filter((result) => result.id.startsWith("peritext/"));
   const random = correctness?.random ?? [];
   const intentOk = (seed: Seed) =>
     seed.lost === 0 && seed.duplicated === 0 && seed.undoneStillPresent === 0;
   const kindOf = (id: string): Kind => classification[id]?.kind ?? "objective";
   const objective = cases.filter((result) => kindOf(result.id) === "objective");
+  const peritextObjective = peritext.filter(
+    (result) => kindOf(result.id) === "objective",
+  );
   return {
     races: `${races.filter(racePagePass).length}/${races.length}`,
     battery: `${battery.filter(casePass).length}/${battery.length}`,
@@ -166,6 +170,8 @@ function correctnessRows(
     randomConverged: `${random.filter((seed) => seed.converged).length}/${random.length}`,
     randomIntent: `${random.filter(intentOk).length}/${random.length}`,
     randomLost: `${random.reduce((sum, seed) => sum + seed.lost, 0)} lost, ${random.reduce((sum, seed) => sum + seed.duplicated, 0)} duplicated (of ${random.reduce((sum, seed) => sum + seed.expected, 0)} typed)`,
+    peritext: `${peritext.filter(casePass).length}/${peritext.length}`,
+    peritextObjective: `${peritextObjective.filter(casePass).length}/${peritextObjective.length}`,
     objective: `${objective.filter(casePass).length}/${objective.length}`,
   };
 }
@@ -197,6 +203,12 @@ export async function writeReport(outDir: string, results: Results) {
         `- Tree \`${name}\`: ${tree.head.slice(0, 8)} "${tree.subject}"${tree.dirty ? " (uncommitted changes in packages/docnode*)" : ""}, sources ${tree.srcHash}.`,
     ),
     "",
+    ...Object.entries(
+      (meta.carriedOver ?? {}) as Record<string, string>,
+    ).flatMap(([stage, savedAt], index, all) => [
+      `- The ${stage} results are carried over from the run of ${savedAt}; they were not measured again in this run.`,
+      ...(index === all.length - 1 ? [""] : []),
+    ]),
     "Base mode: one emulated central server orders every batch (README, How delivery works). Bytes: DocNode = the JSON it stores and sends; Yjs = its binary update, stored as a server stores it (gc on). Sizes are exact for these seeded inputs. Times: fresh processes, 2 unrecorded passes then 1 measured pass each, mean ± 95 % interval over rounds; lower is better.",
     "",
     "## Summary",
@@ -217,6 +229,11 @@ export async function writeReport(outDir: string, results: Results) {
     );
     add("Battery: pass in every order", (s) => rowsFor(s).battery);
     add("Battery: converge in every order", (s) => rowsFor(s).batteryConverged);
+    add("Peritext: pass in every order", (s) => rowsFor(s).peritext);
+    add(
+      "Peritext: objective cases (classification.ts): pass",
+      (s) => rowsFor(s).peritextObjective,
+    );
     add("Random histories: converge", (s) => rowsFor(s).randomConverged);
     add(
       "Random histories: intention respected",
@@ -489,7 +506,7 @@ export async function writeCatalog(outDir: string, results: Results) {
   const lines = [
     "# Lexical fair benchmark: case catalog",
     "",
-    `Generated ${String(results.meta?.generatedAt)} for ${subjects.map((subject) => subject.label).join(" and ")}. One section per case: what the peers do, the expected result as the case states it, and each subject's final document in each server order ("a>b" = A's batches reach the server first). Races show the race page's raw notation; battery cases show neighbour text nodes of the same format joined. "pass" = matches the expected result, every peer has the same document, and no error.`,
+    `Generated ${String(results.meta?.generatedAt)} for ${subjects.map((subject) => subject.label).join(" and ")}. One section per case: what the peers do, the expected result as the case states it, and each subject's final document in each server order ("a>b" = A's batches reach the server first). Races show the race page's raw notation; battery and Peritext cases show neighbour text nodes of the same format joined. "pass" = matches the expected result, every peer has the same document, and no error.`,
     "",
   ];
   for (const entry of catalog) {
@@ -560,6 +577,8 @@ export async function writeCompareReport(outDir: string, results: Results) {
           [
             ["Races (page rule)", "races"],
             ["Battery: pass in every order", "battery"],
+            ["Peritext: pass in every order", "peritext"],
+            ["Peritext: objective cases: pass", "peritextObjective"],
             ["Random histories: converge", "randomConverged"],
             ["Random histories: intention respected", "randomIntent"],
             ["Random histories: words", "randomLost"],

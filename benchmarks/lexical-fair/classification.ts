@@ -1,4 +1,4 @@
-// How each case counts in the report (filled by hand). Every case id of the battery and the races is here.
+// How each case counts in the report (filled by hand). Every case id of the races, the battery and the Peritext cases is here.
 //   objective   the expected result is the only reasonable one: counted as pass / fail.
 //   subjective  more than one result is reasonable: shown in the report, never counted.
 //   not-base    the case does not apply to Base mode (one central server): shown, never counted.
@@ -249,5 +249,99 @@ export const classification: Record<string, { kind: CaseKind; why: string }> = {
   "battery/delete-block-while-moved": {
     kind: "objective",
     why: "Deleting is an explicit intent; moving does not ask to keep the block.",
+  },
+  "peritext/handles-concurrent-deletion-and-insertion": {
+    kind: "objective",
+    why: "Concurrent edits with one reasonable result; no edit or format is lost.",
+  },
+  "peritext/merges-concurrent-overlapping-bold-and-italic": {
+    kind: "objective",
+    why: "Concurrent edits with one reasonable result; no edit or format is lost.",
+  },
+  "peritext/merges-insert-at-end-of-doc-and-italic-to-end-of-doc": {
+    kind: "subjective",
+    why: "Whether a format grows over text inserted at its end at the same time is a convention.",
+  },
+  "peritext/merges-concurrent-bold-and-unbold": {
+    kind: "objective",
+    why: "Concurrent edits with one reasonable result; no edit or format is lost.",
+  },
+  "peritext/merges-concurrent-bold-and-unbold-where-unbold-is-inside-the-bold":
+    {
+      kind: "objective",
+      why: "Concurrent edits with one reasonable result; no edit or format is lost.",
+    },
+  "peritext/merges-concurrent-bold-and-unbold-where-unbold-is-one-character": {
+    kind: "objective",
+    why: "Concurrent edits with one reasonable result; no edit or format is lost.",
+  },
+  "peritext/span-growing-behavior-with-concurrent-edits-merges-concurrent-bold-and-insertion-at-the-mark-boundary":
+    {
+      kind: "subjective",
+      why: "Text typed exactly at a format boundary that another user changes at the same time can take either side; nothing is lost.",
+    },
+  "peritext/span-growing-behavior-with-concurrent-edits-handles-insertion-where-one-mark-ends-and-another-begins":
+    {
+      kind: "subjective",
+      why: "Text typed exactly at a format boundary that another user changes at the same time can take either side; nothing is lost.",
+    },
+  "peritext/span-growing-behavior-with-concurrent-edits-handles-an-insertion-at-a-boundary-between-bold-and-unbolded-spans":
+    {
+      kind: "subjective",
+      why: "Text typed exactly at a format boundary that another user changes at the same time can take either side; nothing is lost.",
+    },
+  "peritext/span-growing-behavior-with-concurrent-edits-handles-an-insertion-at-boundary-between-unbolded-and-bold-spans":
+    {
+      kind: "subjective",
+      why: "Text typed exactly at a format boundary that another user changes at the same time can take either side; nothing is lost.",
+    },
+  "peritext/span-growing-behavior-with-concurrent-edits-handles-concurrent-adjacent-formatting-ops":
+    {
+      kind: "objective",
+      why: "Concurrent edits with one reasonable result; no edit or format is lost.",
+    },
+  "peritext/handles-an-addmark-boundary-that-is-a-tombstone": {
+    kind: "subjective",
+    why: "Text typed exactly at a format boundary that another user changes at the same time can take either side; nothing is lost.",
+  },
+  "peritext/handles-an-insertion-into-a-deleted-span-with-mark": {
+    kind: "subjective",
+    why: "Accepted DocNode case: text typed inside a range another user deletes is lost.",
+  },
+  "peritext/handles-formatting-on-a-deleted-span": {
+    kind: "objective",
+    why: "Concurrent edits with one reasonable result; no edit or format is lost.",
+  },
+  "peritext/handles-formatting-on-a-single-deleted-character": {
+    kind: "objective",
+    why: "Concurrent edits with one reasonable result; no edit or format is lost.",
+  },
+  "peritext/handles-adding-a-mark-which-starts-and-ends-after-the-visible-sequence":
+    {
+      kind: "objective",
+      why: "Concurrent edits with one reasonable result; no edit or format is lost.",
+    },
+  "peritext/handles-adding-a-mark-which-starts-within-the-visible-sequence-but-ends-after-visible-sequence":
+    {
+      kind: "objective",
+      why: "Concurrent edits with one reasonable result; no edit or format is lost.",
+    },
+  "peritext/comments-overlaps-two-comments-from-different-users": {
+    kind: "objective",
+    why: "Both users' comments must survive on the overlap; no edit is lost.",
+  },
+  "peritext/links-arbitrarily-chooses-one-link-as-the-winner-when-fully-overlapping":
+    {
+      kind: "subjective",
+      why: "Overlapping links: one wins arbitrarily (tie-break in the Peritext suite).",
+    },
+  "peritext/links-arbitrarily-chooses-one-link-as-the-winner-when-partially-overlapping":
+    {
+      kind: "subjective",
+      why: "Overlapping links: one wins arbitrarily (tie-break in the Peritext suite).",
+    },
+  "peritext/links-converges-when-two-concurrent-links-end-at-the-same-place": {
+    kind: "subjective",
+    why: "Overlapping links: one wins arbitrarily (tie-break in the Peritext suite).",
   },
 };

@@ -12,7 +12,7 @@ export type Expected =
       test: (view: DocumentView) => boolean;
     };
 
-export type Suite = "races" | "battery";
+export type Suite = "races" | "battery" | "peritext";
 
 export type CaseDefinition = {
   /** Stable id: `<suite>/<slug>`. The classification file keys on it. */

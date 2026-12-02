@@ -4,7 +4,7 @@ This folder runs DocNode's Lexical binding (`packages/docnode` + `packages/docno
 [`@lexical/y`](https://github.com/facebook/lexical/tree/main/packages/lexical-y) (Yjs 14), with the same Lexical, the
 same cases and the same machine. It answers two questions:
 
-1. **Does the merge keep what people meant?** 26 races, 35 adversarial cases and 40 seeded random histories, each with
+1. **Does the merge keep what people meant?** 26 races, 35 adversarial cases, 21 Peritext formatting cases and 40 seeded random histories, each with
    the final document of every subject in every server order.
 2. **What does it cost?** Bytes on the wire and in storage (exact), and keystroke, load and save times.
 
@@ -16,11 +16,12 @@ build, lint, typecheck or CI (see [Not checked by the repo tools](#not-checked-b
 
 **Correctness** (`src/cases/`, one fresh process per subject):
 
-| Suite                 | Cases | Pass rule                                                                                                                                                                                                                                                                                                                                               |
-| --------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Races (`races/*`)     | 26    | The races of the published comparison page (18 from Lexical's `Races.test.ts`, 8 extra). Page rule: a race counts only if peer A's document matches the page's expected result in **both** server orders; `delete paragraph ‖ type in it` counts for nobody.                                                                                            |
-| Battery (`battery/*`) | 35    | The research battery (the union of four research suites, expectations fixed before anything ran), without its 7 direct-delivery cases. Pass = matches the expected result in **every** server order, every peer has the same document, no error.                                                                                                        |
-| Random histories      | 40    | Seeds 1–40. 3 peers, 5 rounds; each round every peer goes offline, runs 1–3 seeded commands (type a unique word, delete, bold, Enter, Backspace, move a paragraph, undo), then all sync in a seeded order. Reported: converge, intention respected (every typed word that was not undone is there exactly once, every undone word is gone), words lost. |
+| Suite                   | Cases | Pass rule                                                                                                                                                                                                                                                                                                                                               |
+| ----------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Races (`races/*`)       | 26    | The races of the published comparison page (18 from Lexical's `Races.test.ts`, 8 extra). Page rule: a race counts only if peer A's document matches the page's expected result in **both** server orders; `delete paragraph ‖ type in it` counts for nobody.                                                                                            |
+| Battery (`battery/*`)   | 35    | The research battery (the union of four research suites, expectations fixed before anything ran), without its 7 direct-delivery cases. Pass = matches the expected result in **every** server order, every peer has the same document, no error.                                                                                                        |
+| Peritext (`peritext/*`) | 21    | Concurrent formatting cases of the Peritext test suite, run as Lexical editor commands (see [Peritext cases](#peritext-cases)). Pass = matches the expected result in **every** server order, every peer has the same document, no error.                                                                                                               |
+| Random histories        | 40    | Seeds 1–40. 3 peers, 5 rounds; each round every peer goes offline, runs 1–3 seeded commands (type a unique word, delete, bold, Enter, Backspace, move a paragraph, undo), then all sync in a seeded order. Reported: converge, intention respected (every typed word that was not undone is there exactly once, every undone word is gone), words lost. |
 
 Every case runs in every server order: A first and B first (all 6 orders for the 3-peer cases). The report keeps
 peer A's final document for each order, so a human can judge it.
@@ -85,10 +86,28 @@ every edit is one undo step on both sides.
 | The "random histories without a server" rows (shuffled and duplicated delivery)                                                                                                                                                | Same reason.                                                                                                                                                                                                  |
 | DocSync's real client and server, `fake-indexeddb`, debounce                                                                                                                                                                   | Base mode needs only the order. The real stack added timing waits, a consolidation bug at 100+ operations (the research had to run its long offline case by direct delivery) and noise that is not the merge. |
 | "Bytes per letter with DocSync batches" and the "worst-case leftovers" churn row                                                                                                                                               | Not in the requested list; the first one measured DocSync's batching, not the binding.                                                                                                                        |
-| The Peritext cases                                                                                                                                                                                                             | They came from a JSON extracted from the Peritext repo at run time, outside this repo; not in the requested list.                                                                                             |
+| 10 of the 31 Peritext cases (2, 8–15, 24)                                                                                                                                                                                      | One user only: they test Lexical's own behavior, not merging. See [Peritext cases](#peritext-cases).                                                                                                          |
 
 The long offline case (2,000 edits by A while B is offline) now runs through the same server as every other case, in
 both orders. The research ran it by direct delivery, A first only.
+
+## Peritext cases
+
+21 of the 31 cases of the Peritext test suite ([inkandswitch/peritext](https://github.com/inkandswitch/peritext)) are in
+`src/cases/peritext-cases.json` (the fields are unchanged: title, initial text, pre-ops, the two users' operations, the
+expected spans, tie-break flag), so the run needs nothing outside this repo. `src/cases/peritext.ts` turns each one into
+Lexical editor commands, as the research did: an insert keeps the format of the left TextNode (as typing after a
+letter), `addMark` / `removeMark` become `formatText` (bold, italic), `$toggleLink` and `$wrapSelectionInMarkNode`
+(comment). The expected results are the Peritext repo's, unchanged. Where Peritext itself decides only by a tie-break
+between operation ids (bold against unbold, two inserts in the same place, two overlapping links), either winner is
+accepted, for every subject.
+
+Left out: cases 2, 8, 9, 10, 11, 12, 13, 14, 15 and 24 (1-based, in the order of the Peritext suite). They have one
+user only (no concurrent edit), so they test Lexical's own formatting behavior, not merging.
+
+Classification of the 21: 11 objective (1, 3, 5, 6, 7, 20, 23, 25, 26, 27, 28) and 10 subjective (4, 16, 17, 18, 19, 21,
+22, 29, 30, 31). Case 22 is the accepted DocNode case (text typed inside a range another user deletes is lost); the
+others are conventions of where text typed at a format boundary goes, or an arbitrary winner between two links.
 
 ## Commands
 
@@ -102,7 +121,7 @@ cd ../..
 git fetch origin main
 git worktree add --detach benchmarks/kevin-fair/trees/lexmain origin/main      # any ref; the folder name is the label
 node benchmarks/lexical-fair/run.ts trees/lexmain                              # correctness + sizes + timings, vs @lexical/y
-node benchmarks/lexical-fair/run.ts trees/lexmain --only correctness           # or sizes, timings, a comma list
+node benchmarks/lexical-fair/run.ts trees/lexmain --only correctness           # or sizes, timings, a comma list; the other saved stages are kept
 node benchmarks/lexical-fair/run.ts trees/lexmain --seeds 10 --rounds 3        # fewer random seeds / timing rounds
 node benchmarks/lexical-fair/run.ts --base trees/lexmain --new trees/mybranch  # BASE / NEW, without @lexical/y
 node benchmarks/lexical-fair/run.ts trees/lexmain --report                     # only rewrite the reports (after editing classification.ts)
@@ -157,10 +176,12 @@ M3 Pro, load average ~4 (below the core count in every process), thermal state c
 
 | Row                                                                 | `@lexical/y`          | DocNode main                       |
 | ------------------------------------------------------------------- | --------------------- | ---------------------------------- |
-| Objective cases (`classification.ts`, of 50)                        | **43/50**             | 12/50                              |
+| Objective cases (`classification.ts`, of 61)                        | **53/61**             | 15/61                              |
 | Races (page rule, of 26)                                            | **22/26**             | 6/26                               |
 | Battery: pass in every order (of 35)                                | **26/35**             | 9/35                               |
 | Battery: converge in every order                                    | 35/35                 | 35/35                              |
+| Peritext: pass in every order (of 21)                               | **15/21**             | 3/21                               |
+| Peritext: objective cases (of 11)                                   | **10/11**             | 3/11                               |
 | Random histories: converge (of 40)                                  | 40/40                 | 40/40                              |
 | Random histories: intention respected (of 40)                       | **38/40**             | 0/40                               |
 | Random histories: words lost / duplicated (of 401 typed)            | **0 / 3**             | 101 / 13                           |
@@ -177,6 +198,12 @@ M3 Pro, load average ~4 (below the core count in every process), thermal state c
 | Load 10,000 paragraphs                                              | 62.3 ± 7.5 ms         | 53.6 ± 7.7 ms (−14 %, no verdict)  |
 | Load the March doc                                                  | 0.69 ± 0.01 ms        | **0.52 ± 0.01 ms** (−24 %, better) |
 | Save after the session                                              | 32.3 ± 1.6 ms         | **4.08 ± 0.46 ms** (−87 %, better) |
+
+Peritext: DocNode main passes cases 5, 6 and 7 (bold against unbold on one range) and fails the other 18; every
+case converges and none throws. `@lexical/y` fails five cases that are
+subjective (16–19: text typed at a bold boundary that the other user changes; 30: two partly overlapping links) and one
+objective: 28, where both comments survive but the overlapping text "Peritext" is duplicated ("The PeritextPeritext editor"). It gives the same pass or fail per kept case as
+the research run (25/31 on all 31; the 10 left out all passed).
 
 DocNode main is far behind in intention because the binding stores each Lexical node's whole `exportJSON()`, text
 included, as one value: two concurrent edits of the same paragraph are two writes of one value, and the later one in
@@ -195,15 +222,15 @@ binding and this server's delivery: one rebase per sync instead of DocSync's bat
 
 ## Folder layout
 
-| Path                                                                                          | What it is                                                                                                           |
-| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `run.ts`                                                                                      | The command: lock, bundles, fresh processes, paired timing rounds, reports                                           |
-| `classification.ts`                                                                           | How each case counts (filled by hand)                                                                                |
-| `src/child.ts`                                                                                | The measured process: correctness, sizes or one timing round, for one subject                                        |
-| `src/server.ts`                                                                               | The emulated central server (Base mode)                                                                              |
-| `src/adapters/docnode.ts`, `yjs.ts`, `types.ts`                                               | The two subjects behind one interface                                                                                |
-| `src/cases/races.ts`, `battery.ts`, `randomized.ts`, `documents.ts`, `editing.ts`, `score.ts` | The cases, the seeded documents and sessions, the editor helpers and document notation, the race page's scoring rule |
-| `src/build.ts`, `src/report.ts`, `src/stats.ts`                                               | Bundling and bundle size, the Markdown reports, the statistics                                                       |
+| Path                                                                                                                                   | What it is                                                                                                           |
+| -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `run.ts`                                                                                                                               | The command: lock, bundles, fresh processes, paired timing rounds, reports                                           |
+| `classification.ts`                                                                                                                    | How each case counts (filled by hand)                                                                                |
+| `src/child.ts`                                                                                                                         | The measured process: correctness, sizes or one timing round, for one subject                                        |
+| `src/server.ts`                                                                                                                        | The emulated central server (Base mode)                                                                              |
+| `src/adapters/docnode.ts`, `yjs.ts`, `types.ts`                                                                                        | The two subjects behind one interface                                                                                |
+| `src/cases/races.ts`, `battery.ts`, `peritext.ts` (+ `peritext-cases.json`), `randomized.ts`, `documents.ts`, `editing.ts`, `score.ts` | The cases, the seeded documents and sessions, the editor helpers and document notation, the race page's scoring rule |
+| `src/build.ts`, `src/report.ts`, `src/stats.ts`                                                                                        | Bundling and bundle size, the Markdown reports, the statistics                                                       |
 
 ### Not checked by the repo tools
 

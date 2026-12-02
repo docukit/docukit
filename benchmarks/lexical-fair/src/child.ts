@@ -1,6 +1,6 @@
 // One measured process for one subject. run.ts bundles this file once per subject (`#subject` resolves to that
 // subject's adapter) and starts a fresh process for every command:
-//   node child.mjs correctness <out.json> [seeds]   the battery, the races and the seeded random histories
+//   node child.mjs correctness <out.json> [seeds]   the races, the battery, the Peritext cases and the seeded random histories
 //   node child.mjs sizes <out.json>                 exact bytes; run with --import seeded-random.ts (seeded ids)
 //   node child.mjs time:<group> <out.json>          one timing round: 2 unrecorded passes, then 1 measured pass
 // Measurement definitions are the research harness's (fair-comparison/child.ts).
@@ -33,6 +33,7 @@ import {
   type DocumentView,
   type PeerName,
 } from "./cases/editing.ts";
+import { PERITEXT_CASES } from "./cases/peritext.ts";
 import { RACE_CASES } from "./cases/races.ts";
 import {
   $execCommand,
@@ -307,10 +308,12 @@ function renderSteps(definition: CaseDefinition): string {
   return parts.join(" · ");
 }
 
+const CASES = [...RACE_CASES, ...BATTERY, ...PERITEXT_CASES];
+
 async function commandCorrectness(out: string, seeds: number) {
   const started = Date.now();
   const output: Record<string, unknown> = {};
-  output.catalog = [...RACE_CASES, ...BATTERY].map((definition) => ({
+  output.catalog = CASES.map((definition) => ({
     id: definition.id,
     suite: definition.suite,
     title: definition.title,
@@ -322,7 +325,7 @@ async function commandCorrectness(out: string, seeds: number) {
   }));
   const save = () => writeFileSync(out, JSON.stringify(output));
   const cases = [];
-  for (const definition of [...RACE_CASES, ...BATTERY]) {
+  for (const definition of CASES) {
     cases.push(await runCase(definition));
     output.cases = cases;
     save();
