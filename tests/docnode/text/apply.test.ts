@@ -1,5 +1,6 @@
 import {
   Doc,
+  mergeOperations,
   type Operations,
   _INTERNAL_decodeOperations as decode,
 } from "@docukit/docnode";
@@ -197,6 +198,23 @@ describe("applying letter rows", () => {
       expect(bodies(server)).toStrictEqual(expected);
     },
   );
+
+  test("a row of an older replica that types before the first letter still applies", () => {
+    const { log, replica } = orderedServer((doc) => paragraph(doc, "ab"));
+    const [ab] = decode(log[0]!)[0].filter((op) => op[0] === 4);
+    const a = ab![1];
+    const writer = replica();
+    const [head] = batchOf(writer, () =>
+      first(writer).state.body.insert(0, "X"),
+    );
+    // Before an insert at the start named its text, it named the letter
+    // after it: `",next|text"`.
+    const older: Operations = [head, `,${a}|X`];
+    const doc = replica();
+    doc.applyOperations(older);
+    expect(bodies(doc)).toStrictEqual(["Xab"]);
+    expect(mergeOperations(older)).toStrictEqual(older);
+  });
 
   test("a delete across texts, backwards, or of letters it does not have, is dropped", () => {
     const { log, replica } = orderedServer((doc) => {
