@@ -8,6 +8,7 @@ import {
   createPeers,
   nodeOperationsSent,
   paragraphsOf,
+  replicasInServerOrders,
   sync,
   update,
   type Peer,
@@ -86,5 +87,49 @@ describe("a node that moves keeps its DocNode", () => {
     sync([a!, b!]);
     expect(paragraphsOf(a!)).toStrictEqual(["onet!wo"]);
     expect(paragraphsOf(b!)).toStrictEqual(["onet!wo"]);
+  });
+
+  test("Backspace keeps the text nodes another person splits in the second paragraph", () => {
+    // "three" is bold: a plain "!" in it splits it in three text nodes.
+    const $setup = () => {
+      $getRoot().append(
+        $createParagraphNode().append($createTextNode("one")),
+        $createParagraphNode().append(
+          $createTextNode("two"),
+          $createTextNode("three").toggleFormat("bold"),
+          $createTextNode("four"),
+        ),
+      );
+    };
+    const backspace = (peer: Peer) =>
+      update(peer, () => $textAt(1).select(0, 0).deleteCharacter(true));
+    const typePlain = (peer: Peer) =>
+      update(peer, () => $textAt(1, 1).select(1, 1).insertText("!"));
+    const replicas = replicasInServerOrders($setup, backspace, typePlain);
+    expect(replicas.map(paragraphsOf)).toStrictEqual([
+      ["onetwot!hreefour"],
+      ["onetwot!hreefour"],
+    ]);
+  });
+
+  test("Enter keeps the text nodes another person splits after the cursor", () => {
+    const $setup = () => {
+      $getRoot().append(
+        $createParagraphNode().append(
+          $createTextNode("one"),
+          $createTextNode("two").toggleFormat("bold"),
+          $createTextNode("three"),
+        ),
+      );
+    };
+    const enter = (peer: Peer) =>
+      update(peer, () => $textAt(0).select(1, 1).insertParagraph());
+    const typePlain = (peer: Peer) =>
+      update(peer, () => $textAt(0, 1).select(1, 1).insertText("!"));
+    const replicas = replicasInServerOrders($setup, enter, typePlain);
+    expect(replicas.map(paragraphsOf)).toStrictEqual([
+      ["o", "net!wothree"],
+      ["o", "net!wothree"],
+    ]);
   });
 });

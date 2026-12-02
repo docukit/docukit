@@ -231,6 +231,24 @@ export function serverOrder(first: Peer, second: Peer): Peer {
   return rebased;
 }
 
+/**
+ * Two people edit replicas of the editor `$build` makes at once, `a` and
+ * `b`. Returns a replica with the server's document for each order a server
+ * can give their batches: `a` first, and `b` first.
+ */
+export function replicasInServerOrders(
+  $build: () => void,
+  a: (peer: Peer) => void,
+  b: (peer: Peer) => void,
+) {
+  return [false, true].map((bFirst) => {
+    const [peerA, peerB] = createPeers($build);
+    a(peerA!);
+    b(peerB!);
+    return bFirst ? serverOrder(peerB!, peerA!) : serverOrder(peerA!, peerB!);
+  });
+}
+
 /** Applies a batch of another replica to `to`. */
 function apply(to: Peer, batch: Operations) {
   applying.add(to);

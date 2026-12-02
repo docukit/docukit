@@ -206,10 +206,19 @@ function $reconcileChildren(
   }
 
   let prev: DocNode | undefined;
+  // How many of the next children moved with one before them.
+  let moving = 0;
   lexicalChildren.forEach((lexicalChild, i) => {
     let docNode = docNodes[i];
     if (docNode) {
-      if (!kept.has(i)) place(docNode, docParentNode, prev);
+      if (moving) moving--;
+      else if (!kept.has(i))
+        moving = place(
+          docNode,
+          docParentNode,
+          prev,
+          (next, k) => next === docNodes[i + k],
+        );
       $syncNodeContent(docNode, lexicalChild, sync);
     } else {
       docNode = $insertDocNode(lexicalChild, docParentNode, prev, sync);
@@ -224,13 +233,33 @@ function docNodeOf(lexicalNode: LexicalNode, { doc, keyBinding }: Sync) {
   return docNodeId === undefined ? undefined : doc.getNodeById(docNodeId);
 }
 
-/** Moves `docNode` under `parent`, right after `prev` or first. */
-function place(docNode: DocNode, parent: DocNode, prev: DocNode | undefined) {
-  if (prev) {
-    if (docNode.prev !== prev) docNode.move(prev, "after");
-  } else if (parent.first !== docNode) {
-    docNode.move(parent, "prepend");
+/**
+ * Moves `start` under `parent`, right after `prev` or first, with the
+ * siblings after it that `follows` takes (`k` from 1, `last` the one before
+ * `next`): one move of them all, so what another replica inserts between
+ * them at the same time goes with them (Backspace at the start of a
+ * paragraph moves its text nodes and deletes it). Returns how many siblings
+ * went with it.
+ */
+function place(
+  start: DocNode,
+  parent: DocNode,
+  prev: DocNode | undefined,
+  follows: (next: DocNode, k: number, last: DocNode) => boolean,
+) {
+  let end = start;
+  let count = 0;
+  for (let next = end.next; next && follows(next, count + 1, end); ) {
+    end = next;
+    next = end.next;
+    count++;
   }
+  if (prev) {
+    if (start.prev !== prev) start.to(end).move(prev, "after");
+  } else if (parent.first !== start) {
+    start.to(end).move(parent, "prepend");
+  }
+  return count;
 }
 
 /**
@@ -294,11 +323,20 @@ function $insertDocNode(
   }
 
   // From the top down and from left to right: a node's previous sibling is
-  // in place before it.
-  for (const [child, docNode, newParent, newPrev] of moved) {
-    place(docNode, newParent, newPrev);
+  // in place before it. Siblings that go right after each other into the
+  // same parent are one move (see `place`).
+  let moving = 0;
+  moved.forEach(([child, docNode, newParent, newPrev], i) => {
+    if (moving) moving--;
+    else
+      moving = place(docNode, newParent, newPrev, (next, k, last) => {
+        const after = moved[i + k];
+        return (
+          after?.[1] === next && after[2] === newParent && after[3] === last
+        );
+      });
     $syncNodeContent(docNode, child, sync);
-  }
+  });
 
   return newDocNode;
 }
