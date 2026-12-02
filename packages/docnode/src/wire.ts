@@ -17,11 +17,12 @@ import { ownId, ownKey } from "./utils.js";
 // plain JSON read on its own. For example, a bold letter typed in the middle
 // of a text node of a large document:
 //
-//   ["P9EkhUALr.vCp",[9,["l",2],-157540,-3],"@1,t|j",7,-237,-381,[2],3,"f",1]
-//    head            two new nodes after   "j" in    the letters    node 1
-//                    node -3 of node       node 1    after it go    is bold
-//                    -157540, after the    (text t)  to node 2
-//                    letter before -237
+//   ["P9EkhUALr.vCp",[9,["l",2],-157540,-3],"@1,t|j",7,"-1,t",-237,0,[2],3,"f",1]
+//    head             two new nodes after    "j" in   the rest of         node 1
+//                     node -3 of node        node 1   its text (-1:       is bold
+//                     -157540, after the     (text t) node -3) from
+//                     letter before -237              -237 goes to
+//                                                     node 2
 //
 // - `head` is the id of the first node or letter that the batch inserts, or
 //   else of the first node of the form `session.clock` (see `clockAt`) that
