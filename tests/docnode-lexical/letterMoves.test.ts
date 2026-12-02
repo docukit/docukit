@@ -232,6 +232,16 @@ describe("text nodes that two people split at the same time", () => {
       serverOrders("The fox jumped.", formatAt(0, 7), formatAt(4, 15)),
     ).toStrictEqual([all, all]);
   });
+
+  test("a format of the start of a text node that repeats it moves its start", () => {
+    const typeX = (peer: Peer) =>
+      update(peer, () => $textAt(0).select(1, 1).insertText("x"));
+    const runs = ["AxBC{1}", "ABC"];
+    expect(serverOrders("ABCABC", formatAt(0, 3), typeX)).toStrictEqual([
+      runs,
+      runs,
+    ]);
+  });
 });
 
 describe("text nodes that Lexical merges while it applies a change", () => {

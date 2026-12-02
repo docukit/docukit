@@ -81,10 +81,10 @@ const MAX_MATCHES = 10_000;
  * letters move: then each text is written with the cursor diff.
  */
 export function $planLetterMoves(update: Update): LetterMoves | undefined {
-  $keepUnformatted(update);
-  const moves = plan($textChanges(update));
+  const keptAt = $keepUnformatted(update);
+  const moves = plan($textChanges(update), keptAt);
   if (!moves || !rekey(moves, update.keyBinding)) return moves;
-  return plan($textChanges(update));
+  return plan($textChanges(update), keptAt);
 }
 
 /**
@@ -92,9 +92,13 @@ export function $planLetterMoves(update: Update): LetterMoves | undefined {
  * node and puts the rest, in the old format, in a new node. The DocNode goes
  * to the rest instead: only the letters whose format changes move, and a
  * format that another person gives the rest at the same time stays.
+ *
+ * Returns where the rest starts in the old text, by the key of its node: a
+ * text that repeats letters (`ABCABC`) has the rest at its start too.
  */
 function $keepUnformatted({ doc, keyBinding, dirtyLeaves }: Update) {
   const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+  const keptAt = new Map<NodeKey, number>();
   for (const key of dirtyLeaves) {
     const node = $getNodeByKey(key);
     const id = lexicalKeyToDocNodeId.get(key);
@@ -115,7 +119,9 @@ function $keepUnformatted({ doc, keyBinding, dirtyLeaves }: Update) {
     lexicalKeyToDocNodeId.delete(key);
     lexicalKeyToDocNodeId.set(rest.getKey(), id);
     docNodeIdToLexicalKey.set(id, rest.getKey());
+    keptAt.set(rest.getKey(), start.length);
   }
+  return keptAt;
 }
 
 /** The dirty text nodes whose length changed, or that left the editor. */
@@ -147,15 +153,25 @@ function $textChanges({ doc, keyBinding, dirtyLeaves }: Update): Change[] {
   return changes;
 }
 
-/** Matches the letters that left texts with the ones that appeared. */
-function plan(changes: Change[]): LetterMoves | undefined {
+/**
+ * Matches the letters that left texts with the ones that appeared. `keptAt`
+ * says where the letters a text keeps start in its old text, if known (see
+ * `$keepUnformatted`).
+ */
+function plan(
+  changes: Change[],
+  keptAt: Map<NodeKey, number>,
+): LetterMoves | undefined {
   const pool: Range[] = [];
   const sources: Source[] = [];
   for (const change of changes) {
     const { old, next = "" } = change;
     if (next.length >= old.length) continue;
     // Lexical keeps the start of a text in the node it splits.
-    const start = change.next === undefined ? 0 : occurrence(old, next);
+    const start =
+      change.next === undefined
+        ? 0
+        : (keptAt.get(change.key) ?? occurrence(old, next));
     if (start < 0) continue;
     if (start > 0) pool.push({ change, start: 0, end: start });
     if (start + next.length < old.length)
