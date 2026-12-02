@@ -78,7 +78,7 @@ class BannerNode extends ElementNode {
 }
 
 type SerializedCardNode = SerializedElementNode & {
-  meta: { title: string; ignored?: string };
+  meta: { title: string; ignored: string | undefined };
 };
 
 /** A custom element with an object prop that has an `undefined` prop. */
