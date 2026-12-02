@@ -1,3 +1,4 @@
+import { $wrapSelectionInMarkNode } from "@lexical/mark";
 import { $createParagraphNode, $createTextNode, $getRoot } from "lexical";
 import { describe, expect, test } from "vitest";
 
@@ -6,6 +7,7 @@ import {
   $textAt,
   createParagraphPeers,
   createPeers,
+  createTextPeers,
   nodeOperationsSent,
   paragraphsOf,
   replicasInServerOrders,
@@ -131,5 +133,16 @@ describe("a node that moves keeps its DocNode", () => {
       ["o", "net!wothree"],
       ["o", "net!wothree"],
     ]);
+  });
+
+  test("nodes inserted before a node arrive in their order", () => {
+    // A comment on the start of a text node: a mark and the rest of the text
+    // are inserted before it, and the text node moves into the mark.
+    const [a, b] = createTextPeers("The Peritext editor");
+    update(a!, () =>
+      $wrapSelectionInMarkNode($textAt(0).select(0, 12), false, "c"),
+    );
+    sync([a!, b!]);
+    expect(paragraphsOf(b!)).toStrictEqual(["The Peritext editor"]);
   });
 });
