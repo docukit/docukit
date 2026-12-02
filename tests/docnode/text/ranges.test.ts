@@ -164,8 +164,8 @@ describe("a move of letters that another replica split", () => {
       ["ab", "ecdf"],
     ],
     [
-      // "x" goes right before "d": the target is the start of a part.
-      "dropped, into its own parts",
+      // The last part is "xd", and "c" would go between "x" and "d".
+      "dropped, strictly into its own parts",
       (doc) => {
         paragraph(doc, "abcdef");
         paragraph(doc, "xyz");
@@ -178,6 +178,17 @@ describe("a move of letters that another replica split", () => {
       ["abc", "xdef", "yz"],
     ],
   ])("%s", (...race) => expectRace(...race));
+
+  test("leaves a part in place if the part before ends right there", () => {
+    const setup = (doc: Doc) => {
+      paragraph(doc, "abcd");
+      paragraph(doc, "XY");
+    };
+    const a = (doc: Doc) => bodyAt(doc, 0).moveTo(2, 2, bodyAt(doc, 1), 0);
+    const b = (doc: Doc) => bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 1), 0);
+    expectRace("", setup, a, b, ["a", "bcdXY"]);
+    expectRace("", setup, b, a, ["ad", "bcXY"]);
+  });
 });
 
 describe("a move of letters split into sibling texts", () => {
