@@ -1,7 +1,7 @@
 import type { Doc, DocNode } from "./main.js";
 import type { LettersInsert, LettersMove, TextRef } from "./operations.js";
 import type { StateDefinition, TextEngine } from "./types.js";
-import { MAX_CLOCK, numberToBase64 } from "./idGenerator.js";
+import { MAX_CLOCK, clockAt, numberToBase64 } from "./idGenerator.js";
 import { MAX_STORED_NODES, readIdColumns } from "./columns.js";
 import { textEngines, withTransaction } from "./utils.js";
 import { TextTree, type Leaf } from "./textTree.js";
@@ -1031,6 +1031,29 @@ export class TextMethods {
     });
   };
 
+  /**
+   * The id of the letter at `index`. The letter keeps it when it moves to
+   * another text, and it is gone when the letter is deleted (there are no
+   * tombstones). `doc.getLetterById` finds it again: a place in the text
+   * kept by its letters, as a Yjs relative position, which edits of other
+   * people around it do not shift (a cursor). The node must be in the
+   * document.
+   */
+  readonly idAt = (index: number) => {
+    const node = this._node;
+    if (!isAttached(node))
+      throw new Error("Only the letters of a node in the document have ids.");
+    const state = valueAt(node, this._key);
+    if (
+      !(state instanceof TextState) ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= state.length
+    )
+      throw outOfRange("index", index, this.length);
+    return letterAt(state, index);
+  };
+
   /** The change of this transaction (local, remote or undo), as a delta. */
   readonly changes = (): TextDelta => deltaOf(splicesOf(this._node, this._key));
 
@@ -1094,6 +1117,16 @@ const engine: TextEngine = {
   delete: (doc, start, end) => {
     const range = deletedBy(doc, start, end);
     if (range) deleteLetters(range.state, range.index, range.length);
+  },
+
+  letter: (doc, id) => {
+    // Not a `session.clock` id: no letter has it (`split` would throw for
+    // some of them, and the id can come from the network).
+    if (clockAt(id, id.lastIndexOf(".")) < 0) return undefined;
+    const letter = indexOf(doc, id);
+    if (!letter) return undefined;
+    const { node, key } = letter.state;
+    return { node, key, index: letter.index };
   },
 
   move: (doc, operation) => {

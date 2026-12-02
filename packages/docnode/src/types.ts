@@ -191,6 +191,11 @@ export type TextEngine = {
   delete(doc: Doc, start: string, end: string | 0): void;
   /** Applies a move of letters. */
   move(doc: Doc, operation: LettersMove): void;
+  /** Where the letter `id` is (see `Doc.getLetterById`). */
+  letter(
+    doc: Doc,
+    id: string,
+  ): { node: DocNode; key: string; index: number } | undefined;
   /**
    * Writes the `letters` column of a stored document (see `JsonDoc`), one
    * text at a time. `sessionIndex` gives the index in the stored `sessions`
