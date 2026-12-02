@@ -783,7 +783,9 @@ export function checkUndoManager(
           if (prev !== 0) expect(prev).toMatch(DOCNODE_ID());
           if (next !== 0) expect(next).toMatch(DOCNODE_ID());
           if (node) expect(node).toMatch(DOCNODE_ID());
-          expect(first).not.toBe(last);
+          // A `7` or `8` of one letter names it as `last` too (see `moveTo`'s
+          // `oneText`).
+          if (op[0] === 6) expect(first).not.toBe(last);
           break;
         }
         case 4: {

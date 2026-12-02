@@ -858,11 +858,13 @@ type Part = { state: TextState; index: number; length: number };
  * - `7` and `8` name the text of their letters when they were made, the
  *   `sourceKey` of `source`. While `last` is still in it, the move goes on
  *   to its end: it also takes the letters that other replicas typed after
- *   `last` at the same time. A `last` of `0` (a single letter, or a move
- *   of one text, see `moveTo`) is `first`. If `last` is gone, it goes to
- *   the end of the text of `first` while `first` is still in the source
- *   text, and is dropped if not: with no tombstones, where `last` was is
- *   not known.
+ *   `last` at the same time. Without `last` (`0`, a move of one text, see
+ *   `moveTo`: a single letter names `last` too), it goes to the end of the
+ *   text that has `first`, wherever that is now: another replica's split
+ *   of the source text keeps the letters it moved, and the ones after
+ *   `first` there are its own. If `last` is gone, it goes to the end of
+ *   the text of `first` while `first` is still in the source text, and is
+ *   dropped if not: with no tombstones, where `last` was is not known.
  * - `8` also starts at the start of the source text while `first` is still
  *   in it: it takes what others typed at its start. If `first` is now in
  *   the target text, at or after the target, it starts at the target: the
@@ -892,7 +894,9 @@ function partsOf(
   const inSource = (at: { state: TextState }) =>
     at.state.key === sourceKey && nodeRef(at.state.node) === source;
   const firstInSource = inSource(from);
-  const toEnd = end ? inSource(end) : firstInSource;
+  // Without `last`, a `7` or `8` takes one text (see `moveTo`; one letter
+  // names `last`): it goes to the end of the text that has `first` now.
+  const toEnd = last === 0 ? tag !== 6 : end ? inSource(end) : firstInSource;
   const to = end ?? (toEnd ? from : undefined);
   if (!to || (to.state === from.state && to.index < from.index))
     return undefined;
@@ -986,10 +990,13 @@ function moveOf(
   from: TextState,
 ): LettersMoveOperation {
   const node = nodeRef(into.node);
-  if (tag === 6)
+  if (tag === 6) {
+    // One letter: `first` only.
+    const end = last === first ? 0 : last;
     return prev === 0
-      ? [6, first, last, 0, 0, node, into.key]
-      : [6, first, last, prev, next];
+      ? [6, first, end, 0, 0, node, into.key]
+      : [6, first, end, prev, next];
+  }
   const source = nodeRef(from.node);
   return prev === 0
     ? [tag, first, last, 0, 0, node, into.key, source, from.key]
@@ -1018,7 +1025,9 @@ function moveLetters(
 ) {
   const doc = source.node.doc;
   const first = letterAt(source, index);
-  const last = length > 1 ? letterAt(source, index + length - 1) : 0;
+  // A `7` or `8` of one letter names it as `last` too: without `last`, it
+  // is a move of one text (see `partsOf`).
+  const last = letterAt(source, index + length - 1);
   // Where they go in the target as it is now, with them.
   const at = source === target && to > index ? to + length : to;
   doc["_operations"][0].push(
