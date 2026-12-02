@@ -110,21 +110,29 @@ describe("nodes inserted after a letter", () => {
     expectRace(setup, splitAt(2), insertAfter(3), ["ab", "cde", "X"]);
   });
 
-  test.each<[string, (doc: Doc) => void]>([
-    ["deleted", (doc) => pieceAt(doc, 0).state.body.delete(1, 3)],
-    [
-      "under another parent",
-      (doc) => {
-        const body = pieceAt(doc, 0).state.body;
-        const other = box(doc, "").first;
-        if (other?.is(Paragraph))
-          body.moveTo(1, body.length - 1, other.state.body, 0);
-      },
-    ],
-  ])("go after their node if the letter is %s", (_, edit) => {
-    const [server, a, b] = race(boxOf("abcd"), edit, insertAfter(2));
+  test("go after their node if the letter is deleted", () => {
+    const deleteLetters = (doc: Doc) => pieceAt(doc, 0).state.body.delete(1, 3);
+    const [server, a, b] = race(boxOf("abcd"), deleteLetters, insertAfter(2));
     expect([a, b]).toStrictEqual([server, server]);
     expect(server!.indexOf("X")).toBe(1);
+  });
+
+  test("follow the letter to a text under another parent", () => {
+    // Enter: the letters after the caret go to a paragraph of another box.
+    const enter = (doc: Doc) => {
+      const body = pieceAt(doc, 0).state.body;
+      const other = box(doc, "").first;
+      if (other?.is(Paragraph))
+        body.moveTo(1, body.length - 1, other.state.body, 0);
+    };
+    expectRace(boxOf("abcd"), enter, insertAfter(2), ["a", "bcd", "X"]);
+    // Backspace: all the letters go to another box, and their box is gone.
+    const backspace = (doc: Doc) => {
+      enter(doc);
+      pieceAt(doc, 0).state.body.delete(0, 1);
+      doc.root.first!.delete();
+    };
+    expectRace(boxOf("abcd"), backspace, insertAfter(2), ["bcd", "X"]);
   });
 
   test("go nowhere if their parent is gone", () => {
