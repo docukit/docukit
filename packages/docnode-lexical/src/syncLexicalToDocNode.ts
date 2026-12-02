@@ -65,14 +65,16 @@ export function syncLexicalToDocNode(
       // loop. Its text nodes merged by Lexical are synced back with the next
       // local update.
       if (tags.has(COLLABORATION_TAG)) {
-        editorState.read(() =>
-          $recordNormalized(
-            doc,
-            normalized,
-            keyBinding,
-            normalizedNodes,
-            dirtyLeaves,
-          ),
+        editorState.read(
+          () =>
+            $recordNormalized(
+              doc,
+              normalized,
+              keyBinding,
+              normalizedNodes,
+              dirtyLeaves,
+            ),
+          { editor },
         );
         return;
       }
