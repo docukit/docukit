@@ -3,6 +3,7 @@ import {
   _INTERNAL_decodeOperations as decodeOperations,
   type DocNode,
   type JsonDoc,
+  type JsonDocNode,
   type Operations,
 } from "@docukit/docnode";
 import {
@@ -10,6 +11,10 @@ import {
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
 } from "@docukit/docnode-lexical";
+import { AutoLinkNode, LinkNode } from "@lexical/link";
+import { ListItemNode, ListNode } from "@lexical/list";
+import { MarkNode } from "@lexical/mark";
+import { HeadingNode, QuoteNode } from "@lexical/rich-text";
 import {
   $createParagraphNode,
   $createTextNode,
@@ -17,7 +22,9 @@ import {
   $isParagraphNode,
   $isTextNode,
   createEditor,
+  type Klass,
   type LexicalEditor,
+  type LexicalNode,
   type SerializedLexicalNode,
 } from "lexical";
 import { expect } from "vitest";
@@ -72,11 +79,27 @@ const peerConfig = {
   id: "01kc52hq510g6y44jhq0wqrjb3",
 };
 
-function createPeer(json: JsonDoc): Peer {
+/** The core nodes of Lexical's packages, which every test editor has. */
+const CORE_NODES: Klass<LexicalNode>[] = [
+  HeadingNode,
+  QuoteNode,
+  ListNode,
+  ListItemNode,
+  LinkNode,
+  AutoLinkNode,
+  MarkNode,
+];
+
+/** A replica of the stored document `json`, with the `nodes` of its editor. */
+export function createPeer(
+  json: JsonDoc,
+  nodes: Klass<LexicalNode>[] = [],
+): Peer {
   const doc = Doc.fromJSON(peerConfig, json);
   doc.forceCommit();
   const editor = createEditor({
     namespace: "test",
+    nodes: [...CORE_NODES, ...nodes],
     onError: (error) => {
       throw error;
     },
@@ -107,15 +130,36 @@ export function createParagraphPeers(texts: string[], count = 2): Peer[] {
   }, count);
 }
 
-/** `count` replicas of the editor `$build` makes. */
-export function createPeers($build: () => void, count = 2): Peer[] {
-  const json = seedOf($build).doc.toJSON();
+/** `count` replicas of the editor `$build` makes, with `nodes`. */
+export function createPeers(
+  $build: () => void,
+  count = 2,
+  nodes: Klass<LexicalNode>[] = [],
+): Peer[] {
+  const json = seedOf($build, nodes).doc.toJSON();
+  return Array.from({ length: count }, () => createPeer(json, nodes));
+}
+
+/**
+ * `createTextPeers` of a document stored before `t`: its text node has its
+ * text in `j`, and `t` is empty.
+ */
+export function createLegacyTextPeers(text: string, count = 2): Peer[] {
+  const seed = seedOf(() => {
+    $getRoot().append($createParagraphNode().append($createTextNode(text)));
+  });
+  const node = seed.doc.root.first!.first!;
+  if (!node.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
+  node.state.j.set({ ...node.state.j.get(), text });
+  node.state.t.set("");
+  seed.doc.forceCommit();
+  const json = seed.doc.toJSON();
   return Array.from({ length: count }, () => createPeer(json));
 }
 
-/** A replica of the editor `$build` makes. */
-function seedOf($build: () => void) {
-  const seed = createPeer(["root", {}]);
+/** A replica of the editor `$build` makes, with `nodes`. */
+function seedOf($build: () => void, nodes: Klass<LexicalNode>[] = []) {
+  const seed = createPeer(["root", {}], nodes);
   update(seed, $build);
   return seed;
 }
@@ -287,4 +331,37 @@ export function textOf(peer: Peer) {
   if (!node?.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
   expect(node.state.t.get()).toBe(editorText);
   return editorText;
+}
+
+/**
+ * The editor's JSON. The stored document must give the same editor when it
+ * is loaded again, with the same `nodes`.
+ */
+export function editorJsonOf(peer: Peer, nodes: Klass<LexicalNode>[] = []) {
+  const json = peer.editor.getEditorState().toJSON();
+  expect(
+    createPeer(peer.doc.toJSON(), nodes).editor.getEditorState().toJSON(),
+  ).toStrictEqual(json);
+  return json;
+}
+
+/** The state keys of each node in each batch the peer sent, in order. */
+export function stateKeysSent(peer: Peer) {
+  return peer.sent.flatMap((batch) =>
+    [...decodeOperations(batch)[1].values()].map((patch) => Object.keys(patch)),
+  );
+}
+
+/**
+ * What the node at `path` (a child index for each level, from the root)
+ * stores: its state values that are not the default.
+ */
+export function storedAt(peer: Peer, ...path: number[]): JsonDocNode[2] {
+  let node: DocNode | undefined = peer.doc.root;
+  for (const index of path) {
+    node = node?.first;
+    for (let i = 0; i < index; i++) node = node?.next;
+  }
+  if (!node) throw new Error(`No node at ${path.join(", ")}`);
+  return node.toJSON()[2];
 }
