@@ -394,11 +394,18 @@ describe("a document whose j holds the whole JSON of each node", () => {
 
   test("a text node stored before t keeps its whole JSON and its text in j", () => {
     const [old] = createLegacyTextPeers("Hello", 1);
-    const json = storedAt(old!, 0, 0);
     update(old!, () => $textAt(0).select(5, 5).insertText("!"));
     update(old!, () => $textAt(0).toggleFormat("italic"));
     expect(storedAt(old!, 0, 0)).toStrictEqual({
-      j: { ...json?.j, text: "Hello!", format: 2 },
+      j: {
+        detail: 0,
+        format: 2,
+        mode: "normal",
+        style: "",
+        text: "Hello!",
+        type: "text",
+        version: 1,
+      },
     });
     expect(textOf(old!)).toBe("Hello!");
     editorJsonOf(old!);
