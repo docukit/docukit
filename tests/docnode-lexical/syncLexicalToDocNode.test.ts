@@ -233,8 +233,9 @@ describe("lexical to docnode sync", () => {
     expect(doc.root.first).toBeDefined();
     const docChild = doc.root.first!;
     expect(docChild.is(LexicalDocNode)).toBe(true);
-    const json = (docChild as DocNode<typeof LexicalDocNode>).state.j.get();
-    expect(json.type).toBe("paragraph");
+    expect((docChild as DocNode<typeof LexicalDocNode>).state.y.get()).toBe(
+      "paragraph",
+    );
   });
 
   test("skip undo tag excludes lexical updates from DocNode undo history", () => {
@@ -301,16 +302,11 @@ describe("lexical to docnode sync", () => {
     const docParagraph = doc.root.first as DocNode<typeof LexicalDocNode>;
     expect(docParagraph.is(LexicalDocNode)).toBe(true);
 
-    const paragraphJson = docParagraph.state.j.get();
-    expect(paragraphJson.type).toBe("paragraph");
-
-    // Check text node
+    // Only what is not Lexical's usual value is stored.
+    expect(docParagraph.toJSON()[2]).toStrictEqual({ y: "paragraph" });
     const docText = docParagraph.first as DocNode<typeof LexicalDocNode>;
     expect(docText.is(LexicalDocNode)).toBe(true);
-    const textJson = docText.state.j.get();
-    expect(textJson.type).toBe("text");
-    expect(docText.state.t.get()).toBe("Hello, world!");
-    expect(textJson).not.toHaveProperty("text");
+    expect(docText.toJSON()[2]).toStrictEqual({ t: "Hello, world!" });
   });
 
   test("add multiple paragraphs", () => {
