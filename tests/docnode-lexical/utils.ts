@@ -11,6 +11,7 @@ import {
   LexicalDocNode,
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
+  type PresenceSelection,
 } from "@docukit/docnode-lexical";
 import { AutoLinkNode, LinkNode } from "@lexical/link";
 import { ListItemNode, ListNode } from "@lexical/list";
@@ -29,6 +30,7 @@ import {
   $parseSerializedNode,
   $setSelection,
   createEditor,
+  FOCUS_COMMAND,
   type Klass,
   type LexicalEditor,
   type LexicalNode,
@@ -60,14 +62,21 @@ export const createLexicalDoc = ({
 
 /**
  * A replica: a document, its editor, the batches its own edits made, and the
- * document it started from.
+ * document it started from. With presence, the selection it sent last.
  */
 export type Peer = {
   doc: Doc;
   editor: LexicalEditor;
   sent: Operations[];
   start: JsonDoc;
+  presence?: PresenceSelection | undefined;
 };
+
+/**
+ * What a replica has besides its editor: undo (`doc.undoManager`), and
+ * presence, whose editor is in the page (a browser test).
+ */
+export type PeerOptions = { undo?: boolean; presence?: boolean };
 
 const peerConfig = {
   ...createLexicalDocNodeConfig({ type: "root" }),
@@ -89,8 +98,12 @@ const CORE_NODES: Klass<LexicalNode>[] = [
 export function createPeer(
   json: JsonDoc,
   nodes: Klass<LexicalNode>[] = [],
+  { undo = false, presence = false }: PeerOptions = {},
 ): Peer {
-  const doc = Doc.fromJSON(peerConfig, json);
+  const config = undo
+    ? { ...peerConfig, undoManager: { maxUndoSteps: 100, mergeInterval: 0 } }
+    : peerConfig;
+  const doc = Doc.fromJSON(config, json);
   doc.forceCommit();
   const editor = createEditor({
     namespace: "test",
@@ -99,8 +112,21 @@ export function createPeer(
       throw error;
     },
   });
-  syncLexicalWithDoc(editor, doc);
   const peer: Peer = { doc, editor, sent: [], start: json };
+  if (presence) {
+    // The cursors of other people are drawn next to the editor's root.
+    const parent = document.createElement("div");
+    const root = document.createElement("div");
+    root.contentEditable = "true";
+    parent.append(root);
+    document.body.append(parent);
+    editor.setRootElement(root);
+  }
+  syncLexicalWithDoc(
+    editor,
+    doc,
+    presence ? { setPresence: (selection) => (peer.presence = selection) } : {},
+  );
   doc.onChange(({ operations }) => {
     if (!applying.has(peer)) peer.sent.push(operations);
   });
@@ -115,14 +141,23 @@ export function createTextPeers(text: string, count = 2): Peer[] {
 }
 
 /** `count` replicas of one paragraph per text, each with one text node. */
-export function createParagraphPeers(texts: string[], count = 2): Peer[] {
-  return createPeers(() => {
-    $getRoot().append(
-      ...texts.map((text) =>
-        $createParagraphNode().append($createTextNode(text)),
-      ),
-    );
-  }, count);
+export function createParagraphPeers(
+  texts: string[],
+  count = 2,
+  options: PeerOptions = {},
+): Peer[] {
+  return createPeers(
+    () => {
+      $getRoot().append(
+        ...texts.map((text) =>
+          $createParagraphNode().append($createTextNode(text)),
+        ),
+      );
+    },
+    count,
+    [],
+    options,
+  );
 }
 
 /** `count` replicas of the editor `$build` makes, with `nodes`. */
@@ -130,9 +165,10 @@ export function createPeers(
   $build: () => void,
   count = 2,
   nodes: Klass<LexicalNode>[] = [],
+  options: PeerOptions = {},
 ): Peer[] {
   const json = seedOf($build, nodes).doc.toJSON();
-  return Array.from({ length: count }, () => createPeer(json, nodes));
+  return Array.from({ length: count }, () => createPeer(json, nodes, options));
 }
 
 /**
@@ -283,6 +319,12 @@ export function sync(peers: Peer[]) {
   for (const peer of peers) peer.start = peer.doc.toJSON();
 }
 
+/** Sends the batches of `from` to `to` only, one by one. */
+export function syncTo(from: Peer, to: Peer) {
+  for (const batch of from.sent) apply(to, batch);
+  from.sent.length = 0;
+}
+
 /** Sends the batches of `from` to `to` as one batch, as one change. */
 export function syncAsOne(from: Peer, to: Peer) {
   apply(to, mergeOperations(...from.sent));
@@ -330,10 +372,10 @@ export function replicasInServerOrders(
   });
 }
 
-/** Applies a batch of another replica to `to`. */
+/** Applies a batch of another replica to `to`, which cannot undo it. */
 function apply(to: Peer, batch: Operations) {
   applying.add(to);
-  to.doc.applyOperations(batch);
+  to.doc.applyOperations(batch, { skipUndo: true });
   to.doc.forceCommit();
   applying.delete(to);
 }
@@ -526,4 +568,25 @@ function $placeOf(point: PointType): [paragraph: number, offset: number] {
     for (const child of node.getChildren().slice(0, point.offset))
       offset += child.getTextContentSize();
   return [paragraph.getIndexWithinParent(), offset];
+}
+
+/** The selection the peer sends as presence, read as when its editor gets the focus. */
+export function presenceOf(peer: Peer) {
+  peer.editor.dispatchCommand(FOCUS_COMMAND, new FocusEvent("focus"));
+  return peer.presence;
+}
+
+/**
+ * Where the peer draws the cursor of the person named `name`: the place of
+ * its last highlight (see `cursorRendering.ts`).
+ */
+export function drawnCursorOf(peer: Peer, name: string) {
+  const root = peer.editor.getRootElement();
+  const labels = root?.parentElement?.querySelectorAll("span") ?? [];
+  const label = [...labels].find(
+    (span) => span.childElementCount === 0 && span.textContent === name,
+  );
+  const highlight = label?.parentElement?.parentElement;
+  if (!highlight) throw new Error(`No cursor of ${name}`);
+  return { top: highlight.style.top, left: highlight.style.left };
 }
