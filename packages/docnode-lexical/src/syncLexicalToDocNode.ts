@@ -12,10 +12,9 @@ import {
   type LexicalNode,
   type NodeKey,
   type NodeMap,
-  type SerializedLexicalNode,
 } from "lexical";
 
-import { LexicalDocNode } from "./lexicalDocNode.js";
+import { LexicalDocNode, writeLexicalJson } from "./lexicalDocNode.js";
 import {
   $planLetterMoves,
   moveLetters,
@@ -480,75 +479,36 @@ function $syncNodeContent(
   }
 }
 
-function areJsonValuesEqual(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) {
-    return true;
-  }
-
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right)) {
-      return false;
-    }
-
-    return (
-      left.length === right.length &&
-      left.every((value, index) => areJsonValuesEqual(value, right[index]))
-    );
-  }
-
-  if (
-    typeof left !== "object" ||
-    left === null ||
-    typeof right !== "object" ||
-    right === null
-  ) {
-    return false;
-  }
-
-  const leftRecord = left as Record<string, unknown>;
-  const rightRecord = right as Record<string, unknown>;
-  const leftKeys = Object.keys(leftRecord);
-  const rightKeys = Object.keys(rightRecord);
-
-  return (
-    leftKeys.length === rightKeys.length &&
-    leftKeys.every(
-      (key) =>
-        Object.hasOwn(rightRecord, key) &&
-        areJsonValuesEqual(leftRecord[key], rightRecord[key]),
-    )
-  );
-}
-
 /**
- * Writes a Lexical node into its DocNode: its JSON in `j`, and the text of a
- * `TextNode` in `t`, with the smallest edit (`set` keeps the start and the
- * end the old and the new text share).
- *
- * Lexical can mark nodes dirty while initializing plugins even when their
- * serialized content did not change. Avoid turning those normalization
- * updates into local DocNode operations: during stale-while-revalidate, a
- * redundant local state operation could overwrite newer server content.
- * Compare the already-parsed JSON values structurally so object key order
- * does not create a false difference.
+ * Writes a Lexical node into its DocNode: its JSON (see `writeLexicalJson`),
+ * and the text of a `TextNode` in `t`, with the smallest edit (`set` keeps
+ * the start and the end the old and the new text share). A text node stored
+ * before `t` (its `j` has a `text`) keeps its text in `j`, as `$serializedOf`
+ * reads it: the last write wins, as before `t`. Moving its text to `t` would
+ * make each replica insert the whole text, so two people's first edits would
+ * write it twice.
  */
 function writeLexicalNode(
   docNode: DocNode<typeof LexicalDocNode>,
   lexicalNode: LexicalNode,
   sync: Sync,
 ): void {
-  let serialized: SerializedLexicalNode;
   if ($isTextNode(lexicalNode)) {
-    const { text, ...rest } = lexicalNode.exportJSON();
+    const json = lexicalNode.exportJSON();
     const key = lexicalNode.getKey();
     // The letters of a move are written once the structure is in place.
-    if (!sync.letterMoves?.keys.has(key))
-      writeText(docNode, text, cursorIn(key));
-    serialized = rest;
-  } else serialized = lexicalNode.exportJSON();
-  if (!areJsonValuesEqual(docNode.state.j.get(), serialized)) {
-    docNode.state.j.set(serialized);
-  }
+    if (
+      !Object.hasOwn(docNode.state.j.get(), "text") &&
+      !sync.letterMoves?.keys.has(key)
+    )
+      writeText(docNode, json.text, cursorIn(key));
+    writeLexicalJson(docNode, json, "text");
+  } else
+    writeLexicalJson(
+      docNode,
+      lexicalNode.exportJSON(),
+      $isElementNode(lexicalNode) ? "element" : "other",
+    );
 }
 
 /**

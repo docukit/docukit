@@ -21,6 +21,10 @@
     "valibot": "^1.0.0"
   },
   "devDependencies": {
+    "@lexical/link": "0.45.0",
+    "@lexical/list": "0.45.0",
+    "@lexical/mark": "0.45.0",
+    "@lexical/rich-text": "0.45.0",
     "@playwright/test": "1.60.0",
     "@types/react": "^19.1.0",
     "mitata": "^1.0.34",
