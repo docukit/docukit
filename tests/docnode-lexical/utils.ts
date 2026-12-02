@@ -144,7 +144,7 @@ export function createPeers(
 
 /**
  * `createTextPeers` of a document stored before `t`: its text node has its
- * text in `j`, and `t` is empty.
+ * whole JSON in `j`, text included, and `t` is empty.
  */
 export function createLegacyTextPeers(text: string, count = 2): Peer[] {
   const seed = seedOf(() => {
@@ -152,7 +152,9 @@ export function createLegacyTextPeers(text: string, count = 2): Peer[] {
   });
   const node = seed.doc.root.first!.first!;
   if (!node.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
-  node.state.j.set({ ...node.state.j.get(), text });
+  node.state.j.set(
+    seed.editor.getEditorState().read(() => $textAt(0).exportJSON()),
+  );
   node.state.t.set("");
   seed.doc.forceCommit();
   const json = seed.doc.toJSON();
