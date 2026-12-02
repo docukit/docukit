@@ -63,10 +63,10 @@ describe("operations format", () => {
     expect(batch).toStrictEqual([
       a!.id,
       [4, "text"],
-      [4, [["text", 2]], 1],
+      [4, ["text", 2], 1],
       [4, "text", 0, 1],
       [4, "text", 4],
-      [3, [1, 5], "value", ["a", "a1", "a2", "b", "b1"]],
+      ...[3, [1, 5], "value", ["a", "a1", "a2", "b", "b1"]],
     ]);
     // One run: session 0, clock 0, 5 nodes.
     expect(readable(doc.toJSON())[8]).toStrictEqual([0, 0, 5]);
@@ -92,11 +92,12 @@ describe("operations format", () => {
     const doc = textDoc();
     const [batch] = batchesOf(doc, () => doc.root.append(...text(doc, "a")));
     // A new node is counted from the head: its type, without its id, its
-    // list and the zeros of no parent and no siblings.
+    // list and the zeros of no parent and no siblings. The state patch, the
+    // last row, has no brackets, and leaves out its first node, the head's.
     expect(batch).toStrictEqual([
       doc.root.first!.id,
       [4, "text"],
-      [3, 1, "value", "a"],
+      ...[3, "value", "a"],
     ]);
   });
 
@@ -112,11 +113,8 @@ describe("operations format", () => {
       ),
     );
     const [b, c] = batches.map(([head, ...rows]) => ({ head, rows }));
-    expect(b!.rows).toStrictEqual([
-      [4, "text", 0, -1],
-      [3, 1, "value", "b"],
-    ]);
-    expect(c!.rows).toStrictEqual([b!.rows[0], [3, 1, "value", "c"]]);
+    expect(b!.rows).toStrictEqual([[4, "text", 0, -1], ...[3, "value", "b"]]);
+    expect(c!.rows).toStrictEqual([b!.rows[0], ...[3, "value", "c"]]);
     expect(c!.head).not.toBe(b!.head);
   });
 
@@ -125,10 +123,11 @@ describe("operations format", () => {
     const [batch] = batchesOf(doc, () =>
       doc.root.append(...text(doc, "a", "b", "c")),
     );
+    // A run of a type is the type and then its count.
     expect(batch).toStrictEqual([
       doc.root.first!.id,
-      [4, [["text", 3]]],
-      [3, [1, 3], "value", ["a", "b", "c"]],
+      [4, ["text", 3]],
+      ...[3, [1, 3], "value", ["a", "b", "c"]],
     ]);
     expect(decode(batch!)[0][0]![1]).toStrictEqual(
       childIds(doc).map((id) => [id, "text"]),
@@ -143,7 +142,7 @@ describe("operations format", () => {
     const [batch] = batchesOf(doc, () =>
       doc.root.append(...text(doc, "a", "b"), doc.createNode(TestNode)),
     );
-    expect(batch![1]).toStrictEqual([4, [["text", 2], TestNode.type]]);
+    expect(batch![1]).toStrictEqual([4, ["text", 2, TestNode.type]]);
     expect(decode(batch!)[0][0]![1]).toStrictEqual(
       childIds(doc).map((id) => [id, doc.getNodeById(id)!.type]),
     );
@@ -154,7 +153,7 @@ describe("operations format", () => {
     doc.createNode(Text); // Never inserted: it takes no clock.
     const [a, b, c] = text(doc, "a", "b", "c");
     const [batch] = batchesOf(doc, () => doc.root.append(c!, a!, b!));
-    expect(batch![1]).toStrictEqual([4, [["text", 3]]]);
+    expect(batch![1]).toStrictEqual([4, ["text", 3]]);
     expect(c!.id).toMatch(/\.-$/); // The first clock of the session.
   });
 
@@ -175,7 +174,7 @@ describe("operations format", () => {
     expect(merged.slice(1)).toStrictEqual([
       [4, "text"],
       [0, 3, "text", 0, 2],
-      [3, 1, "value", "a", 2, "value", "c"],
+      ...[3, "value", "a", 2, "value", "c"],
     ]);
     replica.applyOperations(merged);
     replica.forceCommit();
@@ -214,7 +213,7 @@ describe("operations format", () => {
       doc.root.append(...nodes);
     });
     // A run writes its first node again for each key: 0 from the one before.
-    expect(batch![2]).toStrictEqual([
+    expect(batch!.slice(2)).toStrictEqual([
       3,
       [1, 4],
       "string",
@@ -234,7 +233,7 @@ describe("operations format", () => {
     });
     expect(edited).toStrictEqual([
       first!.id,
-      [3, 1, "string", "a", 0, "number", 5, 1, "number", 6, 2, "number", 8],
+      ...[3, "string", "a", 0, "number", 5, 1, "number", 6, 2, "number", 8],
     ]);
   });
 
@@ -284,7 +283,7 @@ describe("operations format", () => {
     expect(edited).toStrictEqual([
       replica.root.last!.id,
       [4, "text", 0, b!],
-      [3, 1, "value", "c", [a!, 2], "value", ["A", "B"]],
+      ...[3, "value", "c", [a!, 2], "value", ["A", "B"]],
     ]);
     doc.applyOperations(edited!);
     doc.forceCommit();
@@ -301,7 +300,7 @@ describe("operations format", () => {
     expect(plain).toStrictEqual([
       "",
       [0, "n1", "text"],
-      [3, "n1", "value", "x"],
+      ...[3, "n1", "value", "x"],
     ]);
   });
 
@@ -322,8 +321,8 @@ describe("operations format", () => {
     const a = `${"s".repeat(64)}.1`;
     expect(batchOfSession(64)).toStrictEqual([
       a,
-      [4, [["text", 2]]],
-      [3, [1, 2], "value", ["a", "b"]],
+      [4, ["text", 2]],
+      ...[3, [1, 2], "value", ["a", "b"]],
     ]);
     const [long, longer] = [`${"s".repeat(65)}.1`, `${"s".repeat(65)}.2`];
     const batch = batchOfSession(65);
@@ -336,7 +335,7 @@ describe("operations format", () => {
           [longer, "text"],
         ],
       ],
-      [3, long, "value", "a", longer, "value", "b"],
+      ...[3, long, "value", "a", longer, "value", "b"],
     ]);
 
     // A document with sessions of its own writes them whole too.
@@ -353,7 +352,28 @@ describe("operations format", () => {
   test("an id of the head's session that its generator would not write stays whole", () => {
     expect(
       mergeOperations(["S.0", 1, 1], ["", 1, "S.-0", "S.0.1"]),
-    ).toStrictEqual(["S.0", [1, 1], [1, "S.-0", "S.0.1"]]);
+    ).toStrictEqual(["S.0", [1, 1], ...[1, "S.-0", "S.0.1"]]);
+  });
+
+  test("moves of one node each, each after the one before, are one row", () => {
+    const doc = textDoc();
+    const [a, b, c, d] = text(doc, "a", "b", "c", "d");
+    doc.root.append(a!, b!, c!, d!);
+    doc.forceCommit();
+    const replica = Doc.fromJSON({ ...config, id: doc.root.id }, doc.toJSON());
+    const [batch] = batchesOf(doc, () => {
+      b!.move(d!, "after");
+      c!.move(b!, "after");
+    });
+    // b (the head, 1) after d (3), then c (2) right after b.
+    expect(batch).toStrictEqual([b!.id, 2, [1, 2], 0, 3]);
+    expect(decode(batch!)[0]).toStrictEqual([
+      [2, b!.id, 0, 0, d!.id, 0],
+      [2, c!.id, 0, 0, b!.id, 0],
+    ]);
+    replica.applyOperations(batch!);
+    replica.forceCommit();
+    assertDoc(replica, ["a", "d", "b", "c"]);
   });
 
   test("a batch with only a state patch takes its head from it", () => {
@@ -363,7 +383,7 @@ describe("operations format", () => {
     const [batch] = batchesOf(doc, () => {
       if (second.is(Text)) second.state.value.set("B");
     });
-    expect(batch).toStrictEqual([second.id, [3, 1, "value", "B"]]);
+    expect(batch).toStrictEqual([second.id, ...[3, "value", "B"]]);
   });
 
   test("the change event writes each batch once, when it is read", () => {
@@ -395,7 +415,7 @@ describe("a batch that does not follow the format", () => {
     [batch("", 1, 5), "5 is not a node of the head's session"],
     [batch("s.0", 0, 1, 2), "its row 1 is not an operation"],
     [batch("s.0", [0, ["text"]]), "its row 1 is not an operation"],
-    [batch("s.0", [3, 1, "value"]), "not triples of node, key and value"],
+    [batch("s.0", [3, 1, "value", "a", 2]), "not triples of node, key and"],
     [batch("s.0", [3, 1, 2, "a"]), "a key that is not a string"],
     [batch("s.0", [3, 1, "__proto__", {}]), "every object has"],
     [batch("s.0", [3, [1, 1], "value", ["a"]]), "a run of 1 nodes"],
@@ -405,7 +425,7 @@ describe("a batch that does not follow the format", () => {
     [batch("s.0", 9), "its row 1 is not an operation"],
     [batch("s.0", "x"), "its row 1 is not an operation"],
     [batch("", [0, [["__proto__", "text"]], 0, 0, 0]), "every object has"],
-    [batch("s.0", [3, 1, "value", "a"], [1, 1]), "its row 1"],
+    [batch("s.0", [3, 1, "value", "a"], [1, 1]), "patch is not the last row"],
     [batch("s.0", [0, []]), "its row 1 is not an operation"],
     [batch("s.0", [0, [[1, "text", 2, 0]]]), "its row 1 is not an operation"],
     [batch("s.0", [0, [[1, "text"]], 0, 0, 0, 2, 0]), "row 1 has items after"],
@@ -415,8 +435,8 @@ describe("a batch that does not follow the format", () => {
     [batch("s.0", [2, 1, 0, 0, 0, 0, 0]), "row 1 has items after"],
     [batch("s.0", [5, 1, 0, 0]), "row 1 has items after"],
     [batch("s.0", [6, 1, 0, 1, 0, 0]), "row 1 has items after"],
-    [batch("s.0", [6, 1, 0, 0, 1]), "0 is not a node of the head's session"],
-    [batch("s.0", [6, 1, 0, [1]]), "its row 1 is not an operation"],
+    [batch("s.0", [6, 1, 0, 0, 1]), "0 is not a node"],
+    [batch("s.0", [6, 1, 0, [1]]), "its row 1 names a text before a key"],
     [batch("s.0", [6, 1, 0, [1, 2]]), "its row 1 is not an operation"],
     [batch("s.0", [6, 1, 0, [0, "body"], 0]), "row 1 has items after"],
     [batch("s.0", [7, 1, 1]), "its row 1 does not name a text"],
@@ -428,7 +448,7 @@ describe("a batch that does not follow the format", () => {
       batch("s.0", [8, "1,body", 1, 0, [0, "body"], 0]),
       "row 1 has items after",
     ],
-    [batch("s.0", 1, 1, 0, 0), "row 1 has items after"],
+    [batch("s.0", 1, 1, 0, 0), "its row 2 is not an operation"],
     [batch("s.0", [3, [1, 2, 0], "value", ["a", "b"]]), "not a node and a"],
     [batch("", [4, "text"]), "row 1 counts nodes without a head"],
     [batch("s.0", [4, []]), "its row 1 is not an operation"],
@@ -436,7 +456,9 @@ describe("a batch that does not follow the format", () => {
     [batch("s.0", [4, [["text", "2"]]]), "its row 1 is not an operation"],
     [batch("s.0", [4, [["text", 0]]]), "its row 1 is not an operation"],
     [batch("s.0", [4, [["text", 2, 0]]]), "its row 1 is not an operation"],
+    [batch("s.0", [2, [1]]), "its row 1 is not an operation"],
     [batch("s.0", [4, "text", 0, 0, 0, 2, 0]), "row 1 has items after"],
+    [batch("s.0", [4, "text", 0, 0, 0, 0]), "0 is not a node"],
     [batch("s.0", [4, [["text", 1e6 + 1]]]), "more than 1000000"],
     [batch("s.zzzzzzzz", [4, [["text", 2]]]), "counts nodes past the last"],
     // Each node counts, those before a run too, before the run is expanded.
@@ -619,10 +641,22 @@ describe("upgradeOperations", () => {
       [[0, [[id, "text"]], 0, 0, 0]],
       { [id]: { value: '"old"' } },
     ]);
-    expect(upgraded).toStrictEqual([id, [4, "text"], [3, 1, "value", "old"]]);
+    expect(upgraded).toStrictEqual([id, [4, "text"], ...[3, "value", "old"]]);
     doc.applyOperations(upgraded);
     doc.forceCommit();
     assertDoc(doc, ["old"]);
+  });
+
+  test("a batch with the run of a type and the state patch in brackets applies", () => {
+    const doc = textDoc();
+    const head = nextNodeId(doc);
+    doc.applyOperations([
+      head,
+      [4, [["text", 2]]],
+      [3, [1, 2], "value", ["a", "b"]],
+    ]);
+    doc.forceCommit();
+    assertDoc(doc, ["a", "b"]);
   });
 
   test("a batch of the current format is returned as it is", () => {

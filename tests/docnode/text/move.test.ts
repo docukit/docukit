@@ -127,13 +127,13 @@ describe("rows of a move", () => {
     // text first: the paragraph, eleven clocks before the head.
     expect(operations.slice(1)).toStrictEqual([
       [4, "p", 0, -11],
-      [7, "-11,body", -6, -1, [1, "body"]],
+      ...[7, "-11,body", -6, -1, [1, "body"]],
     ]);
     // Back after "a", then the new node is deleted (with what this
     // transaction typed after the letters, so not `7`).
     expect(inverseOperations.slice(1)).toStrictEqual([
       [6, 1, 6, -1],
-      [1, 7],
+      ...[1, 7],
     ]);
   });
 
@@ -145,12 +145,12 @@ describe("rows of a move", () => {
     // The same rows, but Backspace moves a whole text: `8`, of the new node.
     expect(join.operations.slice(1)).toStrictEqual([
       [8, "7,body", 1, 6, -1],
-      [1, 7],
+      ...[1, 7],
     ]);
     expect(split.inverseOperations).toStrictEqual([
       join.operations[0],
       [6, 1, 6, -1],
-      [1, 7],
+      ...[1, 7],
     ]);
     expect(join.inverseOperations).toStrictEqual(split.operations);
   });
