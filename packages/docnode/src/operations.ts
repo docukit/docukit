@@ -564,7 +564,7 @@ export type InsertOperation = [
 type DeleteOperation = [operation: 1, start: string, end: string | 0];
 
 /** A move of nodes from `start` to `end` (`0`: `start` only). */
-type MoveOperation = [
+export type MoveOperation = [
   operation: 2,
   start: string,
   end: string | 0,
@@ -681,118 +681,10 @@ export function patchOf(patch: StatePatch, id: string) {
 export type DraftOperations = readonly [OrderedOperation[], StatePatch];
 
 /**
- * A node in a batch: a number is a node of the head's session, by its
- * clock's distance from the head's (see `wire.ts`); a string is a whole node
- * id. `0` is none: the root as a parent, or no sibling.
- */
-export type NodeRef = string | number;
-
-/**
  * A batch of operations as it travels and is stored: plain JSON, read on its
  * own. See `wire.ts`.
  */
-export type Operations =
-  | readonly [head: string, ...rows: OperationsRow[]]
-  /** A batch of one row that is not a state patch, without its brackets. */
-  | readonly [head: string, ...row: OrderedRow];
-
-export type OperationsRow = OrderedRow | PatchRow | LetterRow;
-
-/**
- * An insert of letters (see `wire.ts`): `"prev,next|text"`, `"prev|text"`
- * or `"@node,key|text"`, after `"N>"` when its letters start elsewhere.
- */
-export type LetterRow = string;
-
-/** A row that inserts, deletes or moves nodes, without its trailing zeros. */
-export type OrderedRow =
-  | readonly [
-      op: 0,
-      /** A count is a run of nodes made one after the other. */
-      nodes: readonly (
-        | readonly [node: NodeRef, type: string]
-        | readonly [node: NodeRef, type: string, count: number]
-      )[],
-      parent?: NodeRef,
-      prev?: NodeRef,
-      next?: NodeRef,
-      /** The letter it follows (see `InsertOperation`). */
-      after?: NodeRef,
-    ]
-  /** One node, without the list. */
-  | readonly [
-      op: 0,
-      node: NodeRef,
-      type: string,
-      parent?: NodeRef,
-      prev?: NodeRef,
-      next?: NodeRef,
-      after?: NodeRef,
-    ]
-  /**
-   * New nodes whose ids continue the count of the batch, without them: a
-   * type for each, `[type, count]` for a run of a type, or one type alone.
-   */
-  | readonly [
-      op: 4,
-      types:
-        | string
-        | readonly (string | readonly [type: string, count: number])[],
-      parent?: NodeRef,
-      prev?: NodeRef,
-      next?: NodeRef,
-      after?: NodeRef,
-    ]
-  | readonly [op: 1, start: NodeRef, end?: NodeRef]
-  | readonly [
-      op: 2,
-      start: NodeRef,
-      end?: NodeRef,
-      parent?: NodeRef,
-      prev?: NodeRef,
-      next?: NodeRef,
-    ]
-  | readonly [op: 5, first: NodeRef, last?: NodeRef]
-  | readonly [
-      op: 6,
-      first: NodeRef,
-      last?: NodeRef,
-      prev?: NodeRef,
-      next?: NodeRef,
-    ]
-  /** A move of letters to the start of the text of `key` of `node`. */
-  | readonly [
-      op: 6,
-      first: NodeRef,
-      last: NodeRef,
-      text: readonly [node: NodeRef, key: string],
-    ]
-  /**
-   * `7`: letters at the end of their text, `8`: a whole text (see
-   * `LettersMoveOperation`), with that text as `"node,key"` first.
-   */
-  | readonly [
-      op: 7 | 8,
-      source: string,
-      first: NodeRef,
-      last?: NodeRef,
-      prev?: NodeRef,
-      next?: NodeRef,
-    ]
-  | readonly [
-      op: 7 | 8,
-      source: string,
-      first: NodeRef,
-      last: NodeRef,
-      text: readonly [node: NodeRef, key: string],
-    ];
-
-/**
- * The state patch, always the last row: `[3, node, key, value, ...]`, a
- * triple per key a node changed, or `[node, count], key, values` for a key
- * set on a run of nodes.
- */
-export type PatchRow = readonly [op: 3, ...entries: Json[]];
+export type Operations = readonly [head: string, ...items: Json[]];
 
 /** Concatenates drafts (see `mergeOperations`). */
 export function mergeDrafts(...drafts: DraftOperations[]): DraftOperations {
