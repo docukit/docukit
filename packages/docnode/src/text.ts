@@ -1209,9 +1209,9 @@ export class TextMethods {
 
   /**
    * Inserts `nodes` right after this text's node, following its letter at
-   * `index`: on a replica where another replica moved that letter to the
-   * text of a sibling node (one it inserted at the same time), they go right
-   * after that node instead. An editor whose text nodes split a text by
+   * `index`: on a replica where another replica moved that letter to
+   * another text (of a node it inserted at the same time, or of another
+   * parent), they go right after that text's node instead. An editor whose text nodes split a text by
    * format (Lexical) inserts the new ones this way, so that two people who
    * split the same text at the same time keep the order of its letters.
    * The node must be in the document.

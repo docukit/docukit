@@ -334,15 +334,16 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         }
         if (nodes.length === 0) break;
         const parent = operation[2] ? doc.getNodeById(operation[2]) : doc.root;
-        // After the text that has the letter `after` now, if it is a
-        // sibling: another replica may have moved the letter to the text of
-        // a node it inserted at the same time (see `insertNodesAfter`).
+        // After the text that has the letter `after` now: another replica
+        // may have moved the letter to the text of a node it inserted at the
+        // same time, or to another parent (Enter, Backspace), and the nodes
+        // follow it (see `insertNodesAfter`).
         const after = operation[5];
         const holder =
           after === undefined
             ? undefined
             : doc["_textEngine"]?.holder(doc, after);
-        if (holder?.parent && holder.parent === parent) {
+        if (holder?.parent) {
           doc["_insertRange"](holder, "after", nodes, after);
           break;
         }
@@ -523,7 +524,7 @@ const copyDeletedToDiff = (node: DocNode) => {
 /**
  * An insert of nodes into `parent`, right after `prev`, or if it is gone
  * right before `next`. With `after`, right after the node whose text has
- * that letter, if it is a child of `parent` (see `insertNodesAfter`).
+ * that letter, if it is in the document (see `insertNodesAfter`).
  */
 export type InsertOperation = [
   operation: 0,

@@ -82,7 +82,7 @@ The same-parent rule expects the texts of a paragraph to be children of that par
 
 ## Nodes after a letter
 
-An editor that keeps each run of one format as its own node (Lexical's text nodes) splits a text when someone formats part of it: the letters after the format go to new nodes. If two people split the same text at the same time, a new node inserted after the old one can end up before the other person's new node, while its letters come after theirs. `insertNodesAfter(index, ...nodes)` inserts the nodes right after the text's node, following its letter at `index`: on a replica where another person moved that letter to a text of a sibling node, they go right after that node.
+An editor that keeps each run of one format as its own node (Lexical's text nodes) splits a text when someone formats part of it: the letters after the format go to new nodes. If two people split the same text at the same time, a new node inserted after the old one can end up before the other person's new node, while its letters come after theirs. `insertNodesAfter(index, ...nodes)` inserts the nodes right after the text's node, following its letter at `index`: on a replica where another person moved that letter to another text (a node they inserted, or another paragraph with Enter or Backspace), they go right after that text's node.
 
 ```ts
 // Bold "world" in "Hello world": it goes to a new node that follows the space.
@@ -91,7 +91,7 @@ run.state.text.insertNodesAfter(5, bold);
 run.state.text.moveTo(6, 5, bold.state.text, 0);
 ```
 
-If the letter is gone, or under another parent, the nodes go right after the text's node. The node must be in the document.
+If the letter is gone, the nodes go right after the text's node. The node must be in the document.
 
 The rest of the text after the format keeps the old format, and goes to a new node too. Move it with `{ oneText: true }` (only for the last letters of a text): if another person split the same text at the same time, the move takes only the letters still in the text of its first letter, and the other person's new nodes keep theirs. Without it, a move takes the texts of the sibling nodes between its first and last letters, which suits a merge and the letters a format changes.
 
