@@ -1,5 +1,6 @@
 import { type Doc, type DocNode } from "@docukit/docnode";
 import {
+  $getNodeByKey,
   $getRoot,
   $getSelection,
   $isElementNode,
@@ -10,6 +11,7 @@ import {
   type LexicalEditor,
   type LexicalNode,
   type NodeKey,
+  type NodeMap,
   type SerializedLexicalNode,
 } from "lexical";
 
@@ -40,7 +42,7 @@ export function syncLexicalToDocNode(
 ) {
   // Sync Lexical → DocNode
   const unregisterEditorListener = editor.registerUpdateListener(
-    ({ editorState, dirtyElements, dirtyLeaves, tags }) => {
+    ({ editorState, prevEditorState, dirtyElements, dirtyLeaves, tags }) => {
       // Skip if update is remote (from another editor) to avoid infinite loop
       if (tags.has(COLLABORATION_TAG)) {
         return;
@@ -63,15 +65,13 @@ export function syncLexicalToDocNode(
         const syncToDocNode = () => {
           // Read Lexical state and sync to DocNode
           editorState.read(() => {
-            const lexicalRoot = $getRoot();
-            $syncLexicalToDocNode(
+            $syncChildren(doc.root, $getRoot(), {
               doc,
-              doc.root,
-              lexicalRoot,
+              keyBinding,
               dirtyElements,
               dirtyLeaves,
-              keyBinding,
-            );
+              prevNodeMap: prevEditorState._nodeMap,
+            });
           });
         };
 
@@ -92,17 +92,92 @@ export function syncLexicalToDocNode(
   return unregisterEditorListener;
 }
 
+/** What one Lexical update changed, and where to write it. */
+type Sync = {
+  doc: Doc;
+  keyBinding: KeyBinding;
+  dirtyElements: Map<NodeKey, boolean>;
+  dirtyLeaves: Set<NodeKey>;
+  /** The nodes before the update: Lexical copies a node to change it. */
+  prevNodeMap: NodeMap;
+  /** The dirty nodes under each parent (see `$dirtyChildrenByParent`). */
+  dirtyChildren?: Map<NodeKey, LexicalNode[]>;
+};
+
 /**
- * Sync Lexical node tree to DocNode using simple DFS with dirty checking
+ * Syncs the children of a Lexical element to its DocNode. Lexical copies an
+ * element to add, remove or move one of its children; an element it did not
+ * copy has the same children as before, so only its dirty children are
+ * visited (as `@lexical/y` does), and a keystroke does not walk every
+ * paragraph of the document.
  */
-function $syncLexicalToDocNode(
-  doc: Doc,
+function $syncChildren(
   docParentNode: DocNode,
   lexicalNode: ElementNode,
-  dirtyElements: Map<NodeKey, boolean>,
-  dirtyLeaves: Set<NodeKey>,
-  keyBinding: KeyBinding,
+  sync: Sync,
 ): void {
+  if (
+    sync.prevNodeMap.get(lexicalNode.getKey()) === lexicalNode &&
+    $syncDirtyChildren(docParentNode, lexicalNode, sync)
+  ) {
+    return;
+  }
+  $reconcileChildren(docParentNode, lexicalNode, sync);
+}
+
+/**
+ * Syncs the dirty children of an element whose children did not change.
+ * Returns false, without writing anything, if one of them has no DocNode
+ * under `docParentNode`.
+ */
+function $syncDirtyChildren(
+  docParentNode: DocNode,
+  lexicalNode: ElementNode,
+  sync: Sync,
+): boolean {
+  sync.dirtyChildren ??= $dirtyChildrenByParent(sync);
+  const lexicalChildren = sync.dirtyChildren.get(lexicalNode.getKey()) ?? [];
+  const pairs: [DocNode, LexicalNode][] = [];
+  for (const lexicalChild of lexicalChildren) {
+    const docNodeId = sync.keyBinding.lexicalKeyToDocNodeId.get(
+      lexicalChild.getKey(),
+    );
+    const docNode = docNodeId && sync.doc.getNodeById(docNodeId);
+    if (!docNode || docNode.parent !== docParentNode) return false;
+    pairs.push([docNode, lexicalChild]);
+  }
+  for (const [docNode, lexicalChild] of pairs) {
+    $syncNodeContent(docNode, lexicalChild, sync);
+  }
+  return true;
+}
+
+/** The dirty nodes of the update in the editor, under each parent's key. */
+function $dirtyChildrenByParent({ dirtyElements, dirtyLeaves }: Sync) {
+  const byParent = new Map<NodeKey, LexicalNode[]>();
+  const add = (key: NodeKey) => {
+    const node = $getNodeByKey(key);
+    const parentKey = node?.getParent()?.getKey();
+    if (!node || parentKey === undefined) return;
+    const children = byParent.get(parentKey);
+    if (children) children.push(node);
+    else byParent.set(parentKey, [node]);
+  };
+  for (const key of dirtyElements.keys()) add(key);
+  for (const key of dirtyLeaves) add(key);
+  return byParent;
+}
+
+/**
+ * Makes the DocNode children of `docParentNode` the same list as the
+ * children of `lexicalNode`, and syncs the dirty ones.
+ */
+function $reconcileChildren(
+  docParentNode: DocNode,
+  lexicalNode: ElementNode,
+  sync: Sync,
+): void {
+  const { doc, keyBinding } = sync;
   const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
   const lexicalChildren = lexicalNode.getChildren();
 
@@ -122,21 +197,17 @@ function $syncLexicalToDocNode(
   for (const lexicalChild of lexicalChildren) {
     const lexicalKey = lexicalChild.getKey();
     const mappedDocNodeId = lexicalKeyToDocNodeId.get(lexicalKey);
+    const existingDocNode =
+      mappedDocNodeId === undefined
+        ? undefined
+        : docChildrenMap.get(mappedDocNodeId);
 
-    if (mappedDocNodeId && docChildrenMap.has(mappedDocNodeId)) {
+    if (existingDocNode) {
       // Node exists - update content and position
-      const existingDocNode = docChildrenMap.get(mappedDocNodeId)!;
-      seenDocNodeIds.add(mappedDocNodeId);
+      seenDocNodeIds.add(existingDocNode.id);
 
       // Update content if dirty
-      $syncNodeContent(
-        doc,
-        existingDocNode,
-        lexicalChild,
-        dirtyElements,
-        dirtyLeaves,
-        keyBinding,
-      );
+      $syncNodeContent(existingDocNode, lexicalChild, sync);
 
       // Ensure correct position (handle moves)
       if (prevDocChild) {
@@ -195,36 +266,32 @@ function $syncLexicalToDocNode(
 
 /**
  * Update an existing DocNode's content from LexicalNode
- * Only processes dirty nodes to avoid unnecessary work
+ * Only processes dirty nodes to avoid unnecessary work. A node Lexical did
+ * not copy has the same JSON as before: only its children can have changed.
  */
 function $syncNodeContent(
-  doc: Doc,
   docNode: DocNode,
   lexicalNode: LexicalNode,
-  dirtyElements: Map<NodeKey, boolean>,
-  dirtyLeaves: Set<NodeKey>,
-  keyBinding: KeyBinding,
+  sync: Sync,
 ): void {
   const lexicalKey = lexicalNode.getKey();
-  const isDirty = dirtyElements.has(lexicalKey) || dirtyLeaves.has(lexicalKey);
+  const isDirty =
+    sync.dirtyElements.has(lexicalKey) || sync.dirtyLeaves.has(lexicalKey);
 
   if (!isDirty) {
     return;
   }
 
-  const lexicalDocNode = docNode as DocNode<typeof LexicalDocNode>;
-  writeLexicalNode(lexicalDocNode, lexicalNode);
+  if (
+    sync.prevNodeMap.get(lexicalKey) !== lexicalNode &&
+    docNode.is(LexicalDocNode)
+  ) {
+    writeLexicalNode(docNode, lexicalNode);
+  }
 
   // Recurse into children if element
   if ($isElementNode(lexicalNode)) {
-    $syncLexicalToDocNode(
-      doc,
-      docNode,
-      lexicalNode,
-      dirtyElements,
-      dirtyLeaves,
-      keyBinding,
-    );
+    $syncChildren(docNode, lexicalNode, sync);
   }
 }
 
