@@ -817,22 +817,38 @@ function insertMissing(
 const invalidLetters = (what: string) =>
   new Error(`Invalid stored document: ${what}.`);
 
+/**
+ * The letters from `first` to `last` (`0`: `first` only), if both are in one
+ * text of the document, in that order. A delete takes only these: if another
+ * replica moved some of them to other texts at the same time, it is dropped,
+ * since the letters between may now be letters nobody meant to delete.
+ */
+function rangeOf(doc: Doc, first: string, last: string | 0) {
+  const from = indexOf(doc, first);
+  if (!from) return undefined;
+  const to = last === 0 ? from : indexOf(doc, last);
+  if (to?.state !== from.state || to.index < from.index) return undefined;
+  return {
+    state: from.state,
+    index: from.index,
+    length: to.index - from.index + 1,
+  };
+}
+
 /** `length` letters from `index` of a text: a part of a range of letters. */
 type Part = { state: TextState; index: number; length: number };
 
 /**
- * The letters that a delete (`tag` `5`) or a move (`6`, `7`, `8`, see
- * `moveOf`) from `first` to `last` (`0`: `first` only) takes, as parts of
- * texts in document order (see `textsBetween`). An edit names letters of one
- * text, but another replica may have moved some of them to other texts at
- * the same time (formatting a word splits a Lexical text node, Enter splits
- * a paragraph). Then the range is in parts: from `first` to the end of its
- * text, the whole texts between, and from the start of the text of `last`
- * to `last`.
+ * The letters that a move (`tag` `6`, `7`, `8`, see `moveOf`) from `first`
+ * to `last` (`0`: `first` only) takes, as parts of texts in document order
+ * (see `textsBetween`). A move names letters of one text, but another
+ * replica may have moved some of them to other texts at the same time
+ * (formatting a word splits a Lexical text node, Enter splits a paragraph).
+ * Then the range is in parts: from `first` to the end of its text, the whole
+ * texts between, and from the start of the text of `last` to `last`.
  *
- * - A delete takes all the texts between.
- * - A move takes texts of other nodes only if they are siblings of the node
- *   of `first`: the texts of one paragraph, which a format splits. If `last`
+ * - It takes texts of other nodes only if they are siblings of the node of
+ *   `first`: the texts of one paragraph, which a format splits. If `last`
  *   is in a node of another parent (another replica pressed Enter in the
  *   range), it takes the letters from `first` to the end of its text: the
  *   ones after them are where the other replica put them.
@@ -851,7 +867,7 @@ type Part = { state: TextState; index: number; length: number };
  */
 function partsOf(
   doc: Doc,
-  tag: 5 | 6 | 7 | 8,
+  tag: 6 | 7 | 8,
   first: string,
   last: string | 0,
 ): Part[] | undefined {
@@ -868,7 +884,7 @@ function partsOf(
   if (to.state === state) return [{ state, index, length: length - index }];
   const head = { state, index, length: state.length - index };
   const { node } = state;
-  if (tag > 5 && to.state.node !== node && to.state.node.parent !== node.parent)
+  if (to.state.node !== node && to.state.node.parent !== node.parent)
     return [head];
   const between = textsBetween(state, to.state);
   if (!between) return undefined;
@@ -1217,9 +1233,8 @@ const engine: TextEngine = {
   },
 
   delete: (doc, start, end) => {
-    // Each part is in a text of its own: deleting one does not move another.
-    for (const { state, index, length } of partsOf(doc, 5, start, end) ?? [])
-      deleteLetters(state, index, length);
+    const range = rangeOf(doc, start, end);
+    if (range) deleteLetters(range.state, range.index, range.length);
   },
 
   move: (doc, operation) => {
