@@ -1389,9 +1389,11 @@ describe("the load is recorded only if someone will use it", () => {
         TextExtension,
         {
           register: (doc) =>
-            doc.onNormalize(({ diff }) =>
-              normalizedSizes.push(diff.inserted.size),
-            ),
+            doc.onNormalize((event) => {
+              // Read twice: the load is recorded once.
+              normalizedSizes.push(event.diff.inserted.size);
+              expect(event.diff.inserted.size).toBe(normalizedSizes.at(-1));
+            }),
         },
       ],
     });
