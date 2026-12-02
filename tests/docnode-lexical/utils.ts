@@ -321,9 +321,10 @@ function apply(to: Peer, batch: Operations) {
 }
 
 /**
- * Two people edit replicas of a paragraph of `text` at once, `a` and `b`. A
- * third replica gets their batches in each order a server can give them:
- * the text nodes of its paragraph for `a` first and for `b` first, as
+ * Two people edit replicas of a paragraph of `text` at once, `a` and `b`,
+ * and the server applies their batches in each order (see `serverOrder`),
+ * with new replicas for each. Both editors must end the same. Returns the
+ * text nodes of the paragraph for `a` first and for `b` first, as
  * `text{format}` (see `runsOf`).
  */
 export function serverOrders(
@@ -331,20 +332,15 @@ export function serverOrders(
   a: (peer: Peer) => void,
   b: (peer: Peer) => void,
 ) {
-  const [peerA, peerB] = createTextPeers(text);
-  const json = peerA!.doc.toJSON();
-  a(peerA!);
-  b(peerB!);
-  return [
-    [...peerA!.sent, ...peerB!.sent],
-    [...peerB!.sent, ...peerA!.sent],
-  ].map((batches) => {
-    const replica = createPeer(json);
-    for (const batch of batches) {
-      replica.doc.applyOperations(batch);
-      replica.doc.forceCommit();
-    }
-    return runsOf(replica);
+  return ["a first", "b first"].map((order) => {
+    const [peerA, peerB] = createTextPeers(text);
+    a(peerA!);
+    b(peerB!);
+    const [first, second] =
+      order === "a first" ? [peerA!, peerB!] : [peerB!, peerA!];
+    const rebased = serverOrder(first, second);
+    expect(editorJsonOf(rebased)).toStrictEqual(editorJsonOf(first));
+    return runsOf(rebased);
   });
 }
 
