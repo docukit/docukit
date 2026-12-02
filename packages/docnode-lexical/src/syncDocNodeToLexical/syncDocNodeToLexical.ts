@@ -6,14 +6,17 @@ import {
   $getNodeByKey,
   $getRoot,
   $isElementNode,
-  $parseSerializedNode,
   COLLABORATION_TAG,
   type LexicalEditor,
   type LexicalNode,
   type NodeKey,
 } from "lexical";
 
-import { LexicalDocNode, serializedOf } from "../lexicalDocNode.js";
+import {
+  $createLexicalNode,
+  $updateLexicalNode,
+  LexicalDocNode,
+} from "../lexicalDocNode.js";
 import {
   getIsApplyingOwnChanges,
   setIsApplyingOwnChanges,
@@ -110,7 +113,7 @@ function $applyDocNodeOperations(
         continue;
       }
 
-      const lexicalNode = $parseSerializedNode(serializedOf(docNode));
+      const lexicalNode = $createLexicalNode(docNode);
 
       // Update mappings
       const lexicalKey = lexicalNode.getKey();
@@ -289,7 +292,7 @@ function $applyDocNodeOperations(
     if (!docNode?.is(LexicalDocNode)) {
       continue;
     }
-    lexicalNode.getWritable().updateFromJSON(serializedOf(docNode));
+    $updateLexicalNode(lexicalNode, docNode);
   }
 
   transformSelection(selectionState);
