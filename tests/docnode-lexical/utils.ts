@@ -320,6 +320,52 @@ function apply(to: Peer, batch: Operations) {
   applying.delete(to);
 }
 
+/**
+ * Two people edit replicas of a paragraph of `text` at once, `a` and `b`. A
+ * third replica gets their batches in each order a server can give them:
+ * the text nodes of its paragraph for `a` first and for `b` first, as
+ * `text{format}` (see `runsOf`).
+ */
+export function serverOrders(
+  text: string,
+  a: (peer: Peer) => void,
+  b: (peer: Peer) => void,
+) {
+  const [peerA, peerB] = createTextPeers(text);
+  const json = peerA!.doc.toJSON();
+  a(peerA!);
+  b(peerB!);
+  return [
+    [...peerA!.sent, ...peerB!.sent],
+    [...peerB!.sent, ...peerA!.sent],
+  ].map((batches) => {
+    const replica = createPeer(json);
+    for (const batch of batches) {
+      replica.doc.applyOperations(batch);
+      replica.doc.forceCommit();
+    }
+    return runsOf(replica);
+  });
+}
+
+/**
+ * The text nodes of the first paragraph, as `text{format}` (`text` when the
+ * format is 0). The document must give the same editor when it is loaded
+ * again.
+ */
+export function runsOf(peer: Peer) {
+  paragraphsOf(peer);
+  return peer.editor.getEditorState().read(() =>
+    $paragraphAt(0)
+      .getChildren()
+      .map((node) => {
+        const format = $isTextNode(node) ? node.getFormat() : 0;
+        const text = node.getTextContent();
+        return format ? `${text}{${format}}` : text;
+      }),
+  );
+}
+
 /** The text of the editor, and of the document (`t`), which must be the same. */
 export function textOf(peer: Peer) {
   const editorText = peer.editor

@@ -49,7 +49,12 @@ export type LetterMoves = {
    * The nodes that get letters of others: a new node, or one that grew and
    * keeps all of its letters. Their segments are what they got.
    */
-  receivers: { change: Change; segments: Segment[] }[];
+  receivers: {
+    change: Change;
+    segments: Segment[];
+    /** Where the first of the letters it gets is, in their old text. */
+    first: number;
+  }[];
   sources: Source[];
   /** The keys of the text nodes whose text the plan writes. */
   keys: Set<NodeKey>;
@@ -148,14 +153,19 @@ function plan(changes: Change[]): LetterMoves | undefined {
       ...fill(next.slice(0, at), 0, pool),
       ...fill(next.slice(at + old.length), at + old.length, pool),
     ];
+    let first = Infinity;
     for (const segment of segments)
       if ("source" in segment) {
         moved.add(change);
         moved.add(segment.source);
+        first = Math.min(first, segment.start);
       }
-    if (moved.has(change)) receivers.push({ change, segments });
+    if (moved.has(change)) receivers.push({ change, segments, first });
   }
   if (moved.size === 0) return undefined;
+  // The letters move from left to right: a part from the middle of a text
+  // is not its last letters when it moves (see `moveLetters`).
+  receivers.sort((a, b) => a.first - b.first);
   return {
     receivers,
     sources: sources.filter((source) => moved.has(source.change)),
@@ -282,6 +292,16 @@ function rekey(moves: LetterMoves, keyBinding: KeyBinding): boolean {
 }
 
 /**
+ * The index of the last letter that the text of `key` keeps, in its text
+ * before the plan, or -1 if it keeps none or gets letters.
+ */
+export function lastKept(moves: LetterMoves, key: NodeKey): number {
+  for (const { change, kept } of moves.sources)
+    if (change.key === key) return kept.start + kept.length - 1;
+  return -1;
+}
+
+/**
  * Moves the letters of the plan, and deletes the letters a text lost that
  * no other text got. Every DocNode is in the document: new nodes are
  * inserted before, and nodes that leave are deleted after.
@@ -305,7 +325,10 @@ export function moveLetters(
   };
 
   // A receiver has its old letters, and gets the others from left to right:
-  // each segment goes where it is in its new text.
+  // each segment goes where it is in its new text. The receivers go in the
+  // order of the letters they get: only the last letters of a text are a
+  // move of its end, which also takes what others type after them (and is
+  // dropped where another replica split the text right before them).
   for (const { change, segments } of moves.receivers) {
     const target = textOf(change);
     for (const segment of segments) {
