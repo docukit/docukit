@@ -86,12 +86,13 @@ import { ownId, ownKey } from "./utils.js";
 //   last, [node, key]]` moves them to the start of the text of `key` of
 //   `node` (`0` for the root). `7` in place of `6` moves letters that are the
 //   last ones of their text (Enter, a split at the end of a word): the move
-//   also takes the letters after `last` in its text, which another replica
-//   may type at the same time (or the letters after `first`, if `last` is
-//   gone). `8` moves a whole text (Backspace at the start of a paragraph):
-//   also the letters before `first` in its text. A range whose letters
-//   another replica moved to other texts at the same time is deleted or
-//   moved in parts (see `partsOf` in `text.ts`).
+//   also takes the letters after `last` in that text, which another replica
+//   may type at the same time. `8` moves a whole text (Backspace at the
+//   start of a paragraph): also the letters before `first` in it. Both name
+//   that text right after the tag, `"node,key"` as in `"@node,key|text"`:
+//   `[7, "node,key", first, last, prev, next]`. A move whose letters
+//   another replica moved to other texts at the same time moves in parts,
+//   and such a delete is dropped (see `partsOf` in `text.ts`).
 
 /** The tag of the state patch row. */
 const PATCH = 3;
@@ -229,6 +230,26 @@ function anchorOf(
 }
 
 /**
+ * The text of `key` of `node` (`0` for the root) as a row names it:
+ * `node,key` (see the format above).
+ */
+function textRefOf(
+  node: string | 0,
+  key: string,
+  prefix: string,
+  dot: number,
+  base: number,
+) {
+  const ref = node === 0 ? 0 : refOf(node, prefix, dot, base);
+  // An id of a custom generator can have no `.`, or the characters that
+  // split a row (`,`, `|`, `>` and `"`), also when it looks like
+  // `session.clock`: it goes as a JSON string.
+  const quoted =
+    typeof ref === "string" && (clockOf(ref) < 0 || /[,|>"]/.test(ref));
+  return `${quoted ? JSON.stringify(ref) : ref},${key}`;
+}
+
+/**
  * The row of the inserts of letters whose first one is `op` (see the format
  * above): `starts` says where their letters start, if not where expected,
  * and `text` has their letters.
@@ -250,13 +271,7 @@ function letterRowOf(
         node !== 0 && follows(node, next)
           ? "+"
           : anchorOf(next, prefix, dot, base, seen);
-    const ref = node === 0 ? 0 : refOf(node, prefix, dot, base);
-    // An id of a custom generator can have no `.`, or the characters that
-    // split a row (`,`, `|`, `>` and `"`), also when it looks like
-    // `session.clock`: it goes as a JSON string.
-    const quoted =
-      typeof ref === "string" && (clockOf(ref) < 0 || /[,|>"]/.test(ref));
-    row += `@${quoted ? JSON.stringify(ref) : ref},${key}`;
+    row += `@${textRefOf(node, key, prefix, dot, base)}`;
   } else {
     const [, , prev, next] = op;
     row += anchorOf(prev, prefix, dot, base, seen);
@@ -335,19 +350,38 @@ function rowOf(
     ];
     return trimmed(row);
   }
-  if (op[0] === 6 || op[0] === 7 || op[0] === 8) {
-    // Letters to the start of a text: its node and key, after the range.
+  if (op[0] === 6) {
+    const first = refOf(op[1], prefix, dot, base);
+    const last = refOf(op[2], prefix, dot, base);
+    // Letters into an empty text: its node and key, after the range.
+    if (op[6] !== undefined)
+      return [6, first, last, [refOf(op[5]!, prefix, dot, base), op[6]]];
+    const row: [6, NodeRef, NodeRef?, NodeRef?, NodeRef?] = [
+      6,
+      first,
+      last,
+      refOf(op[3], prefix, dot, base),
+      refOf(op[4], prefix, dot, base),
+    ];
+    return trimmed(row);
+  }
+  if (op[0] === 7 || op[0] === 8) {
+    const source = textRefOf(op[7], op[8], prefix, dot, base);
+    const first = refOf(op[1], prefix, dot, base);
+    const last = refOf(op[2], prefix, dot, base);
     if (op[6] !== undefined)
       return [
         op[0],
-        refOf(op[1], prefix, dot, base),
-        refOf(op[2], prefix, dot, base),
-        [refOf(op[5]!, prefix, dot, base), op[6]],
+        source,
+        first,
+        last,
+        [refOf(op[5], prefix, dot, base), op[6]],
       ];
-    const row: [6 | 7 | 8, NodeRef, NodeRef?, NodeRef?, NodeRef?] = [
+    const row: [7 | 8, string, NodeRef, NodeRef?, NodeRef?, NodeRef?] = [
       op[0],
-      refOf(op[1], prefix, dot, base),
-      refOf(op[2], prefix, dot, base),
+      source,
+      first,
+      last,
       refOf(op[3], prefix, dot, base),
       refOf(op[4], prefix, dot, base),
     ];
@@ -616,6 +650,38 @@ function closingQuote(row: string, from: number) {
   return at;
 }
 
+/** The node named by the JSON string `text` (see `textRefOf`). */
+function quotedIn(text: string, index: number) {
+  let id: unknown;
+  try {
+    id = JSON.parse(text);
+  } catch {
+    throw invalid(`its row ${index} names a node that is not valid`);
+  }
+  // A JSON string, since it starts with `"`.
+  return ownId(String(id));
+}
+
+/** The node and key of a text that a row names as `node,key` (see `textRefOf`). */
+function textIn(
+  ref: Json | undefined,
+  prefix: string,
+  base: number,
+  index: number,
+): [node: string | 0, key: string] {
+  if (typeof ref !== "string")
+    throw invalid(`its row ${index} does not name a text`);
+  const comma = ref.startsWith('"')
+    ? closingQuote(ref, 1) + 1
+    : ref.indexOf(",");
+  if (ref[comma] !== ",") throw invalid(`its row ${index} does not name a key`);
+  const node = ref.slice(0, comma);
+  const key = ownKey(ref.slice(comma + 1));
+  if (node === "0") return [0, key];
+  if (node.startsWith('"')) return [quotedIn(node, index), key];
+  return [refIn(node, prefix, base, index), key];
+}
+
 /**
  * Adds to `ordered` the inserts of letters of the string row `row` (the
  * `index`th of the batch), whose letters start at `expected` unless it says
@@ -637,14 +703,7 @@ function readLetters(
   const sign = row.search(/[@|]/);
   if (row.startsWith('@"', sign)) {
     const end = closingQuote(row, sign + 2);
-    let id: unknown;
-    try {
-      id = JSON.parse(row.slice(sign + 1, end + 1));
-    } catch {
-      throw invalid(`its row ${index} names a node that is not valid`);
-    }
-    // A JSON string, since it starts with `"`.
-    quoted = ownId(String(id));
+    quoted = quotedIn(row.slice(sign + 1, end + 1), index);
     row = `${row.slice(0, sign + 1)}"${row.slice(end + 1)}`;
   }
   const bar = row.indexOf("|");
@@ -871,26 +930,51 @@ function readRow(
     ]);
     end = at + 5;
   } else if (tag === 6 || tag === 7 || tag === 8) {
-    const first = nodeOf(row[at + 1], prefix, base);
-    const last = idOf(row[at + 2], prefix, base);
-    const text = row[at + 3];
+    // `7` and `8` name the text of their letters first (see the format).
+    const from = tag === 6 ? at : at + 1;
+    const first = nodeOf(row[from + 1], prefix, base);
+    const last = idOf(row[from + 2], prefix, base);
+    const text = row[from + 3];
+    let prev = "";
+    let next: string | 0 = 0;
+    let node: string | 0 = 0;
+    let key: string | undefined;
     if (isList(text)) {
-      // Letters to the start of a text (see the format above).
-      const key = text[1];
-      if (text.length !== 2 || typeof key !== "string")
+      // Letters into an empty text (see the format above).
+      const textKey = text[1];
+      if (text.length !== 2 || typeof textKey !== "string")
         throw invalid(`its row ${index} is not an operation`);
-      const node = idOf(text[0], prefix, base);
-      ordered.push([tag, first, last, 0, 0, node, ownKey(key)]);
-      end = at + 3;
+      node = idOf(text[0], prefix, base);
+      key = ownKey(textKey);
+      end = from + 3;
     } else {
-      ordered.push([
-        tag,
-        first,
-        last,
-        nodeOf(text, prefix, base),
-        idOf(row[at + 4], prefix, base),
-      ]);
-      end = at + 4;
+      prev = nodeOf(text, prefix, base);
+      next = idOf(row[from + 4], prefix, base);
+      end = from + 4;
+    }
+    if (tag === 6)
+      ordered.push(
+        key === undefined
+          ? [6, first, last, prev, next]
+          : [6, first, last, 0, 0, node, key],
+      );
+    else {
+      const [source, sourceKey] = textIn(row[at + 1], prefix, base, index);
+      ordered.push(
+        key === undefined
+          ? [
+              tag,
+              first,
+              last,
+              prev,
+              next,
+              undefined,
+              undefined,
+              source,
+              sourceKey,
+            ]
+          : [tag, first, last, 0, 0, node, key, source, sourceKey],
+      );
     }
   } else throw invalid(`its row ${index} is not an operation`);
   if (row.length > end + 1)

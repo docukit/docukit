@@ -852,34 +852,53 @@ type Part = { state: TextState; index: number; length: number };
  *   is in a node of another parent (another replica pressed Enter in the
  *   range), it takes the letters from `first` to the end of its text: the
  *   ones after them are where the other replica put them.
- * - `7` goes on to the end of the text of `last`: it also takes the letters
- *   that other replicas typed after `last` at the same time. If `last` is
- *   gone, it is the letters from `first` to the end of its text. At the
- *   author, the letters of a `7` never start their text (all of it is `8`):
- *   if `first` starts its text now, another replica split it right there
- *   (formatting the same letters, Enter at the same place), and the move is
- *   dropped, so that it does not undo what the other replica did.
- * - `8` also starts at the start of the text of `first`.
+ * - `7` and `8` name the text of their letters when they were made, the
+ *   `sourceKey` of `source`. While `last` is still in it, the move goes on
+ *   to its end: it also takes the letters that other replicas typed after
+ *   `last` at the same time. If `last` is gone, it goes to the end of the
+ *   text of `first` while `first` is still in the source text, and is
+ *   dropped if not: with no tombstones, where `last` was is not known.
+ * - `8` also starts at the start of the source text while `first` is still
+ *   in it: it takes what others typed at its start. If `first` is now in
+ *   the target text, at or after the target, it starts at the target: the
+ *   move was applied already (DocSync can apply a batch again), and the
+ *   letters between came with it.
+ * - At the author, the letters of a `7` never start their text (all of it
+ *   is `8`). If `first` left the source text and starts its text now,
+ *   another replica split it right there (formatting the same letters,
+ *   Enter at the same place), and the move is dropped, so that it does not
+ *   undo what the other replica did.
  *
- * Nothing if `first` is gone, if `last` is gone (unless `7` or `8`: with no
- * tombstones, where `last` was is not known), or if `last` comes before
- * `first`.
+ * Nothing if `first` is gone, if `last` is gone (but see above), or if
+ * `last` comes before `first`.
  */
 function partsOf(
   doc: Doc,
   tag: 6 | 7 | 8,
   first: string,
   last: string | 0,
+  source: string | 0 | undefined,
+  sourceKey: string | undefined,
+  target: { state: TextState; index: number },
 ): Part[] | undefined {
   const from = indexOf(doc, first);
   if (!from) return undefined;
-  const toEnd = tag >= 7;
-  const to = (last === 0 ? from : indexOf(doc, last)) ?? (toEnd && from);
+  const end = last === 0 ? from : indexOf(doc, last);
+  const inSource = (at: { state: TextState }) =>
+    at.state.key === sourceKey && nodeRef(at.state.node) === source;
+  const firstInSource = inSource(from);
+  const toEnd = end ? inSource(end) : firstInSource;
+  const to = end ?? (toEnd ? from : undefined);
   if (!to || (to.state === from.state && to.index < from.index))
     return undefined;
-  if (tag === 7 && from.index === 0) return undefined;
+  if (tag === 7 && !firstInSource && from.index === 0) return undefined;
   const { state } = from;
-  const index = tag === 8 ? 0 : from.index;
+  let index = from.index;
+  if (tag === 8 && firstInSource) index = 0;
+  // Applied again (DocSync rebases batches that the server may have): it
+  // took the letters between the target and `first` with it.
+  else if (tag === 8 && from.state === target.state && target.index <= index)
+    index = target.index;
   const length = toEnd ? to.state.length : to.index + 1;
   if (to.state === state) return [{ state, index, length: length - index }];
   const head = { state, index, length: state.length - index };
@@ -945,23 +964,32 @@ function comesAfter(a: DocNode, b: DocNode) {
 
 /**
  * The move of the letters from `first` to `last` between `prev` and `next`
- * of the text, or to its start if `prev` is `0` (the row names the text, see
- * `insertLetters`). `tag` is `7` if they are the last letters of their text:
- * the move also takes what other replicas type after `last` at the same
- * time (see `partsOf`), as Enter takes all the letters after the cursor; `8`
- * if they are the whole text, as Backspace at the start of a paragraph.
+ * of the text `into`, or to its start if `prev` is `0` (the row names the
+ * text, see `insertLetters`). `tag` is `7` if they are the last letters of
+ * their text, `from`: the move also takes what other replicas type after
+ * `last` at the same time (see `partsOf`), as Enter takes all the letters
+ * after the cursor; `8` if they are the whole text, as Backspace at the
+ * start of a paragraph. Both name `from`.
  */
-const moveOf = (
+function moveOf(
   tag: 6 | 7 | 8,
-  state: TextState,
+  into: TextState,
   first: string,
   last: string | 0,
   prev: string | 0,
   next: string | 0,
-): LettersMoveOperation =>
-  prev === 0
-    ? [tag, first, last, 0, 0, nodeRef(state.node), state.key]
-    : [tag, first, last, prev, next];
+  from: TextState,
+): LettersMoveOperation {
+  const node = nodeRef(into.node);
+  if (tag === 6)
+    return prev === 0
+      ? [6, first, last, 0, 0, node, into.key]
+      : [6, first, last, prev, next];
+  const source = nodeRef(from.node);
+  return prev === 0
+    ? [tag, first, last, 0, 0, node, into.key, source, from.key]
+    : [tag, first, last, prev, next, undefined, undefined, source, from.key];
+}
 
 /** The tag of a move of letters (see `moveOf`). */
 const moveTag = (toEnd: boolean, fromStart: boolean) =>
@@ -993,6 +1021,7 @@ function moveLetters(
       last,
       at > 0 ? letterAt(target, at - 1) : 0,
       at < target.length ? letterAt(target, at) : 0,
+      source,
     ),
   );
   const inserted = doc["_diff"].inserted;
@@ -1012,6 +1041,7 @@ function moveLetters(
         last,
         index > 0 ? letterAt(source, index - 1) : 0,
         index + length < source.length ? letterAt(source, index + length) : 0,
+        target,
       ),
     );
   if (!sourceIsNew) doc["_diff"].updated.add(source.node.id);
@@ -1214,14 +1244,15 @@ const engine: TextEngine = {
   },
 
   move: (doc, operation) => {
-    // Nothing to move (see `partsOf`): dropped, like a delete.
-    const parts = partsOf(doc, operation[0], operation[1], operation[2]);
-    if (!parts) return;
+    const [tag, first, last, , , , , source, sourceKey] = operation;
     const target =
       operation[3] === 0
         ? startTarget(doc, 0, operation[5], operation[6])
         : anchorTarget(doc, operation[3], operation[4]);
     if (!target) return;
+    // Nothing to move (see `partsOf`): dropped, like a delete.
+    const parts = partsOf(doc, tag, first, last, source, sourceKey, target);
+    if (!parts) return;
     const { state: into, index: to } = target;
     if (parts.length === 1) {
       const { state, index, length } = parts[0]!;
