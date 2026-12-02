@@ -179,7 +179,7 @@ export function $updateLexicalNode(
  * creates a text node with its text: setting the text afterwards would make
  * Lexical write the node twice.
  */
-function $serializedOf(docNode: LexicalDocNode) {
+export function $serializedOf(docNode: LexicalDocNode) {
   const { state } = docNode;
   const j = state.j.get();
   const type = typeof j.type === "string" ? j.type : state.y.get();

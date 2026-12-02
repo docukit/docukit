@@ -30,14 +30,16 @@ export function initializeEditorFromDoc(
   // them: they are synced back with the next local update.
   const offNormalized = editor.registerUpdateListener(
     ({ editorState, normalizedNodes, dirtyLeaves }) => {
-      editorState.read(() =>
-        $recordNormalized(
-          doc,
-          normalized,
-          keyBinding,
-          normalizedNodes,
-          dirtyLeaves,
-        ),
+      editorState.read(
+        () =>
+          $recordNormalized(
+            doc,
+            normalized,
+            keyBinding,
+            normalizedNodes,
+            dirtyLeaves,
+          ),
+        { editor },
       );
     },
   );
