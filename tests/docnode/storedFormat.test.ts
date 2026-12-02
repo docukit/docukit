@@ -1371,19 +1371,59 @@ describe("the load is recorded only if someone will use it", () => {
     const events: ChangeEvent[] = [];
     doc.onChange((event) => events.push(event));
     doc.forceCommit();
-    expect(records()).toBe(1);
+    // The event builds the record when it is read, once.
+    expect(records()).toBe(0);
     expect(events.map((event) => inserts(doc, event))).toStrictEqual([
       loadedInserts,
     ]);
+    expect(events[0]!.diff.inserted.size).toBe(3);
+    expect(records()).toBe(1);
+    // The same batches as a load recorded at its commit (a normalize
+    // listener needs it there), but for the head: each `load()` stores a
+    // document of its own session.
+    const eager = load({
+      ...config,
+      strictMode: false,
+      extensions: [
+        TextExtension,
+        { register: (doc) => doc.onNormalize(() => undefined) },
+      ],
+    });
+    const eagerEvents: ChangeEvent[] = [];
+    eager.doc.onChange((event) => eagerEvents.push(event));
+    eager.doc.forceCommit();
+    const [, ...rows] = events[0]!.operations;
+    const [, ...eagerRows] = eagerEvents[0]!.operations;
+    expect(rows).toStrictEqual(eagerRows);
+    const [, ...inverseRows] = events[0]!.inverseOperations;
+    const [, ...eagerInverseRows] = eagerEvents[0]!.inverseOperations;
+    expect(inverseRows).toStrictEqual(eagerInverseRows);
   });
 
-  test("an enabled undo manager records it, a disabled one does not", () => {
-    const withUndo = load({ ...config, undoManager: { maxUndoSteps: 10 } });
-    withUndo.doc.forceCommit();
-    expect(withUndo.records()).toBe(1);
-    const withoutUndo = load({ ...config, undoManager: { maxUndoSteps: 0 } });
-    withoutUndo.doc.forceCommit();
-    expect(withoutUndo.records()).toBe(0);
+  test("an undo manager does not record it: the load skips undo", () => {
+    const { doc, records } = load({
+      ...config,
+      undoManager: { maxUndoSteps: 10 },
+    });
+    doc.forceCommit();
+    expect(records()).toBe(0);
+    expect(doc.undoManager.canUndo()).toBe(false);
+  });
+
+  test("an event read after the document changed shows the load as it was", () => {
+    const { doc, records } = load();
+    const events: ChangeEvent[] = [];
+    doc.onChange((event) => events.push(event));
+    doc.forceCommit();
+    // The change records the load first, from the document the load left.
+    doc.root.append(...text(doc, "3"));
+    expect(records()).toBe(1);
+    doc.forceCommit();
+    expect(events.map((event) => inserts(doc, event))).toStrictEqual([
+      loadedInserts,
+      ["INSERT: 2 --> 3 <-- undefined | PARENT: ROOT"],
+    ]);
+    expect(records()).toBe(1);
   });
 
   test("a change in the load's transaction comes after the recorded load", () => {

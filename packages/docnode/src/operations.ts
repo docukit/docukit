@@ -459,6 +459,36 @@ const changeEvent = (doc: Doc): ChangeEvent => {
   };
 };
 
+/**
+ * The change event of a load (see `Doc._recordLoad`) for change listeners
+ * only: its record is built the first time a listener reads `diff`,
+ * `operations` or `inverseOperations`, or before anything else changes the
+ * document, so it is the document as the load left it. A listener that only
+ * looks at `flags` (the undo manager, as a load skips undo) builds nothing.
+ */
+export const triggerLoadListeners = (doc: Doc) => {
+  type LoadRecord = ReturnType<Doc["_takeLoadRecord"]>;
+  let record: LoadRecord | undefined;
+  const read = () => (record ??= doc["_takeLoadRecord"]());
+  doc["_unreadLoad"] = read;
+  let encoded: Operations | undefined;
+  let inverseEncoded: Operations | undefined;
+  const event: ChangeEvent = {
+    get operations() {
+      return (encoded ??= encodeOperations(read().operations));
+    },
+    get inverseOperations() {
+      return (inverseEncoded ??= encodeOperations(read().inverseOperations));
+    },
+    get diff() {
+      return read().diff;
+    },
+    flags: doc["_transactionFlags"],
+  };
+  doc["_lifeCycleStage"] = "change";
+  for (const listener of doc["_changeListeners"]) listener(event);
+};
+
 /** We trigger listeners at the end of each update if there were operations (i.e. something changed) */
 export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
   if (!ignoreEmptyDiff && !hasChanges(doc)) return;

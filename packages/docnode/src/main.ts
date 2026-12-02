@@ -682,6 +682,12 @@ export class Doc {
   };
   /** Whether `fromJSON` loaded nodes that `_recordLoad` did not record yet. */
   protected _unrecordedLoad = false;
+  /**
+   * The record of a load whose change event nobody has read yet (see
+   * `ops.triggerLoadListeners`): builds it, from the document as the load
+   * left it.
+   */
+  protected _unreadLoad: (() => unknown) | undefined;
   protected _diff: Diff = {
     deleted: new Map(),
     inserted: new Set(),
@@ -1116,10 +1122,19 @@ export class Doc {
     if (this._lifeCycleStage === "change")
       throw new Error("You can't trigger an update inside a change event");
     if (this._unrecordedLoad) {
-      // An enabled undo manager is a change listener.
-      if (this._normalizeListeners.size > 0 || this._changeListeners.size > 0)
-        this._recordLoad();
-      else this._unrecordedLoad = false;
+      // Normalize listeners get the diff: they need the record now. Change
+      // listeners get an event that builds it when they read it. The undo
+      // manager reads nothing of it: the load's transaction skips undo (it
+      // starts with the document, see the constructor), and a change made
+      // before its commit records the load first.
+      if (this._normalizeListeners.size > 0) this._recordLoad();
+      else if (this._changeListeners.size > 0) {
+        this._lifeCycleStage = "idle";
+        ops.triggerLoadListeners(this);
+        this._unrecordedLoad = false;
+        this._reset();
+        return;
+      } else this._unrecordedLoad = false;
     }
     // End update stage before normalization
     this._lifeCycleStage = "idle";
@@ -1668,14 +1683,15 @@ export class Doc {
    * records when a tree is appended to the root (an insert per list of
    * children, in the order a walk finds them, their state, `diff.inserted`
    * and the inverse delete). Like Yjs, which builds its update only when
-   * someone listens (`Transaction.js`), it runs only when someone will use
-   * it: when the load's transaction commits with normalize or change
-   * listeners (an enabled undo manager is one), or before anything else
-   * changes the document in that transaction, since later operations and
+   * someone listens (`Transaction.js`), it runs only when someone uses it:
+   * when the load's transaction commits with normalize listeners or an undo
+   * manager that keeps it, when a change listener reads the load's event, or
+   * before anything else changes the document, since later operations and
    * `abort` build on it.
    */
   protected _recordLoad() {
     this._unrecordedLoad = false;
+    this._unreadLoad = undefined;
     const root = this.root;
     const inserts = this._operations[0];
     const patch = this._operations[1];
@@ -1713,6 +1729,34 @@ export class Doc {
       first!.id,
       last !== first ? last!.id : 0,
     ]);
+  }
+
+  /**
+   * Records the load into containers of its own (see `_recordLoad`): the
+   * transaction that reads it later keeps its own.
+   */
+  protected _takeLoadRecord() {
+    const operations = this._operations;
+    const inverseOperations = this._inverseOperations;
+    const diff = this._diff;
+    this._operations = [[], new Map()];
+    this._inverseOperations = [[], new Map()];
+    this._diff = {
+      deleted: new Map(),
+      inserted: new Set(),
+      moved: new Set(),
+      updated: new Set(),
+    };
+    this._recordLoad();
+    const record = {
+      operations: this._operations,
+      inverseOperations: this._inverseOperations,
+      diff: this._diff,
+    };
+    this._operations = operations;
+    this._inverseOperations = inverseOperations;
+    this._diff = diff;
+    return record;
   }
 
   /** The definition of a stored state, which must be registered. */
