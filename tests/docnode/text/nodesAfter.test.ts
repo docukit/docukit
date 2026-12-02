@@ -56,6 +56,17 @@ const splitAt = (at: number) => (doc: Doc) => {
   body.moveTo(at, body.length - at, next.state.body, 0);
 };
 
+/**
+ * `splitAt`, its rest moved as one text (`moveTo`'s `oneText`), as Lexical
+ * moves the rest of a text node that a format splits.
+ */
+const splitRestAt = (at: number) => (doc: Doc) => {
+  const body = pieceAt(doc, 0).state.body;
+  const next = loose(doc);
+  body.insertNodesAfter(at - 1, next);
+  body.moveTo(at, body.length - at, next.state.body, 0, { oneText: true });
+};
+
 /** Inserts a paragraph "X" after the letter at `index` of the first one. */
 const insertAfter = (index: number) => (doc: Doc) =>
   pieceAt(doc, 0).state.body.insertNodesAfter(index, loose(doc, "X"));
@@ -192,5 +203,36 @@ describe("the row of nodes inserted after a letter", () => {
       true,
       false,
     ]);
+  });
+});
+
+describe("the rest of a split moved as one text", () => {
+  test("leaves the letters another replica split off at the same time", () => {
+    const setup = boxOf("abcdef");
+    // A move of a range takes the letters of the sibling nodes between.
+    expectRace(setup, splitAt(4), splitAt(2), ["ab", "cdef", ""]);
+    expectRace(setup, splitAt(4), splitRestAt(2), ["ab", "cd", "ef"]);
+    expectRace(setup, splitRestAt(2), splitAt(4), ["ab", "cd", "ef"]);
+  });
+
+  test("names its first letter only, and an undo moves it back", () => {
+    const doc = textDoc();
+    checkUndoManager(2, doc, () => {
+      box(doc, "abcd");
+      doc.forceCommit();
+      const [ordered] = decode(batchOf(doc, () => splitRestAt(2)(doc)));
+      const move = ordered.find((op) => op[0] === 7);
+      expect(move?.[2]).toBe(0);
+      expect(texts(doc)).toStrictEqual(["ab", "cd"]);
+    });
+  });
+
+  test("throws for letters that are not the last ones of the text", () => {
+    const doc = textDoc();
+    const [from, to] = [paragraph(doc, "abc"), paragraph(doc)];
+    doc.forceCommit();
+    expect(() =>
+      from.state.body.moveTo(0, 2, to.state.body, 0, { oneText: true }),
+    ).toThrowError("A move of one text takes the last letters of the text.");
   });
 });
