@@ -150,6 +150,34 @@ export function paragraphsOf(peer: Peer) {
   );
 }
 
+/**
+ * The texts of the text nodes of each paragraph of the document. Letters
+ * that move keep their ids, so a split or a merge does not change them.
+ */
+export function docTextsOf(peer: Peer) {
+  const texts: string[][] = [];
+  peer.doc.root.children().forEach((paragraph) => {
+    const paragraphTexts: string[] = [];
+    paragraph.children().forEach((node) => {
+      if (node.is(LexicalDocNode)) paragraphTexts.push(node.state.t.get());
+    });
+    texts.push(paragraphTexts);
+  });
+  return texts;
+}
+
+/** The letter inserts, deletes and moves the peer sent, in order. */
+export function letterOperationsSent(peer: Peer) {
+  const kinds = { 4: "insert", 5: "delete", 6: "move" };
+  return peer.sent.flatMap((batch) =>
+    decodeOperations(batch)[0].flatMap((operation) =>
+      operation[0] === 4 || operation[0] === 5 || operation[0] === 6
+        ? kinds[operation[0]]
+        : [],
+    ),
+  );
+}
+
 /** Runs `fn` in a discrete update of the peer's editor. */
 export function update(peer: Peer, fn: () => void) {
   peer.editor.update(fn, { discrete: true });
