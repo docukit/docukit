@@ -848,10 +848,13 @@ type Part = { state: TextState; index: number; length: number };
  * texts between, and from the start of the text of `last` to `last`.
  *
  * - It takes texts of other nodes only if they are siblings of the node of
- *   `first`: the texts of one paragraph, which a format splits. If `last`
- *   is in a node of another parent (another replica pressed Enter in the
- *   range), it takes the letters from `first` to the end of its text: the
- *   ones after them are where the other replica put them.
+ *   `first`: the texts of one paragraph, which a format splits, if they are
+ *   children of the paragraph, as Lexical's text nodes are. If `last` is in
+ *   a node of another parent (another replica pressed Enter in the range),
+ *   it takes the letters from `first` to the end of its text: the ones after
+ *   them are where the other replica put them. With paragraphs that have a
+ *   text of their own and share a parent, an Enter makes siblings: the move
+ *   takes the letters in the next paragraph too.
  * - `7` and `8` name the text of their letters when they were made, the
  *   `sourceKey` of `source`. While `last` is still in it, the move goes on
  *   to its end: it also takes the letters that other replicas typed after
