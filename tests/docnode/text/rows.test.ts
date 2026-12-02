@@ -43,10 +43,14 @@ describe("letter rows (design table 4.3)", () => {
     expect(rowsOf(doc, () => body.insert(1, "a"))).toStrictEqual(["-1|a"]);
   });
 
-  test("a key at the start of the text", () => {
+  test("an insert at the start names its text, not the letter after it", () => {
+    // A replica that deletes "a" at the same time must not take the new
+    // letter with it: the start of a text cannot be deleted.
     const { doc, body } = docWithParagraph();
     body.insert(0, "abcde");
-    expect(rowsOf(doc, () => body.insert(0, "a"))).toStrictEqual([",-5|a"]);
+    expect(rowsOf(doc, () => body.insert(0, "a"))).toStrictEqual([
+      "@-6,body|a",
+    ]);
   });
 
   test("a key in an empty text", () => {
@@ -103,7 +107,7 @@ describe("letter rows", () => {
     });
     // "X" is the head, the node the clock after it and "Y" the next one: no
     // row writes an id.
-    expect(rows).toStrictEqual([",-3|X", [4, "p", 0, -4], "-1,0|Y"]);
+    expect(rows).toStrictEqual(["@-4,body|X", [4, "p", 0, -4], "-1,0|Y"]);
   });
 
   test("letters of another session are whole ids", () => {
@@ -234,8 +238,11 @@ describe("letter rows of an undo", () => {
     doc.forceCommit();
     body.delete(0, 3);
     doc.forceCommit();
+    // The first run goes back at the start, which names the text: a row of
+    // its own.
     expect(rowsOf(doc, () => doc.undoManager.undo())).toStrictEqual([
-      ":1,4:1,2>,3|abc",
+      "@-1,body|a",
+      "4:1,2>1,3|bc",
     ]);
     expect(body.get()).toBe("abcZ");
   });

@@ -684,7 +684,7 @@ export type OrderedRow =
       prev?: NodeRef,
       next?: NodeRef,
     ]
-  /** A move of letters into the empty text of `key` of `node`. */
+  /** A move of letters to the start of the text of `key` of `node`. */
   | readonly [
       op: 6,
       first: NodeRef,
