@@ -379,6 +379,8 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         doc["_textEngine"]?.delete(doc, operation[1], operation[2]);
         break;
       case 6:
+      case 7:
+      case 8:
         doc["_textEngine"]?.move(doc, operation);
         break;
     }
@@ -528,17 +530,20 @@ type LettersDeleteOperation = [operation: 5, first: string, last: string | 0];
  * A move of the letters from `first` to `last` (`0`: `first` only, see
  * `text.ts`): right after `prev`, or if it is gone right before `next`. With
  * `key`, to the start of the text of that key of `node` (`0` for the root).
+ * `7` moves the letters at the end of their text: with the letters after
+ * `last` in its text (see `partsOf`). `8` moves a whole text: also with the
+ * letters before `first` in its text.
  */
 export type LettersMoveOperation =
   | [
-      operation: 6,
+      operation: 6 | 7 | 8,
       first: string,
       last: string | 0,
       prev: string,
       next: string | 0,
     ]
   | [
-      operation: 6,
+      operation: 6 | 7 | 8,
       first: string,
       last: string | 0,
       prev: 0,
@@ -671,8 +676,12 @@ export type OrderedRow =
       next?: NodeRef,
     ]
   | readonly [op: 5, first: NodeRef, last?: NodeRef]
+  /**
+   * `7`: letters at the end of their text, `8`: a whole text (see
+   * `LettersMoveOperation`).
+   */
   | readonly [
-      op: 6,
+      op: 6 | 7 | 8,
       first: NodeRef,
       last?: NodeRef,
       prev?: NodeRef,
@@ -680,7 +689,7 @@ export type OrderedRow =
     ]
   /** A move of letters to the start of the text of `key` of `node`. */
   | readonly [
-      op: 6,
+      op: 6 | 7 | 8,
       first: NodeRef,
       last: NodeRef,
       text: readonly [node: NodeRef, key: string],

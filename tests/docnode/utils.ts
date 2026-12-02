@@ -561,6 +561,8 @@ export function humanReadableOperations(doc: Doc, changeEvent: ChangeEvent) {
           humanReadableOperations.push("DELETE LETTERS");
           break;
         case 6:
+        case 7:
+        case 8:
           humanReadableOperations.push("MOVE LETTERS");
           break;
         default:
@@ -771,7 +773,9 @@ export function checkUndoManager(
           expect(start).not.toBe(end);
           break;
         }
-        case 6: {
+        case 6:
+        case 7:
+        case 8: {
           // MOVE LETTERS
           const [, first, last, prev, next, node] = op;
           expect(first).toMatch(DOCNODE_ID());

@@ -199,7 +199,7 @@ describe("applying letter rows", () => {
     },
   );
 
-  test("a delete across texts, backwards, or of letters it does not have, is dropped", () => {
+  test("a delete backwards, or of letters it does not have, is dropped", () => {
     const { log, replica } = orderedServer((doc) => {
       paragraph(doc, "ab");
       paragraph(doc, "cd");
@@ -209,9 +209,10 @@ describe("applying letter rows", () => {
     const c = cd![1];
     const b = `${a.slice(0, -1)}${String.fromCharCode(a.charCodeAt(a.length - 1) + 1)}`;
     const doc = replica();
-    doc.applyOperations(["", 5, a, c]);
     doc.applyOperations(["", 5, b, a]);
+    doc.applyOperations(["", 5, c, a]);
     doc.applyOperations(["", 5, "custom"]);
+    doc.applyOperations(["", 5, a, "custom"]);
     expect(bodies(doc)).toStrictEqual(["ab", "cd"]);
     doc.applyOperations(["", 5, a, b]);
     expect(bodies(doc)).toStrictEqual(["", "cd"]);
