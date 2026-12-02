@@ -180,6 +180,74 @@ describe("a move of letters that another replica split", () => {
   ])("%s", (...race) => expectRace(...race));
 });
 
+describe("a move of letters split into sibling texts", () => {
+  test("never takes the texts of their children", () => {
+    const setup = (doc: Doc) => {
+      put(paragraph(doc, "abc"), loose(doc, "KEEP"));
+      paragraph(doc);
+      paragraph(doc, "xyz");
+    };
+    const a = (doc: Doc) => bodyAt(doc, 0).moveTo(2, 1, bodyAt(doc, 1), 0);
+    const b = (doc: Doc) => bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 2), 0);
+    expectRace("", setup, a, b, ["a", "KEEP", "", "bcxyz"]);
+  });
+
+  test.each<Race>([
+    [
+      "skips siblings without letters",
+      (doc) => {
+        paragraph(doc, "abcdef");
+        doc.root.append(doc.createNode(Box));
+        paragraph(doc, "x");
+        paragraph(doc);
+        paragraph(doc, "xyz");
+      },
+      (doc) => {
+        bodyAt(doc, 2).delete(0, 1);
+        bodyAt(doc, 0).moveTo(3, 3, bodyAt(doc, 3), 0);
+      },
+      (doc) => bodyAt(doc, 0).moveTo(2, 2, bodyAt(doc, 4), 0),
+      ["ab", "", "ef", "cdxyz"],
+    ],
+    [
+      "takes the next texts of the same node",
+      (doc) => {
+        const pair = doc.createNode(Pair);
+        doc.root.append(pair);
+        pair.state.a.insert(0, "hello");
+        pair.state.b.insert(0, "world");
+        paragraph(doc, "xyz");
+      },
+      (doc) => pairAt(doc, 0).a.moveTo(3, 2, pairAt(doc, 0).b, 0),
+      (doc) => pairAt(doc, 0).a.moveTo(2, 2, bodyAt(doc, 1), 0),
+      ["he", "oworld", "llxyz"],
+    ],
+    [
+      "is dropped if its last letter is now in a text before",
+      (doc) => {
+        const pair = doc.createNode(Pair);
+        doc.root.append(pair);
+        pair.state.b.insert(0, "hello");
+        paragraph(doc, "xyz");
+      },
+      (doc) => pairAt(doc, 0).b.moveTo(3, 2, pairAt(doc, 0).a, 0),
+      (doc) => pairAt(doc, 0).b.moveTo(2, 2, bodyAt(doc, 1), 0),
+      ["lo", "hel", "xyz"],
+    ],
+    [
+      "is dropped if its last letter is now in a sibling before",
+      (doc) => {
+        paragraph(doc);
+        paragraph(doc, "abc");
+        paragraph(doc, "xyz");
+      },
+      (doc) => bodyAt(doc, 1).moveTo(1, 2, bodyAt(doc, 0), 0),
+      (doc) => bodyAt(doc, 1).moveTo(0, 2, bodyAt(doc, 2), 0),
+      ["bc", "a", "xyz"],
+    ],
+  ])("%s", (...race) => expectRace(...race));
+});
+
 describe("a move of the last letters of a text", () => {
   const setup = (doc: Doc) => paragraph(doc, "abc");
 
