@@ -196,15 +196,20 @@ export function $serializedOf(docNode: LexicalDocNode) {
 
 /**
  * Whether a text node has the format, style, mode and detail of a DocNode
- * (the props of `TextNode` that a split keeps, see `$keepUnformatted`).
+ * (the props of `TextNode` that a split keeps, see `$keepUnformatted`), as
+ * Lexical reads them: those in `j` of a node of an old document win (see
+ * `$serializedOf`).
  */
 export function hasTextPropsOf(textNode: TextNode, docNode: LexicalDocNode) {
   const { state } = docNode;
+  const j = state.j.get();
+  const read = (name: string, key: "f" | "s" | "m" | "d") =>
+    Object.hasOwn(j, name) ? j[name] : state[key].get();
   return (
-    textNode.getFormat() === state.f.get() &&
-    textNode.getStyle() === state.s.get() &&
-    textNode.getMode() === state.m.get() &&
-    textNode.getDetail() === state.d.get()
+    textNode.getFormat() === read("format", "f") &&
+    textNode.getStyle() === read("style", "s") &&
+    textNode.getMode() === read("mode", "m") &&
+    textNode.getDetail() === read("detail", "d")
   );
 }
 
