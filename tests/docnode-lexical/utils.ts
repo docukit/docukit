@@ -8,6 +8,8 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $isParagraphNode,
+  $isTextNode,
   createEditor,
   type LexicalEditor,
   type ParagraphNode,
@@ -73,7 +75,12 @@ const applying = new WeakSet<Peer>();
 
 /** `count` replicas of a paragraph with one text node of `text`. */
 export function createTextPeers(text: string, count = 2): Peer[] {
-  const json = seedOf(text).doc.toJSON();
+  return createParagraphPeers([text], count);
+}
+
+/** `count` replicas of one paragraph per text, each with one text node. */
+export function createParagraphPeers(texts: string[], count = 2): Peer[] {
+  const json = seedOf(texts).doc.toJSON();
   return Array.from({ length: count }, () => createPeer(json));
 }
 
@@ -82,7 +89,7 @@ export function createTextPeers(text: string, count = 2): Peer[] {
  * text in `j`, and `t` is empty.
  */
 export function createLegacyTextPeers(text: string, count = 2): Peer[] {
-  const seed = seedOf(text);
+  const seed = seedOf([text]);
   const node = seed.doc.root.first!.first!;
   if (!node.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
   node.state.j.set({ ...node.state.j.get(), text });
@@ -92,16 +99,55 @@ export function createLegacyTextPeers(text: string, count = 2): Peer[] {
   return Array.from({ length: count }, () => createPeer(json));
 }
 
-/** A replica with a paragraph with one text node of `text`. */
-function seedOf(text: string) {
+/** A replica with one paragraph per text, each with one text node. */
+function seedOf(texts: string[]) {
   const seed = createPeer(["root", {}]);
   seed.editor.update(
     () => {
-      $getRoot().append($createParagraphNode().append($createTextNode(text)));
+      $getRoot().append(
+        ...texts.map((text) =>
+          $createParagraphNode().append($createTextNode(text)),
+        ),
+      );
     },
     { discrete: true },
   );
   return seed;
+}
+
+/**
+ * The text of each paragraph of the editor. The document must give the same
+ * editor when it is loaded again.
+ */
+export function paragraphsOf(peer: Peer) {
+  const state = peer.editor.getEditorState();
+  expect(
+    createPeer(peer.doc.toJSON()).editor.getEditorState().toJSON(),
+  ).toStrictEqual(state.toJSON());
+  return state.read(() =>
+    $getRoot()
+      .getChildren()
+      .map((paragraph) => paragraph.getTextContent()),
+  );
+}
+
+/** Runs `fn` in a discrete update of the peer's editor. */
+export function update(peer: Peer, fn: () => void) {
+  peer.editor.update(fn, { discrete: true });
+}
+
+/** The paragraph at `index` of the root. */
+export function $paragraphAt(index: number) {
+  const paragraph = $getRoot().getChildAtIndex(index);
+  if (!$isParagraphNode(paragraph)) throw new Error(`No paragraph ${index}`);
+  return paragraph;
+}
+
+/** The first text node of the paragraph at `index`. */
+export function $textAt(index: number) {
+  const text = $paragraphAt(index).getFirstChild();
+  if (!$isTextNode(text)) throw new Error(`No text in paragraph ${index}`);
+  return text;
 }
 
 /**
