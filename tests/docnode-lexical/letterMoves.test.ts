@@ -12,7 +12,6 @@ import { describe, expect, test } from "vitest";
 import {
   $paragraphAt,
   $textAt,
-  createLegacyTextPeers,
   createLexicalDoc,
   createParagraphPeers,
   createPeers,
@@ -176,14 +175,6 @@ describe("letters that go to another text node keep their ids", () => {
     format(a!, [0, 0], 1, 3, "bold");
     sync([a!, b!]);
     expectBoth([a!, b!], ["a😀b😀c"]);
-  });
-
-  test("a text node stored before t gets no letters: its text stays in j", () => {
-    const [a] = createLegacyTextPeers("Hello world");
-    enter(a!, [0, 0], 6);
-    backspaceAtStart(a!, 1);
-    expectBoth([a!], ["Hello world"]);
-    expect(docTextsOf(a!)).toStrictEqual([[""]]);
   });
 });
 

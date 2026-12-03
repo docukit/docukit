@@ -45,14 +45,13 @@ export function $updateLexicalNode(
 
 /**
  * The node's JSON as Lexical reads it: `j`, and for a `TextNode` the text of
- * `t`. A `j` that has a `text` of its own (a document written before `t`) is
- * read as it is. Only a text node's JSON is copied to add the text, and
- * Lexical creates it with its text: setting the text afterwards would make
- * Lexical write the node twice.
+ * `t`. Only a text node's JSON is copied to add the text, and Lexical creates
+ * it with its text: setting the text afterwards would make Lexical write the
+ * node twice.
  */
 function $serializedOf(docNode: DocNode<typeof LexicalDocNode>) {
   const json = docNode.state.j.get();
-  if (Object.hasOwn(json, "text") || !$isTextType(json.type)) return json;
+  if (!$isTextType(json.type)) return json;
   return { ...json, text: docNode.state.t.get() };
 }
 

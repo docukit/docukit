@@ -1,6 +1,7 @@
 import {
   Doc,
   _INTERNAL_decodeOperations as decodeOperations,
+  type DocNode,
   type JsonDoc,
   type Operations,
 } from "@docukit/docnode";
@@ -18,9 +19,23 @@ import {
   createEditor,
   type LexicalEditor,
   type ParagraphNode,
+  type SerializedLexicalNode,
   type TextNode,
 } from "lexical";
 import { expect } from "vitest";
+
+/**
+ * Writes the JSON of a Lexical node into a DocNode as the binding stores it:
+ * the text of a text node in `t`, the rest in `j`.
+ */
+export function setLexicalJson(
+  docNode: DocNode<typeof LexicalDocNode>,
+  json: SerializedLexicalNode & { text?: string },
+) {
+  const { text, ...rest } = json;
+  docNode.state.j.set(rest);
+  if (text !== undefined) docNode.state.t.set(text);
+}
 
 export const createLexicalDoc = ({
   enableUndoManager = true,
@@ -97,23 +112,6 @@ export function createParagraphPeers(texts: string[], count = 2): Peer[] {
 /** `count` replicas of the editor `$build` makes. */
 export function createPeers($build: () => void, count = 2): Peer[] {
   const json = seedOf($build).doc.toJSON();
-  return Array.from({ length: count }, () => createPeer(json));
-}
-
-/**
- * `createTextPeers` of a document stored before `t`: its text node has its
- * text in `j`, and `t` is empty.
- */
-export function createLegacyTextPeers(text: string, count = 2): Peer[] {
-  const seed = seedOf(() => {
-    $getRoot().append($createParagraphNode().append($createTextNode(text)));
-  });
-  const node = seed.doc.root.first!.first!;
-  if (!node.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
-  node.state.j.set({ ...node.state.j.get(), text });
-  node.state.t.set("");
-  seed.doc.forceCommit();
-  const json = seed.doc.toJSON();
   return Array.from({ length: count }, () => createPeer(json));
 }
 
@@ -290,17 +288,13 @@ function apply(to: Peer, batch: Operations) {
   applying.delete(to);
 }
 
-/**
- * The text of the editor, and of the document, which must be the same: `t`,
- * or the `text` of `j` in a document stored before `t`.
- */
+/** The text of the editor, and of the document (`t`), which must be the same. */
 export function textOf(peer: Peer) {
   const editorText = peer.editor
     .getEditorState()
     .read(() => $getRoot().getTextContent());
   const node = peer.doc.root.first?.first;
   if (!node?.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
-  const json = node.state.j.get();
-  expect("text" in json ? json.text : node.state.t.get()).toBe(editorText);
+  expect(node.state.t.get()).toBe(editorText);
   return editorText;
 }

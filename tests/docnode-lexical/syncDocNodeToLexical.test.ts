@@ -8,7 +8,7 @@ import {
 import { describe, expect, test } from "vitest";
 
 import { syncLexicalWithDoc, LexicalDocNode } from "@docukit/docnode-lexical";
-import { createLexicalDoc } from "./utils.js";
+import { createLexicalDoc, setLexicalJson } from "./utils.js";
 
 describe("docnode to lexical sync", () => {
   test("add paragraph to empty doc", () => {
@@ -40,7 +40,7 @@ describe("docnode to lexical sync", () => {
     };
 
     const dnParagraph = doc.createNode(LexicalDocNode);
-    dnParagraph.state.j.set(paragraphJson);
+    setLexicalJson(dnParagraph, paragraphJson);
     doc.root.append(dnParagraph);
     doc.forceCommit(); // Force DocNode to commit and trigger onChange
 
@@ -87,8 +87,8 @@ describe("docnode to lexical sync", () => {
 
     const dnParagraph = doc.createNode(LexicalDocNode);
     const dnText = doc.createNode(LexicalDocNode);
-    dnParagraph.state.j.set(paragraphJson);
-    dnText.state.j.set(textJson);
+    setLexicalJson(dnParagraph, paragraphJson);
+    setLexicalJson(dnText, textJson);
     dnParagraph.append(dnText);
     doc.root.append(dnParagraph);
     doc.forceCommit();
@@ -155,10 +155,10 @@ describe("docnode to lexical sync", () => {
     const dnP2 = doc.createNode(LexicalDocNode);
     const dnT2 = doc.createNode(LexicalDocNode);
 
-    dnP1.state.j.set(paragraphJson);
-    dnT1.state.j.set(textJson1);
-    dnP2.state.j.set(paragraphJson);
-    dnT2.state.j.set(textJson2);
+    setLexicalJson(dnP1, paragraphJson);
+    setLexicalJson(dnT1, textJson1);
+    setLexicalJson(dnP2, paragraphJson);
+    setLexicalJson(dnT2, textJson2);
 
     dnP1.append(dnT1);
     dnP2.append(dnT2);
@@ -210,8 +210,8 @@ describe("docnode to lexical sync", () => {
 
     const dnParagraph = doc.createNode(LexicalDocNode);
     const dnText = doc.createNode(LexicalDocNode);
-    dnParagraph.state.j.set(paragraphJson);
-    dnText.state.j.set(textJson);
+    setLexicalJson(dnParagraph, paragraphJson);
+    setLexicalJson(dnText, textJson);
     dnParagraph.append(dnText);
     doc.root.append(dnParagraph);
     doc.forceCommit();
@@ -230,7 +230,7 @@ describe("docnode to lexical sync", () => {
       ...textJson,
       text: "Updated",
     };
-    dnText.state.j.set(updatedTextJson);
+    setLexicalJson(dnText, updatedTextJson);
     doc.forceCommit();
 
     // Verify updated state in Lexical
@@ -290,10 +290,10 @@ describe("docnode to lexical sync", () => {
     const dnP2 = doc.createNode(LexicalDocNode);
     const dnT2 = doc.createNode(LexicalDocNode);
 
-    dnP1.state.j.set(paragraphJson);
-    dnT1.state.j.set(textJson1);
-    dnP2.state.j.set(paragraphJson);
-    dnT2.state.j.set(textJson2);
+    setLexicalJson(dnP1, paragraphJson);
+    setLexicalJson(dnT1, textJson1);
+    setLexicalJson(dnP2, paragraphJson);
+    setLexicalJson(dnT2, textJson2);
 
     dnP1.append(dnT1);
     dnP2.append(dnT2);
@@ -348,8 +348,8 @@ describe("docnode to lexical sync", () => {
     const dnP2 = doc.createNode(LexicalDocNode);
     const dnT2 = doc.createNode(LexicalDocNode);
 
-    dnP1.state.j.set(paragraphJson);
-    dnT1.state.j.set({
+    setLexicalJson(dnP1, paragraphJson);
+    setLexicalJson(dnT1, {
       detail: 0,
       format: 0,
       mode: "normal",
@@ -359,8 +359,8 @@ describe("docnode to lexical sync", () => {
       version: 1,
     } as SerializedTextNode);
 
-    dnP2.state.j.set(paragraphJson);
-    dnT2.state.j.set({
+    setLexicalJson(dnP2, paragraphJson);
+    setLexicalJson(dnT2, {
       detail: 0,
       format: 0,
       mode: "normal",
@@ -383,8 +383,8 @@ describe("docnode to lexical sync", () => {
     // Step 2: Add paragraph in the middle
     const dnPNew = doc.createNode(LexicalDocNode);
     const dnTNew = doc.createNode(LexicalDocNode);
-    dnPNew.state.j.set(paragraphJson);
-    dnTNew.state.j.set({
+    setLexicalJson(dnPNew, paragraphJson);
+    setLexicalJson(dnTNew, {
       detail: 0,
       format: 0,
       mode: "normal",

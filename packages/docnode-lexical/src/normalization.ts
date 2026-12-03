@@ -95,14 +95,8 @@ export function $recordNormalized(
  * its text.
  */
 function memberOf(docNode: DocNode<typeof LexicalDocNode>) {
-  const json = docNode.state.j.get();
-  // A text node stored before `t` keeps its text in `j`.
-  const text = Object.hasOwn(json, "text")
-    ? typeof json.text === "string"
-      ? json.text
-      : ""
-    : docNode.state.t.get();
-  return { id: docNode.id, json: { ...json, text }, text };
+  const text = docNode.state.t.get();
+  return { id: docNode.id, json: { ...docNode.state.j.get(), text }, text };
 }
 
 /**
@@ -110,17 +104,13 @@ function memberOf(docNode: DocNode<typeof LexicalDocNode>) {
  * `Normalized`) to the end of its own DocNode, in order, if it is still in
  * the editor: its DocNode then has the text Lexical merged, and the local
  * update is synced as an edit of that text. The others are left empty, to
- * be deleted. A text node stored before `t` takes no part (see
- * `writeLexicalNode`).
+ * be deleted.
  */
 export function $joinMerged(doc: Doc, normalized: Normalized): void {
   for (const [key, members] of normalized.merges) {
     const texts = members.flatMap(({ id }) => {
       const docNode = doc.getNodeById(id);
-      return docNode?.is(LexicalDocNode) &&
-        !Object.hasOwn(docNode.state.j.get(), "text")
-        ? [docNode.state.t]
-        : [];
+      return docNode?.is(LexicalDocNode) ? [docNode.state.t] : [];
     });
     const [target, ...rest] = texts;
     if (
