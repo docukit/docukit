@@ -14,9 +14,12 @@ import {
   $parseSerializedNode,
   getRegisteredNode,
   TextNode,
+  type LexicalEditor,
   type LexicalNode,
   type SerializedPartialNode,
 } from "lexical";
+
+import type { ExcludedProperties } from "./types.js";
 
 /**
  * A Lexical node, stored from its compact JSON (`exportJSON(true)`), which
@@ -90,17 +93,47 @@ function valueOf(stored: Json): Json {
 const isList = (value: Json | undefined): value is readonly Json[] =>
   Array.isArray(value);
 
+/** The props each editor keeps for itself (see `ExcludedProperties`). */
+const excludedOf = new WeakMap<LexicalEditor, ExcludedProperties>();
+
+/** Sets the props an editor keeps for itself (see `ExcludedProperties`). */
+export function setExcludedProperties(
+  editor: LexicalEditor,
+  excluded: ExcludedProperties | undefined,
+) {
+  if (excluded) excludedOf.set(editor, excluded);
+  else excludedOf.delete(editor);
+}
+
+/** The props of a node that the current editor keeps for itself. */
+function $excludedOf(node: LexicalNode) {
+  const excluded = excludedOf.get($getEditor());
+  if (excluded)
+    for (const [klass, names] of excluded)
+      if (node.constructor === klass) return names;
+  return undefined;
+}
+
 /** A new Lexical node from its DocNode (see `$serializedOf`). */
 export function $createLexicalNode(docNode: LexicalDocNode) {
   return $parseSerializedNode($serializedOf(docNode));
 }
 
-/** Updates a Lexical node from its DocNode (see `$serializedOf`). */
+/**
+ * Updates a Lexical node from its DocNode (see `$serializedOf`). The props
+ * it keeps for itself keep their value (see `ExcludedProperties`).
+ */
 export function $updateLexicalNode(
   lexicalNode: LexicalNode,
   docNode: LexicalDocNode,
 ) {
   const json = $serializedOf(docNode);
+  const excluded = $excludedOf(lexicalNode);
+  if (excluded) {
+    const own: Record<string, unknown> = lexicalNode.exportJSON(true);
+    for (const name of excluded)
+      if (Object.hasOwn(own, name)) json[name] = own[name];
+  }
   // A flat NodeState key at its default is left out, and Lexical applies
   // one only when the JSON has it.
   const { sharedConfigMap, flatKeys } =
@@ -162,7 +195,8 @@ function $isTextType(type: string) {
 /**
  * Writes a Lexical node into its DocNode, but not its text (see
  * `LexicalDocNode`): each prop and NodeState key that changed, from its
- * compact JSON. Values that JSON cannot store are left out, as
+ * compact JSON, but the props it keeps for itself (see
+ * `ExcludedProperties`). Values that JSON cannot store are left out, as
  * JSON.stringify does (see `toJson`).
  *
  * Lexical can mark nodes dirty while initializing plugins even when their
@@ -170,16 +204,18 @@ function $isTextType(type: string) {
  * stale-while-revalidate, a redundant local state operation could overwrite
  * newer server content.
  */
-export function writeLexicalJson(
+export function $writeLexicalJson(
   docNode: LexicalDocNode,
   lexicalNode: LexicalNode,
 ) {
   const { state } = docNode;
   const json = lexicalNode.exportJSON(true);
   if (state.y.get() !== json.type) state.y.set(json.type);
+  const excluded = $excludedOf(lexicalNode);
   const props = new Map<string, Json>();
   for (const [name, value] of Object.entries(json)) {
     if (name === "type" || name === "children" || name === "$slots") continue;
+    if (excluded?.has(name)) continue;
     if (name === "text" && $isTextNode(lexicalNode)) continue;
     if (name === "$") {
       if (isRecord(value))

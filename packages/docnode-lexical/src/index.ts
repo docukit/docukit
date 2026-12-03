@@ -5,6 +5,7 @@ import { setupUndoManager } from "./setupUndoManager.js";
 import { syncDocNodeToLexical } from "./syncDocNodeToLexical/syncDocNodeToLexical.js";
 import { syncLexicalToDocNode } from "./syncLexicalToDocNode.js";
 import { syncPresence } from "./presence/index.js";
+import { setExcludedProperties } from "./lexicalDocNode.js";
 
 import type { Normalized } from "./normalization.js";
 import type { syncLexicalWithDocPresenceOptions } from "./types.js";
@@ -17,6 +18,7 @@ export function syncLexicalWithDoc(
   doc: Doc,
   options?: syncLexicalWithDocPresenceOptions,
 ): () => void {
+  setExcludedProperties(editor, options?.excludedProperties);
   // The text nodes Lexical normalized while applying the document.
   const normalized: Normalized = { keys: new Set(), merges: new Map() };
 
@@ -52,6 +54,7 @@ export function syncLexicalWithDoc(
     offLexicalListener();
     offDocListener();
     offUndoManager();
+    setExcludedProperties(editor, undefined);
     keyBinding.lexicalKeyToDocNodeId.clear();
     keyBinding.docNodeIdToLexicalKey.clear();
     normalized.keys.clear();

@@ -1,3 +1,11 @@
+import type { Klass, LexicalNode } from "lexical";
+
+/**
+ * Props of each node class that stay local (see
+ * `syncLexicalWithDocPresenceOptions.excludedProperties`).
+ */
+export type ExcludedProperties = Map<Klass<LexicalNode>, Set<string>>;
+
 /** Key mapping between Lexical keys and DocNode IDs */
 export type KeyBinding = {
   lexicalKeyToDocNodeId: Map<string, string>;
@@ -36,4 +44,11 @@ export type syncLexicalWithDocPresenceOptions = {
     | undefined;
   /** Outgoing presence user info. Missing name falls back to "Anonymous"; missing color uses the name or a random curated color. */
   user?: PresenceUser | undefined;
+  /**
+   * Props that each replica keeps for itself, by node class (the class
+   * itself, not its subclasses) and by their name in the node's JSON, as
+   * `@lexical/yjs` has them: they are not stored or sent, and a remote change
+   * of the node keeps the local value. Every replica must pass the same.
+   */
+  excludedProperties?: ExcludedProperties | undefined;
 };

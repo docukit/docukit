@@ -14,7 +14,7 @@ import {
   type NodeMap,
 } from "lexical";
 
-import { LexicalDocNode, writeLexicalJson } from "./lexicalDocNode.js";
+import { LexicalDocNode, $writeLexicalJson } from "./lexicalDocNode.js";
 import {
   $planLetterMoves,
   lastKept,
@@ -96,25 +96,28 @@ export function syncLexicalToDocNode(
       try {
         const syncToDocNode = () => {
           // Read Lexical state and sync to DocNode
-          editorState.read(() => {
-            const sync: Sync = {
-              doc,
-              keyBinding,
-              dirtyElements,
-              dirtyLeaves,
-              prevNodeMap: prevEditorState._nodeMap,
-              removed: [],
-              forced: new Set(),
-            };
-            if (normalized.keys.size > 0) $addNormalized(sync, normalized);
-            // Structure first, letters next (both DocNodes of a move must
-            // be in the document), deletes last.
-            sync.letterMoves = $planLetterMoves(sync);
-            $syncChildren(doc.root, $getRoot(), sync);
-            if (sync.letterMoves)
-              moveLetters(sync.letterMoves, (key) => docNodeOf(key, sync));
-            $deleteRemoved(sync);
-          });
+          editorState.read(
+            () => {
+              const sync: Sync = {
+                doc,
+                keyBinding,
+                dirtyElements,
+                dirtyLeaves,
+                prevNodeMap: prevEditorState._nodeMap,
+                removed: [],
+                forced: new Set(),
+              };
+              if (normalized.keys.size > 0) $addNormalized(sync, normalized);
+              // Structure first, letters next (both DocNodes of a move must
+              // be in the document), deletes last.
+              sync.letterMoves = $planLetterMoves(sync);
+              $syncChildren(doc.root, $getRoot(), sync);
+              if (sync.letterMoves)
+                moveLetters(sync.letterMoves, (key) => docNodeOf(key, sync));
+              $deleteRemoved(sync);
+            },
+            { editor },
+          );
         };
 
         if (tags.has(SKIP_UNDO_TAG)) {
@@ -507,7 +510,7 @@ function $syncNodeContent(
 }
 
 /**
- * Writes a Lexical node into its DocNode: its JSON (see `writeLexicalJson`),
+ * Writes a Lexical node into its DocNode: its JSON (see `$writeLexicalJson`),
  * and the text of a `TextNode` in `t`, with the smallest edit (`set` keeps
  * the start and the end the old and the new text share).
  */
@@ -522,7 +525,7 @@ function writeLexicalNode(
     if (!sync.letterMoves?.keys.has(key))
       writeText(docNode, lexicalNode.getTextContent(), cursorIn(key));
   }
-  writeLexicalJson(docNode, lexicalNode);
+  $writeLexicalJson(docNode, lexicalNode);
 }
 
 /**

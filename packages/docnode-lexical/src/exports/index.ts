@@ -9,6 +9,7 @@ export { syncPresence, updatePresence } from "../presence/index.js";
 export { setupUndoManager as _INTERNAL_setupUndoManager } from "../setupUndoManager.js";
 export type {
   syncLexicalWithDocPresenceOptions,
+  ExcludedProperties,
   KeyBinding,
   PresenceUser,
   PresenceSelection,

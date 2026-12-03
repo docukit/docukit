@@ -11,6 +11,7 @@ import {
   LexicalDocNode,
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
+  type ExcludedProperties,
   type PresenceSelection,
 } from "@docukit/docnode-lexical";
 import { AutoLinkNode, LinkNode } from "@lexical/link";
@@ -76,7 +77,11 @@ export type Peer = {
  * What a replica has besides its editor: undo (`doc.undoManager`), and
  * presence, whose editor is in the page (a browser test).
  */
-export type PeerOptions = { undo?: boolean; presence?: boolean };
+export type PeerOptions = {
+  undo?: boolean;
+  presence?: boolean;
+  excludedProperties?: ExcludedProperties;
+};
 
 const peerConfig = {
   ...createLexicalDocNodeConfig({ type: "root" }),
@@ -98,7 +103,7 @@ const CORE_NODES: Klass<LexicalNode>[] = [
 export function createPeer(
   json: JsonDoc,
   nodes: Klass<LexicalNode>[] = [],
-  { undo = false, presence = false }: PeerOptions = {},
+  { undo = false, presence = false, excludedProperties }: PeerOptions = {},
 ): Peer {
   const config = undo
     ? { ...peerConfig, undoManager: { maxUndoSteps: 100, mergeInterval: 0 } }
@@ -122,11 +127,12 @@ export function createPeer(
     document.body.append(parent);
     editor.setRootElement(root);
   }
-  syncLexicalWithDoc(
-    editor,
-    doc,
-    presence ? { setPresence: (selection) => (peer.presence = selection) } : {},
-  );
+  syncLexicalWithDoc(editor, doc, {
+    excludedProperties,
+    ...(presence
+      ? { setPresence: (selection) => (peer.presence = selection) }
+      : {}),
+  });
   doc.onChange(({ operations }) => {
     if (!applying.has(peer)) peer.sent.push(operations);
   });

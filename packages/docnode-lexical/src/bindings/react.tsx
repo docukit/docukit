@@ -5,7 +5,11 @@ import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext
 import type { Doc } from "@docukit/docnode";
 import { syncLexicalWithDoc } from "../index.js";
 import { updatePresence } from "../presence/index.js";
-import type { PresenceSelection, PresenceUser } from "../types.js";
+import type {
+  ExcludedProperties,
+  PresenceSelection,
+  PresenceUser,
+} from "../types.js";
 import type { Presence } from "../presence/types.js";
 
 export type DocNodePluginProps = {
@@ -19,6 +23,8 @@ export type DocNodePluginProps = {
    * Missing name falls back to "Anonymous"; missing color uses the name or a random curated color.
    */
   user?: PresenceUser | undefined;
+  /** Props that each replica keeps for itself (see `syncLexicalWithDoc`). */
+  excludedProperties?: ExcludedProperties | undefined;
 };
 
 /**
@@ -48,11 +54,16 @@ export function DocNodePlugin({
   presence,
   setPresence,
   user,
+  excludedProperties,
 }: DocNodePluginProps) {
   const [editor] = useLexicalComposerContext();
 
   useEffect(() => {
-    return syncLexicalWithDoc(editor, doc, { setPresence, user });
+    return syncLexicalWithDoc(editor, doc, {
+      setPresence,
+      user,
+      excludedProperties,
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, doc]);
 

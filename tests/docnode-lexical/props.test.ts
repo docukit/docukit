@@ -33,6 +33,7 @@ import {
   storedAt,
   sync,
   update,
+  type Peer,
 } from "./utils.js";
 
 type SerializedBannerNode = SerializedElementNode & {
@@ -313,6 +314,35 @@ describe("each prop of a Lexical node has a key of its own", () => {
     sync([a!, b!]);
     expect(storedAt(a!, 0)).toStrictEqual({ y: "pin", x: 7, label: "home" });
     expect(editorJsonOf(b!, nodes)).toStrictEqual(editorJsonOf(a!, nodes));
+  });
+
+  test("a prop that each replica keeps for itself is not stored, and stays when others change the node", () => {
+    const nodes = [PinNode];
+    const excludedProperties = new Map([[PinNode, new Set(["label"])]]);
+    const [a, b] = createPeers(
+      () => $getRoot().append(new PinNode()),
+      2,
+      nodes,
+      { excludedProperties },
+    );
+    const $pin = () => {
+      const pin = $getRoot().getFirstChildOrThrow();
+      if (!(pin instanceof PinNode)) throw new Error("No pin");
+      return pin;
+    };
+    update(a!, () => {
+      $pin().getWritable().__label = "mine";
+      $pin().getWritable().__x = 7;
+    });
+    update(b!, () => ($pin().getWritable().__label = "theirs"));
+    sync([a!, b!]);
+    expect(storedAt(a!, 0)).toStrictEqual({ y: "pin", x: 7 });
+    const pinOf = (peer: Peer) =>
+      peer.editor
+        .getEditorState()
+        .read(() => ({ x: $pin().__x, label: $pin().__label }));
+    expect(pinOf(a!)).toStrictEqual({ x: 7, label: "mine" });
+    expect(pinOf(b!)).toStrictEqual({ x: 7, label: "theirs" });
   });
 
   test("a custom node with its own exportJSON keeps every prop it writes", () => {
