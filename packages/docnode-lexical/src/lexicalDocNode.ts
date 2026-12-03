@@ -67,9 +67,7 @@ const NO_PROPS: Record<string, unknown> = {};
  *   `textFormat`, `textStyle`), and the props of the core elements (heading,
  *   list, list item, link, mark). Two people who change two props of a node
  *   both keep theirs.
- * - `j`: the other props (of custom nodes), if any. A node of a document
- *   written before the keys has its whole JSON here, and keeps it here (see
- *   `writeLexicalJson`).
+ * - `j`: the other props (of custom nodes), if any.
  * - `t`: the text of a `TextNode`, so that the edits of several people to
  *   the same text node all stay (see `text()`).
  */
@@ -181,13 +179,11 @@ export function $updateLexicalNode(
  */
 export function $serializedOf(docNode: LexicalDocNode) {
   const { state } = docNode;
-  const j = state.j.get();
-  const type = typeof j.type === "string" ? j.type : state.y.get();
-  const version = typeof j.version === "number" ? j.version : state.v.get();
+  const type = state.y.get();
   const kind = $kindOf(type);
   const json: SerializedLexicalNode & Record<string, unknown> = {
     type,
-    version,
+    version: state.v.get(),
   };
   if (kind === "element") json.children = [];
   for (const [prop, key, always] of splitsOf(kind, type).values()) {
@@ -195,7 +191,7 @@ export function $serializedOf(docNode: LexicalDocNode) {
     if (always || value !== PROPS[key].fromJSON(undefined)) json[prop] = value;
   }
   if (kind === "text") json.text = state.t.get();
-  return Object.assign(json, j);
+  return Object.assign(json, state.j.get());
 }
 
 /** Whether nodes of `type` are text nodes or elements in the current editor. */
@@ -212,13 +208,6 @@ function $kindOf(type: string): Kind {
  * in `j`. Values that JSON cannot store are left out, as JSON.stringify
  * does (see `toJson`).
  *
- * A node of a document written before the keys (its `j` has the `type`)
- * keeps writing its whole JSON in `j`, as before: the last write wins. A
- * text node stored before `t` (its `j` has a `text`) also keeps its text
- * there (see `writeLexicalNode`). Moving the props to the keys with the first
- * change would copy every prop that is not the default: the copy of a prop
- * another person changed at the same time would undo that change.
- *
  * Lexical can mark nodes dirty while initializing plugins even when their
  * serialized content did not change. Those updates write nothing: during
  * stale-while-revalidate, a redundant local state operation could overwrite
@@ -230,21 +219,6 @@ export function writeLexicalJson(
   kind: Kind,
 ) {
   const { state } = docNode;
-  const j = state.j.get();
-  if (Object.hasOwn(j, "type")) {
-    const textInJ = Object.hasOwn(j, "text");
-    const whole: Record<string, Json> = {};
-    for (const [name, value] of Object.entries(json)) {
-      const stored = toJson(value);
-      if (
-        stored !== undefined &&
-        (name !== "text" || kind !== "text" || textInJ)
-      )
-        whole[name] = stored;
-    }
-    if (!equalJson(j, whole)) state.j.set(whole);
-    return;
-  }
   const splits = splitsOf(kind, json.type);
   const rest: Record<string, Json> = {};
   for (const [name, value] of Object.entries(json)) {
@@ -267,7 +241,7 @@ export function writeLexicalJson(
       stored === undefined ? PROPS[key].fromJSON(undefined) : stored;
     if (!equalJson(state[key].get(), value)) state[key].set(value);
   }
-  if (!equalJson(j, rest)) state.j.set(rest);
+  if (!equalJson(state.j.get(), rest)) state.j.set(rest);
 }
 
 /**
