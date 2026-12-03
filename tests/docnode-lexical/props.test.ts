@@ -26,14 +26,12 @@ import { describe, expect, test } from "vitest";
 import {
   $paragraphAt,
   $textAt,
-  createPeer,
   createPeers,
   editorJsonOf,
   serverOrder,
   stateKeysSent,
   storedAt,
   sync,
-  textOf,
   update,
 } from "./utils.js";
 
