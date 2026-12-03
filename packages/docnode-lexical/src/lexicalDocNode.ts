@@ -18,8 +18,6 @@ import {
   type SerializedPartialNode,
 } from "lexical";
 
-const NO_PROPS: Record<string, unknown> = {};
-
 /**
  * A Lexical node, stored from its compact JSON (`exportJSON(true)`), which
  * leaves out each prop at its default (parsing restores it):
@@ -30,15 +28,12 @@ const NO_PROPS: Record<string, unknown> = {};
  *   NodeState key as `$` and its name. Two people who change two props, or
  *   two NodeState keys, of a node both keep theirs. Nothing here knows the
  *   props of a node: custom nodes and NodeState sync the same way.
- * - `j`: the whole JSON of a node of a document written before the props had
- *   keys. It keeps it there (see `writeLexicalJson`).
  */
 export const LexicalDocNode = defineNode({
   type: "l",
   state: {
     t: text(),
     y: string("text"),
-    j: defineState({ fromJSON: (json) => (isRecord(json) ? json : NO_PROPS) }),
     // `unknown`: the immutable type of any JSON is too deep for TypeScript.
     // The values are JSON (see `toJson`), and `null` is the default.
     p: dynamicKeys(defineState({ fromJSON: (json): unknown => json ?? null })),
@@ -48,7 +43,7 @@ export const LexicalDocNode = defineNode({
 type LexicalDocNode = DocNode<typeof LexicalDocNode>;
 
 /** The keys of `LexicalDocNode` that are not props. */
-const OWN_KEYS = new Set(["t", "y", "j"]);
+const OWN_KEYS = new Set(["t", "y"]);
 
 /**
  * The key of a prop: its name, or `_` and its name for a name that is one of
@@ -123,14 +118,8 @@ export function $updateLexicalNode(
  * Lexical write the node twice.
  */
 export function $serializedOf(docNode: LexicalDocNode): SerializedPartialNode {
-  const { state } = docNode;
-  const j = state.j.get();
-  if (isLegacy(j)) {
-    if (Object.hasOwn(j, "text") || !$isTextType(j.type)) return { ...j };
-    return { ...j, text: state.t.get() };
-  }
   const json = propsOf(docNode);
-  if ($isTextType(json.type)) json.text = state.t.get();
+  if ($isTextType(json.type)) json.text = docNode.state.t.get();
   else json.children = [];
   return json;
 }
@@ -150,21 +139,6 @@ function propsOf(docNode: LexicalDocNode): SerializedPartialNode {
   return json;
 }
 
-/** Whether `j` is the whole JSON of a node (see `LexicalDocNode`). */
-function isLegacy(
-  j: Record<string, unknown>,
-): j is Record<string, unknown> & { type: string } {
-  return typeof j.type === "string";
-}
-
-/**
- * Whether a DocNode is in the old form, with its whole JSON in `j` (see
- * `writeLexicalJson`).
- */
-export function isLegacyNode(docNode: LexicalDocNode) {
-  return isLegacy(docNode.state.j.get());
-}
-
 /** Whether nodes of `type` are `TextNode`s in the current editor. */
 function $isTextType(type: string) {
   const klass = getRegisteredNode($getEditor(), type)?.klass;
@@ -177,13 +151,6 @@ function $isTextType(type: string) {
  * compact JSON. Values that JSON cannot store are left out, as
  * JSON.stringify does (see `toJson`).
  *
- * A node of a document written before the props had keys (its `j` has the
- * `type`) keeps writing its whole JSON in `j`, as before: the last write
- * wins. A text node stored before `t` (its `j` has a `text`) also keeps its
- * text there (see `writeLexicalNode`). Moving the props to keys with the
- * first change would copy every prop: the copy of a prop another person
- * changed at the same time would undo that change.
- *
  * Lexical can mark nodes dirty while initializing plugins even when their
  * serialized content did not change. Those updates write nothing: during
  * stale-while-revalidate, a redundant local state operation could overwrite
@@ -194,18 +161,6 @@ export function writeLexicalJson(
   lexicalNode: LexicalNode,
 ) {
   const { state } = docNode;
-  const j = state.j.get();
-  if (isLegacy(j)) {
-    const textInJ = Object.hasOwn(j, "text");
-    const whole: Record<string, Json> = {};
-    for (const [name, value] of Object.entries(lexicalNode.exportJSON())) {
-      const stored = toJson(value);
-      if (stored !== undefined && (name !== "text" || textInJ))
-        whole[name] = stored;
-    }
-    if (!equalJson(j, whole)) state.j.set(whole);
-    return;
-  }
   const json = lexicalNode.exportJSON(true);
   if (state.y.get() !== json.type) state.y.set(json.type);
   const props = new Map<string, Json>();
