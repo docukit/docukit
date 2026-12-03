@@ -170,9 +170,9 @@ describe("docnode to lexical sync", () => {
       const root = $getRoot();
       expect(root.getChildrenSize()).toBe(2);
 
-      const children: ParagraphNode[] = root.getChildren();
-      expect(children[0]?.getFirstChild()?.getTextContent()).toBe("First");
-      expect(children[1]?.getFirstChild()?.getTextContent()).toBe("Second");
+      const children = root.getChildren();
+      expect(children[0]?.getTextContent()).toBe("First");
+      expect(children[1]?.getTextContent()).toBe("Second");
     });
   });
 
@@ -400,8 +400,8 @@ describe("docnode to lexical sync", () => {
     editor.getEditorState().read(() => {
       const root = $getRoot();
       expect(root.getChildrenSize()).toBe(3);
-      const children: ParagraphNode[] = root.getChildren();
-      expect(children[1]?.getFirstChild()?.getTextContent()).toBe("Middle");
+      const children = root.getChildren();
+      expect(children[1]?.getTextContent()).toBe("Middle");
     });
 
     // Step 3: Remove middle paragraph
@@ -411,9 +411,9 @@ describe("docnode to lexical sync", () => {
     editor.getEditorState().read(() => {
       const root = $getRoot();
       expect(root.getChildrenSize()).toBe(2);
-      const children: ParagraphNode[] = root.getChildren();
-      expect(children[0]?.getFirstChild()?.getTextContent()).toBe("One");
-      expect(children[1]?.getFirstChild()?.getTextContent()).toBe("Two");
+      const children = root.getChildren();
+      expect(children[0]?.getTextContent()).toBe("One");
+      expect(children[1]?.getTextContent()).toBe("Two");
     });
   });
 });
