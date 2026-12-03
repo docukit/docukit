@@ -17,12 +17,12 @@ import { ownId, ownKey } from "./utils.js";
 // plain JSON read on its own. For example, a bold letter typed in the middle
 // of a text node of a large document:
 //
-//   ["P9EkhUALr.vCp",[9,["l",2],-157540,-3],"@1,t|j",7,"-1,t",-237,0,[2],3,"f",1]
-//    head             two new nodes after    "j" in   the rest of         node 1
-//                     node -3 of node        node 1   its text (-1:       is bold
-//                     -157540, after the     (text t) node -3) from
-//                     letter before -237              -237 goes to
-//                                                     node 2
+//   ["P9EkhUALr.vCp",[9,["l",2],-157540,-3],"@1,t|j",7,-237,0,[2],3,"f",1]
+//    head             two new nodes after    "j" in   the rest of  node 1
+//                     node -3 of node        node 1   the text t   is bold
+//                     -157540, after the     (text t) of node -3
+//                     letter before -237              from -237
+//                                                     goes to node 2
 //
 // - `head` is the id of the first node or letter that the batch inserts, or
 //   else of the first node of the form `session.clock` (see `clockAt`) that
@@ -125,7 +125,13 @@ import { ownId, ownKey } from "./utils.js";
 //   `8` moves a whole text (Backspace at the start of a paragraph): also the
 //   letters before `first` in it. Both name that text right after the tag,
 //   `"node,key"` as in `"@node,key|text"`: `[7, "node,key", first, last,
-//   prev, next]`. A `7` or `8` with `last` `0` moves only the letters of the
+//   prev, next]`. They leave it out, `[7, first, last, prev, next]`, when
+//   the node is the `prev` of the last insert of nodes before them in the
+//   batch, and the key the last one that the batch names by the end of the
+//   row (their own target's, if they name one): a split of a text node
+//   inserts the new nodes right after it, then moves its last letters to
+//   them. A named text always has a `,`, and a `first` written there never
+//   has one. A `7` or `8` with `last` `0` moves only the letters of the
 //   text that has `first`, to its end (`moveTo`'s `oneText`): the `0` is
 //   shorter than a letter, and needs no tag of its own (a `7` or `8` of one
 //   letter names it as `last` too). A move whose letters another replica
@@ -212,7 +218,8 @@ function headOf(draft: DraftOperations) {
  * reader has inserted (`inserted`, see `countNodes`), the clock after the
  * last id of the count it inserted (`top`, see `raise`), and the inserts a
  * reader read that wait for the letter they follow (`waiting`, see
- * `FOLLOWING`).
+ * `FOLLOWING`), and the `prev` of the last insert of nodes (`after`, the
+ * text that a `7` or `8` may leave out).
  */
 type Batch = {
   prefix: string;
@@ -224,6 +231,7 @@ type Batch = {
   inserted: number;
   top: number;
   waiting: InsertOperation[];
+  after: string | 0 | undefined;
 };
 
 /** The parts of the head of a batch, before its first node (see `Batch`). */
@@ -240,6 +248,7 @@ function batchOf(head: string): Batch {
     inserted: 0,
     top: base,
     waiting: [],
+    after: undefined,
   };
 }
 
@@ -469,9 +478,12 @@ function rowOf(op: Exclude<OrderedOperation, TextOperation>, batch: Batch) {
       refOf(op[4], batch),
       refOf(op[5], batch),
     ]);
-  // `7` and `8` name the text of their letters first (see the format above).
+  // `7` and `8` name the text of their letters first, unless it is the one
+  // that they can leave out (see the format above).
   const tag: Json[] =
-    op[0] === 6 ? [6] : [op[0], `${textNodeOf(op[7], batch)},${op[8]}`];
+    op[0] === 6 || isImplicitSource(op, batch)
+      ? [op[0]]
+      : [op[0], `${textNodeOf(op[7], batch)},${op[8]}`];
   const first = refOf(op[1], batch);
   const last = refOf(op[2], batch);
   // Letters to the start of a text: its node and key, after the range.
@@ -489,6 +501,22 @@ function rowOf(op: Exclude<OrderedOperation, TextOperation>, batch: Batch) {
     refOf(op[4], batch),
   ]);
 }
+
+/**
+ * Whether a `7` or `8` can leave out the text of its letters: the `prev` of
+ * the last insert of nodes, with the key that the batch names last by the
+ * end of the row (see the format above).
+ */
+function isImplicitSource(op: SourcedMove, batch: Batch) {
+  return (
+    op[7] === batch.after &&
+    op[8] === (op[6] ?? batch.key) &&
+    !op[1].includes(",")
+  );
+}
+
+/** A move of letters that names their text (see `LettersMoveOperation`). */
+type SourcedMove = Extract<LettersMoveOperation, { 0: 7 | 8 }>;
 
 /** An insert of nodes whose ids are written, as a row (see above). */
 function insertRowOf(op: InsertOperation, batch: Batch) {
@@ -674,6 +702,7 @@ export function encodeOperations(draft: DraftOperations): Operations {
         following = isLettersMove(move) && follows(op[5], move[1]);
       }
       rows.push(countedRowOf(op, following, batch));
+      batch.after = op[3];
       counted = op[1][op[1].length - 1]![0];
       raise(batch, counted, 1);
       continue;
@@ -686,6 +715,7 @@ export function encodeOperations(draft: DraftOperations): Operations {
     }
     if (!isLetters(op)) {
       rows.push(rowOf(op, batch));
+      if (op[0] === 0) batch.after = op[3];
       raiseOf(batch, op);
       continue;
     }
@@ -719,8 +749,8 @@ function lengthOf(row: readonly Json[]) {
   if (tag === 1 || tag === 5) return 3;
   if (tag === 0 || tag === 2) return isList(row[1]) ? 5 : 6;
   if (tag === COUNTED || tag === FOLLOWING) return 5;
-  // `7` and `8` name their text first.
-  const from = tag === 6 ? 0 : 1;
+  // `7` and `8` name their text first, if they do not leave it out.
+  const from = tag !== 6 && namesText(row[1]) ? 1 : 0;
   return from + (isList(row[from + 3]) ? 4 : 5);
 }
 
@@ -758,6 +788,13 @@ function flattened(head: string, rows: readonly Json[]): Operations {
 
 /** The most nodes a batch may insert, so that a broken one cannot hang. */
 const MAX_BATCH_NODES = 1_000_000;
+
+/**
+ * Whether the item after the tag of a `7` or `8` names the text of its
+ * letters: a `first` written there never has a `,` (see the format above).
+ */
+const namesText = (part: Json | undefined): part is string =>
+  typeof part === "string" && part.includes(",");
 
 /** Whether a part of a batch is a list. */
 const isList = (part: Json | undefined): part is readonly Json[] =>
@@ -845,12 +882,10 @@ function quotedIn(text: string, index: number) {
 
 /** The node and key of a text that a row names as `node,key` (see above). */
 function textIn(
-  ref: Json | undefined,
+  ref: string,
   batch: Batch,
   index: number,
 ): [node: string | 0, key: string] {
-  if (typeof ref !== "string")
-    throw invalid(`its row ${index} does not name a text`);
   const comma = ref.startsWith('"')
     ? closingQuote(ref, 1) + 1
     : ref.indexOf(",");
@@ -1087,6 +1122,7 @@ function readRow(
     end = to + 2;
     const op = insertOf(nodes, row, to, end, bracketed, batch);
     ordered.push(op);
+    batch.after = op[3];
     // The letter it follows is one more item.
     if (op.length === 6) end++;
   } else if (tag === COUNTED || tag === FOLLOWING) {
@@ -1133,6 +1169,7 @@ function readRow(
       batch,
     );
     ordered.push(op);
+    batch.after = op[3];
     // Its letter comes with the next move of letters.
     if (following) batch.waiting.push(op);
     // The letter it follows is one more item.
@@ -1167,9 +1204,11 @@ function readRow(
     ]);
     end = at + 5;
   } else if (tag === 6 || tag === 7 || tag === 8) {
-    // `7` and `8` name the text of their letters first (see the format).
-    const source = tag === 6 ? undefined : textIn(second, batch, index);
-    const from = source ? at + 1 : at;
+    // `7` and `8` name the text of their letters first, unless they leave it
+    // out (see the format above).
+    const named = tag !== 6 && namesText(second);
+    const source = named ? textIn(second, batch, index) : undefined;
+    const from = named ? at + 1 : at;
     const first = nodeOf(row[from + 1], batch);
     if (batch.waiting.length > 0) {
       // The letter right before `first` (see `FOLLOWING`).
@@ -1199,18 +1238,34 @@ function readRow(
       next = idOf(row[from + 4], batch);
       end = from + 4;
     }
-    if (tag === 6 || !source)
+    if (tag === 6)
       ordered.push(
         key === undefined
           ? [6, first, last, prev, next]
           : [6, first, last, 0, 0, node, key],
       );
-    else
+    else {
+      // The text left out: the `prev` of the last insert of nodes, with the
+      // key the batch named last, by the end of the row.
+      const [sourceNode, sourceKey] = source ?? [batch.after, batch.key];
+      if (sourceNode === undefined || sourceKey === undefined)
+        throw invalid(`its row ${index} does not name a text`);
       ordered.push(
         key === undefined
-          ? [tag, first, last, prev, next, undefined, undefined, ...source]
-          : [tag, first, last, 0, 0, node, key, ...source],
+          ? [
+              tag,
+              first,
+              last,
+              prev,
+              next,
+              undefined,
+              undefined,
+              sourceNode,
+              sourceKey,
+            ]
+          : [tag, first, last, 0, 0, node, key, sourceNode, sourceKey],
       );
+    }
   } else throw invalid(`its row ${index} is not an operation`);
   return end + 1;
 }
