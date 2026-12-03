@@ -17,6 +17,8 @@ import {
   type TransactionFlags,
   type StateDefinition,
   type TextEngine,
+  type DynamicKeys,
+  type DynamicKeysMethods,
 } from "./types.js";
 import {
   detachRange,
@@ -27,7 +29,9 @@ import {
   ULID_REGEX,
   defineNode,
   ownId,
+  ownKey,
   textEngines,
+  dynamicDefinitions,
 } from "./utils.js";
 import * as ops from "./operations.js";
 import { readInts, writeInts } from "./ints.js";
@@ -640,12 +644,12 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
   private _stateJson(withText = true): Record<string, Json> {
     const jsonState: Record<string, Json> = {};
     const definition = this.doc["_resolvedNodeDefs"].get(this.type)!;
-    const defaults = definition.defaultJson;
     const textKeys = withText ? undefined : definition.textKeys;
     for (const key in this._state) {
       if (textKeys?.includes(key)) continue;
       const json = ops.stateKeyToJson(this, key);
-      if (!equalJson(json, defaults[key])) jsonState[key] = json;
+      if (!equalJson(json, ops.defaultJsonOf(definition, key)))
+        jsonState[key] = json;
     }
     return jsonState;
   }
@@ -732,11 +736,15 @@ export class Doc {
         defaultJson: {},
         methods: undefined as unknown as ResolvedNodeDefinition["methods"],
         textKeys: undefined,
+        dynamic: undefined,
       };
 
       for (const key in nodeDef.state) {
         const state = nodeDef.state[key]!;
-        if (resolvedNodeDef.state[key] !== undefined) {
+        if (
+          resolvedNodeDef.state[key] !== undefined ||
+          resolvedNodeDef.dynamic?.key === key
+        ) {
           throw new Error(
             [
               `Collision error: attempt to register 2 node definitions of type`,
@@ -744,21 +752,22 @@ export class Doc {
               `that and any other repeated states in either of the two node definitions.`,
             ].join(" "),
           );
+        } else if (dynamicDefinitions.has(state)) {
+          if (resolvedNodeDef.dynamic)
+            throw new Error(
+              `Node type '${nodeDef.type}' has two keys of dynamicKeys(): ${resolvedNodeDef.dynamic.key} and ${key}.`,
+            );
+          resolvedNodeDef.dynamic = dynamicKeysOf(
+            nodeDef.type,
+            key,
+            dynamicDefinitions.get(state)!,
+          );
         } else {
           resolvedNodeDef.state[key] = state;
-          const defaultState = state.fromJSON(undefined);
-          resolvedNodeDef.defaultState[key] = defaultState;
-          const defaultJson = state.toJSON
-            ? state.toJSON(defaultState)
-            : defaultState;
-          const stringified = JSON.stringify(defaultJson);
-          if (stringified === undefined) {
-            throw new Error(
-              `JSON serialization of the default value for state '${key}' of node type '${nodeDef.type}' is 'undefined', which is not allowed.`,
-            );
-          }
-          resolvedNodeDef.defaultStrings[key] = stringified;
-          resolvedNodeDef.defaultJson[key] = JSON.parse(stringified) as Json;
+          const defaults = defaultOf(state, nodeDef.type, key);
+          resolvedNodeDef.defaultState[key] = defaults.value;
+          resolvedNodeDef.defaultStrings[key] = defaults.stringified;
+          resolvedNodeDef.defaultJson[key] = defaults.json;
           const textEngine = textEngines.get(state);
           if (textEngine) {
             // An insert at the start of a text names the key:
@@ -796,6 +805,16 @@ export class Doc {
           ? (node: DocNode) => textEngine.methods(node, key)
           : stateKeyMethods(key, definition, resolvedNodeDef.defaultState[key]);
         Object.defineProperty(State.prototype, key, {
+          enumerable: true,
+          get(this: State) {
+            return methodsOf(this[STATE_NODE]);
+          },
+        });
+      }
+      const dynamic = resolvedNodeDef.dynamic;
+      if (dynamic) {
+        const methodsOf = dynamicKeysMethods(dynamic, resolvedNodeDef.state);
+        Object.defineProperty(State.prototype, dynamic.key, {
           enumerable: true,
           get(this: State) {
             return methodsOf(this[STATE_NODE]);
@@ -1326,17 +1345,21 @@ export class Doc {
     return json;
   }
 
-  /** A registered type as stored documents write it: its state keys in order. */
+  /**
+   * A registered type as stored documents write it: its state keys in order,
+   * then the names of its `dynamicKeys()` that the document has used.
+   */
   private _storedType(name: string): StoredType {
     const definition = this._resolvedNodeDefs.get(name)!;
     const keys = Object.keys(definition.state);
+    if (definition.dynamic) keys.push(...definition.dynamic.names);
     const textKeys = definition.textKeys;
     return {
       name,
       keys,
       texts: textKeys && keys.map((key) => textKeys.includes(key)),
-      definitions: keys.map((key) => definition.state[key]!),
-      defaults: keys.map((key) => definition.defaultJson[key]!),
+      definitions: keys.map((key) => ops.definitionOf(definition, key)!),
+      defaults: keys.map((key) => ops.defaultJsonOf(definition, key)!),
       firstEnd: Math.min(keys.length, MASK_BITS),
     };
   }
@@ -1722,17 +1745,23 @@ export class Doc {
     ]);
   }
 
-  /** The definition of a stored state, which must be registered. */
+  /**
+   * The definition of a stored state, which must be registered: a declared
+   * key, or a name of the type's `dynamicKeys()`, which the document then
+   * has used.
+   */
   private _storedStateDefinition(
     definition: ResolvedNodeDefinition,
     key: string,
   ) {
-    const stateDefinition = definition.state[key];
-    if (!stateDefinition)
+    if (Object.hasOwn(definition.state, key)) return definition.state[key]!;
+    const dynamic = definition.dynamic;
+    if (!dynamic)
       throw new Error(
         `Attempted to create a node of type '${definition.type}' with a state that is not registered: ${key}`,
       );
-    return stateDefinition;
+    dynamic.names.add(ownKey(key));
+    return dynamic.definition;
   }
 
   /**
@@ -1982,6 +2011,92 @@ function writeMask(
 }
 
 /**
+ * The default of a state definition, and its JSON, which cannot be
+ * `undefined`.
+ */
+function defaultOf(definition: StateDefinition, type: string, key: string) {
+  const value = definition.fromJSON(undefined);
+  const stringified = JSON.stringify(
+    definition.toJSON ? definition.toJSON(value) : value,
+  );
+  if (stringified === undefined) {
+    throw new Error(
+      `JSON serialization of the default value for state '${key}' of node type '${type}' is 'undefined', which is not allowed.`,
+    );
+  }
+  return { value, stringified, json: JSON.parse(stringified) as Json };
+}
+
+/** The key `key` of `dynamicKeys(definition)` of a node type (see `DynamicKeys`). */
+function dynamicKeysOf(
+  type: string,
+  key: string,
+  definition: StateDefinition,
+): DynamicKeys {
+  if (textEngines.has(definition))
+    throw new Error(
+      `The key '${key}' of node type '${type}' cannot be dynamicKeys(text()).`,
+    );
+  const defaults = defaultOf(definition, type, `${key}.*`);
+  return {
+    key,
+    definition,
+    defaultValue: defaults.value,
+    defaultJson: defaults.json,
+    names: new Set(),
+  };
+}
+
+/**
+ * The methods of a key of `dynamicKeys()` (see `DynamicKeysMethods`). A name
+ * is a key of the node's state, set with the methods of a declared key.
+ */
+function dynamicKeysMethods(
+  dynamic: DynamicKeys,
+  declared: Record<string, StateDefinition>,
+) {
+  const { definition, defaultValue, defaultJson, names } = dynamic;
+  const methodsOf = new Map<string, ReturnType<typeof defaultMethods>>();
+  const checked = (name: string) => {
+    if (Object.hasOwn(declared, ownKey(name)))
+      throw new Error(
+        `'${name}' is a declared key of the node type: it is not one of its dynamic keys.`,
+      );
+    return name;
+  };
+  return (node: DocNode<UnsafeDefinition>): DynamicKeysMethods<unknown> => ({
+    get: (name) => {
+      const state = node["_state"];
+      return checked(name) in state ? state[name] : defaultValue;
+    },
+    set: (name, value) => {
+      let methods = methodsOf.get(checked(name));
+      if (!methods) {
+        methods = defaultMethods(name, defaultValue);
+        methodsOf.set(name, methods);
+      }
+      names.add(name);
+      methods(node).set(value);
+    },
+    keys: () => {
+      const keys: string[] = [];
+      const state = node["_state"];
+      for (const key in state) {
+        if (Object.hasOwn(declared, key)) continue;
+        const json = ops.stateValueToJson(
+          node.type,
+          key,
+          definition,
+          state[key],
+        );
+        if (!equalJson(json, defaultJson)) keys.push(key);
+      }
+      return keys;
+    },
+  });
+}
+
+/**
  * The methods of one state key, chosen once per node definition. Reading
  * `node.state[key]` only binds them to the node, so `get`, `set` and
  * `getPrev` can still be called on their own (`this: void`).
@@ -1991,11 +2106,20 @@ function stateKeyMethods(
   definition: StateDefinition,
   defaultValue: unknown,
 ) {
+  const methods = defaultMethods(key, defaultValue);
+  // Called through `definition` (it may use `this`); `?.` only narrows the
+  // type, the branch already checked it.
+  if (definition.methods)
+    return (node: DocNode<UnsafeDefinition>): StateKeyMethods =>
+      definition.methods?.(methods(node));
+  return methods;
+}
+
+/** The default methods of one state key (see `stateKeyMethods`). */
+function defaultMethods(key: string, defaultValue: unknown) {
   // The logic is written inside each method instead of calling a shared
   // helper: an extra call per read measured ~50% slower once optimized.
-  const methods = (
-    node: DocNode<UnsafeDefinition>,
-  ): DefaultStateMethods<unknown> => ({
+  return (node: DocNode<UnsafeDefinition>): DefaultStateMethods<unknown> => ({
     get: () => {
       const state = node["_state"];
       return key in state ? state[key] : defaultValue;
@@ -2073,13 +2197,6 @@ function stateKeyMethods(
         : [false, node["_state"][key]];
     },
   });
-
-  // Called through `definition` (it may use `this`); `?.` only narrows the
-  // type, the branch already checked it.
-  if (definition.methods)
-    return (node: DocNode<UnsafeDefinition>): StateKeyMethods =>
-      definition.methods?.(methods(node));
-  return methods;
 }
 
 /**
