@@ -6,6 +6,7 @@ import { syncDocNodeToLexical } from "./syncDocNodeToLexical/syncDocNodeToLexica
 import { syncLexicalToDocNode } from "./syncLexicalToDocNode.js";
 import { syncPresence } from "./presence/index.js";
 
+import type { Normalized } from "./normalization.js";
 import type { syncLexicalWithDocPresenceOptions } from "./types.js";
 
 /**
@@ -16,8 +17,11 @@ export function syncLexicalWithDoc(
   doc: Doc,
   options?: syncLexicalWithDocPresenceOptions,
 ): () => void {
+  // The text nodes Lexical normalized while applying the document.
+  const normalized: Normalized = { keys: new Set(), merges: new Map() };
+
   // 1. Set Lexical content to match DocNode and build key binding
-  const keyBinding = initializeEditorFromDoc(editor, doc);
+  const keyBinding = initializeEditorFromDoc(editor, doc, normalized);
 
   // 2. Wire UNDO/REDO + selection capture. Registered FIRST so its update
   //    listener fires before syncLexicalToDocNode's — that way the pre-edit
@@ -25,10 +29,20 @@ export function syncLexicalWithDoc(
   const offUndoManager = setupUndoManager(editor, doc, keyBinding);
 
   // 3. Sync Lexical → DocNode. Every time Lexical content changes, DocNode is updated.
-  const offLexicalListener = syncLexicalToDocNode(doc, editor, keyBinding);
+  const offLexicalListener = syncLexicalToDocNode(
+    doc,
+    editor,
+    keyBinding,
+    normalized,
+  );
 
   // 4. Sync DocNode → Lexical. Every time DocNode changes, Lexical is updated.
-  const offDocListener = syncDocNodeToLexical(doc, editor, keyBinding);
+  const offDocListener = syncDocNodeToLexical(
+    doc,
+    editor,
+    keyBinding,
+    normalized,
+  );
 
   // 5. Sync presence (optional). Handles local selection → presence and remote cursors.
   const offSyncPresence = syncPresence(editor, keyBinding, options);
@@ -40,5 +54,7 @@ export function syncLexicalWithDoc(
     offUndoManager();
     keyBinding.lexicalKeyToDocNodeId.clear();
     keyBinding.docNodeIdToLexicalKey.clear();
+    normalized.keys.clear();
+    normalized.merges.clear();
   };
 }

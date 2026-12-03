@@ -2,7 +2,7 @@ import { test, expect, describe } from "vitest";
 import { Doc } from "@docukit/docnode";
 import { syncLexicalWithDoc, LexicalDocNode } from "@docukit/docnode-lexical";
 import { assertJson } from "../docnode/utils.js";
-import { createLexicalDoc } from "./utils.js";
+import { createLexicalDoc, setLexicalJson } from "./utils.js";
 import {
   createEditor,
   type SerializedParagraphNode,
@@ -65,29 +65,24 @@ describe("docnode to lexical", () => {
     const dnText1 = doc.createNode(LexicalDocNode);
     const dnText2 = doc.createNode(LexicalDocNode);
 
-    dnParagraph1.state.j.set(paragraphJson);
-    dnParagraph2.state.j.set(paragraphJson);
-    dnText1.state.j.set(textJson);
-    dnText2.state.j.set(textJson);
+    setLexicalJson(dnParagraph1, paragraphJson);
+    setLexicalJson(dnParagraph2, paragraphJson);
+    setLexicalJson(dnText1, textJson);
+    setLexicalJson(dnText2, textJson);
 
     dnParagraph1.append(dnText1);
     dnParagraph2.append(dnText2);
     doc.root.append(dnParagraph1, dnParagraph2);
 
+    // The text of a text node is in `t`, the rest of its JSON in `j`.
+    const { text, ...textProps } = textJson;
+    const textState = { j: JSON.stringify(textProps), t: JSON.stringify(text) };
     assertJson(doc, [
       "root",
       {},
       [
-        [
-          "l",
-          { j: JSON.stringify(paragraphJson) },
-          [["l", { j: JSON.stringify(textJson) }]],
-        ],
-        [
-          "l",
-          { j: JSON.stringify(paragraphJson) },
-          [["l", { j: JSON.stringify(textJson) }]],
-        ],
+        ["l", { j: JSON.stringify(paragraphJson) }, [["l", textState]]],
+        ["l", { j: JSON.stringify(paragraphJson) }, [["l", textState]]],
       ],
     ]);
 

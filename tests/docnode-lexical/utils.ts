@@ -1,6 +1,7 @@
 import {
   Doc,
   _INTERNAL_decodeOperations as decodeOperations,
+  type DocNode,
   type JsonDoc,
   type Operations,
 } from "@docukit/docnode";
@@ -18,9 +19,23 @@ import {
   createEditor,
   type LexicalEditor,
   type ParagraphNode,
+  type SerializedLexicalNode,
   type TextNode,
 } from "lexical";
 import { expect } from "vitest";
+
+/**
+ * Writes the JSON of a Lexical node into a DocNode as the binding stores it:
+ * the text of a text node in `t`, the rest in `j`.
+ */
+export function setLexicalJson(
+  docNode: DocNode<typeof LexicalDocNode>,
+  json: SerializedLexicalNode & { text?: string; [prop: string]: unknown },
+) {
+  const { text, ...rest } = json;
+  docNode.state.j.set(rest);
+  if (text !== undefined) docNode.state.t.set(text);
+}
 
 export const createLexicalDoc = ({
   enableUndoManager = true,
@@ -100,23 +115,6 @@ export function createPeers($build: () => void, count = 2): Peer[] {
   return Array.from({ length: count }, () => createPeer(json));
 }
 
-/**
- * `createTextPeers` of a document stored before `t`: its text node has its
- * text in `j`, and `t` is empty.
- */
-export function createLegacyTextPeers(text: string, count = 2): Peer[] {
-  const seed = seedOf(() => {
-    $getRoot().append($createParagraphNode().append($createTextNode(text)));
-  });
-  const node = seed.doc.root.first!.first!;
-  if (!node.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
-  node.state.j.set({ ...node.state.j.get(), text });
-  node.state.t.set("");
-  seed.doc.forceCommit();
-  const json = seed.doc.toJSON();
-  return Array.from({ length: count }, () => createPeer(json));
-}
-
 /** A replica of the editor `$build` makes. */
 function seedOf($build: () => void) {
   const seed = createPeer(["root", {}]);
@@ -147,6 +145,34 @@ export function paragraphsOf(peer: Peer) {
     $getRoot()
       .getChildren()
       .map((paragraph) => paragraph.getTextContent()),
+  );
+}
+
+/**
+ * The texts of the text nodes of each paragraph of the document. Letters
+ * that move keep their ids, so a split or a merge does not change them.
+ */
+export function docTextsOf(peer: Peer) {
+  const texts: string[][] = [];
+  peer.doc.root.children().forEach((paragraph) => {
+    const paragraphTexts: string[] = [];
+    paragraph.children().forEach((node) => {
+      if (node.is(LexicalDocNode)) paragraphTexts.push(node.state.t.get());
+    });
+    texts.push(paragraphTexts);
+  });
+  return texts;
+}
+
+/** The letter inserts, deletes and moves the peer sent, in order. */
+export function letterOperationsSent(peer: Peer) {
+  const kinds = { 4: "insert", 5: "delete", 6: "move" };
+  return peer.sent.flatMap((batch) =>
+    decodeOperations(batch)[0].flatMap((operation) =>
+      operation[0] === 4 || operation[0] === 5 || operation[0] === 6
+        ? kinds[operation[0]]
+        : [],
+    ),
   );
 }
 
@@ -210,22 +236,27 @@ export function sync(peers: Peer[]) {
       for (const to of peers) if (to !== from) apply(to, batch);
     from.sent.length = 0;
   }
+  for (const peer of peers) peer.start = peer.doc.toJSON();
 }
 
 /**
  * Base mode: the server applies the batches of `first`, then those of
  * `second`, on the document both started from. `first` gets the batches of
  * `second` on top of its own; `second` starts again from that document,
- * applies the batches of `first`, then its own pending ones on top. Returns
- * that new replica of `second`, which has the server's document.
+ * applies the batches of `first`, then its own pending ones on top; the
+ * `others` get both. Returns that new replica of `second`, which has the
+ * server's document.
  */
-export function serverOrder(first: Peer, second: Peer): Peer {
+export function serverOrder(
+  first: Peer,
+  second: Peer,
+  others: Peer[] = [],
+): Peer {
   const rebased = createPeer(second.start);
-  for (const batch of first.sent) apply(rebased, batch);
-  for (const batch of second.sent) {
-    apply(first, batch);
-    apply(rebased, batch);
-  }
+  for (const batch of first.sent)
+    for (const to of [rebased, ...others]) apply(to, batch);
+  for (const batch of second.sent)
+    for (const to of [first, rebased, ...others]) apply(to, batch);
   first.sent.length = 0;
   second.sent.length = 0;
   return rebased;
@@ -257,17 +288,13 @@ function apply(to: Peer, batch: Operations) {
   applying.delete(to);
 }
 
-/**
- * The text of the editor, and of the document, which must be the same: `t`,
- * or the `text` of `j` in a document stored before `t`.
- */
+/** The text of the editor, and of the document (`t`), which must be the same. */
 export function textOf(peer: Peer) {
   const editorText = peer.editor
     .getEditorState()
     .read(() => $getRoot().getTextContent());
   const node = peer.doc.root.first?.first;
   if (!node?.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
-  const json = node.state.j.get();
-  expect("text" in json ? json.text : node.state.t.get()).toBe(editorText);
+  expect(node.state.t.get()).toBe(editorText);
   return editorText;
 }

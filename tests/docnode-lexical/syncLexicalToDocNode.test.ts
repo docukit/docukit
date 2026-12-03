@@ -17,7 +17,7 @@ import {
   SKIP_UNDO_TAG,
 } from "@docukit/docnode-lexical";
 import { assertJson } from "../docnode/utils.js";
-import { createLexicalDoc } from "./utils.js";
+import { createLexicalDoc, setLexicalJson } from "./utils.js";
 
 describe("docnode to lexical", () => {
   test("no doc provided", () => {
@@ -74,30 +74,25 @@ describe("docnode to lexical", () => {
     const dnText1 = doc.createNode(LexicalDocNode);
     const dnText2 = doc.createNode(LexicalDocNode);
 
-    dnParagraph1.state.j.set(paragraphJson);
-    dnParagraph2.state.j.set(paragraphJson);
-    dnText1.state.j.set(textJson);
-    dnText2.state.j.set(textJson);
+    setLexicalJson(dnParagraph1, paragraphJson);
+    setLexicalJson(dnParagraph2, paragraphJson);
+    setLexicalJson(dnText1, textJson);
+    setLexicalJson(dnText2, textJson);
 
     dnParagraph1.append(dnText1);
     dnParagraph2.append(dnText2);
     doc.root.append(dnParagraph1, dnParagraph2);
     doc.forceCommit(); // Commit before creating editor to avoid transaction error
 
+    // The text of a text node is in `t`, the rest of its JSON in `j`.
+    const { text, ...textProps } = textJson;
+    const textState = { j: JSON.stringify(textProps), t: JSON.stringify(text) };
     assertJson(doc, [
       "root",
       {},
       [
-        [
-          "l",
-          { j: JSON.stringify(paragraphJson) },
-          [["l", { j: JSON.stringify(textJson) }]],
-        ],
-        [
-          "l",
-          { j: JSON.stringify(paragraphJson) },
-          [["l", { j: JSON.stringify(textJson) }]],
-        ],
+        ["l", { j: JSON.stringify(paragraphJson) }, [["l", textState]]],
+        ["l", { j: JSON.stringify(paragraphJson) }, [["l", textState]]],
       ],
     ]);
 
@@ -135,7 +130,7 @@ describe("lexical to docnode sync", () => {
     // Deliberately use a different object-key order than Lexical's exportJSON.
     // These values describe the same nodes and must not become local changes
     // when Lexical marks them dirty during plugin initialization.
-    paragraph.state.j.set({
+    setLexicalJson(paragraph, {
       version: 1,
       type: "paragraph",
       textStyle: "",
@@ -145,7 +140,7 @@ describe("lexical to docnode sync", () => {
       direction: null,
       children: [],
     });
-    text.state.j.set({
+    setLexicalJson(text, {
       version: 1,
       type: "text",
       style: "",

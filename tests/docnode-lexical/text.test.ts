@@ -3,7 +3,6 @@ import { describe, expect, test } from "vitest";
 
 import { LexicalDocNode } from "@docukit/docnode-lexical";
 import {
-  createLegacyTextPeers,
   createTextPeers,
   deleteAt,
   serverOrder,
@@ -110,32 +109,5 @@ describe("the text of a text node is a text()", () => {
     const server = serverOrder(a!, b!);
     expect(textOf(a!)).toBe(textOf(server));
     expect(["abXYc", "abYXc"]).toContain(textOf(a!));
-  });
-});
-
-describe("a text node stored before t", () => {
-  test("is read from j, which has its text", () => {
-    const [a] = createLegacyTextPeers("Hello");
-    const node = a!.doc.root.first!.first!;
-    expect(node.is(LexicalDocNode) && node.state.t.get()).toBe("");
-    expect(textOf(a!)).toBe("Hello");
-  });
-
-  test("keeps its text in j when edited", () => {
-    const [a] = createLegacyTextPeers("Hello");
-    typeAt(a!, 5, 5, "!");
-    const node = a!.doc.root.first!.first!;
-    expect(node.is(LexicalDocNode) && node.state.t.get()).toBe("");
-    expect(textOf(a!)).toBe("Hello!");
-  });
-
-  test("two first edits at once do not write its text twice", () => {
-    // The last write wins, as before t: one of the edits is lost.
-    const [a, b] = createLegacyTextPeers("Hello");
-    typeAt(a!, 5, 5, "!");
-    typeAt(b!, 0, 0, "Oh ");
-    const server = serverOrder(a!, b!);
-    expect(textOf(a!)).toBe(textOf(server));
-    expect(["Hello!", "Oh Hello"]).toContain(textOf(a!));
   });
 });

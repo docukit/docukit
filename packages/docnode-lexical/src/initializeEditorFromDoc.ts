@@ -8,6 +8,7 @@ import {
 } from "lexical";
 
 import { $createLexicalNode, LexicalDocNode } from "./lexicalDocNode.js";
+import { $recordNormalized, type Normalized } from "./normalization.js";
 import type { KeyBinding } from "./types.js";
 
 /**
@@ -17,6 +18,7 @@ import type { KeyBinding } from "./types.js";
 export function initializeEditorFromDoc(
   editor: LexicalEditor,
   doc: Doc,
+  normalized: Normalized,
 ): KeyBinding {
   const keyBinding: KeyBinding = {
     lexicalKeyToDocNodeId: new Map<string, string>(),
@@ -24,6 +26,21 @@ export function initializeEditorFromDoc(
   };
   const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
 
+  // Lexical merges neighbour text nodes with the same format when it loads
+  // them: they are synced back with the next local update.
+  const offNormalized = editor.registerUpdateListener(
+    ({ editorState, normalizedNodes, dirtyLeaves }) => {
+      editorState.read(() =>
+        $recordNormalized(
+          doc,
+          normalized,
+          keyBinding,
+          normalizedNodes,
+          dirtyLeaves,
+        ),
+      );
+    },
+  );
   editor.update(
     () => {
       const root = $getRoot();
@@ -54,6 +71,7 @@ export function initializeEditorFromDoc(
     },
     { discrete: true, tag: COLLABORATION_TAG },
   );
+  offNormalized();
 
   return keyBinding;
 }
