@@ -127,7 +127,8 @@ import { ownId, ownKey } from "./utils.js";
 //   `8` moves a whole text (Backspace at the start of a paragraph): also the
 //   letters before `first` in it. Both name that text right after the tag,
 //   `"node,key"` as in `"@node,key|text"`: `[7, "node,key", first, last,
-//   prev, next]`. They leave it out, `[7, first, last, prev, next]`, when
+//   prev, next]`, and its key is then the last one that the batch named:
+//   Enter writes `[7, "node,key", first, last, [node]]`. They leave it out, `[7, first, last, prev, next]`, when
 //   the node is the `prev` of the last insert of nodes before them in the
 //   batch, and the key the last one that the batch names by the end of the
 //   row (their own target's, if they name one): a split of a text node
@@ -489,10 +490,11 @@ function rowOf(op: Exclude<OrderedOperation, TextOperation>, batch: Batch) {
     ]);
   // `7` and `8` name the text of their letters first, unless it is the one
   // that they can leave out (see the format above).
+  // The key of a text it names is the last one that the batch named.
   const tag: Json[] =
     op[0] === 6 || isImplicitSource(op, batch)
       ? [op[0]]
-      : [op[0], `${textNodeOf(op[7], batch)},${op[8]}`];
+      : [op[0], `${textNodeOf(op[7], batch)},${(batch.key = op[8])}`];
   const first = refOf(op[1], batch);
   const last = refOf(op[2], batch);
   // Letters to the start of a text: its node and key, after the range.
@@ -1217,6 +1219,8 @@ function readRow(
     // out (see the format above).
     const named = tag !== 6 && namesText(second);
     const source = named ? textIn(second, batch, index) : undefined;
+    // Its key is the last one that the batch named (see `rowOf`).
+    if (source) batch.key = source[1];
     const from = named ? at + 1 : at;
     const first = nodeOf(row[from + 1], batch);
     if (batch.waiting.length > 0) {
