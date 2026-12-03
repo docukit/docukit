@@ -14,7 +14,11 @@ import {
   type NodeMap,
 } from "lexical";
 
-import { LexicalDocNode, writeLexicalJson } from "./lexicalDocNode.js";
+import {
+  $isTextDocNode,
+  LexicalDocNode,
+  writeLexicalJson,
+} from "./lexicalDocNode.js";
 import {
   $planLetterMoves,
   moveLetters,
@@ -95,25 +99,28 @@ export function syncLexicalToDocNode(
       try {
         const syncToDocNode = () => {
           // Read Lexical state and sync to DocNode
-          editorState.read(() => {
-            const sync: Sync = {
-              doc,
-              keyBinding,
-              dirtyElements,
-              dirtyLeaves,
-              prevNodeMap: prevEditorState._nodeMap,
-              removed: [],
-              forced: new Set(),
-            };
-            if (normalized.keys.size > 0) $addNormalized(sync, normalized);
-            // Structure first, letters next (both DocNodes of a move must
-            // be in the document), deletes last.
-            sync.letterMoves = $planLetterMoves(sync);
-            $syncChildren(doc.root, $getRoot(), sync);
-            if (sync.letterMoves)
-              moveLetters(sync.letterMoves, (key) => docNodeOf(key, sync));
-            $deleteRemoved(sync);
-          });
+          editorState.read(
+            () => {
+              const sync: Sync = {
+                doc,
+                keyBinding,
+                dirtyElements,
+                dirtyLeaves,
+                prevNodeMap: prevEditorState._nodeMap,
+                removed: [],
+                forced: new Set(),
+              };
+              if (normalized.keys.size > 0) $addNormalized(sync, normalized);
+              // Structure first, letters next (both DocNodes of a move must
+              // be in the document), deletes last.
+              sync.letterMoves = $planLetterMoves(sync);
+              $syncChildren(doc.root, $getRoot(), sync);
+              if (sync.letterMoves)
+                moveLetters(sync.letterMoves, (key) => docNodeOf(key, sync));
+              $deleteRemoved(sync);
+            },
+            { editor },
+          );
         };
 
         if (tags.has(SKIP_UNDO_TAG)) {
@@ -273,6 +280,7 @@ function $reconcileChildren(
   const docNodes = lexicalChildren.map((child) =>
     docNodeOf(child.getKey(), sync),
   );
+  $reuseEmptyText(docParentNode, lexicalChildren, docNodes, sync);
 
   const oldIndex = new Map<DocNode, number>();
   let index = 0;
@@ -438,10 +446,12 @@ type Moved = [LexicalNode, DocNode, DocNode, DocNode | undefined];
 /**
  * Deletes the DocNodes that left their parent, unless their Lexical node is
  * still in the editor: then it went to another parent, and its DocNode was
- * moved there.
+ * moved there. An element left without children keeps one text DocNode,
+ * without letters (see `$keepEmptyText`).
  */
 function $deleteRemoved({ doc, keyBinding, removed }: Sync) {
   const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+  const emptied = new Set<DocNode>();
   for (const docNode of removed) {
     const key = docNodeIdToLexicalKey.get(docNode.id);
     if (key !== undefined && $getNodeByKey(key)?.isAttached()) continue;
@@ -451,8 +461,75 @@ function $deleteRemoved({ doc, keyBinding, removed }: Sync) {
       lexicalKeyToDocNodeId.delete(key);
       docNodeIdToLexicalKey.delete(docNode.id);
     }
-    docNode.delete();
+    if (!$keepEmptyText(docNode, keyBinding, emptied)) docNode.delete();
   }
+}
+
+/**
+ * When Lexical removes the last text node of an element (all its text was
+ * deleted), its DocNode stays in the element without letters and without a
+ * Lexical node, as `@lexical/y` keeps the text of a paragraph in the
+ * paragraph: what another person types in that text at the same time is not
+ * lost (it then gets a Lexical node, see `syncDocNodeToLexical`), and the
+ * text typed next in the element goes in it (see `$reuseEmptyText`). One per
+ * element (`emptied` has the parents that kept one already). Returns whether
+ * `docNode` stays.
+ */
+function $keepEmptyText(
+  docNode: DocNode,
+  { docNodeIdToLexicalKey }: KeyBinding,
+  emptied: Set<DocNode>,
+) {
+  const { parent } = docNode;
+  const key = parent && docNodeIdToLexicalKey.get(parent.id);
+  const element = key === undefined ? null : $getNodeByKey(key);
+  if (
+    !parent ||
+    emptied.has(parent) ||
+    !$isTextDocNode(docNode) ||
+    !$isElementNode(element) ||
+    !element.isAttached() ||
+    !element.isEmpty()
+  )
+    return false;
+  emptied.add(parent);
+  const text = docNode.state.t;
+  if (text.length > 0) text.delete(0, text.length);
+  return true;
+}
+
+/**
+ * Gives the first new text node of an element the DocNode of the text that
+ * an earlier delete left empty in it (see `$keepEmptyText`), if that is the
+ * only child of its DocNode: the letters of everyone who types in the
+ * emptied element end in the same text.
+ */
+function $reuseEmptyText(
+  docParentNode: DocNode,
+  lexicalChildren: LexicalNode[],
+  docNodes: (DocNode | undefined)[],
+  { keyBinding }: Sync,
+) {
+  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+  const empty = docParentNode.first;
+  if (
+    !empty ||
+    empty !== docParentNode.last ||
+    !$isTextDocNode(empty) ||
+    empty.state.t.length > 0
+  )
+    return;
+  const oldKey = docNodeIdToLexicalKey.get(empty.id);
+  if (oldKey !== undefined && $getNodeByKey(oldKey)?.isAttached()) return;
+  const index = lexicalChildren.findIndex(
+    (child, i) => !docNodes[i] && $isTextNode(child),
+  );
+  const child = lexicalChildren[index];
+  if (!child) return;
+  if (oldKey !== undefined) lexicalKeyToDocNodeId.delete(oldKey);
+  lexicalKeyToDocNodeId.set(child.getKey(), empty.id);
+  docNodeIdToLexicalKey.set(empty.id, child.getKey());
+  docNodes[index] = empty;
 }
 
 /**
