@@ -835,26 +835,42 @@ function rangeOf(doc: Doc, first: string, last: string | 0) {
   const from = indexOf(doc, first);
   if (!from) return undefined;
   const to = last === 0 ? from : indexOf(doc, last);
-  if (!to) return undefined;
-  const { state, index } = from;
-  if (to.state === state) {
-    if (to.index < index) return undefined;
-    return [{ state, index, length: to.index - index + 1 }];
-  }
-  const { node } = state;
-  if (to.state.node !== node && to.state.node.parent !== node.parent)
+  if (!to || (to.state === from.state && to.index < from.index))
     return undefined;
-  const between = textsBetween(state, to.state);
-  if (!between) return undefined;
-  const parts: Part[] = [{ state, index, length: state.length - index }];
-  for (const text of between)
-    parts.push({ state: text, index: 0, length: text.length });
-  parts.push({ state: to.state, index: 0, length: to.index + 1 });
-  return parts;
+  return partsTo(from.state, from.index, to.state, to.index + 1, false);
 }
 
 /** `length` letters from `index` of a text: a part of a range of letters. */
 type Part = { state: TextState; index: number; length: number };
+
+/**
+ * The parts of a range of letters (see `rangeOf` and `partsOf`), from
+ * `index` of `state` to `end` (not included) of `to`: from `index` to the
+ * end of `state`, the whole texts between (see `textsBetween`), and from the
+ * start of `to` to `end`. If `to` is in a node of another parent, only the
+ * first part if `head` (a move), and nothing if not (a delete). Nothing if
+ * `to` comes before `state`.
+ */
+function partsTo(
+  state: TextState,
+  index: number,
+  to: TextState,
+  end: number,
+  head: boolean,
+) {
+  if (to === state) return [{ state, index, length: end - index }];
+  const { node } = state;
+  const sibling = to.node === node || to.node.parent === node.parent;
+  if (!sibling && !head) return undefined;
+  const parts: Part[] = [{ state, index, length: state.length - index }];
+  if (!sibling) return parts;
+  const between = textsBetween(state, to);
+  if (!between) return undefined;
+  for (const text of between)
+    parts.push({ state: text, index: 0, length: text.length });
+  parts.push({ state: to, index: 0, length: end });
+  return parts;
+}
 
 /**
  * The letters that a move (`tag` `6`, `7`, `8`, see `moveOf`) from `first`
@@ -932,18 +948,7 @@ function partsOf(
   else if (tag === 8 && from.state === target.state && target.index <= index)
     index = target.index;
   const length = toEnd ? to.state.length : to.index + 1;
-  if (to.state === state) return [{ state, index, length: length - index }];
-  const head = { state, index, length: state.length - index };
-  const { node } = state;
-  if (to.state.node !== node && to.state.node.parent !== node.parent)
-    return [head];
-  const between = textsBetween(state, to.state);
-  if (!between) return undefined;
-  const parts = [head];
-  for (const text of between)
-    parts.push({ state: text, index: 0, length: text.length });
-  parts.push({ state: to.state, index: 0, length });
-  return parts;
+  return partsTo(state, index, to.state, length, true);
 }
 
 /** No text keys: a node type without texts. */
