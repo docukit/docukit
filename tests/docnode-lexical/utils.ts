@@ -30,7 +30,7 @@ import { expect } from "vitest";
  */
 export function setLexicalJson(
   docNode: DocNode<typeof LexicalDocNode>,
-  json: SerializedLexicalNode & { text?: string },
+  json: SerializedLexicalNode & { text?: string; [prop: string]: unknown },
 ) {
   const { text, ...rest } = json;
   docNode.state.j.set(rest);
