@@ -455,8 +455,8 @@ describe("a batch that does not follow the format", () => {
     [batch("s.0", [4, []]), "its row 1 is not an operation"],
     [batch("s.0", [4, 1]), "its row 1 is not an operation"],
     [batch("s.0", [4, [["text", "2"]]]), "its row 1 is not an operation"],
-    [batch("s.0", [4, [["text", 0]]]), "its row 1 is not an operation"],
-    [batch("s.0", [4, [["text", 2, 0]]]), "its row 1 is not an operation"],
+    [batch("s.0", [4, ["text", 0]]), "its row 1 is not an operation"],
+    [batch("s.0", [4, [["text", 2]]]), "its row 1 is not an operation"],
     [batch("s.0", [2, [1]]), "its row 1 is not an operation"],
     [batch("s.0", [4, "text", 0, 0, 0, 2, 0]), "row 1 has items after"],
     [batch("s.0", [4, "text", 0, 0, 0, 0]), "0 is not a node"],
@@ -466,8 +466,8 @@ describe("a batch that does not follow the format", () => {
       batch("s.0", [9, "text"], [6, "x.-"]),
       "row 2 moves no letter after another",
     ],
-    [batch("s.0", [4, [["text", 1e6 + 1]]]), "more than 1000000"],
-    [batch("s.zzzzzzzz", [4, [["text", 2]]]), "counts nodes past the last"],
+    [batch("s.0", [4, ["text", 1e6 + 1]]), "more than 1000000"],
+    [batch("s.zzzzzzzz", [4, ["text", 2]]), "counts nodes past the last"],
     // Each node counts, those before a run too, before the run is expanded.
     [
       batch("s.9", [
@@ -654,12 +654,12 @@ describe("upgradeOperations", () => {
     assertDoc(doc, ["old"]);
   });
 
-  test("a batch with the run of a type and the state patch in brackets applies", () => {
+  test("a batch with the state patch in brackets applies", () => {
     const doc = textDoc();
     const head = nextNodeId(doc);
     doc.applyOperations([
       head,
-      [4, [["text", 2]]],
+      [4, ["text", 2]],
       [3, [1, 2], "value", ["a", "b"]],
     ]);
     doc.forceCommit();
