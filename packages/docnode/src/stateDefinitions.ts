@@ -39,9 +39,10 @@ export const number = (defaultValue: number) =>
  */
 export function dynamicKeys<V, J extends Json, M>(
   definition: StateDefinition<V, J, M>,
-): StateDefinition<null, null, DynamicKeysMethods<V>> {
-  const keys: StateDefinition<null, null, DynamicKeysMethods<V>> = {
-    fromJSON: () => null,
+): StateDefinition<0, 0, DynamicKeysMethods<V>> {
+  // The key itself has no value: the document reads its names instead.
+  const keys: StateDefinition<0, 0, DynamicKeysMethods<V>> = {
+    fromJSON: () => 0,
   };
   dynamicDefinitions.set(keys, definition);
   return keys;
