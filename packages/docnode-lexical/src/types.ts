@@ -9,8 +9,8 @@ export type KeyBinding = {
  * A point in a text also has the ids of the letters around it (`prev` before
  * it, `next` after it): a client puts the point after `prev` (else before
  * `next`), so that edits of other people before it do not shift it. Without
- * them (a client before letters, or a letter it did not get yet) the point
- * is its DocNode and offset.
+ * them (a point that is not in a text, or whose letters are gone or not
+ * there yet) the point is its DocNode and offset.
  */
 export type PresenceSelection = {
   anchor: { key: string; offset: number; prev?: string; next?: string };
