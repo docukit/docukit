@@ -63,7 +63,7 @@ describe("operations format", () => {
     expect(batch).toStrictEqual([
       a!.id,
       [4, "text"],
-      [4, ["text", 2], 1],
+      [4, "2text", 1],
       [4, "text", 0, 1],
       [4, "text", 4],
       ...[3, [1, 5], "value", ["a", "a1", "a2", "b", "b1"]],
@@ -123,10 +123,10 @@ describe("operations format", () => {
     const [batch] = batchesOf(doc, () =>
       doc.root.append(...text(doc, "a", "b", "c")),
     );
-    // A run of a type is the type and then its count.
+    // A run of a type is its count and its type in one string.
     expect(batch).toStrictEqual([
       doc.root.first!.id,
-      [4, ["text", 3]],
+      [4, "3text"],
       ...[3, [1, 3], "value", ["a", "b", "c"]],
     ]);
     expect(decode(batch!)[0][0]![1]).toStrictEqual(
@@ -142,7 +142,7 @@ describe("operations format", () => {
     const [batch] = batchesOf(doc, () =>
       doc.root.append(...text(doc, "a", "b"), doc.createNode(TestNode)),
     );
-    expect(batch![1]).toStrictEqual([4, ["text", 2, TestNode.type]]);
+    expect(batch![1]).toStrictEqual([4, ["2text", TestNode.type]]);
     expect(decode(batch!)[0][0]![1]).toStrictEqual(
       childIds(doc).map((id) => [id, doc.getNodeById(id)!.type]),
     );
@@ -153,7 +153,7 @@ describe("operations format", () => {
     doc.createNode(Text); // Never inserted: it takes no clock.
     const [a, b, c] = text(doc, "a", "b", "c");
     const [batch] = batchesOf(doc, () => doc.root.append(c!, a!, b!));
-    expect(batch![1]).toStrictEqual([4, ["text", 3]]);
+    expect(batch![1]).toStrictEqual([4, "3text"]);
     expect(c!.id).toMatch(/\.-$/); // The first clock of the session.
   });
 
@@ -321,7 +321,7 @@ describe("operations format", () => {
     const a = `${"s".repeat(64)}.1`;
     expect(batchOfSession(64)).toStrictEqual([
       a,
-      [4, ["text", 2]],
+      [4, "2text"],
       ...[3, [1, 2], "value", ["a", "b"]],
     ]);
     const [long, longer] = [`${"s".repeat(65)}.1`, `${"s".repeat(65)}.2`];
@@ -406,12 +406,12 @@ describe("a batch that does not follow the format", () => {
 
   test.each([
     [batch([], {}), "These operations are in the previous format"],
-    [batch("s.0", [0, [[1, "text", 0]], 0, 0, 0]), "a run of 0 nodes"],
-    [batch("s.0", [0, [[1, "text", 1e9]], 0, 0, 0]), "more than 1000000"],
-    [batch("", [0, [["x", "text", 3]], 0, 0, 0]), "a run of 3 nodes from 'x'"],
+    [batch("s.0", [0, [[1, "0text"]], 0, 0, 0]), "a run of 0 nodes"],
+    [batch("s.0", [0, [[1, "1000000000text"]]]), "more than 1000000"],
+    [batch("", [0, [["x", "3text"]], 0, 0, 0]), "a run of 3 nodes from 'x'"],
     [batch("", [1, 5, 0]), "5 is not a node of the head's session"],
     [batch("s.0", [1, -5, 0]), "-5 is not a node of the head's session"],
-    [batch("s.zzzzzzzz", [0, [[1, "text", 2]]]), "a run of 2 nodes"],
+    [batch("s.zzzzzzzz", [0, [[1, "2text"]]]), "a run of 2 nodes"],
     [batch("", 1, 5), "5 is not a node of the head's session"],
     [batch("s.0", 0, 1, 2), "its row 1 is not an operation"],
     [batch("s.0", [0, ["text"]]), "its row 1 is not an operation"],
@@ -427,7 +427,7 @@ describe("a batch that does not follow the format", () => {
     [batch("", [0, [["__proto__", "text"]], 0, 0, 0]), "every object has"],
     [batch("s.0", [3, 1, "value", "a"], [1, 1]), "patch is not the last row"],
     [batch("s.0", [0, []]), "its row 1 is not an operation"],
-    [batch("s.0", [0, [[1, "text", 2, 0]]]), "its row 1 is not an operation"],
+    [batch("s.0", [0, [[1, "2text", 0]]]), "its row 1 is not an operation"],
     [batch("s.0", [0, [[1, "text"]], 0, 0, 0, 2, 0]), "row 1 has items after"],
     [batch("s.0", [0, 1, "text", 0, 0, 0, 2, 0]), "row 1 has items after"],
     [batch("s.0", [0, 1, "text", 0, 0, 0, 0]), "0 is not a node"],
@@ -454,9 +454,11 @@ describe("a batch that does not follow the format", () => {
     [batch("", [4, "text"]), "row 1 counts nodes without a head"],
     [batch("s.0", [4, []]), "its row 1 is not an operation"],
     [batch("s.0", [4, 1]), "its row 1 is not an operation"],
-    [batch("s.0", [4, [["text", "2"]]]), "its row 1 is not an operation"],
-    [batch("s.0", [4, ["text", 0]]), "its row 1 is not an operation"],
+    [batch("s.0", [4, ["text", 2]]), "its row 1 is not an operation"],
     [batch("s.0", [4, [["text", 2]]]), "its row 1 is not an operation"],
+    [batch("s.0", [4, "1text"]), "its row 1 has a run of 1 nodes"],
+    [batch("s.0", [4, ["text", "0text"]]), "its row 1 has a run of 0 nodes"],
+    [batch("s.0", [4, "2"]), "its row 1 has a run of nodes without a type"],
     [batch("s.0", [2, [1]]), "its row 1 is not an operation"],
     [batch("s.0", [4, "text", 0, 0, 0, 2, 0]), "row 1 has items after"],
     [batch("s.0", [4, "text", 0, 0, 0, 0]), "0 is not a node"],
@@ -466,8 +468,8 @@ describe("a batch that does not follow the format", () => {
       batch("s.0", [9, "text"], [6, "x.-"]),
       "row 2 moves no letter after another",
     ],
-    [batch("s.0", [4, ["text", 1e6 + 1]]), "more than 1000000"],
-    [batch("s.zzzzzzzz", [4, ["text", 2]]), "counts nodes past the last"],
+    [batch("s.0", [4, "1000001text"]), "more than 1000000"],
+    [batch("s.zzzzzzzz", [4, "2text"]), "counts nodes past the last"],
     // Each node counts, those before a run too, before the run is expanded.
     [
       batch("s.9", [
@@ -475,21 +477,16 @@ describe("a batch that does not follow the format", () => {
         [
           [-1, "text"],
           [-2, "text"],
-          [1, "text", 999_999],
+          [1, "999999text"],
         ],
       ]),
       "more than 1000000",
     ],
     [
-      batch(
-        "s.9",
-        [0, -1, "text"],
-        [0, -2, "text"],
-        [0, [[1, "text", 1e6 - 1]]],
-      ),
+      batch("s.9", [0, -1, "text"], [0, -2, "text"], [0, [[1, "999999text"]]]),
       "more than 1000000",
     ],
-    [batch("s.0", 0, [[1, "text", 1e6 + 1]]), "more than 1000000"],
+    [batch("s.0", 0, [[1, "1000001text"]]), "more than 1000000"],
   ])("%j throws and changes nothing", (operations, message) => {
     const doc = textDoc();
     doc.root.append(...text(doc, "a"));
@@ -508,8 +505,11 @@ describe("a batch that does not follow the format", () => {
     doc.forceCommit();
     const before = doc.toJSON();
     const broken: [Operations, string][] = [
-      [[id, [0, [[1, "text", 1e6]]]], "1 is not a node of the head's session"],
-      [["", [0, [[id, "text", 1e6]]]], "a run of 1000000 nodes"],
+      [
+        [id, [0, [[1, "1000000text"]]]],
+        "1 is not a node of the head's session",
+      ],
+      [["", [0, [[id, "1000000text"]]]], "a run of 1000000 nodes"],
       [["", [3, [id, 2], "value", ["a", "b"]]], "a run of 2 nodes"],
     ];
     for (const [operations, message] of broken)
@@ -657,11 +657,7 @@ describe("upgradeOperations", () => {
   test("a batch with the state patch in brackets applies", () => {
     const doc = textDoc();
     const head = nextNodeId(doc);
-    doc.applyOperations([
-      head,
-      [4, ["text", 2]],
-      [3, [1, 2], "value", ["a", "b"]],
-    ]);
+    doc.applyOperations([head, [4, "2text"], [3, [1, 2], "value", ["a", "b"]]]);
     doc.forceCommit();
     assertDoc(doc, ["a", "b"]);
   });
