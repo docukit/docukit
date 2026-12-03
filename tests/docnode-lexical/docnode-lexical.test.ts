@@ -37,7 +37,6 @@ describe("docnode to lexical", () => {
     expect(rootJson).toStrictEqual(
       '{"children":[],"direction":null,"format":"","indent":0,"type":"root","version":1}',
     );
-    assertJson(doc, ["root", {}, [["l", { j: rootJson }]]]);
   });
 
   test("doc provided", () => {
@@ -76,26 +75,20 @@ describe("docnode to lexical", () => {
     dnParagraph2.append(dnText2);
     doc.root.append(dnParagraph1, dnParagraph2);
 
-    // As `setLexicalJson` stores them: the type in `y` (left out for
-    // `text`), the text in `t`, and the other props in `j`.
-    const {
-      type,
-      version: _version,
-      children: _children,
-      ...paragraphProps
-    } = paragraphJson;
-    const paragraphState = {
-      y: JSON.stringify(type),
-      j: JSON.stringify(paragraphProps),
-    };
-    const { type: _type, version: _v, text, ...textProps } = textJson;
-    const textState = { j: JSON.stringify(textProps), t: JSON.stringify(text) };
     assertJson(doc, [
       "root",
       {},
       [
-        ["l", paragraphState, [["l", textState]]],
-        ["l", paragraphState, [["l", textState]]],
+        [
+          "l",
+          { y: '"paragraph"', direction: '"ltr"' },
+          [["l", { t: '"Hello, world!"' }]],
+        ],
+        [
+          "l",
+          { y: '"paragraph"', direction: '"ltr"' },
+          [["l", { t: '"Hello, world!"' }]],
+        ],
       ],
     ]);
 

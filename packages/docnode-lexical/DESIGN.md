@@ -214,7 +214,7 @@ function $syncNodeContent(docNode, lexicalNode, dirtyElements, dirtyLeaves) {
   const isDirty = dirtyElements.has(key) || dirtyLeaves.has(key);
   if (!isDirty) return; // ← Skip clean nodes!
 
-  docNode.state.j.set(lexicalNode.exportJSON());
+  writeLexicalJson(docNode, lexicalNode);
 
   if ($isElementNode(lexicalNode)) {
     $syncLexicalToDocNode(doc, docNode, lexicalNode, ...);
@@ -282,8 +282,8 @@ DocNode auto-batches mutations in the same microtask:
 editor.registerUpdateListener(() => {
   // All these mutations auto-batch into one DocNode transaction
   docNode.append(child1);
-  docNode.state.j.set(serializedNode);
-  child1.state.j.set(serializedChild);
+  writeLexicalJson(docNode, lexicalNode);
+  writeLexicalJson(child1, lexicalChild);
   // DocNode fires onChange once after microtask completes
 });
 ```
@@ -323,7 +323,7 @@ const LexicalDocNodeExtension: Extension = {
       // E.g., root must have at least one paragraph
       if (doc.root.children.length === 0) {
         const paragraph = doc.createNode(LexicalDocNode);
-        paragraph.state.j.set({ type: "paragraph", children: [] });
+        paragraph.state.y.set("paragraph");
         doc.root.append(paragraph);
       }
     });
@@ -333,19 +333,21 @@ const LexicalDocNodeExtension: Extension = {
 
 ## Serialization Strategy
 
-Since we're using Lexical's serialization:
+The binding stores Lexical's compact JSON (`exportJSON(true)`, Lexical 0.51+),
+which leaves out each prop at its default (parsing restores it). It knows no
+Lexical prop: each prop is a key of its own (`dynamicKeys()` of DocNode).
 
 ```typescript
-// Lexical → DocNode
-const serialized = lexicalNode.exportJSON();
-docNode.state.j.set(serialized);
+// Lexical → DocNode (see writeLexicalJson)
+const { type, text, ...props } = lexicalNode.exportJSON(true);
+docNode.state.y.set(type); // `text` is the default
+docNode.state.t.set(text); // a text(): concurrent edits merge
+docNode.state.p.set("format", 1); // each prop under Lexical's own name
+docNode.state.p.set("$color", "red"); // each NodeState key as `$` and its name
 
-// DocNode → Lexical
-const serialized = docNode.state.j.get();
-const lexicalNode = $parseSerializedNode(serialized);
+// DocNode → Lexical (see $serializedOf)
+const lexicalNode = $parseSerializedNode({ type, text, ...props });
 ```
-
-This leverages Lexical's existing `exportJSON()` and node creation from JSON.
 
 ## References
 
