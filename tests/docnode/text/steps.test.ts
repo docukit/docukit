@@ -30,13 +30,13 @@ describe("a batch far from the head steps", () => {
     const before = structuredClone(doc.toJSON());
     const batch = batchOf(doc, () => enter(doc, old, 4));
     // "Hola mundo" is 10,014 clocks below the new paragraph (1). "b" is 11
-    // after it (`-1 - 2 * 11`). The `7` names the text of " mundo" first:
-    // the one of "Hola mundo", 11 back (`-1 - (2 * 11 - 1)`). " mundo" goes
-    // from 5 ahead of that to 5 ahead again (`-1 - 2 * 5`, twice). As
-    // distances from the head: -10003, -10014, -10009 and -10004.
+    // after it (`-1 - 2 * 11`), " mundo" goes from 6 back to 5 ahead of
+    // that (`-1 - (2 * 6 - 1)`, `-1 - 2 * 5`). As distances from the head:
+    // -10003, -10009 and -10004. The `7` leaves out the text of " mundo":
+    // the one of "Hola mundo", which the new paragraph is inserted after.
     expect(batch.slice(1)).toStrictEqual([
       ...[4, "p", 0, -10014, -23],
-      ...[7, "-22,body", -11, -11, [1, "body"]],
+      ...[7, -12, -11, [1, "body"]],
     ]);
     appliesAsIs(doc, before, batch);
   });
