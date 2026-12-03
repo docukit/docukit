@@ -490,7 +490,11 @@ function $syncNodeContent(
 /**
  * Writes a Lexical node into its DocNode: its JSON (see `writeLexicalJson`),
  * and the text of a `TextNode` in `t`, with the smallest edit (`set` keeps
- * the start and the end the old and the new text share).
+ * the start and the end the old and the new text share). A text node stored
+ * before `t` (its `j` has a `text`) keeps its text in `j`, as `$serializedOf`
+ * reads it: the last write wins, as before `t`. Moving its text to `t` would
+ * make each replica insert the whole text, so two people's first edits would
+ * write it twice.
  */
 function writeLexicalNode(
   docNode: DocNode<typeof LexicalDocNode>,
@@ -498,18 +502,15 @@ function writeLexicalNode(
   sync: Sync,
 ): void {
   if ($isTextNode(lexicalNode)) {
-    const json = lexicalNode.exportJSON();
     const key = lexicalNode.getKey();
     // The letters of a move are written once the structure is in place.
-    if (!sync.letterMoves?.keys.has(key))
-      writeText(docNode, json.text, cursorIn(key));
-    writeLexicalJson(docNode, json, "text");
-  } else
-    writeLexicalJson(
-      docNode,
-      lexicalNode.exportJSON(),
-      $isElementNode(lexicalNode) ? "element" : "other",
-    );
+    if (
+      !Object.hasOwn(docNode.state.j.get(), "text") &&
+      !sync.letterMoves?.keys.has(key)
+    )
+      writeText(docNode, lexicalNode.getTextContent(), cursorIn(key));
+  }
+  writeLexicalJson(docNode, lexicalNode);
 }
 
 /**
