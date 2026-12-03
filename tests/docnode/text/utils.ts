@@ -70,6 +70,15 @@ export function bodies(doc: Doc) {
   return texts;
 }
 
+/** The paragraphs of the root of `doc`, in order. */
+export function paragraphs(doc: Doc) {
+  const nodes: DocNode<typeof Paragraph>[] = [];
+  doc.root.children().forEach((node) => {
+    if (node.is(Paragraph)) nodes.push(node);
+  });
+  return nodes;
+}
+
 /** The first paragraph of `doc`. */
 export const first = (doc: Doc) => doc.root.first as DocNode<typeof Paragraph>;
 

@@ -527,15 +527,14 @@ type LettersDeleteOperation = [operation: 5, first: string, last: string | 0];
 /**
  * A move of the letters from `first` to `last` (`0`: `first` only, see
  * `text.ts`): right after `prev`, or if it is gone right before `next`. With
- * `key`, into the empty text of that key of `node` (`0` for the root), or at
- * its start if it has letters.
+ * `key`, to the start of the text of that key of `node` (`0` for the root).
  */
 export type LettersMoveOperation =
   | [
       operation: 6,
       first: string,
       last: string | 0,
-      prev: string | 0,
+      prev: string,
       next: string | 0,
     ]
   | [
@@ -551,22 +550,17 @@ export type LettersMoveOperation =
 /**
  * An insert of letters (see `text.ts`): `text`, whose letters take the
  * clocks from `first` on, right after `prev`, or if it is gone right before
- * `next` (`0` for none). With `key`, into the empty text of that key of
- * `node` (`0` for the root), or at its start if it has letters.
+ * `next` (`0` for none). With `key`, at the start of the text of that key of
+ * `node` (`0` for the root): right before `next`, the letter that was first,
+ * wherever it is now, or at the start of that text if it is gone or `0`.
  */
 export type TextOperation =
-  | [
-      operation: 4,
-      first: string,
-      prev: string | 0,
-      next: string | 0,
-      text: string,
-    ]
+  | [operation: 4, first: string, prev: string, next: string | 0, text: string]
   | [
       operation: 4,
       first: string,
       prev: 0,
-      next: 0,
+      next: string | 0,
       text: string,
       node: string | 0,
       key: string,

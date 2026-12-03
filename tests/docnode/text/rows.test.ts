@@ -43,13 +43,19 @@ describe("letter rows (design table 4.3)", () => {
     expect(rowsOf(doc, () => body.insert(1, "a"))).toStrictEqual(["-1|a"]);
   });
 
-  test("an insert at the start names its text, not the letter after it", () => {
-    // A replica that deletes "a" at the same time must not take the new
-    // letter with it: the start of a text cannot be deleted.
+  test("an insert at the start names its text and the letter that was first", () => {
+    // It goes before that letter wherever it is now; if another replica
+    // deletes it at the same time, at the start of the text, which cannot be
+    // deleted.
     const { doc, body } = docWithParagraph();
     body.insert(0, "abcde");
-    expect(rowsOf(doc, () => body.insert(0, "a"))).toStrictEqual([
-      "@-6,body|a",
+    // "a" is the letter made right after the paragraph: `+`.
+    expect(rowsOf(doc, () => body.insert(0, "Z"))).toStrictEqual([
+      "+@-6,body|Z",
+    ]);
+    // "Z" is the head's letter before.
+    expect(rowsOf(doc, () => body.insert(0, "Y"))).toStrictEqual([
+      "-1@-7,body|Y",
     ]);
   });
 
@@ -106,8 +112,8 @@ describe("letter rows", () => {
       body.insert(4, "Y");
     });
     // "X" is the head, the node the clock after it and "Y" the next one: no
-    // row writes an id.
-    expect(rows).toStrictEqual(["@-4,body|X", [4, "p", 0, -4], "-1,0|Y"]);
+    // row writes an id. "X" goes before "a", made right after the paragraph.
+    expect(rows).toStrictEqual(["+@-4,body|X", [4, "p", 0, -4], "-1,0|Y"]);
   });
 
   test("letters of another session are whole ids", () => {
@@ -142,6 +148,10 @@ describe("letter rows", () => {
     ["a start that is not a letter", ["a.0", "0>-1,0|a"]],
     ["a quoted node that does not close", ["a.0", '@"n,body|a']],
     ["a quoted node that is not JSON", ["a.0", '@"\\x",body|a']],
+    ["no letter before, without a text", ["a.0", ",-1|a"]],
+    ["a letter after the root", ["a.0", "+@0,body|a"]],
+    ["a letter after a custom node", ["a.0", '+@"n",body|a']],
+    ["a letter after the last clock", ["a.0", "+@b.zzzzzzzz,body|a"]],
   ])("an invalid batch: %s", (_, batch) => {
     expect(() => decode(batch)).toThrowError("Invalid operations");
   });
@@ -150,9 +160,12 @@ describe("letter rows", () => {
     expect(decode(["a.5", "a.1>@0,key|x|,>@"])[0]).toStrictEqual([
       [4, "a.1", 0, 0, "x|,>@", 0, "key"],
     ]);
-    expect(decode(["a.5", "-1|b", ",-2|c"])[0]).toStrictEqual([
+    expect(
+      decode(["a.5", "-1|b", "-2@0,key|c", "+@-2,key|d"])[0],
+    ).toStrictEqual([
       [4, "a.5", "a.4", 0, "b"],
-      [4, "a.6", 0, "a.3", "c"],
+      [4, "a.6", 0, "a.3", "c", 0, "key"],
+      [4, "a.7", 0, "a.4", "d", "a.3", "key"],
     ]);
   });
 
@@ -238,11 +251,10 @@ describe("letter rows of an undo", () => {
     doc.forceCommit();
     body.delete(0, 3);
     doc.forceCommit();
-    // The first run goes back at the start, which names the text: a row of
-    // its own.
+    // The first run goes back at the start, which names the text, and all
+    // go before "Z".
     expect(rowsOf(doc, () => doc.undoManager.undo())).toStrictEqual([
-      "@-1,body|a",
-      "4:1,2>1,3|bc",
+      ":1,4:1,2>3@-1,body|abc",
     ]);
     expect(body.get()).toBe("abcZ");
   });
