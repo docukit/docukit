@@ -143,7 +143,8 @@ import { ownId, ownKey } from "./utils.js";
 //   and a row before another when it has no trailing zeros (each zero would
 //   take two characters, `0,`, as many as the brackets). A reader knows
 //   from the tag (and from whether an item is a list) how many items a row
-//   has. Any other row is in brackets, without its trailing zeros. A delete
+//   has. Any other row is in brackets, without its trailing zeros; a reader
+//   also reads a row in brackets that could be flat. A delete
 //   of the head's node alone, last, leaves the node out (`[head, 1]`), and a
 //   batch that only deletes the head's letter is `[head]`.
 
@@ -1137,16 +1138,11 @@ function readRow(
     const length = isList(types) ? types.length : 1;
     if (length === 0) throw invalid(`its row ${index} is not an operation`);
     for (let e = 0; e < length; e++) {
-      const entry = isList(types) ? types[e] : types;
+      const type = isList(types) ? types[e] : types;
       const after = isList(types) ? types[e + 1] : undefined;
-      let type = entry;
       let count = 1;
-      if (isList(entry)) {
-        // A run as `[type, count]`, as batches wrote it before.
-        type = entry[0];
-        const n = entry[1];
-        count = entry.length === 2 && typeof n === "number" ? n : NaN;
-      } else if (typeof after === "number") {
+      // A run: the type, then its count.
+      if (typeof after === "number") {
         count = after;
         e++;
       }
@@ -1353,7 +1349,7 @@ export function decodeOperations(operations: Operations): DraftOperations {
       continue;
     }
     // The state patch is the last row: the rest of the batch, or in its
-    // brackets, as batches wrote it before.
+    // brackets, as any row can be (see the format above).
     if (tag === PATCH || (isList(tag) && tag[0] === PATCH)) {
       if (tag === PATCH) patch = readPatch(operations, at, batch);
       else if (at === operations.length - 1 && isList(tag))
