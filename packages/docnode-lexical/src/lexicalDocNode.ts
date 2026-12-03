@@ -73,7 +73,7 @@ function placeOf(key: string): [state: boolean, name: string] {
 function storedValue(value: Json): Json {
   if (value === null) return [];
   if (
-    Array.isArray(value) &&
+    isList(value) &&
     (value.length === 0 || (value.length === 1 && isList(value[0])))
   )
     return [value];
@@ -82,12 +82,13 @@ function storedValue(value: Json): Json {
 
 /** The value of a stored value (see `storedValue`). */
 function valueOf(stored: Json): Json {
-  if (!Array.isArray(stored)) return stored;
+  if (!isList(stored)) return stored;
   if (stored.length === 0) return null;
   return stored.length === 1 && isList(stored[0]) ? stored[0] : stored;
 }
 
-const isList = (value: Json | undefined) => Array.isArray(value);
+const isList = (value: Json | undefined): value is readonly Json[] =>
+  Array.isArray(value);
 
 /** A new Lexical node from its DocNode (see `$serializedOf`). */
 export function $createLexicalNode(docNode: LexicalDocNode) {
