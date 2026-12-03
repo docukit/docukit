@@ -172,9 +172,10 @@ describe("rows of a move", () => {
     // made right before "a", six clocks before the head), not "a", which
     // another replica may delete at the same time.
     // It is the last letter: `7`, which names it as `last` too (a `0`
-    // there is a move of one text).
+    // there is a move of one text). The key of the text it names is the
+    // last one the batch named: the target leaves it out.
     const one = batchOf(doc, () => body.moveTo(5, 1, body, 0));
-    expect(one.slice(1)).toStrictEqual([7, "-6,body", 1, 1, [-6, "body"]]);
+    expect(one.slice(1)).toStrictEqual([7, "-6,body", 1, 1, [-6]]);
   });
 
   test("after an insert, a split leaves out its text if it is the insert's `prev`, with the key it names", () => {
@@ -223,10 +224,10 @@ describe("rows of a move", () => {
     expect(decoded[0]).toStrictEqual([[6, "a.0", 0, 0, 0, 0, "body"]]);
   });
 
-  test("a move to the end, or of a whole text, names its text first", () => {
+  test("a move to the end, or of a whole text, names its text first, and then its key", () => {
     const rows: Operations = [
       "a.0",
-      [7, "0,body", 1, 0, [0, "body"]],
+      [7, "0,body", 1, 0, [0]],
       [8, "b.1,body", 1, 0, "b.2"],
       [7, '"x,y",body', 1, 2, [1, "body"]],
       [8, "1,body", 1, 0, 2],
