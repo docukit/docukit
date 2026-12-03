@@ -40,8 +40,9 @@ export const number = (defaultValue: number) =>
 export function dynamicKeys<V, J extends Json, M>(
   definition: StateDefinition<V, J, M>,
 ): StateDefinition<0, 0, DynamicKeysMethods<V>> {
-  // The key itself has no value: the document reads its names instead.
   const keys: StateDefinition<0, 0, DynamicKeysMethods<V>> = {
+    // The key itself has no value: the document reads its names instead.
+    /* v8 ignore next -- @preserve */
     fromJSON: () => 0,
   };
   dynamicDefinitions.set(keys, definition);
