@@ -18,6 +18,7 @@ import {
   type PresenceUser,
 } from "@docukit/docnode-lexical";
 import {
+  createLexicalDoc,
   createParagraphPeers,
   drawnCursorOf,
   editAt,
@@ -83,7 +84,7 @@ function createPresenceEditor(): {
 function readPresence(user?: PresenceUser): PresenceSelection | undefined {
   const { editor, keyBinding } = createPresenceEditor();
   let presence: PresenceSelection | undefined;
-  const cleanup = syncPresence(editor, keyBinding, {
+  const cleanup = syncPresence(editor, keyBinding, createLexicalDoc(), {
     setPresence: (selection) => {
       presence = selection;
     },
@@ -99,7 +100,7 @@ function readPresence(user?: PresenceUser): PresenceSelection | undefined {
 describe("presence defaults", () => {
   test("does not enable presence when setPresence is omitted", () => {
     const { editor, keyBinding } = createPresenceEditor();
-    const cleanup = syncPresence(editor, keyBinding);
+    const cleanup = syncPresence(editor, keyBinding, createLexicalDoc());
 
     expect(cleanup).toBeUndefined();
   });
@@ -160,22 +161,23 @@ describe("remote cursors by their letters", () => {
     syncTo(other!, viewer!);
 
     // The owner did not send its cursor again: the viewer finds it by its
-    // letters. A cursor of a client before letters is its node and offset.
-    const { prev, next, ...old } = sent.anchor;
+    // letters. A cursor whose letters are gone is its node and offset.
+    const { prev, next, ...point } = sent.anchor;
     expect([prev, next]).toStrictEqual([
       expect.any(String),
       expect.any(String),
     ]);
-    const fresh = { ...old, offset: 13 };
+    const lost = { ...point, prev: "gone.1", next: "gone.2" };
+    const fresh = { ...point, offset: 13 };
     updatePresence(viewer!.editor, {
       owner: { ...sent, name: "Owner", color: "#000" },
-      old: { anchor: old, focus: old, name: "Old", color: "#000" },
+      lost: { anchor: lost, focus: lost, name: "Lost", color: "#000" },
       fresh: { anchor: fresh, focus: fresh, name: "Fresh", color: "#000" },
     });
     expect(drawnCursorOf(viewer!, "Owner")).toStrictEqual(
       drawnCursorOf(viewer!, "Fresh"),
     );
-    expect(drawnCursorOf(viewer!, "Old")).not.toStrictEqual(
+    expect(drawnCursorOf(viewer!, "Lost")).not.toStrictEqual(
       drawnCursorOf(viewer!, "Fresh"),
     );
   });
