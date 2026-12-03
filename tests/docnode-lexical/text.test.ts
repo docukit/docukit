@@ -12,14 +12,12 @@ import {
 } from "./utils.js";
 
 describe("the text of a text node is a text()", () => {
-  test("it is stored in t, and j has the rest of the node", () => {
+  test("it is stored in t, and not as a prop", () => {
     const [a] = createTextPeers("Hello");
     typeAt(a!, 5, 5, "!");
     const node = a!.doc.root.first!.first!;
     expect(node.is(LexicalDocNode) && node.state.t.get()).toBe("Hello!");
-    expect(node.is(LexicalDocNode) && node.state.j.get()).not.toHaveProperty(
-      "text",
-    );
+    expect(node.is(LexicalDocNode) && node.state.p.keys()).toStrictEqual([]);
   });
 
   test("two people typing in the same text node keep both edits", () => {

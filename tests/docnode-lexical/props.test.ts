@@ -23,12 +23,9 @@ import {
 } from "lexical";
 import { describe, expect, test } from "vitest";
 
-import type { JsonDoc } from "@docukit/docnode";
-
 import {
   $paragraphAt,
   $textAt,
-  createLegacyTextPeers,
   createPeer,
   createPeers,
   editorJsonOf,
@@ -166,7 +163,7 @@ class PinNode extends ElementNode {
   __y = 0;
   __label = "";
 
-  $config() {
+  override $config() {
     return this.config("pin", {
       extends: ElementNode,
       json: nodeSchema<PinNode>()({
@@ -187,7 +184,7 @@ const sizeState = createState("size", {
 
 /** A paragraph with a NodeState key of its own at the top level of its JSON. */
 class LevelNode extends ParagraphNode {
-  $config() {
+  override $config() {
     return this.config("level", {
       extends: ParagraphNode,
       stateConfigs: [{ stateConfig: sizeState, flat: true }],
@@ -362,8 +359,9 @@ describe("each prop of a Lexical node has a key of its own", () => {
       $getRoot().append(...values.map((value) => new DataNode(value))),
     );
     sync([a!, b!]);
-    expect(values.map((_, index) => storedAt(a!, index)["data"])).toStrictEqual(
-      [[], [[]], [[[1]]], [[1], [2]], ["a"], { t: 1 }, "x"],
+    const stored = [[], [[]], [[[1]]], [[1], [2]], ["a"], { t: 1 }, "x"];
+    expect(values.map((_, index) => storedAt(a!, index))).toMatchObject(
+      stored.map((data) => ({ data })),
     );
     expect(editorJsonOf(b!, nodes)).toStrictEqual(editorJsonOf(a!, nodes));
   });
@@ -405,6 +403,14 @@ describe("each prop of a Lexical node has a key of its own", () => {
       format: 1,
       style: "color: red",
     });
+  });
+
+  test("an unbold and a color of the same text node both stay, in either server order", () => {
+    for (const order of ["unbold first", "color first"] as const)
+      expect(unboldAndColor(order)).toStrictEqual({
+        bold: false,
+        style: "color: red",
+      });
   });
 
   test("two people who change two NodeState keys of the same node keep both", () => {
@@ -450,188 +456,30 @@ describe("each prop of a Lexical node has a key of its own", () => {
   });
 });
 
-describe("a document whose j holds the whole JSON of each node", () => {
-  // Written before the keys: a heading "Title", and a centered paragraph
-  // with a bold "Hello " and "world".
-  const OLD: JsonDoc = [
-    "root",
-    {},
-    [["l", "j", "t"]],
-    "-6",
-    "31-3-0",
-    "15150",
-    [
-      {
-        children: [],
-        tag: "h2",
-        direction: null,
-        format: "",
-        indent: 0,
-        type: "heading",
-        version: 1,
-      },
-      {
-        detail: 0,
-        format: 0,
-        mode: "normal",
-        style: "",
-        type: "text",
-        version: 1,
-      },
-      "Title",
-      {
-        children: [],
-        direction: null,
-        format: "center",
-        indent: 0,
-        textFormat: 1,
-        textStyle: "",
-        type: "paragraph",
-        version: 1,
-      },
-      {
-        detail: 0,
-        format: 1,
-        mode: "normal",
-        style: "",
-        type: "text",
-        version: 1,
-      },
-      "Hello ",
-      {
-        detail: 0,
-        format: 0,
-        mode: "normal",
-        style: "",
-        type: "text",
-        version: 1,
-      },
-      "world",
-    ],
-    "H,-Rf_HsNHEA",
-    "11,-J,7B",
-    "",
-    [],
-    "13,7B-,13",
-  ];
-
-  /** The same document, written now. */
-  const $buildSame = () =>
-    $getRoot().append(
-      $createHeadingNode("h2").append($createTextNode("Title")),
-      $createParagraphNode()
-        .setFormat("center")
-        .append(
-          $createTextNode("Hello ").toggleFormat("bold"),
-          $createTextNode("world"),
-        ),
-    );
-
-  test("still loads", () => {
-    const [same] = createPeers($buildSame, 1);
-    expect(editorJsonOf(createPeer(OLD))).toStrictEqual(editorJsonOf(same!));
-  });
-
-  test("a node keeps its whole JSON in j", () => {
-    const old = createPeer(OLD);
-    const other = createPeer(OLD);
-    const textJson = {
-      detail: 0,
-      format: 0,
-      mode: "normal",
-      style: "",
-      type: "text",
-      version: 1,
-    };
-    update(old, () => $textAt(1, 1).select(2, 2).insertText("!"));
-    expect(storedAt(old, 1, 1)).toStrictEqual({ t: "wo!rld", j: textJson });
-    update(old, () => $textAt(1, 1).toggleFormat("italic"));
-    expect(stateKeysSent(old)).toStrictEqual([["j"]]);
-    expect(storedAt(old, 1, 1)).toStrictEqual({
-      t: "wo!rld",
-      j: { ...textJson, format: 2 },
-    });
-    sync([old, other]);
-    expect(editorJsonOf(other)).toStrictEqual(editorJsonOf(old));
-  });
-
-  test("two changes of the same node: the last one wins, as before the keys", () => {
-    // A unbolds "Hello ", B colors it. Each writes the whole JSON in j.
-    expect(unboldAndColor(OLD, "unbold first")).toStrictEqual({
-      bold: true,
-      style: "color: red",
-    });
-    expect(unboldAndColor(OLD, "color first")).toStrictEqual({
-      bold: false,
-      style: "",
-    });
-  });
-
-  test("a format of the start of a bold text moves only the letters it formats", () => {
-    const old = createPeer(OLD);
-    update(old, () => $textAt(1, 0).select(0, 2).formatText("italic"));
-    // The DocNode goes to the rest, which keeps the bold of its j.
-    expect(storedAt(old, 1, 0)).toStrictEqual({ t: "He", format: 3 });
-    expect(storedAt(old, 1, 1)).toStrictEqual({
-      t: "llo ",
-      j: {
-        detail: 0,
-        format: 1,
-        mode: "normal",
-        style: "",
-        type: "text",
-        version: 1,
-      },
-    });
-  });
-
-  test("a text node stored before t keeps its whole JSON and its text in j", () => {
-    const [old] = createLegacyTextPeers("Hello", 1);
-    update(old!, () => $textAt(0).select(5, 5).insertText("!"));
-    update(old!, () => $textAt(0).toggleFormat("italic"));
-    expect(storedAt(old!, 0, 0)).toStrictEqual({
-      j: {
-        detail: 0,
-        format: 2,
-        mode: "normal",
-        style: "",
-        text: "Hello!",
-        type: "text",
-        version: 1,
-      },
-    });
-    expect(textOf(old!)).toBe("Hello!");
-    editorJsonOf(old!);
-  });
-
-  test("a document written now keeps both changes", () => {
-    const [same] = createPeers($buildSame, 1);
-    for (const order of ["unbold first", "color first"] as const)
-      expect(unboldAndColor(same!.start, order)).toStrictEqual({
-        bold: false,
-        style: "color: red",
-      });
-  });
-});
-
 /**
- * Two replicas of `json`: one unbolds the first text of the second
- * paragraph, the other colors it, and the server applies them in `order`.
- * Both editors must end the same. Returns the format and style of the text.
+ * Two replicas of a bold "Hello" and "world": one unbolds "Hello", the other
+ * colors it, and the server applies them in `order`. Both editors must end
+ * the same. Returns the format and style of "Hello".
  */
-function unboldAndColor(json: JsonDoc, order: "unbold first" | "color first") {
-  const unbold = createPeer(json);
-  const color = createPeer(json);
-  update(unbold, () => $textAt(1, 0).toggleFormat("bold"));
-  update(color, () => $textAt(1, 0).setStyle("color: red"));
+function unboldAndColor(order: "unbold first" | "color first") {
+  const [unbold, color] = createPeers(() =>
+    $getRoot().append(
+      $createParagraphNode().append(
+        $createTextNode("Hello ").toggleFormat("bold"),
+        $createTextNode("world"),
+      ),
+    ),
+  );
+  update(unbold!, () => $textAt(0, 0).toggleFormat("bold"));
+  update(color!, () => $textAt(0, 0).setStyle("color: red"));
   const [first, second] =
-    order === "unbold first" ? [unbold, color] : [color, unbold];
+    order === "unbold first" ? [unbold!, color!] : [color!, unbold!];
   const rebased = serverOrder(first, second);
   expect(editorJsonOf(first)).toStrictEqual(editorJsonOf(rebased));
   return rebased.editor
     .getEditorState()
     .read(() => ({
-      bold: $textAt(1, 0).hasFormat("bold"),
-      style: $textAt(1, 0).getStyle(),
+      bold: $textAt(0, 0).hasFormat("bold"),
+      style: $textAt(0, 0).getStyle(),
     }));
 }
