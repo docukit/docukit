@@ -30,7 +30,13 @@ import { writeCatalog, writeCompareReport, writeReport } from "./src/report.ts";
 
 const STAGES = ["correctness", "sizes", "timings"] as const;
 type Stage = (typeof STAGES)[number];
-export const TIMING_GROUPS = ["doc1000", "doc10000", "march"] as const;
+export const TIMING_GROUPS = [
+  "doc1000",
+  "doc10000",
+  "stored1000",
+  "stored10000",
+  "march",
+] as const;
 const SEEDED = resolve(folder, "../kevin-fair/scripts/fair/seeded-random.ts");
 const NODE_FLAGS = ["--max-old-space-size=2048"];
 const CHILD_TIMEOUT_MS = 30 * 60_000;

@@ -42,7 +42,9 @@ DocNode's bytes are the JSON it stores (`doc.toJSON()`) and sends (the operation
 are its binary update; its stored document is the document as a server stores it: reloaded into a new document with
 `gc` on, without a live client's undo manager (which keeps deleted items while they are on its stack).
 
-**Timings** (lower is better): keystroke p50 with 1,000 and 10,000 paragraphs (300 seeded keystrokes, median), load
+**Timings** (lower is better): keystroke p50 with 1,000 and 10,000 paragraphs (300 seeded keystrokes, median; the
+10,000 row has a † for a Map-size effect, see [Known measurement effects](#known-measurement-effects)), the same
+two rows with the editor opened from its own stored document (`loadReplica`, same for both subjects), load
 of 10,000 paragraphs (document + editor), load of the March doc (mean of 20 loads), save after the session (mean of 10
 saves). Each round runs every subject in a fresh process per group (`doc1000`, `doc10000`, `march`); each process
 runs the group twice without recording (warm-up, as kevin-fair's `FAIR_WARM=2`) and then once measured. The subject
@@ -219,6 +221,26 @@ the long offline case, which now also runs B first and fails there (A's rebased 
 B's "very " is lost); 0/40 intention as before, 101 words lost instead of 99 and 13 duplicated instead of 15 (main's
 binding and this server's delivery: one rebase per sync instead of DocSync's batching); 313 B per keystroke instead of
 338 B and a 6,458 KB session instead of 10,598 KB (main's smaller operation format, #162–#164).
+
+## Known measurement effects
+
+**Keystroke p50, 10,000 paragraphs, editor built in place (†).** The upstream rows build the document inside the
+editor and then type into it. `@lexical/y`'s `binding.initialize()` loads by recreating every Lexical node with a
+new key, so Lexical's node Map receives about 60,000 keys for 20,000 live nodes and V8 grows its hash table to
+twice the size it needs. Lookups in a bigger table are shorter. Both subjects do the same number of lookups (about
+160,000 per keystroke); only the table differs. This is a measurement effect, not code. The upstream rows stay as
+they are; the rows "editor opened from the stored document" add the real case (an editor that loads a stored
+document, with the same `loadReplica` for both subjects).
+
+Cross-check (keystroke p50 in ms, 3 runs each, 10,000 paragraphs):
+
+| Editor                                          | DocNode   | `@lexical/y` |
+| ----------------------------------------------- | --------- | ------------ |
+| Built in place (as the upstream row)            | 4.08–4.19 | 3.80–3.94    |
+| Node Map copied to its normal size              | 4.12–4.32 | 4.27–4.36    |
+| Opened from the stored document (`loadReplica`) | 4.14–4.23 | 4.31–4.36    |
+
+With the table at its normal size DocNode is not slower; the 6.5 % gap of the built-in-place row is the table.
 
 ## Folder layout
 

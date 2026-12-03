@@ -299,7 +299,15 @@ export async function writeReport(outDir: string, results: Results) {
   }
   const timingRows: [string, string][] = [
     ["keystrokeP50_1000", "Keystroke p50, 1,000 paragraphs"],
-    ["keystrokeP50_10000", "Keystroke p50, 10,000 paragraphs"],
+    ["keystrokeP50_10000", "Keystroke p50, 10,000 paragraphs †"],
+    [
+      "keystrokeStoredP50_1000",
+      "Keystroke p50, 1,000 paragraphs, editor opened from the stored document",
+    ],
+    [
+      "keystrokeStoredP50_10000",
+      "Keystroke p50, 10,000 paragraphs, editor opened from the stored document",
+    ],
     ["load10000", "Load 10,000 paragraphs (doc + editor)"],
     ["loadMarch", "Load the March doc (mean of 20 loads)"],
     ["saveAfterSession", "Save after the session (mean of 10 saves)"],
@@ -333,6 +341,8 @@ export async function writeReport(outDir: string, results: Results) {
           ];
         }),
       ),
+      "",
+      '† The editor of this row was built in place. `@lexical/y`\'s load recreates every Lexical node with new keys, so its node Map ends about twice as large and its lookups are shorter; the rows opened from the stored document do not have this effect (README, "Known measurement effects").',
       "",
     );
   }
@@ -688,7 +698,15 @@ export async function writeCompareReport(outDir: string, results: Results) {
         ["Row", base.label, next.label, "NEW / BASE", "Verdict"],
         [
           ["keystrokeP50_1000", "Keystroke p50, 1,000 paragraphs"],
-          ["keystrokeP50_10000", "Keystroke p50, 10,000 paragraphs"],
+          ["keystrokeP50_10000", "Keystroke p50, 10,000 paragraphs †"],
+          [
+            "keystrokeStoredP50_1000",
+            "Keystroke p50, 1,000 paragraphs, editor opened from the stored document",
+          ],
+          [
+            "keystrokeStoredP50_10000",
+            "Keystroke p50, 10,000 paragraphs, editor opened from the stored document",
+          ],
           ["load10000", "Load 10,000 paragraphs"],
           ["loadMarch", "Load the March doc"],
           ["saveAfterSession", "Save after the session"],
@@ -705,6 +723,8 @@ export async function writeCompareReport(outDir: string, results: Results) {
           ];
         }),
       ),
+      "",
+      '† The editor of this row was built in place. `@lexical/y`\'s load recreates every Lexical node with new keys, so its node Map ends about twice as large and its lookups are shorter; the rows opened from the stored document do not have this effect (README, "Known measurement effects").',
       "",
     );
   }

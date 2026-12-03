@@ -423,7 +423,11 @@ function $applySessionEdit(edit: SessionEdit): void {
 const KEYSTROKE_SAMPLES = 300;
 
 /** One keystroke per sample, at a seeded paragraph and offset; returns each sample's ms. */
-function keystrokes(replica: Replica, paragraphs: number): number[] {
+function keystrokes(
+  replica: Pick<Replica, "editor" | "update"> &
+    Partial<Pick<Replica, "takeRecords">>,
+  paragraphs: number,
+): number[] {
   const samples: number[] = [];
   const random = makeRandom(9001);
   for (let index = 0; index < KEYSTROKE_SAMPLES; index++) {
@@ -447,7 +451,7 @@ function keystrokes(replica: Replica, paragraphs: number): number[] {
     });
     samples.push(performance.now() - start);
   }
-  replica.takeRecords();
+  replica.takeRecords?.();
   return samples;
 }
 
@@ -618,6 +622,39 @@ async function passDoc10000(): Promise<Pass> {
   return { keystrokeP50_10000: keystroke, load10000: load };
 }
 
+/**
+ * The keystroke loop in an editor opened from its own stored document, as in production. `@lexical/y`'s
+ * `binding.initialize()` recreates every Lexical node with a new key, so an editor that was built and then
+ * loaded has a node Map that received about 6x the keys it holds; see README, "Known measurement effects".
+ */
+async function storedKeystroke(paragraphs: number): Promise<number> {
+  const created = await subject.createReplica(
+    makeDocument(paragraphs, paragraphs + 1),
+  );
+  const stored = created.storedBytes();
+  created.dispose();
+  const loaded = await subject.loadReplica(stored);
+  const keystroke = median(
+    keystrokes(
+      {
+        editor: loaded.editor,
+        update: (fn) => loaded.editor.update(fn, { discrete: true }),
+      },
+      paragraphs,
+    ),
+  );
+  loaded.dispose();
+  return keystroke;
+}
+
+async function passStored1000(): Promise<Pass> {
+  return { keystrokeStoredP50_1000: await storedKeystroke(1000) };
+}
+
+async function passStored10000(): Promise<Pass> {
+  return { keystrokeStoredP50_10000: await storedKeystroke(10_000) };
+}
+
 async function passMarch(): Promise<Pass> {
   const paste = marchPaste();
   if (paste === undefined) return {};
@@ -638,6 +675,8 @@ async function passMarch(): Promise<Pass> {
 const PASSES: Record<string, () => Promise<Pass>> = {
   doc1000: passDoc1000,
   doc10000: passDoc10000,
+  stored1000: passStored1000,
+  stored10000: passStored10000,
   march: passMarch,
 };
 /** Unrecorded passes before the measured one, as kevin-fair's FAIR_WARM. */
