@@ -183,13 +183,13 @@ describe("rows of a move", () => {
       [7, "0,body", 1, 0, [0, "body"]],
       [8, "b.1,body", 1, 0, "b.2"],
       [7, '"x,y",body', 1, 2, [1, "body"]],
-      [8, "1,body", 1],
+      [8, "1,body", 1, 0, 2],
     ];
     expect(decode(rows)[0]).toStrictEqual([
       [7, "a.0", 0, 0, 0, 0, "body", 0, "body"],
       [8, "a.0", 0, "b.2", 0, undefined, undefined, "b.1", "body"],
       [7, "a.0", "a.1", 0, 0, "a.0", "body", "x,y", "body"],
-      [8, "a.0", 0, 0, 0, undefined, undefined, "a.0", "body"],
+      [8, "a.0", 0, "a.1", 0, undefined, undefined, "a.0", "body"],
     ]);
   });
 });

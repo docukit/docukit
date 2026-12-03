@@ -368,12 +368,12 @@ describe("an insert at the start of a text", () => {
     ]);
   });
 
-  test("that the server gets before the join stays in the text the join deletes", () => {
-    // The join moves the letters it had, and "X" is not one of them.
+  test("that the server gets before the join goes with the letters of the join", () => {
+    // A move of a whole text also takes what others type at its start.
     expect(concurrent(ab_cd, typeX, join)).toStrictEqual([
-      ["abcd"],
-      ["abcd"],
-      ["abcd"],
+      ["abXcd"],
+      ["abXcd"],
+      ["abXcd"],
     ]);
   });
 
@@ -391,11 +391,11 @@ describe("an insert at the start of a text", () => {
       ["ab", "", "Xcd"],
       ["ab", "", "Xcd"],
     ]);
-    // The server got "X" first: the move takes the letters it had.
+    // The server got "X" first: a move of a whole text also takes it.
     expect(concurrent(setup, typeX, moveAll)).toStrictEqual([
-      ["ab", "X", "cd"],
-      ["ab", "X", "cd"],
-      ["ab", "X", "cd"],
+      ["ab", "", "Xcd"],
+      ["ab", "", "Xcd"],
+      ["ab", "", "Xcd"],
     ]);
   });
 

@@ -353,7 +353,7 @@ function rowOf(
   if (op[0] === 6) {
     const first = refOf(op[1], prefix, dot, base);
     const last = refOf(op[2], prefix, dot, base);
-    // Letters into an empty text: its node and key, after the range.
+    // Letters to the start of a text: its node and key, after the range.
     if (op[6] !== undefined)
       return [6, first, last, [refOf(op[5]!, prefix, dot, base), op[6]]];
     const row: [6, NodeRef, NodeRef?, NodeRef?, NodeRef?] = [
@@ -932,6 +932,8 @@ function readRow(
   } else if (tag === 6 || tag === 7 || tag === 8) {
     // `7` and `8` name the text of their letters first (see the format).
     const from = tag === 6 ? at : at + 1;
+    const source =
+      tag === 6 ? undefined : textIn(row[at + 1], prefix, base, index);
     const first = nodeOf(row[from + 1], prefix, base);
     const last = idOf(row[from + 2], prefix, base);
     const text = row[from + 3];
@@ -940,7 +942,7 @@ function readRow(
     let node: string | 0 = 0;
     let key: string | undefined;
     if (isList(text)) {
-      // Letters into an empty text (see the format above).
+      // Letters to the start of a text (see the format above).
       const textKey = text[1];
       if (text.length !== 2 || typeof textKey !== "string")
         throw invalid(`its row ${index} is not an operation`);
@@ -959,7 +961,7 @@ function readRow(
           : [6, first, last, 0, 0, node, key],
       );
     else {
-      const [source, sourceKey] = textIn(row[at + 1], prefix, base, index);
+      const [sourceNode, sourceKey] = source!;
       ordered.push(
         key === undefined
           ? [
@@ -970,10 +972,10 @@ function readRow(
               next,
               undefined,
               undefined,
-              source,
+              sourceNode,
               sourceKey,
             ]
-          : [tag, first, last, 0, 0, node, key, source, sourceKey],
+          : [tag, first, last, 0, 0, node, key, sourceNode, sourceKey],
       );
     }
   } else throw invalid(`its row ${index} is not an operation`);
