@@ -73,6 +73,19 @@ export type DefaultStateMethods<V> = {
   set(this: void, value: V | ((prev: V) => V)): void;
 };
 
+/**
+ * What `node.state[key]` gives for a key of `dynamicKeys()`: the keys of the
+ * node that its type does not declare, each a key of its own.
+ */
+export type DynamicKeysMethods<V> = {
+  /** The value of `name`, or the default if it has none. */
+  get(this: void, name: string): DeepImmutable<V>;
+  /** Sets the value of `name`. The default removes it. */
+  set(this: void, name: string, value: V): void;
+  /** The names that have a value that is not the default. */
+  keys(this: void): string[];
+};
+
 export type StateRecord = Record<string, StateDefinition>;
 
 export type NodeDefinition<
@@ -121,6 +134,25 @@ export type ResolvedNodeDefinition = UnsafeDefinition & {
   methods: (node: DocNode) => NodeState.Methods<UnsafeDefinition>;
   /** Its keys of `text()`, if it has any. */
   textKeys: string[] | undefined;
+  /** Its key of `dynamicKeys()`, if it has one (see `DynamicKeys`). */
+  dynamic: DynamicKeys | undefined;
+};
+
+/**
+ * The keys a type does not declare, which its key of `dynamicKeys()` reaches.
+ * They are not in `state`: each has the same definition.
+ */
+export type DynamicKeys = {
+  /** The declared key that reaches them. */
+  key: string;
+  definition: StateDefinition;
+  defaultValue: unknown;
+  defaultJson: Json;
+  /**
+   * The ones the document has used, in order: a stored document lists them
+   * with the type's keys.
+   */
+  names: Set<string>;
 };
 
 /**

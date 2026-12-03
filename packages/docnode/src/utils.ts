@@ -13,6 +13,12 @@ import type {
  */
 export const textEngines = new WeakMap<StateDefinition, TextEngine>();
 
+/** The definition of the keys of each definition `dynamicKeys()` made. */
+export const dynamicDefinitions = new WeakMap<
+  StateDefinition,
+  StateDefinition
+>();
+
 // lowercase ulid
 export const ULID_REGEX = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 
