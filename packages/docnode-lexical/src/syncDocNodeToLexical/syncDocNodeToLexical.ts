@@ -14,6 +14,7 @@ import {
 
 import {
   $createLexicalNode,
+  $isTextDocNode,
   $updateLexicalNode,
   LexicalDocNode,
 } from "../lexicalDocNode.js";
@@ -21,7 +22,11 @@ import {
   getIsApplyingOwnChanges,
   setIsApplyingOwnChanges,
 } from "../syncLexicalToDocNode.js";
-import { $splitNormalized, type Normalized } from "../normalization.js";
+import {
+  $placeLexicalNode,
+  $splitNormalized,
+  type Normalized,
+} from "../normalization.js";
 import type { KeyBinding } from "../types.js";
 import { $letterSelection } from "../letterSelection.js";
 import {
@@ -107,16 +112,17 @@ function $applyDocNodeOperations(
   const [orderedOps] = operations;
   const lexicalRoot = $getRoot();
 
-  // Helper: Get Lexical node by DocNode ID
+  // Helper: Get Lexical node by DocNode ID. An empty text has none (see
+  // `$keepEmptyText`): it gets one when an operation names it.
   const getLexicalNode = (docNodeId: string | 0) => {
     if (docNodeId === 0) {
       return lexicalRoot;
     }
-    const lexicalKey = docNodeIdToLexicalKey.get(docNodeId);
-    if (!lexicalKey) {
-      return null;
-    }
-    return $getNodeByKey(lexicalKey);
+    return (
+      $lexicalNodeOf(docNodeId, keyBinding) ??
+      $placeEmptyText(doc, docNodeId, keyBinding) ??
+      null
+    );
   };
 
   // Helper: Create Lexical nodes from DocNode (NON-recursive, children are inserted via separate operations)
@@ -286,20 +292,39 @@ function $applyDocNodeOperations(
   // TextNode (`diff.updated` has both). updateFromJSON() safely updates
   // properties while preserving children.
   for (const docNodeId of updated) {
-    const lexicalKey = docNodeIdToLexicalKey.get(docNodeId);
-    if (!lexicalKey) {
-      continue;
-    }
-
-    const lexicalNode = $getNodeByKey(lexicalKey);
-    if (!lexicalNode) {
-      continue;
-    }
-
     const docNode = doc.getNodeById(docNodeId);
     if (!docNode?.is(LexicalDocNode)) {
       continue;
     }
+
+    const lexicalNode = $lexicalNodeOf(docNodeId, keyBinding);
+    // An empty text without a Lexical node gets one with its first letters.
+    if (!lexicalNode) {
+      if (docNode.state.t.length > 0)
+        $placeEmptyText(doc, docNodeId, keyBinding);
+      continue;
+    }
     $updateLexicalNode(lexicalNode, docNode);
   }
+}
+
+/**
+ * The Lexical node of a DocNode, if it has one. An empty text node that
+ * Lexical created and removed in the same update has a key, but no node.
+ */
+function $lexicalNodeOf(docNodeId: string, keyBinding: KeyBinding) {
+  const lexicalKey = keyBinding.docNodeIdToLexicalKey.get(docNodeId);
+  return lexicalKey ? $getNodeByKey(lexicalKey) : null;
+}
+
+/**
+ * Gives a text DocNode without a Lexical node (see `$keepEmptyText`) a new
+ * one, where it is in the document. Lexical removes it again at the end of
+ * the update if it is still empty.
+ */
+function $placeEmptyText(doc: Doc, docNodeId: string, keyBinding: KeyBinding) {
+  const docNode = doc.getNodeById(docNodeId);
+  return docNode && $isTextDocNode(docNode)
+    ? $placeLexicalNode(docNode, keyBinding)
+    : undefined;
 }
