@@ -74,11 +74,11 @@ What other people do at the same time:
 | type at the start of a text whose letters you all move, and the server gets them first | takes their letters too, while your first letter is still in that text (Backspace keeps the whole paragraph).                                                              |
 | move some of the letters you move to other texts (Enter, a format that splits text)    | moves each part, in order. It takes only the texts of nodes with the same parent as your first letter's node; under another parent, it stops at the end of the first text. |
 | move the letters of your Enter or Backspace to another text                            | moves only your letters there, not the ones around them.                                                                                                                   |
-| move some of the letters you delete to other texts                                     | is dropped: the texts between could hold letters nobody meant to delete.                                                                                                   |
+| move some of the letters you delete to other texts                                     | deletes each part, as a move does: with the texts between, of nodes with the same parent as your first letter's node. Under another parent, it is dropped.                 |
 | delete the last letter of a move that went to the end of its text                      | moves what is left, up to the end of the text, while the first letter is still in it.                                                                                      |
 | split the text right where your move of its tail starts                                | is dropped: their split already put the letters apart.                                                                                                                     |
 
-The same-parent rule expects the texts of a paragraph to be children of that paragraph, as Lexical's text nodes are: then it keeps a move inside one paragraph. If each paragraph has a text of its own and all of them share a parent, the rule cannot tell paragraphs apart: a move whose letters another person split with Enter also takes the ones now in the next paragraph.
+The same-parent rule expects the texts of a paragraph to be children of that paragraph, as Lexical's text nodes are: then it keeps a move inside one paragraph. If each paragraph has a text of its own and all of them share a parent, the rule cannot tell paragraphs apart: a move or a delete whose letters another person split with Enter also takes the ones now in the next paragraph, and the texts of the paragraphs between.
 
 ## Nodes after a letter
 

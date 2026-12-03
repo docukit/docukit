@@ -818,21 +818,39 @@ const invalidLetters = (what: string) =>
   new Error(`Invalid stored document: ${what}.`);
 
 /**
- * The letters from `first` to `last` (`0`: `first` only), if both are in one
- * text of the document, in that order. A delete takes only these: if another
- * replica moved some of them to other texts at the same time, it is dropped,
- * since the letters between may now be letters nobody meant to delete.
+ * The letters that a delete from `first` to `last` (`0`: `first` only)
+ * takes, as parts of texts in document order. A delete names letters of one
+ * text, but another replica may have moved some of them to other texts at
+ * the same time: a format splits a Lexical text node into sibling nodes, and
+ * Enter makes a paragraph that has a text of its own a sibling. As a move
+ * does (see `partsOf`), it then takes the letters from `first` to the end of
+ * its text, the whole texts of the siblings between, and the letters from
+ * the start of the text of `last` to `last`. The letters between are those
+ * of the range, or letters typed in it at the same time (lost, as in one
+ * text). If `last` is in a node of another parent, it is dropped: the texts
+ * between could be text nobody meant to delete. Nothing if `first` or
+ * `last` is gone, or if `last` comes before `first`.
  */
 function rangeOf(doc: Doc, first: string, last: string | 0) {
   const from = indexOf(doc, first);
   if (!from) return undefined;
   const to = last === 0 ? from : indexOf(doc, last);
-  if (to?.state !== from.state || to.index < from.index) return undefined;
-  return {
-    state: from.state,
-    index: from.index,
-    length: to.index - from.index + 1,
-  };
+  if (!to) return undefined;
+  const { state, index } = from;
+  if (to.state === state) {
+    if (to.index < index) return undefined;
+    return [{ state, index, length: to.index - index + 1 }];
+  }
+  const { node } = state;
+  if (to.state.node !== node && to.state.node.parent !== node.parent)
+    return undefined;
+  const between = textsBetween(state, to.state);
+  if (!between) return undefined;
+  const parts: Part[] = [{ state, index, length: state.length - index }];
+  for (const text of between)
+    parts.push({ state: text, index: 0, length: text.length });
+  parts.push({ state: to.state, index: 0, length: to.index + 1 });
+  return parts;
 }
 
 /** `length` letters from `index` of a text: a part of a range of letters. */
@@ -1296,8 +1314,8 @@ const engine: TextEngine = {
   },
 
   delete: (doc, start, end) => {
-    const range = rangeOf(doc, start, end);
-    if (range) deleteLetters(range.state, range.index, range.length);
+    for (const part of rangeOf(doc, start, end) ?? [])
+      deleteLetters(part.state, part.index, part.length);
   },
 
   holder: (doc, id) => find(doc, id)?.run.owner.node,
