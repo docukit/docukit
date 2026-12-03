@@ -67,9 +67,8 @@ function $lettersAt(
   const docNode = id === undefined ? undefined : doc.getNodeById(id);
   if (!docNode?.is(LexicalDocNode)) return none;
   const text = docNode.state.t;
-  // A text node that Lexical merged with the next one (see `Normalized`),
-  // or one stored before `t`, has another text: its offsets are not those
-  // of the letters.
+  // A text node that Lexical merged with the next one (see `Normalized`)
+  // has another text: its offsets are not those of the letters.
   if (point.getNode().getTextContentSize() !== text.length) return none;
   const { offset } = point;
   return {
