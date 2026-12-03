@@ -56,16 +56,21 @@ import { ownId, ownKey } from "./utils.js";
 // - An insert of letters (`TextOperation`, see `text.ts`) is a string row:
 //   `"prev,next|text"`, the letters after the first `|` as they are. `prev`
 //   and `next` are letters as the nodes above (a number, or a whole id, which
-//   has a `.`), `prev` empty for the start of the text and `next` `0` for its
-//   end. `"prev|text"` leaves out a `next` that is the letter made right
-//   after `prev`; when that letter is the row's own first one (typing at the
-//   end of a text, which `next` cannot be), it is `0`, the end.
-//   `"@node,key|text"` inserts at the start of the text of `key` of `node`
-//   (`0` for the root), empty or not: an insert at the start names its text,
-//   so that a deleted first letter does not take it with it. A whole id as `prev` or `next` whose session is the one
-//   of the whole `prev` or `next` before it in the batch is `.clock`: a
-//   batch that types between another session's letters writes that session
-//   once, as Loro's peer table does.
+//   has a `.`), and `next` is `0` for the end of the text. `"prev|text"`
+//   leaves out a `next` that is the letter made right after `prev`; when that
+//   letter is the row's own first one (typing at the end of a text, which
+//   `next` cannot be), it is `0`, the end.
+// - An insert at the start of a text names its text, so that a deleted first
+//   letter does not take it with it, and the letter that was first, `next`,
+//   which it goes before wherever it is now (see `TextOperation`):
+//   `"next@node,key|text"` for the text of `key` of `node` (`0` for the
+//   root). `next` is left out if there is none (an empty text), and is `+`
+//   if it is the letter made right after `node`, the first one its text got
+//   when it was made.
+// - A whole id as `prev` or `next` whose session is the one of the whole
+//   `prev` or `next` before it in the batch is `.clock`: a batch that types
+//   between another session's letters writes that session once, as Loro's
+//   peer table does.
 //   The letters of a row take the next clocks of the count; a row whose
 //   letters start elsewhere (an undo, which puts letters back with their
 //   ids, or batches joined by `mergeOperations` that skip one) says where
@@ -74,8 +79,7 @@ import { ownId, ownKey } from "./utils.js";
 //   one after the other, each between the run before and the same `next`,
 //   are one row: `"N:4,M:2,K>prev,next|text"` says where each run starts
 //   and how many letters it has (the last one has the rest). A start left
-//   out is the letter after the run before, as for a row. The later runs of
-//   `"…>@node,key|text"` go to the end of that text.
+//   out is the letter after the run before, as for a row.
 // - Deleting letters is `[5, first, last]`, and moving them `[6, first, last,
 //   prev, next]`, without their trailing zeros, with the letters as above:
 //   the letters keep their ids, so the row does not write them. `[6, first,
@@ -176,8 +180,7 @@ function continues(
 ): op is TextOperation {
   return (
     isLetters(op) &&
-    op[6] === undefined &&
-    op[3] === (first[6] === undefined ? first[3] : 0) &&
+    op[3] === first[3] &&
     op[2] === idAfter(before[1], before[4].length - 1)
   );
 }
@@ -232,10 +235,15 @@ function letterRowOf(
   base: number,
   seen: LastSession,
 ) {
-  const [, , prev, next, , node, key] = op;
   let row = starts === "" ? "" : `${starts}>`;
-  if (key !== undefined) {
-    const ref = node === 0 ? 0 : refOf(node!, prefix, dot, base);
+  if (op[2] === 0) {
+    const [, , , next, , node, key] = op;
+    if (next !== 0)
+      row +=
+        node !== 0 && follows(node, next)
+          ? "+"
+          : anchorOf(next, prefix, dot, base, seen);
+    const ref = node === 0 ? 0 : refOf(node, prefix, dot, base);
     // An id of a custom generator can have no `.`, or the characters that
     // split a row (`,`, `|`, `>` and `"`), also when it looks like
     // `session.clock`: it goes as a JSON string.
@@ -243,14 +251,12 @@ function letterRowOf(
       typeof ref === "string" && (clockOf(ref) < 0 || /[,|>"]/.test(ref));
     row += `@${quoted ? JSON.stringify(ref) : ref},${key}`;
   } else {
-    if (prev !== 0) row += anchorOf(prev, prefix, dot, base, seen);
+    const [, , prev, next] = op;
+    row += anchorOf(prev, prefix, dot, base, seen);
     // `next` is left out when it is the letter made right after `prev`, and
     // also when it is `0` (the end of the text) and the letter made right
     // after `prev` is the row's own first one: typing at the end.
-    if (
-      prev === 0 ||
-      (next === 0 ? !follows(prev, op[1]) : !follows(prev, next))
-    )
+    if (next === 0 ? !follows(prev, op[1]) : !follows(prev, next))
       row += `,${next === 0 ? 0 : anchorOf(next, prefix, dot, base, seen)}`;
   }
   return `${row}|${text}`;
@@ -323,7 +329,7 @@ function rowOf(
     return trimmed(row);
   }
   if (op[0] === 6) {
-    // Letters into an empty text: its node and key, after the range.
+    // Letters to the start of a text: its node and key, after the range.
     if (op[6] !== undefined)
       return [
         6,
@@ -642,19 +648,30 @@ function readLetters(
   // Where each run starts, with the length of each but the last.
   const starts = start < 0 ? [""] : anchors.slice(0, start).split(",");
   anchors = anchors.slice(start + 1);
-  let prev: string | 0 = 0;
+  // The first run of a row at the start of a text has no `prev`.
+  let prev = "";
   let next: string | 0 = 0;
-  let node: string | 0 = 0;
-  let key: string | undefined;
+  // The node and key of the text of a row at its start.
+  let textKey: [node: string | 0, key: string] | undefined;
   // The clock of `prev` when the row leaves out `next` (see the loop), else -1.
   let prevClock = -1;
-  const comma = anchors.indexOf(",");
-  if (anchors.startsWith("@")) {
+  const named = anchors.indexOf("@");
+  const comma = anchors.indexOf(",", named);
+  if (named >= 0) {
     if (comma < 0) throw invalid(`its row ${index} does not name a key`);
-    const ref = anchors.slice(1, comma);
+    const ref = anchors.slice(named + 1, comma);
+    let node: string | 0 = 0;
     if (ref === '"') node = quoted;
     else if (ref !== "0") node = refIn(ref, prefix, base, index);
-    key = ownKey(anchors.slice(comma + 1));
+    textKey = [node, ownKey(anchors.slice(comma + 1))];
+    const before = anchors.slice(0, named);
+    if (before === "+") {
+      // The letter made right after the node.
+      if (node === 0 || clockOf(node) < 0 || clockOf(node) >= MAX_CLOCK)
+        throw invalid(`its row ${index} has no letter after '${node}'`);
+      next = idAfter(node, 1);
+    } else if (before !== "")
+      next = anchorIn(before, prefix, base, index, seen);
   } else if (comma < 0) {
     // `next` left out: the letter made right after `prev`, or the end of the
     // text if that is the row's own first letter (see below).
@@ -665,7 +682,9 @@ function readLetters(
   } else {
     const before = anchors.slice(0, comma);
     const after = anchors.slice(comma + 1);
-    if (before !== "") prev = anchorIn(before, prefix, base, index, seen);
+    if (before === "")
+      throw invalid(`its row ${index} has no letter before its letters`);
+    prev = anchorIn(before, prefix, base, index, seen);
     if (after !== "0") next = anchorIn(after, prefix, base, index, seen);
   }
   let at = 0;
@@ -690,15 +709,13 @@ function readLetters(
     // clocks are compared first, so typing at the end builds no id.
     if (
       i === 0 &&
-      prev !== 0 &&
       prevClock >= 0 &&
       !(clock === prevClock + 1 && sameSession(prev, first))
     )
       next = idAfter(prev, 1);
-    if (i > 0)
-      ordered.push([4, first, prev, key === undefined ? next : 0, letters]);
-    else if (key === undefined) ordered.push([4, first, prev, next, letters]);
-    else ordered.push([4, first, 0, 0, letters, node, key]);
+    if (i === 0 && textKey)
+      ordered.push([4, first, 0, next, letters, textKey[0], textKey[1]]);
+    else ordered.push([4, first, prev, next, letters]);
     // The next run goes right after this one.
     prev = idAfter(first, length - 1);
     expected = idAfter(first, length);
@@ -851,7 +868,7 @@ function readRow(
     const last = idOf(row[at + 2], prefix, base);
     const text = row[at + 3];
     if (isList(text)) {
-      // Letters into an empty text (see the format above).
+      // Letters to the start of a text (see the format above).
       const key = text[1];
       if (text.length !== 2 || typeof key !== "string")
         throw invalid(`its row ${index} is not an operation`);
@@ -863,7 +880,7 @@ function readRow(
         6,
         first,
         last,
-        idOf(text, prefix, base),
+        nodeOf(text, prefix, base),
         idOf(row[at + 4], prefix, base),
       ]);
       end = at + 4;

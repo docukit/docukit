@@ -382,8 +382,8 @@ const nodeRef = (node: DocNode) => (node === node.doc.root ? 0 : node.id);
 
 /**
  * The inserts that put `runs` back with their ids, in order: the first
- * between `prev` and `next` (or at the start of the node's text), each
- * other one after the one before.
+ * between `prev` and `next` (or, if `prev` is `0`, at the start of the
+ * node's text, before `next`), each other one after the one before.
  */
 function insertsOf(
   state: TextState,
@@ -397,7 +397,15 @@ function insertsOf(
     const first = idOf(doc, run, 0);
     // At the start: the row names its text (see `insertLetters`).
     if (prev === 0)
-      inserts.push([4, first, 0, 0, run.text, nodeRef(state.node), state.key]);
+      inserts.push([
+        4,
+        first,
+        0,
+        next,
+        run.text,
+        nodeRef(state.node),
+        state.key,
+      ]);
     else inserts.push([4, first, prev, next, run.text]);
     prev = idOf(doc, run, run.text.length - 1);
   }
@@ -434,15 +442,17 @@ function insertLetters(
   const doc = node.doc;
   const run = new Run(s, c, text, state);
   const first = idOf(doc, run, 0);
-  // At the start, the row names its text instead of the letter after it: a
-  // letter that another replica deletes at the same time must not take the
-  // insert with it (the start of a text cannot be deleted).
+  // At the start, the row names its text as well as the letter after it.
+  // It goes before that letter wherever it is now: when another replica
+  // moves the letters of the text (a join of two paragraphs), it follows
+  // them. If another replica deleted that letter, it goes at the start of
+  // the text, which cannot be deleted.
   if (index === 0)
     doc["_operations"][0].push([
       4,
       first,
       0,
-      0,
+      state.length > 0 ? letterAt(state, 0) : 0,
       text,
       nodeRef(node),
       state.key,
@@ -723,29 +733,43 @@ function valueOf(node: DocNode, key: string) {
 }
 
 /**
- * Where an insert or a move puts letters (see `TextOperation`): with `key`, the start
- * of that text of the node (`0` for the root), if the node is in the
- * document; else right after `prev`, or if it is gone right before `next`.
- * If none of them is, nowhere.
+ * Where an insert or a move at the start of the text of `key` of a node
+ * (`0` for the root) puts letters (see `TextOperation`): right before
+ * `next`, the letter that was first, wherever it is now, so that letters
+ * typed at the start of a text follow the letters after them; if it is
+ * gone (or `0`), at the start of that text, if the node is in the
+ * document. Else nowhere.
  */
-function targetOf(
+function startTarget(
   doc: Doc,
-  nodeId: string | 0 | undefined,
-  prev: string | 0,
   next: string | 0,
-  key: string | undefined,
+  nodeId: string | 0,
+  key: string,
 ) {
-  if (key !== undefined) {
-    const node = nodeId === 0 ? doc.root : doc.getNodeById(nodeId!);
-    const keys = node && doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
-    if (!keys?.includes(key)) return undefined;
-    // The text has letters already: the new ones go first.
-    return { state: stateOf(node!, key), index: 0 };
-  }
-  const after = prev === 0 ? undefined : indexOf(doc, prev);
+  const before = next === 0 ? undefined : indexOf(doc, next);
+  if (before) return before;
+  const node = nodeId === 0 ? doc.root : doc.getNodeById(nodeId);
+  const keys = node && doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
+  if (!keys?.includes(key)) return undefined;
+  // The text has letters already: the new ones go first.
+  return { state: stateOf(node!, key), index: 0 };
+}
+
+/**
+ * Where an insert or a move puts letters right after `prev`, or if it is
+ * gone right before `next`. If neither is in the document, nowhere.
+ */
+function anchorTarget(doc: Doc, prev: string, next: string | 0) {
+  const after = indexOf(doc, prev);
   if (after) return { state: after.state, index: after.index + 1 };
   return next === 0 ? undefined : indexOf(doc, next);
 }
+
+/** Where an insert of letters puts them (see `TextOperation`). */
+const insertTarget = (doc: Doc, operation: TextOperation) =>
+  operation[2] === 0
+    ? startTarget(doc, operation[3], operation[5], operation[6])
+    : anchorTarget(doc, operation[2], operation[3]);
 
 /**
  * Applies an insert of letters of session `s` from clock `c` of which some
@@ -761,7 +785,7 @@ function insertMissing(
   s: number,
   c: number,
 ) {
-  const [, , prev, next, text, nodeId, key] = operation;
+  const text = operation[4];
   const end = c + text.length;
   const missing: [clock: number, length: number][] = [];
   let at = c;
@@ -773,7 +797,7 @@ function insertMissing(
   }
   if (at < end) missing.push([at, end - at]);
   if (missing.length === 0) return;
-  const target = targetOf(doc, nodeId, prev, next, key);
+  const target = insertTarget(doc, operation);
   if (!target) return;
   let index = target.index;
   for (const [clock, length] of missing) {
@@ -1042,7 +1066,7 @@ const engine: TextEngine = {
   },
 
   insert: (doc, operation) => {
-    const [, first, prev, next, text, nodeId, key] = operation;
+    const [, first, , , text] = operation;
     const ids = doc["_nodeIds"]!;
     const s = ids.split(first);
     const c = ids.splitClock;
@@ -1052,7 +1076,7 @@ const engine: TextEngine = {
     const here = letters.from(s, c);
     if (here && here.c < c + text.length)
       return insertMissing(doc, operation, letters, here, s, c);
-    const target = targetOf(doc, nodeId, prev, next, key);
+    const target = insertTarget(doc, operation);
     if (!target) return;
     // A letter of this session past what it made: another replica has it.
     const last = `${ids.session(s)}.${numberToBase64(c + text.length - 1)}`;
@@ -1066,12 +1090,14 @@ const engine: TextEngine = {
   },
 
   move: (doc, operation) => {
-    const [, first, last, prev, next, nodeId, key] = operation;
     // A border of the range is gone: the move is dropped, like a delete.
-    const range = rangeOf(doc, first, last);
+    const range = rangeOf(doc, operation[1], operation[2]);
     if (!range) return;
     const { state: source, index, length } = range;
-    const target = targetOf(doc, nodeId, prev, next, key);
+    const target =
+      operation[3] === 0
+        ? startTarget(doc, 0, operation[5], operation[6])
+        : anchorTarget(doc, operation[3], operation[4]);
     if (!target) return;
     let at = target.index;
     if (target.state === source) {
