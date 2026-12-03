@@ -17,7 +17,7 @@ import {
   SKIP_UNDO_TAG,
 } from "@docukit/docnode-lexical";
 import { assertJson } from "../docnode/utils.js";
-import { createLexicalDoc, setLexicalJson } from "./utils.js";
+import { createLexicalDoc, createTextPeers, setLexicalJson } from "./utils.js";
 
 describe("docnode to lexical", () => {
   test("no doc provided", () => {
@@ -84,15 +84,26 @@ describe("docnode to lexical", () => {
     doc.root.append(dnParagraph1, dnParagraph2);
     doc.forceCommit(); // Commit before creating editor to avoid transaction error
 
-    // The text of a text node is in `t`, the rest of its JSON in `j`.
-    const { text, ...textProps } = textJson;
+    // As `setLexicalJson` stores them: the type in `y` (left out for
+    // `text`), the text in `t`, and the other props in `j`.
+    const {
+      type,
+      version: _version,
+      children: _children,
+      ...paragraphProps
+    } = paragraphJson;
+    const paragraphState = {
+      y: JSON.stringify(type),
+      j: JSON.stringify(paragraphProps),
+    };
+    const { type: _type, version: _v, text, ...textProps } = textJson;
     const textState = { j: JSON.stringify(textProps), t: JSON.stringify(text) };
     assertJson(doc, [
       "root",
       {},
       [
-        ["l", { j: JSON.stringify(paragraphJson) }, [["l", textState]]],
-        ["l", { j: JSON.stringify(paragraphJson) }, [["l", textState]]],
+        ["l", paragraphState, [["l", textState]]],
+        ["l", paragraphState, [["l", textState]]],
       ],
     ]);
 
@@ -123,43 +134,9 @@ describe("docnode to lexical", () => {
 
 describe("lexical to docnode sync", () => {
   test("does not create operations for dirty but semantically unchanged nodes", () => {
-    const doc = createLexicalDoc();
-    const paragraph = doc.createNode(LexicalDocNode);
-    const text = doc.createNode(LexicalDocNode);
-
-    // Deliberately use a different object-key order than Lexical's exportJSON.
-    // These values describe the same nodes and must not become local changes
-    // when Lexical marks them dirty during plugin initialization.
-    setLexicalJson(paragraph, {
-      version: 1,
-      type: "paragraph",
-      textStyle: "",
-      textFormat: 0,
-      indent: 0,
-      format: "",
-      direction: null,
-      children: [],
-    });
-    setLexicalJson(text, {
-      version: 1,
-      type: "text",
-      style: "",
-      mode: "normal",
-      format: 0,
-      detail: 0,
-    });
-    text.state.t.set("Initial");
-    paragraph.append(text);
-    doc.root.append(paragraph);
-    doc.forceCommit();
-
-    const editor = createEditor({
-      namespace: "MyEditor",
-      onError: (error) => {
-        console.error(error);
-      },
-    });
-    syncLexicalWithDoc(editor, doc);
+    // Lexical marks nodes dirty while plugins initialize: nodes whose JSON
+    // did not change must not become local changes.
+    const { doc, editor } = createTextPeers("Initial", 1)[0]!;
 
     let changeCount = 0;
     const unregister = doc.onChange(() => {

@@ -74,15 +74,26 @@ describe("docnode to lexical", () => {
     dnParagraph2.append(dnText2);
     doc.root.append(dnParagraph1, dnParagraph2);
 
-    // The text of a text node is in `t`, the rest of its JSON in `j`.
-    const { text, ...textProps } = textJson;
+    // As `setLexicalJson` stores them: the type in `y` (left out for
+    // `text`), the text in `t`, and the other props in `j`.
+    const {
+      type,
+      version: _version,
+      children: _children,
+      ...paragraphProps
+    } = paragraphJson;
+    const paragraphState = {
+      y: JSON.stringify(type),
+      j: JSON.stringify(paragraphProps),
+    };
+    const { type: _type, version: _v, text, ...textProps } = textJson;
     const textState = { j: JSON.stringify(textProps), t: JSON.stringify(text) };
     assertJson(doc, [
       "root",
       {},
       [
-        ["l", { j: JSON.stringify(paragraphJson) }, [["l", textState]]],
-        ["l", { j: JSON.stringify(paragraphJson) }, [["l", textState]]],
+        ["l", paragraphState, [["l", textState]]],
+        ["l", paragraphState, [["l", textState]]],
       ],
     ]);
 

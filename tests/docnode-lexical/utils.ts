@@ -32,14 +32,21 @@ import {
 import { expect } from "vitest";
 
 /**
- * Writes the JSON of a Lexical node into a DocNode as the binding stores it:
- * the text of a text node in `t`, the rest in `j`.
+ * Writes the JSON of a Lexical node into a DocNode so that the binding reads
+ * it: its type in `y`, its version in `v`, the text of a text node in `t`,
+ * and the other props in `j`.
  */
 export function setLexicalJson(
   docNode: DocNode<typeof LexicalDocNode>,
-  json: SerializedLexicalNode & { text?: string; [prop: string]: unknown },
+  json: SerializedLexicalNode & {
+    text?: string;
+    children?: unknown;
+    [prop: string]: unknown;
+  },
 ) {
-  const { text, ...rest } = json;
+  const { type, version, text, children: _children, ...rest } = json;
+  docNode.state.y.set(type);
+  docNode.state.v.set(version);
   docNode.state.j.set(rest);
   if (text !== undefined) docNode.state.t.set(text);
 }
@@ -140,25 +147,6 @@ export function createPeers(
 ): Peer[] {
   const json = seedOf($build, nodes).doc.toJSON();
   return Array.from({ length: count }, () => createPeer(json, nodes));
-}
-
-/**
- * `createTextPeers` of a document stored before `t`: its text node has its
- * whole JSON in `j`, text included, and `t` is empty.
- */
-export function createLegacyTextPeers(text: string, count = 2): Peer[] {
-  const seed = seedOf(() => {
-    $getRoot().append($createParagraphNode().append($createTextNode(text)));
-  });
-  const node = seed.doc.root.first!.first!;
-  if (!node.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
-  node.state.j.set(
-    seed.editor.getEditorState().read(() => $textAt(0).exportJSON()),
-  );
-  node.state.t.set("");
-  seed.doc.forceCommit();
-  const json = seed.doc.toJSON();
-  return Array.from({ length: count }, () => createPeer(json));
 }
 
 /** A replica of the editor `$build` makes, with `nodes`. */
