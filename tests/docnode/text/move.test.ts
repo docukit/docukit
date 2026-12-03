@@ -2,16 +2,19 @@ import {
   type ChangeEvent,
   type Doc,
   type DocNode,
+  type Operations,
   _INTERNAL_decodeOperations as decode,
 } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { checkUndoManager } from "../utils.js";
 import {
   Paragraph,
+  backspace,
   batchOf,
   bodies,
   concurrent,
   docWithParagraph,
+  enter,
   first,
   orderedServer,
   paragraph,
@@ -22,23 +25,6 @@ type Body = DocNode<typeof Paragraph>["state"]["body"];
 
 /** The paragraph after the first one. */
 const second = (doc: Doc) => first(doc).next as DocNode<typeof Paragraph>;
-
-/** Enter at `caret` of `node`: the letters after it go to a new paragraph. */
-function enter(doc: Doc, node: DocNode<typeof Paragraph>, caret: number) {
-  const next = doc.createNode(Paragraph);
-  node.insertAfter(next);
-  const body = node.state.body;
-  body.moveTo(caret, body.length - caret, next.state.body, 0);
-  return next;
-}
-
-/** Backspace at the start of `node`: its letters go to the one before. */
-function backspace(node: DocNode<typeof Paragraph>) {
-  const prev = node.prev as DocNode<typeof Paragraph>;
-  const body = node.state.body;
-  body.moveTo(0, body.length, prev.state.body, prev.state.body.length);
-  node.delete();
-}
 
 /** The change event of `edit` on `doc`. */
 function eventOf(doc: Doc, edit: () => void) {
@@ -136,11 +122,15 @@ describe("rows of a move", () => {
     const { operations, inverseOperations } = eventOf(doc, () =>
       enter(doc, node, 4),
     );
+    // `7`: the letters are the last ones of their text, so the move also
+    // takes what others type after them at the same time. It names that
+    // text first: the paragraph, eleven clocks before the head.
     expect(operations.slice(1)).toStrictEqual([
       [4, "p", 0, -11],
-      [6, -6, -1, [1, "body"]],
+      [7, "-11,body", -6, -1, [1, "body"]],
     ]);
-    // Back after "a", then the new node is deleted.
+    // Back after "a", then the new node is deleted (with what this
+    // transaction typed after the letters, so not `7`).
     expect(inverseOperations.slice(1)).toStrictEqual([
       [6, 1, 6, -1],
       [1, 7],
@@ -152,7 +142,16 @@ describe("rows of a move", () => {
     body.insert(0, "Hola mundo");
     const split = eventOf(doc, () => enter(doc, node, 4));
     const join = eventOf(doc, () => backspace(second(doc)));
-    expect(join.operations).toStrictEqual(split.inverseOperations);
+    // The same rows, but Backspace moves a whole text: `8`, of the new node.
+    expect(join.operations.slice(1)).toStrictEqual([
+      [8, "7,body", 1, 6, -1],
+      [1, 7],
+    ]);
+    expect(split.inverseOperations).toStrictEqual([
+      join.operations[0],
+      [6, 1, 6, -1],
+      [1, 7],
+    ]);
     expect(join.inverseOperations).toStrictEqual(split.operations);
   });
 
@@ -165,14 +164,33 @@ describe("rows of a move", () => {
     // "bc" between "e" and "f"; back between "a" and "d".
     expect(operations.slice(1)).toStrictEqual([6, 1, 2, 4, 5]);
     expect(inverseOperations.slice(1)).toStrictEqual([6, 1, 2, -1, 3]);
-    // "f", the head, to the start: before "a", made five letters before it.
+    // "f", the head, to the start: the row names the text (the paragraph,
+    // made right before "a", six clocks before the head), not "a", which
+    // another replica may delete at the same time.
+    // It is the last letter: `7`.
     const one = batchOf(doc, () => body.moveTo(5, 1, body, 0));
-    expect(one.slice(1)).toStrictEqual([6, 1, 0, 0, -5]);
+    expect(one.slice(1)).toStrictEqual([7, "-6,body", 1, 0, [-6, "body"]]);
   });
 
   test("letters into an empty text of the root", () => {
     const decoded = decode(["a.0", 6, 1, 0, [0, "body"]]);
     expect(decoded[0]).toStrictEqual([[6, "a.0", 0, 0, 0, 0, "body"]]);
+  });
+
+  test("a move to the end, or of a whole text, names its text first", () => {
+    const rows: Operations = [
+      "a.0",
+      [7, "0,body", 1, 0, [0, "body"]],
+      [8, "b.1,body", 1, 0, "b.2"],
+      [7, '"x,y",body', 1, 2, [1, "body"]],
+      [8, "1,body", 1, 0, 2],
+    ];
+    expect(decode(rows)[0]).toStrictEqual([
+      [7, "a.0", 0, 0, 0, 0, "body", 0, "body"],
+      [8, "a.0", 0, "b.2", 0, undefined, undefined, "b.1", "body"],
+      [7, "a.0", "a.1", 0, 0, "a.0", "body", "x,y", "body"],
+      [8, "a.0", 0, "a.1", 0, undefined, undefined, "a.0", "body"],
+    ]);
   });
 });
 

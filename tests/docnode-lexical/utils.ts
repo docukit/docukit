@@ -166,12 +166,10 @@ export function docTextsOf(peer: Peer) {
 
 /** The letter inserts, deletes and moves the peer sent, in order. */
 export function letterOperationsSent(peer: Peer) {
-  const kinds = { 4: "insert", 5: "delete", 6: "move" };
+  // `7` and `8` move the letters at the end of their text, or all of it.
   return peer.sent.flatMap((batch) =>
-    decodeOperations(batch)[0].flatMap((operation) =>
-      operation[0] === 4 || operation[0] === 5 || operation[0] === 6
-        ? kinds[operation[0]]
-        : [],
+    decodeOperations(batch)[0].flatMap(([tag]) =>
+      tag === 4 ? "insert" : tag === 5 ? "delete" : tag >= 6 ? "move" : [],
     ),
   );
 }

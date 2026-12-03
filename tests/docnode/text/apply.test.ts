@@ -15,6 +15,7 @@ import {
   first,
   orderedServer,
   paragraph,
+  paragraphs,
   textDoc,
 } from "./utils.js";
 
@@ -137,8 +138,8 @@ describe("applying letter rows", () => {
           body.insert(0, "¡");
         },
       ),
-      // "¡" went before "H", which A deleted: it has no anchor left.
-    ).toStrictEqual([["ola! mundo"], ["ola! mundo"], ["ola! mundo"]]);
+      // "¡" went at the start of the text: A's delete of "H" does not take it.
+    ).toStrictEqual([["¡ola! mundo"], ["¡ola! mundo"], ["¡ola! mundo"]]);
   });
 
   test("letters that are here already are left as they are", () => {
@@ -198,7 +199,7 @@ describe("applying letter rows", () => {
     },
   );
 
-  test("a delete across texts, backwards, or of letters it does not have, is dropped", () => {
+  test("a delete backwards, or of letters it does not have, is dropped", () => {
     const { log, replica } = orderedServer((doc) => {
       paragraph(doc, "ab");
       paragraph(doc, "cd");
@@ -208,9 +209,10 @@ describe("applying letter rows", () => {
     const c = cd![1];
     const b = `${a.slice(0, -1)}${String.fromCharCode(a.charCodeAt(a.length - 1) + 1)}`;
     const doc = replica();
-    doc.applyOperations(["", 5, a, c]);
     doc.applyOperations(["", 5, b, a]);
+    doc.applyOperations(["", 5, c, a]);
     doc.applyOperations(["", 5, "custom"]);
+    doc.applyOperations(["", 5, a, "custom"]);
     expect(bodies(doc)).toStrictEqual(["ab", "cd"]);
     doc.applyOperations(["", 5, a, b]);
     expect(bodies(doc)).toStrictEqual(["", "cd"]);
@@ -337,5 +339,96 @@ describe("applying letter rows", () => {
     });
     loaded.applyOperations(insertY!);
     expect(bodies(loaded)).toStrictEqual(["aXb", "aXbY"]);
+  });
+});
+
+describe("an insert at the start of a text", () => {
+  const ab_cd = (doc: Doc) => {
+    paragraph(doc, "ab");
+    paragraph(doc, "cd");
+  };
+  /** Types "X" at the start of the second paragraph. */
+  const typeX = (_: unknown, doc: Doc) =>
+    paragraphs(doc)[1]!.state.body.insert(0, "X");
+  /**
+   * Backspace at the start of the second paragraph: its letters go to the
+   * end of the first one, and it is deleted.
+   */
+  const join = (_: unknown, doc: Doc) => {
+    const [above, below] = paragraphs(doc);
+    below!.state.body.moveTo(0, 2, above!.state.body, 2);
+    below!.delete();
+  };
+
+  test("follows the letter that was first when another replica joins its text to the one above", () => {
+    expect(concurrent(ab_cd, join, typeX)).toStrictEqual([
+      ["abXcd"],
+      ["abXcd"],
+      ["abXcd"],
+    ]);
+  });
+
+  test("that the server gets before the join goes with the letters of the join", () => {
+    // A move of a whole text also takes what others type at its start.
+    expect(concurrent(ab_cd, typeX, join)).toStrictEqual([
+      ["abXcd"],
+      ["abXcd"],
+      ["abXcd"],
+    ]);
+  });
+
+  test("follows the letters of its text when another replica moves them all to another node", () => {
+    const setup = (doc: Doc) => {
+      ab_cd(doc);
+      paragraph(doc);
+    };
+    const moveAll = (_: unknown, doc: Doc) => {
+      const [, below, last] = paragraphs(doc);
+      below!.state.body.moveTo(0, 2, last!.state.body, 0);
+    };
+    expect(concurrent(setup, moveAll, typeX)).toStrictEqual([
+      ["ab", "", "Xcd"],
+      ["ab", "", "Xcd"],
+      ["ab", "", "Xcd"],
+    ]);
+    // The server got "X" first: a move of a whole text also takes it.
+    expect(concurrent(setup, typeX, moveAll)).toStrictEqual([
+      ["ab", "", "Xcd"],
+      ["ab", "", "Xcd"],
+      ["ab", "", "Xcd"],
+    ]);
+  });
+
+  test("goes at the start of its text if the letter that was first is deleted", () => {
+    expect(
+      concurrent(
+        (doc) => paragraph(doc, "cd"),
+        (body) => body.delete(0, 1),
+        (body) => body.insert(0, "X"),
+      ),
+    ).toStrictEqual([["Xd"], ["Xd"], ["Xd"]]);
+  });
+
+  test("is dropped if the letter that was first and its text are gone", () => {
+    const joinAndDelete = (body: unknown, doc: Doc) => {
+      join(body, doc);
+      paragraphs(doc)[0]!.state.body.delete(2, 1);
+    };
+    expect(concurrent(ab_cd, joinAndDelete, typeX)).toStrictEqual([
+      ["abd"],
+      ["abd"],
+      ["abd"],
+    ]);
+  });
+
+  test("of two replicas at once: each goes right before the letter that was first", () => {
+    // The one the server gets first stays first.
+    expect(
+      concurrent(
+        (doc) => paragraph(doc, "cd"),
+        (body) => body.insert(0, "X"),
+        (body) => body.insert(0, "Y"),
+      ),
+    ).toStrictEqual([["XYcd"], ["XYcd"], ["XYcd"]]);
   });
 });

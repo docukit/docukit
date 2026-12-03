@@ -379,6 +379,8 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         doc["_textEngine"]?.delete(doc, operation[1], operation[2]);
         break;
       case 6:
+      case 7:
+      case 8:
         doc["_textEngine"]?.move(doc, operation);
         break;
     }
@@ -527,15 +529,18 @@ type LettersDeleteOperation = [operation: 5, first: string, last: string | 0];
 /**
  * A move of the letters from `first` to `last` (`0`: `first` only, see
  * `text.ts`): right after `prev`, or if it is gone right before `next`. With
- * `key`, into the empty text of that key of `node` (`0` for the root), or at
- * its start if it has letters.
+ * `key`, to the start of the text of that key of `node` (`0` for the root).
+ * `7` moves the letters at the end of their text: with the letters after
+ * `last` in its text (see `partsOf`). `8` moves a whole text: also with the
+ * letters before `first` in its text. Both name that text, the `sourceKey`
+ * of `source`, as it was when the move was made.
  */
 export type LettersMoveOperation =
   | [
       operation: 6,
       first: string,
       last: string | 0,
-      prev: string | 0,
+      prev: string,
       next: string | 0,
     ]
   | [
@@ -546,27 +551,44 @@ export type LettersMoveOperation =
       next: 0,
       node: string | 0,
       key: string,
+    ]
+  | [
+      operation: 7 | 8,
+      first: string,
+      last: string | 0,
+      prev: string,
+      next: string | 0,
+      node: undefined,
+      key: undefined,
+      source: string | 0,
+      sourceKey: string,
+    ]
+  | [
+      operation: 7 | 8,
+      first: string,
+      last: string | 0,
+      prev: 0,
+      next: 0,
+      node: string | 0,
+      key: string,
+      source: string | 0,
+      sourceKey: string,
     ];
 
 /**
  * An insert of letters (see `text.ts`): `text`, whose letters take the
  * clocks from `first` on, right after `prev`, or if it is gone right before
- * `next` (`0` for none). With `key`, into the empty text of that key of
- * `node` (`0` for the root), or at its start if it has letters.
+ * `next` (`0` for none). With `key`, at the start of the text of that key of
+ * `node` (`0` for the root): right before `next`, the letter that was first,
+ * wherever it is now, or at the start of that text if it is gone or `0`.
  */
 export type TextOperation =
-  | [
-      operation: 4,
-      first: string,
-      prev: string | 0,
-      next: string | 0,
-      text: string,
-    ]
+  | [operation: 4, first: string, prev: string, next: string | 0, text: string]
   | [
       operation: 4,
       first: string,
       prev: 0,
-      next: 0,
+      next: string | 0,
       text: string,
       node: string | 0,
       key: string,
@@ -684,9 +706,28 @@ export type OrderedRow =
       prev?: NodeRef,
       next?: NodeRef,
     ]
-  /** A move of letters into the empty text of `key` of `node`. */
+  /** A move of letters to the start of the text of `key` of `node`. */
   | readonly [
       op: 6,
+      first: NodeRef,
+      last: NodeRef,
+      text: readonly [node: NodeRef, key: string],
+    ]
+  /**
+   * `7`: letters at the end of their text, `8`: a whole text (see
+   * `LettersMoveOperation`), with that text as `"node,key"` first.
+   */
+  | readonly [
+      op: 7 | 8,
+      source: string,
+      first: NodeRef,
+      last?: NodeRef,
+      prev?: NodeRef,
+      next?: NodeRef,
+    ]
+  | readonly [
+      op: 7 | 8,
+      source: string,
       first: NodeRef,
       last: NodeRef,
       text: readonly [node: NodeRef, key: string],
