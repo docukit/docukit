@@ -1,7 +1,7 @@
 import { type DocNode } from "@docukit/docnode";
 import { $getNodeByKey, $isTextNode, type NodeKey } from "lexical";
 
-import { hasTextPropsOf, LexicalDocNode } from "./lexicalDocNode.js";
+import { $hasTextPropsOf, LexicalDocNode } from "./lexicalDocNode.js";
 import type { KeyBinding } from "./types.js";
 
 // When Lexical splits a text node (formatting part of it, Enter in the
@@ -117,7 +117,7 @@ function $markSplitRests(moves: LetterMoves) {
       split.isAttached() &&
       node.getParent() === split.getParent() &&
       last.start + last.length === source.old.length &&
-      hasTextPropsOf(node, source.docNode)
+      $hasTextPropsOf(node, source.docNode)
     )
       last.oneText = true;
   }
@@ -148,8 +148,8 @@ function $keepUnformatted({ doc, keyBinding, dirtyLeaves }: Update) {
     const start = node.getTextContent();
     if (
       old !== start + rest.getTextContent() ||
-      hasTextPropsOf(node, docNode) ||
-      !hasTextPropsOf(rest, docNode)
+      $hasTextPropsOf(node, docNode) ||
+      !$hasTextPropsOf(rest, docNode)
     )
       continue;
     lexicalKeyToDocNodeId.delete(key);
