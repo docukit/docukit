@@ -797,6 +797,12 @@ export class Doc {
       this._resolvedNodeDefs.set(nodeDef.type, resolvedNodeDef);
       this._nodeDefs.add(nodeDef);
       if (!nodeDef.type) throw new Error(`Node does not have a type property`);
+      // A batch writes a run of nodes of a type as its count and its type
+      // in one string, `"2l"` (see `wire.ts`).
+      if (/^\d/.test(nodeDef.type))
+        throw new Error(
+          `The node type '${nodeDef.type}' cannot start with a digit.`,
+        );
     });
 
     this._resolvedNodeDefs.forEach((resolvedNodeDef) => {

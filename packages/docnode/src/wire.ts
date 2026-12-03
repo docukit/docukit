@@ -17,12 +17,12 @@ import { ownId, ownKey } from "./utils.js";
 // plain JSON read on its own. For example, a bold letter typed in the middle
 // of a text node of a large document:
 //
-//   ["P9EkhUALr.vCp",[9,["l",2],-157540,-3],"@1,t|j",7,-237,0,[2],3,"f",1]
-//    head             two new nodes after    "j" in   the rest of  node 1
-//                     node -3 of node        node 1   the text t   is bold
-//                     -157540, after the     (text t) of node -3
-//                     letter before -237              from -237
-//                                                     goes to node 2
+//   ["P9EkhUALr.vCp",[9,"2l",-157540,-3],"@1,t|j",7,-237,0,[2],3,"format",1]
+//    head             two new nodes       "j" in   the rest of  node 1 is
+//                     after node -3 of    node 1   the text t   bold
+//                     node -157540, after (text t) of node -3
+//                     the letter before            from -237
+//                     -237                         goes to node 2
 //
 // - `head` is the id of the first node or letter that the batch inserts, or
 //   else of the first node of the form `session.clock` (see `clockAt`) that
@@ -53,9 +53,11 @@ import { ownId, ownKey } from "./utils.js";
 //   parent, prev, next]` insert, delete and move nodes, as `OrderedOperation`.
 //   Letters have rows of their own (below): a custom node id can be the id
 //   of a letter, so a row says which it names. `nodes` has `[node, type]`
-//   for each node, or `[node, type, count]` for `count` nodes of a type, each
-//   made right after the one before (like a run of Yjs structs, or of ids in
-//   a stored document). One node is inserted as `[0, node, type, parent,
+//   for each node, or `[node, "<count><type>"]` for `count` nodes of a type,
+//   each made right after the one before (like a run of Yjs structs, or of
+//   ids in a stored document): a run is its count and its type in one
+//   string, `"2l"`, which is why a type cannot start with a digit (see
+//   `Doc`). One node is inserted as `[0, node, type, parent,
 //   prev, next]`, without the list. An insert that follows a letter
 //   (`insertNodesAfter`) has it after `next`, and is in brackets:
 //   `[0, nodes, parent, prev, next, letter]`, also as `[4, …]` (below).
@@ -68,9 +70,9 @@ import { ownId, ownKey } from "./utils.js";
 //   document counts its letters: nodes and letters take the clocks of one
 //   counter (see `NodeIds`), in the order of the rows. Nodes whose ids are
 //   the next ones of the count are inserted without them, as
-//   `[4, types, parent, prev, next]`: `types` has a type for each node, the
-//   type and then a count for a run of nodes of a type (`["l", 2]`), and one
-//   node is its type, without the list. Any other node (one an undo puts
+//   `[4, types, parent, prev, next]`: `types` has a type for each node, or
+//   a run, `"2l"` for two nodes of type `l`, and one type or run is that
+//   string, without the list. Any other node (one an undo puts
 //   back, one of a custom generator, or one after a gap) is written, and
 //   does not move the count.
 // - An insert that follows a letter right before the first letter of the
@@ -441,19 +443,25 @@ function countedRowOf(op: InsertOperation, following: boolean, batch: Batch) {
     const row = [tag, list[0]![1], parent, prev, next];
     return following ? trimmed(row) : withLetter(row, op, batch);
   }
-  const types: (string | number)[] = [];
+  const types: string[] = [];
   for (let at = 0; at < list.length; ) {
     const type = list[at]![1];
     let count = 1;
     while (at + count < list.length && list[at + count]![1] === type) count++;
-    types.push(type);
-    // A run of a type: the type, then how many nodes are of it.
-    if (count > 1) types.push(count);
+    types.push(runOf(type, count));
     at += count;
   }
-  const row = [tag, types, parent, prev, next];
+  // One run is its string, without the list.
+  const row = [tag, types.length === 1 ? types[0]! : types, parent, prev, next];
   return following ? trimmed(row) : withLetter(row, op, batch);
 }
+
+/**
+ * `count` nodes of `type` as a row writes them: the type, or for a run its
+ * count and its type in one string (see the format above).
+ */
+const runOf = (type: string, count: number) =>
+  count > 1 ? `${count}${type}` : type;
 
 /**
  * An insert row without its trailing zeros, or, if it follows a letter (see
@@ -547,8 +555,7 @@ function insertRowOf(op: InsertOperation, batch: Batch) {
       follows(list[at + count - 1]![0], list[at + count]![0])
     )
       count++;
-    const ref = refOf(id, batch);
-    nodes.push(count > 1 ? [ref, type, count] : [ref, type]);
+    nodes.push([refOf(id, batch), runOf(type, count)]);
     at += count;
   }
   return withLetter(
@@ -1048,6 +1055,22 @@ function insertOf(
 }
 
 /**
+ * The type of a type or a run of a row (see `runOf`), and how many nodes
+ * are of it.
+ */
+function runIn(entry: Json | undefined, index: number): [string, number] {
+  if (typeof entry !== "string")
+    throw invalid(`its row ${index} is not an operation`);
+  const digits = /^\d*/.exec(entry)![0];
+  if (digits === "") return [entry, 1];
+  if (digits.length === entry.length)
+    throw invalid(`its row ${index} has a run of nodes without a type`);
+  const count = Number(digits);
+  if (count < 2) throw invalid(`its row ${index} has a run of ${count} nodes`);
+  return [entry.slice(digits.length), count];
+}
+
+/**
  * Throws unless `count` nodes from `first`, at `clock`, are a run: nodes of
  * a session one right after the other.
  */
@@ -1100,12 +1123,12 @@ function readRow(
       if (list.length === 0)
         throw invalid(`its row ${index} is not an operation`);
       for (const entry of list) {
-        if (!isList(entry) || entry.length > 3 || typeof entry[1] !== "string")
+        if (!isList(entry) || entry.length !== 2)
           throw invalid(`its row ${index} is not an operation`);
-        const type = entry[1];
+        const [type, count] = runIn(entry[1], index);
         const first = nodeOf(entry[0], batch);
         nodes.push([first, type]);
-        if (entry.length === 2) {
+        if (count === 1) {
           countNodes(batch, 1);
           continue;
         }
@@ -1113,7 +1136,6 @@ function readRow(
         const firstDot = first.lastIndexOf(".");
         const session = first.slice(0, firstDot + 1);
         const clock = clockAt(first, firstDot);
-        const count = entry[2];
         assertRun(first, clock, count);
         countNodes(batch, count);
         for (let i = 1; i < count; i++)
@@ -1138,16 +1160,7 @@ function readRow(
     const length = isList(types) ? types.length : 1;
     if (length === 0) throw invalid(`its row ${index} is not an operation`);
     for (let e = 0; e < length; e++) {
-      const type = isList(types) ? types[e] : types;
-      const after = isList(types) ? types[e + 1] : undefined;
-      let count = 1;
-      // A run: the type, then its count.
-      if (typeof after === "number") {
-        count = after;
-        e++;
-      }
-      if (typeof type !== "string" || !Number.isInteger(count) || count < 1)
-        throw invalid(`its row ${index} is not an operation`);
+      const [type, count] = runIn(isList(types) ? types[e] : types, index);
       if (clock + count - 1 > MAX_CLOCK)
         throw invalid(`its row ${index} counts nodes past the last clock`);
       countNodes(batch, count);
