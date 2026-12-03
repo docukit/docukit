@@ -62,12 +62,12 @@ export function $letterSelection(
  */
 export function $presencePoint(
   point: PointType,
-  doc: Doc | undefined,
+  doc: Doc,
   keyBinding: KeyBinding,
 ): PresenceSelection["anchor"] | undefined {
   const key = keyBinding.lexicalKeyToDocNodeId.get(point.key);
   if (key === undefined || !$getNodeByKey(point.key)) return undefined;
-  const letters = doc && $lettersAt(point, doc, keyBinding);
+  const letters = $lettersAt(point, doc, keyBinding);
   return {
     key,
     offset: point.offset,
@@ -84,11 +84,11 @@ export function $presencePoint(
  */
 export function $presencePointOf(
   point: { prev?: unknown; next?: unknown },
-  doc: Doc | undefined,
+  doc: Doc,
   keyBinding: KeyBinding,
 ) {
   const letters = { prev: letterOf(point.prev), next: letterOf(point.next) };
-  return doc && $pointOf(letters, false, doc, keyBinding);
+  return $pointOf(letters, false, doc, keyBinding);
 }
 
 const letterOf = (id: unknown) => (typeof id === "string" ? id : undefined);

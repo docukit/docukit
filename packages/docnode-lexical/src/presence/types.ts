@@ -40,5 +40,5 @@ export type PresenceBinding = {
   cursors: Map<string, Cursor>;
   keyBinding: KeyBinding;
   /** The document, to find the letters of the points (see `PresenceSelection`). */
-  doc: Doc | undefined;
+  doc: Doc;
 };

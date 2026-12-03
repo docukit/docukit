@@ -22,8 +22,9 @@ export function syncPresenceToSelection(
   const visitedUserIds = new Set<string>();
 
   // Each point by its letters, so that a third person who types before it
-  // does not shift it until its owner sends it again; else by its DocNode
-  // and offset.
+  // does not shift it until its owner sends it again; else (a point that is
+  // not in a text, or whose letters are gone or not here yet) by its
+  // DocNode and offset.
   const pointOf = (point: PresenceSelection["anchor"]) =>
     editorState.read(() => $presencePointOf(point, doc, keyBinding)) ?? {
       key: keyBinding.docNodeIdToLexicalKey.get(point.key),
