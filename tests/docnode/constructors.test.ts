@@ -345,14 +345,6 @@ describe("new Doc", () => {
     );
   });
 
-  test("a node type that starts with a digit throws", () => {
-    // A batch writes a run of nodes of a type as `"2text"`.
-    const Numbered = defineNode({ type: "2d", state: {} });
-    expect(
-      () => new Doc({ type: "root", extensions: [{ nodes: [Numbered] }] }),
-    ).toThrowError("The node type '2d' cannot start with a digit.");
-  });
-
   describe("document id validation", () => {
     test("should throw for invalid ULID (wrong characters)", () => {
       expect(

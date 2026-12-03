@@ -14,6 +14,7 @@ import {
   Text,
   assertDoc,
   checkUndoManager,
+  loadAndSave,
   nextNodeId,
   text,
   textDoc,
@@ -146,6 +147,76 @@ describe("operations format", () => {
     expect(decode(batch!)[0][0]![1]).toStrictEqual(
       childIds(doc).map((id) => [id, doc.getNodeById(id)!.type]),
     );
+  });
+
+  test("a type that starts with a digit goes after a 0, a node each", () => {
+    const TwoL = defineNode({ type: "2l", state: {} });
+    const Two = defineNode({ type: "2", state: {} });
+    const digitConfig = {
+      ...config,
+      extensions: [...config.extensions, { nodes: [TwoL, Two] }],
+    };
+    const doc = new Doc(digitConfig);
+    const replica = Doc.fromJSON(
+      { ...digitConfig, id: doc.root.id },
+      doc.toJSON(),
+    );
+    const old = doc.createNode(TwoL);
+    const batches = batchesOf(
+      doc,
+      commits(
+        doc,
+        () => doc.root.append(doc.createNode(TwoL)),
+        () =>
+          doc.root.append(
+            ...text(doc, "a", "b"),
+            doc.createNode(TwoL),
+            doc.createNode(TwoL),
+            doc.createNode(Two),
+          ),
+        () => doc.root.append(old),
+        () => old.delete(),
+        // `old` is put back with its id: the row writes the ids.
+        () => doc.root.append(doc.createNode(TwoL), old, doc.createNode(TwoL)),
+      ),
+    );
+    expect(batches.map(([, ...rows]) => rows)).toStrictEqual([
+      [4, "02l"],
+      [
+        [4, ["2text", "02l", "02l", "02"], 0, -1],
+        3,
+        [1, 2],
+        "value",
+        ["a", "b"],
+      ],
+      [4, "02l", 0, -1],
+      [1],
+      [
+        0,
+        [
+          [1, "02l"],
+          [-1, "02l"],
+          [2, "02l"],
+        ],
+        0,
+        -2,
+      ],
+    ]);
+    batches.forEach((batch) => replica.applyOperations(batch));
+    replica.forceCommit();
+    expect(replica.toJSON()).toStrictEqual(doc.toJSON());
+    expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
+    expect(childIds(doc).map((id) => doc.getNodeById(id)!.type)).toStrictEqual([
+      "2l",
+      "text",
+      "text",
+      "2l",
+      "2l",
+      "2",
+      "2l",
+      "2l",
+      "2l",
+    ]);
   });
 
   test("nodes take their ids when inserted, in the order of the rows", () => {

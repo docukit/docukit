@@ -56,8 +56,9 @@ import { ownId, ownKey } from "./utils.js";
 //   for each node, or `[node, "<count><type>"]` for `count` nodes of a type,
 //   each made right after the one before (like a run of Yjs structs, or of
 //   ids in a stored document): a run is its count and its type in one
-//   string, `"2l"`, which is why a type cannot start with a digit (see
-//   `Doc`). One node is inserted as `[0, node, type, parent,
+//   string, `"2l"`. A count never starts with `0`, so a type that starts
+//   with a digit is written after a `0`, a node each: `"02l"` is one node
+//   of type `2l`. One node is inserted as `[0, node, type, parent,
 //   prev, next]`, without the list. An insert that follows a letter
 //   (`insertNodesAfter`) has it after `next`, and is in brackets:
 //   `[0, nodes, parent, prev, next, letter]`, also as `[4, …]` (below).
@@ -441,14 +442,15 @@ function countedRowOf(op: InsertOperation, following: boolean, batch: Batch) {
   const next = refOf(op[4], batch);
   // One node is its type, without the list.
   if (list.length === 1) {
-    const row = [tag, list[0]![1], parent, prev, next];
+    const row = [tag, runOf(list[0]![1], 1), parent, prev, next];
     return following ? trimmed(row) : withLetter(row, op, batch);
   }
   const types: string[] = [];
   for (let at = 0; at < list.length; ) {
     const type = list[at]![1];
     let count = 1;
-    while (at + count < list.length && list[at + count]![1] === type) count++;
+    if (!startsWithDigit(type))
+      while (at + count < list.length && list[at + count]![1] === type) count++;
     types.push(runOf(type, count));
     at += count;
   }
@@ -459,10 +461,17 @@ function countedRowOf(op: InsertOperation, following: boolean, batch: Batch) {
 
 /**
  * `count` nodes of `type` as a row writes them: the type, or for a run its
- * count and its type in one string (see the format above).
+ * count and its type in one string (see the format above). A type that
+ * starts with a digit is never a run, and goes after a `0`.
  */
 const runOf = (type: string, count: number) =>
-  count > 1 ? `${count}${type}` : type;
+  count > 1 ? `${count}${type}` : startsWithDigit(type) ? `0${type}` : type;
+
+/** Whether `type` starts with a digit: a row writes it after a `0`. */
+function startsWithDigit(type: string) {
+  const code = type.charCodeAt(0);
+  return code >= 48 && code <= 57;
+}
 
 /**
  * An insert row without its trailing zeros, or, if it follows a letter (see
@@ -551,12 +560,13 @@ function insertRowOf(op: InsertOperation, batch: Batch) {
     const id = list[at]![0];
     const type = list[at]![1];
     let count = 1;
-    while (
-      at + count < list.length &&
-      list[at + count]![1] === type &&
-      follows(list[at + count - 1]![0], list[at + count]![0])
-    )
-      count++;
+    if (!startsWithDigit(type))
+      while (
+        at + count < list.length &&
+        list[at + count]![1] === type &&
+        follows(list[at + count - 1]![0], list[at + count]![0])
+      )
+        count++;
     nodes.push([refOf(id, batch), runOf(type, count)]);
     at += count;
   }
@@ -1065,6 +1075,8 @@ function runIn(entry: Json | undefined, index: number): [string, number] {
     throw invalid(`its row ${index} is not an operation`);
   const digits = /^\d*/.exec(entry)![0];
   if (digits === "") return [entry, 1];
+  // A type that starts with a digit, after a `0`.
+  if (digits.length > 1 && digits.startsWith("0")) return [entry.slice(1), 1];
   if (digits.length === entry.length)
     throw invalid(`its row ${index} has a run of nodes without a type`);
   const count = Number(digits);
