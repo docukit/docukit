@@ -49,17 +49,17 @@ export function updatePresence(
  *
  * @param editor - The Lexical editor instance
  * @param keyBinding - The key mapping from syncLexicalWithDoc for converting between Lexical keys and DocNode IDs
+ * @param doc - The document of the editor: each point of a selection also has
+ *   the letters around it (see `PresenceSelection`), sent and read.
  * @param presenceOptions - Optional presence options. When setPresence is provided, local selection is synced.
  *   When user is provided, outgoing presence is enriched with name and color.
- * @param doc - The document of the editor. With it, each point of a selection
- *   also has the letters around it (see `PresenceSelection`), sent and read.
  * @returns Cleanup function to unbind, or undefined if no setPresence is provided
  */
 export function syncPresence(
   editor: LexicalEditor,
   keyBinding: KeyBinding,
+  doc: Doc,
   presenceOptions?: syncLexicalWithDocPresenceOptions,
-  doc?: Doc,
 ): (() => void) | undefined {
   const { setPresence: rawSetPresence, user } = presenceOptions ?? {};
   if (!rawSetPresence) return undefined;
