@@ -1,6 +1,6 @@
 import {
   type ChangeEvent,
-  type Doc,
+  Doc,
   type DocNode,
   type Operations,
   _INTERNAL_decodeOperations as decode,
@@ -8,17 +8,20 @@ import {
 import { describe, expect, test } from "vitest";
 import { checkUndoManager } from "../utils.js";
 import {
+  Pair,
   Paragraph,
   backspace,
   batchOf,
   bodies,
   concurrent,
+  config,
   docWithParagraph,
   enter,
   first,
   orderedServer,
   paragraph,
   textDoc,
+  texts,
 } from "./utils.js";
 
 type Body = DocNode<typeof Paragraph>["state"]["body"];
@@ -123,17 +126,18 @@ describe("rows of a move", () => {
       enter(doc, node, 4),
     );
     // `7`: the letters are the last ones of their text, so the move also
-    // takes what others type after them at the same time. It names that
-    // text first: the paragraph, eleven clocks before the head.
+    // takes what others type after them at the same time. It leaves out
+    // that text: the one of the paragraph the new one is inserted after,
+    // with the key of the text it moves to.
     expect(operations.slice(1)).toStrictEqual([
       [4, "p", 0, -11],
-      [7, "-11,body", -6, -1, [1, "body"]],
+      ...[7, -6, -1, [1, "body"]],
     ]);
     // Back after "a", then the new node is deleted (with what this
     // transaction typed after the letters, so not `7`).
     expect(inverseOperations.slice(1)).toStrictEqual([
       [6, 1, 6, -1],
-      [1, 7],
+      ...[1, 7],
     ]);
   });
 
@@ -145,12 +149,12 @@ describe("rows of a move", () => {
     // The same rows, but Backspace moves a whole text: `8`, of the new node.
     expect(join.operations.slice(1)).toStrictEqual([
       [8, "7,body", 1, 6, -1],
-      [1, 7],
+      ...[1, 7],
     ]);
     expect(split.inverseOperations).toStrictEqual([
       join.operations[0],
       [6, 1, 6, -1],
-      [1, 7],
+      ...[1, 7],
     ]);
     expect(join.inverseOperations).toStrictEqual(split.operations);
   });
@@ -168,9 +172,51 @@ describe("rows of a move", () => {
     // made right before "a", six clocks before the head), not "a", which
     // another replica may delete at the same time.
     // It is the last letter: `7`, which names it as `last` too (a `0`
-    // there is a move of one text).
+    // there is a move of one text). The key of the text it names is the
+    // last one the batch named: the target leaves it out.
     const one = batchOf(doc, () => body.moveTo(5, 1, body, 0));
-    expect(one.slice(1)).toStrictEqual([7, "-6,body", 1, 1, [-6, "body"]]);
+    expect(one.slice(1)).toStrictEqual([7, "-6,body", 1, 1, [-6]]);
+  });
+
+  test("after an insert, a split leaves out its text if it is the insert's `prev`, with the key it names", () => {
+    const doc = textDoc();
+    const pair = doc.createNode(Pair);
+    doc.root.append(pair);
+    pair.state.a.insert(0, "abcd");
+    doc.forceCommit();
+    const before = structuredClone(doc.toJSON());
+    const batch = batchOf(doc, () => {
+      const next = doc.createNode(Pair);
+      pair.insertAfter(next);
+      // "cd" to the text of the same key: left out.
+      pair.state.a.moveTo(2, 2, next.state.a, 0);
+      // "b" to the text of another key: named.
+      pair.state.a.moveTo(1, 1, next.state.b, 0);
+    });
+    expect(batch.slice(1)).toStrictEqual([
+      [4, "pair", 0, -5],
+      ...[7, -2, -1, [1, "a"]],
+      ...[7, "-5,a", -3, -3, [1, "b"]],
+    ]);
+    const replica = Doc.fromJSON({ ...config, id: doc.root.id }, before);
+    replica.applyOperations(batch);
+    replica.forceCommit();
+    expect(texts(replica)).toStrictEqual(["a", "", "cd", "b"]);
+    expect(replica.toJSON()).toStrictEqual(doc.toJSON());
+  });
+
+  test("a move that leaves out its text reads it from the last insert", () => {
+    const rows: Operations = [
+      "a.0",
+      [0, "b.5", "p", 0, "b.1"],
+      [8, 1, 0, ["b.5", "body"]],
+      ...[7, 2, 0, "b.7"],
+    ];
+    expect(decode(rows)[0]).toStrictEqual([
+      [0, [["b.5", "p"]], 0, "b.1", 0],
+      [8, "a.0", 0, 0, 0, "b.5", "body", "b.1", "body"],
+      [7, "a.1", 0, "b.7", 0, undefined, undefined, "b.1", "body"],
+    ]);
   });
 
   test("letters into an empty text of the root", () => {
@@ -178,10 +224,10 @@ describe("rows of a move", () => {
     expect(decoded[0]).toStrictEqual([[6, "a.0", 0, 0, 0, 0, "body"]]);
   });
 
-  test("a move to the end, or of a whole text, names its text first", () => {
+  test("a move to the end, or of a whole text, names its text first, and then its key", () => {
     const rows: Operations = [
       "a.0",
-      [7, "0,body", 1, 0, [0, "body"]],
+      [7, "0,body", 1, 0, [0]],
       [8, "b.1,body", 1, 0, "b.2"],
       [7, '"x,y",body', 1, 2, [1, "body"]],
       [8, "1,body", 1, 0, 2],

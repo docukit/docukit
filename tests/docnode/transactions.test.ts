@@ -442,7 +442,7 @@ describe("undoManager", () => {
       ...before,
       undoStack: [...before.undoStack, ...before.redoStack],
       // A run of one node, which the format writes as a single entry.
-      redoStack: [{ operations: ["s.0", 0, [[1, "text", 1]]], meta: {} }],
+      redoStack: [{ operations: ["s.0", 0, [[1, "1text"]]], meta: {} }],
     };
     let error: unknown;
     try {
@@ -522,7 +522,7 @@ describe("undoManager", () => {
       // One row without its brackets.
       withOperations(["", 1]),
       withOperations(["", 1, "start", 0, 0]),
-      withOperations(["", 3, "node", "value", "x"]),
+      withOperations(["", 3, "node", "value"]),
       // The state patch: node, key and value triples, the last row.
       withOperations(["", [3, "node", "value"]]),
       withOperations(["", [3, {}, "value", "x"]]),
@@ -605,7 +605,7 @@ describe("undoManager", () => {
       "",
       [1, "a"],
       [2, "b"],
-      [3, "a", "value", "1", "b", "value", "3", "c", "value", "4"],
+      ...[3, "a", "value", "1", "b", "value", "3", "c", "value", "4"],
     ]);
     expect([first, second]).toStrictEqual(copies);
   });
