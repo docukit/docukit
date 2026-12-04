@@ -1,3 +1,4 @@
+import type { Doc } from "@docukit/docnode";
 import {
   $createRangeSelection,
   $getRoot,
@@ -6,9 +7,17 @@ import {
   $isRangeSelection,
   $isTextNode,
   $setSelection,
+  type EditorState,
   type LexicalNode,
   type TextNode,
 } from "lexical";
+
+import {
+  $pointOf,
+  type LetterPoint,
+  type LetterSelection,
+} from "../letterSelection.js";
+import type { KeyBinding } from "../types.js";
 
 type TextReplacement = { start: number; oldEnd: number; newEnd: number };
 
@@ -22,39 +31,88 @@ type DocumentTextBookmark = {
   focusOffset: number;
 };
 
-type SelectionTransformState = DocumentTextBookmark;
-
 type TextSnapshot = { text: string; spans: TextSpan[] };
 
 type TextSpan = { node: TextNode; start: number; end: number };
 
-export function captureSelectionTransformState():
-  | SelectionTransformState
-  | undefined {
-  const selection = $getSelection();
-  if (!$isRangeSelection(selection)) {
+/** The selection by its letters, and the editor state it was read in. */
+export type KeptSelection = {
+  state: EditorState;
+  selection: LetterSelection | undefined;
+};
+
+/**
+ * Puts the selection back after a remote change: each point by its letters
+ * (see `LetterSelection`). A point whose letters are both gone, or a
+ * selection not kept for `prevState` (the editor state before the change),
+ * is mapped by a diff of the text of the whole document before and after
+ * the change instead (see `$selectionByText`), which costs as much as the
+ * document.
+ */
+export function $transformSelection(
+  kept: KeptSelection | undefined,
+  prevState: EditorState,
+  doc: Doc,
+  keyBinding: KeyBinding,
+): void {
+  if (kept?.state !== prevState) {
+    const byText = $selectionByText(prevState);
+    if (byText) setRangeSelection(byText.anchor, byText.focus);
     return;
   }
+  const letters = kept.selection;
+  if (!letters) return;
 
-  return captureDocumentTextBookmark(
-    selection.anchor.key,
-    selection.anchor.offset,
-    selection.focus.key,
-    selection.focus.offset,
+  let byText: { value: ReturnType<typeof $selectionByText> } | undefined;
+  const $point = (
+    point: LetterPoint | undefined,
+    preferNext: boolean,
+    which: "anchor" | "focus",
+  ) => {
+    // An element point stays as Lexical has it.
+    if (!point) return undefined;
+    return (
+      $pointOf(point, preferNext, doc, keyBinding) ??
+      (byText ??= { value: $selectionByText(prevState) }).value?.[which]
+    );
+  };
+  // A caret and the start of a range prefer the letter before them, the end
+  // of a range the letter after it (see `$pointOf`).
+  const anchor = $point(
+    letters.anchor,
+    !letters.collapsed && letters.backward,
+    "anchor",
   );
+  const focus = letters.collapsed
+    ? anchor
+    : $point(letters.focus, !letters.backward, "focus");
+
+  const current = $getSelection();
+  const selection = $isRangeSelection(current)
+    ? current
+    : anchor && focus && $createRangeSelection();
+  if (!selection) return;
+  if (selection !== current) $setSelection(selection);
+  if (anchor) selection.anchor.set(anchor.key, anchor.offset, "text");
+  if (focus) selection.focus.set(focus.key, focus.offset, "text");
 }
 
-export function transformSelection(
-  state: SelectionTransformState | undefined,
-): void {
-  if (!state) {
-    return;
-  }
-
-  const textSelection = resolveSelectionFromDocumentText(state);
-  if (textSelection) {
-    setRangeSelection(textSelection.anchor, textSelection.focus);
-  }
+/**
+ * The selection of `prevState`, mapped to the current editor state by a
+ * diff of the text of the whole document (see `getTextReplacement`).
+ */
+function $selectionByText(prevState: EditorState) {
+  const bookmark = prevState.read(() => {
+    const selection = $getSelection();
+    if (!$isRangeSelection(selection)) return undefined;
+    return captureDocumentTextBookmark(
+      selection.anchor.key,
+      selection.anchor.offset,
+      selection.focus.key,
+      selection.focus.offset,
+    );
+  });
+  return bookmark && resolveSelectionFromDocumentText(bookmark);
 }
 
 function setRangeSelection(
@@ -88,7 +146,7 @@ function captureDocumentTextBookmark(
 }
 
 function resolveSelectionFromDocumentText(
-  bookmark: SelectionTransformState,
+  bookmark: DocumentTextBookmark,
 ): { anchor: SelectionPoint; focus: SelectionPoint } | undefined {
   const snapshot = getDocumentTextSnapshot();
   const replacement = getTextReplacement(bookmark.text, snapshot.text);

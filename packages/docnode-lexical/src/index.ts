@@ -45,7 +45,7 @@ export function syncLexicalWithDoc(
   );
 
   // 5. Sync presence (optional). Handles local selection → presence and remote cursors.
-  const offSyncPresence = syncPresence(editor, keyBinding, options);
+  const offSyncPresence = syncPresence(editor, keyBinding, doc, options);
 
   return () => {
     offSyncPresence?.();
