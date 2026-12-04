@@ -252,6 +252,29 @@ class MixedNode extends TextNode {
   }
 }
 
+/**
+ * A flat NodeState key whose default ("default") is not what it reads from
+ * the JSON of its default: that reads as "invalid".
+ */
+const toneState = createState("tone", {
+  parse: (value) =>
+    value === undefined
+      ? "default"
+      : typeof value === "string" && value !== "default"
+        ? value
+        : "invalid",
+});
+
+/** A paragraph with the flat NodeState key `toneState`. */
+class ToneNode extends ParagraphNode {
+  override $config() {
+    return this.config("tone", {
+      extends: ParagraphNode,
+      stateConfigs: [{ stateConfig: toneState, flat: true }],
+    });
+  }
+}
+
 /** The data of the `DataNode` at `index` of the root, in the peer's editor. */
 function dataAt(peer: Peer, index: number) {
   return peer.editor.getEditorState().read(() => {
@@ -579,6 +602,29 @@ describe("each prop of a Lexical node has a key of its own", () => {
     expect(storedAt(a!, 0)).toStrictEqual({ k: "level" });
     b!.editor.getEditorState().read(() => {
       expect($getState($level(), sizeState)).toBe(0);
+    });
+  });
+
+  test("a flat NodeState key goes back to its default, even one that does not read its own JSON", () => {
+    const nodes = [ToneNode];
+    const [a, b] = createPeers(
+      () => $getRoot().append(new ToneNode()),
+      2,
+      nodes,
+    );
+    const $tone = () => {
+      const node = $getRoot().getFirstChildOrThrow();
+      if (!(node instanceof ToneNode)) throw new Error("No tone node");
+      return node;
+    };
+    update(a!, () => $setState($tone(), toneState, "loud"));
+    sync([a!, b!]);
+    expect(storedAt(a!, 0)).toStrictEqual({ k: "tone", tone: "loud" });
+    update(a!, () => $setState($tone(), toneState, "default"));
+    sync([a!, b!]);
+    expect(storedAt(a!, 0)).toStrictEqual({ k: "tone" });
+    b!.editor.getEditorState().read(() => {
+      expect($getState($tone(), toneState)).toBe("default");
     });
   });
 });

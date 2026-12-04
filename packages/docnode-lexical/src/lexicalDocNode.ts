@@ -95,17 +95,9 @@ export function $updateLexicalNode(
   lexicalNode: LexicalNode,
   docNode: LexicalDocNode,
 ) {
-  const json = $serializedOf(docNode);
-  // A flat NodeState key at its default is left out, and Lexical applies
-  // one only when the JSON has it.
-  const { sharedConfigMap, flatKeys } =
-    getRegisteredNode($getEditor(), json.type)?.sharedNodeState ?? {};
-  for (const key of flatKeys ?? []) {
-    const config = sharedConfigMap?.get(key);
-    if (config && !Object.hasOwn(json, key))
-      json[key] = config.unparse(config.defaultValue);
-  }
-  lexicalNode.getWritable().updateFromJSON(json);
+  // A flat NodeState key at its default is left out: Lexical resets every
+  // NodeState key it knows to its default before it reads the JSON.
+  lexicalNode.getWritable().updateFromJSON($serializedOf(docNode));
 }
 
 /**
