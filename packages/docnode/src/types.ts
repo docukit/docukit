@@ -159,10 +159,10 @@ export type AdditionalState = {
   definition: StateDefinition;
   defaultJson: Json;
   /**
-   * The ones the document has used, in order: a stored document lists them
-   * with the type's keys.
+   * Whether `key` of a node's state is one of these, with a value that is
+   * not the default: a stored document lists those with the type's keys.
    */
-  names: Set<string>;
+  stores: (key: string, value: unknown) => boolean;
   /** What `node.additionalState` gives. */
   methods: (node: DocNode) => AdditionalStateMethods<unknown>;
 };

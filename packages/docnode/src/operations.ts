@@ -417,13 +417,10 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
     const node = doc.getNodeById(id);
     if (!node) continue;
     const insertedInSameTransaction = doc["_diff"].inserted.has(id);
-    const definition = doc["_resolvedNodeDefs"].get(node.type)!;
-    const { textKeys, additional } = definition;
+    const textKeys = doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
     for (const key in state) {
       // A text changes only through its letters (see `text.ts`).
       if (textKeys?.includes(key)) continue;
-      if (additional && !Object.hasOwn(definition.state, key))
-        additional.names.add(key);
       const value = state[key]!;
       // The state of a node inserted in this transaction is part of its
       // creation and needs no inverse: the inverse operation is a delete.

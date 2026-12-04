@@ -9,7 +9,13 @@ import {
   type DocConfig,
   type DocNode,
 } from "@docukit/docnode";
-import { applyInServerOrder, checkUndoManager, readable } from "./utils.js";
+import {
+  applyInServerOrder,
+  batchesOf,
+  checkUndoManager,
+  readable,
+  replicaAfter,
+} from "./utils.js";
 
 const Shape = defineNode({
   type: "shape",
@@ -170,6 +176,36 @@ describe("additionalState", () => {
     reloaded.forceCommit();
     const cleared = reloaded.toJSON();
     expect(readable(cleared)[2]).toStrictEqual([["shape", "name"]]);
+  });
+
+  test("replicas with the same nodes store the same names, whatever their order", () => {
+    const initial = savedShape();
+    const [width, depth, noDepth, height] = batchesOf(
+      config,
+      initial,
+      (doc) => shapeOf(doc).additionalState.set("width", 10),
+      (doc) => shapeOf(doc).additionalState.set("depth", 3),
+      // No node stores "depth" any more.
+      (doc) => shapeOf(doc).additionalState.set("depth", 0),
+      (doc) => shapeOf(doc).additionalState.set("height", 5),
+    );
+    const first = replicaAfter(config, initial, [
+      width!,
+      depth!,
+      noDepth!,
+      height!,
+    ]);
+    const second = replicaAfter(config, initial, [
+      height!,
+      depth!,
+      noDepth!,
+      width!,
+    ]);
+    const json = first.toJSON();
+    expect(second.toJSON()).toStrictEqual(json);
+    expect(readable(json)[2]).toStrictEqual([
+      ["shape", "name", "height", "width"],
+    ]);
   });
 
   test("a name is not a declared key, nor a key every object has", () => {

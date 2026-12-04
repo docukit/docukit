@@ -1013,3 +1013,39 @@ export function applyInServerOrder(
   b.replica.forceCommit();
   return { server, replicas: [a.replica, b.replica] };
 }
+
+/**
+ * The batch of each change, made one after the other on a replica of
+ * `initial`, so that they can be applied in any order.
+ */
+export function batchesOf(
+  config: DocConfig & { id: string },
+  initial: JsonDoc,
+  ...changes: ((doc: Doc) => void)[]
+) {
+  const replica = Doc.fromJSON(config, initial);
+  replica.forceCommit();
+  const batches: Operations[] = [];
+  const stop = replica.onChange(({ operations }) => batches.push(operations));
+  for (const change of changes) {
+    change(replica);
+    replica.forceCommit();
+  }
+  stop();
+  return batches;
+}
+
+/** A replica of `initial` after `batches`, applied one by one in order. */
+export function replicaAfter(
+  config: DocConfig & { id: string },
+  initial: JsonDoc,
+  batches: Operations[],
+) {
+  const replica = Doc.fromJSON(config, initial);
+  replica.forceCommit();
+  for (const batch of batches) {
+    replica.applyOperations(batch);
+    replica.forceCommit();
+  }
+  return replica;
+}

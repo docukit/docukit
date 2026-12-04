@@ -1247,7 +1247,8 @@ export class Doc {
   private _writeJson(): JsonDoc {
     const root = this.root;
     const values: Json[] = [];
-    const rootType = this._storedType(root.type);
+    const storedNames = this._storedNames();
+    const rootType = this._storedType(root.type, storedNames);
     const rootMasks: number[] = [];
     const ids = new IdsWriter(this._nodeIds);
     const letters = this._textEngine?.lettersWriter((session) =>
@@ -1289,7 +1290,7 @@ export class Doc {
         let index = typeIndexes.get(typeName);
         if (index === undefined) {
           index = types.length;
-          types.push(this._storedType(typeName));
+          types.push(this._storedType(typeName, storedNames));
           typeIndexes.set(typeName, index);
         }
         lastTypeName = typeName;
@@ -1348,12 +1349,23 @@ export class Doc {
 
   /**
    * A registered type as stored documents write it: its state keys in order,
-   * then the names of its `additionalState` that the document has used.
+   * then the names of its `additionalState` that its nodes store (see
+   * `_storedNames`), in alphabetical order. Replicas with the same nodes
+   * write the same keys, whatever order their names came in, and a name no
+   * node has any more is not written.
    */
-  private _storedType(name: string): StoredType {
+  private _storedType(
+    name: string,
+    storedNames: Map<string, Map<string, number>>,
+  ): StoredType {
     const definition = this._resolvedNodeDefs.get(name)!;
-    const keys = Object.keys(definition.state);
-    if (definition.additional) keys.push(...definition.additional.names);
+    const counts = storedNames.get(name);
+    const names: string[] = [];
+    if (counts) {
+      for (const key of counts.keys()) names.push(key);
+      names.sort();
+    }
+    const keys = Object.keys(definition.state).concat(names);
     const textKeys = definition.textKeys;
     return {
       name,
@@ -1363,6 +1375,45 @@ export class Doc {
       defaults: keys.map((key) => ops.defaultJsonOf(definition, key)!),
       firstEnd: Math.min(keys.length, MASK_BITS),
     };
+  }
+
+  /**
+   * The names of `additionalState` that the nodes store (not at the
+   * default), by type, each with how many nodes store it. Empty when no
+   * type has `additionalState`, without a walk.
+   */
+  private _storedNames() {
+    const stored = new Map<string, Map<string, number>>();
+    const definitions = this._resolvedNodeDefs;
+    let additional = false;
+    for (const definition of definitions.values())
+      if (definition.additional) additional = true;
+    if (!additional) return stored;
+    const root = this.root;
+    let node: DocNode | undefined = root;
+    while (node) {
+      const type = node.type;
+      const stores = definitions.get(type)!.additional?.stores;
+      const state: Record<string, unknown> = node["_state"];
+      if (stores) {
+        let counts = stored.get(type);
+        for (const key in state) {
+          if (!stores(key, state[key])) continue;
+          if (!counts) {
+            counts = new Map<string, number>();
+            stored.set(type, counts);
+          }
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+      }
+      if (node.first) {
+        node = node.first;
+        continue;
+      }
+      while (node !== root && !node.next) node = node.parent!;
+      node = node === root ? undefined : node.next;
+    }
+    return stored;
   }
 
   // NOTE: Maybe someday, if I find it necessary, I can make a non-static method.
@@ -1761,7 +1812,7 @@ export class Doc {
       throw new Error(
         `Attempted to create a node of type '${definition.type}' with a state that is not registered: ${key}`,
       );
-    additional.names.add(ownKey(key));
+    ownKey(key);
     return additional.definition;
   }
 
@@ -2045,7 +2096,6 @@ function additionalStateOf(
   const defaults = defaultOf(definition, type, "additionalState");
   const defaultValue = defaults.value;
   const defaultJson = defaults.json;
-  const names = new Set<string>();
   const checked = (name: string) => {
     if (Object.hasOwn(declared, ownKey(name)))
       throw new Error(
@@ -2072,21 +2122,19 @@ function additionalStateOf(
             : value === defaultValue
         )
           return;
-        names.add(name);
         writeState(node, state, name, value);
       }),
     keys: () => {
       const keys: string[] = [];
       const state = node["_state"];
-      for (const key in state) {
-        if (Object.hasOwn(declared, key)) continue;
-        const json = ops.stateValueToJson(type, key, definition, state[key]);
-        if (!equalJson(json, defaultJson)) keys.push(key);
-      }
+      for (const key in state) if (stores(key, state[key])) keys.push(key);
       return keys;
     },
   });
-  return { definition, defaultJson, names, methods };
+  const stores = (key: string, value: unknown) =>
+    !Object.hasOwn(declared, key) &&
+    !equalJson(ops.stateValueToJson(type, key, definition, value), defaultJson);
+  return { definition, defaultJson, stores, methods };
 }
 
 /**
