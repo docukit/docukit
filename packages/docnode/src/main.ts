@@ -1356,16 +1356,12 @@ export class Doc {
    */
   private _storedType(
     name: string,
-    storedNames: Map<string, Map<string, number>>,
+    storedNames: Map<string, Set<string>>,
   ): StoredType {
     const definition = this._resolvedNodeDefs.get(name)!;
-    const counts = storedNames.get(name);
     const names: string[] = [];
-    if (counts) {
-      for (const key of counts.keys()) names.push(key);
-      names.sort();
-    }
-    const keys = Object.keys(definition.state).concat(names);
+    for (const key of storedNames.get(name) ?? []) names.push(key);
+    const keys = Object.keys(definition.state).concat(names.sort());
     const textKeys = definition.textKeys;
     return {
       name,
@@ -1379,32 +1375,42 @@ export class Doc {
 
   /**
    * The names of `additionalState` that the nodes store (not at the
-   * default), by type, each with how many nodes store it. Empty when no
-   * type has `additionalState`, without a walk.
+   * default), by type. `known` has the declared keys of a type and the names
+   * already found, which are not checked again. Empty when no type has
+   * `additionalState`, without a walk.
    */
   private _storedNames() {
-    const stored = new Map<string, Map<string, number>>();
+    const stored = new Map<string, Set<string>>();
     const definitions = this._resolvedNodeDefs;
     let additional = false;
     for (const definition of definitions.values())
       if (definition.additional) additional = true;
     if (!additional) return stored;
+    const knownOf = new Map<string, Set<string>>();
+    let lastType = "";
+    let stores: AdditionalState["stores"] | undefined;
+    let known = new Set<string>();
+    let names = known;
     const root = this.root;
     let node: DocNode | undefined = root;
     while (node) {
       const type = node.type;
-      const stores = definitions.get(type)!.additional?.stores;
-      const state: Record<string, unknown> = node["_state"];
+      if (type !== lastType) {
+        lastType = type;
+        const definition = definitions.get(type)!;
+        stores = definition.additional?.stores;
+        known = knownOf.get(type) ?? new Set(Object.keys(definition.state));
+        knownOf.set(type, known);
+        names = stored.get(type) ?? new Set<string>();
+        stored.set(type, names);
+      }
       if (stores) {
-        let counts = stored.get(type);
-        for (const key in state) {
-          if (!stores(key, state[key])) continue;
-          if (!counts) {
-            counts = new Map<string, number>();
-            stored.set(type, counts);
+        const state: Record<string, unknown> = node["_state"];
+        for (const key in state)
+          if (!known.has(key) && stores(key, state[key])) {
+            known.add(key);
+            names.add(key);
           }
-          counts.set(key, (counts.get(key) ?? 0) + 1);
-        }
       }
       if (node.first) {
         node = node.first;
