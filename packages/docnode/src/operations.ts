@@ -30,20 +30,14 @@ export function stateKeyToJson(node: DocNode, key: string): Json {
  * The definition of a state key of a type: a declared key's, or for another
  * key the type's `additionalState`, if it has one.
  */
-export function definitionOf(
-  definition: ResolvedNodeDefinition,
-  key: string,
-): StateDefinition | undefined {
+export function definitionOf(definition: ResolvedNodeDefinition, key: string) {
   return Object.hasOwn(definition.state, key)
     ? definition.state[key]
     : definition.additional?.definition;
 }
 
 /** The JSON of the default of a state key of a type (see `definitionOf`). */
-export function defaultJsonOf(
-  definition: ResolvedNodeDefinition,
-  key: string,
-): Json | undefined {
+export function defaultJsonOf(definition: ResolvedNodeDefinition, key: string) {
   return Object.hasOwn(definition.defaultJson, key)
     ? definition.defaultJson[key]
     : definition.additional?.defaultJson;
