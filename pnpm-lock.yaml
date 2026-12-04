@@ -416,6 +416,18 @@ importers:
         specifier: ^1.0.0
         version: 1.2.0(typescript@5.9.3)
     devDependencies:
+      '@lexical/link':
+        specifier: 0.53.0
+        version: 0.53.0(typescript@5.9.3)
+      '@lexical/list':
+        specifier: 0.53.0
+        version: 0.53.0(typescript@5.9.3)
+      '@lexical/mark':
+        specifier: 0.53.0
+        version: 0.53.0(typescript@5.9.3)
+      '@lexical/rich-text':
+        specifier: 0.53.0
+        version: 0.53.0(typescript@5.9.3)
       '@playwright/test':
         specifier: 1.60.0
         version: 1.60.0

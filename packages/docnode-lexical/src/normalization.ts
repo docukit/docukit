@@ -10,6 +10,7 @@ import {
 
 import {
   $createLexicalNode,
+  $serializedOf,
   $updateLexicalNode,
   LexicalDocNode,
 } from "./lexicalDocNode.js";
@@ -25,7 +26,7 @@ import type { KeyBinding } from "./types.js";
 // (see `$splitNormalized`), so each DocNode has its Lexical node.
 
 /** A text DocNode that Lexical merged into another text node, as it was. */
-type Member = ReturnType<typeof memberOf>;
+type Member = ReturnType<typeof $memberOf>;
 
 /** The text nodes Lexical merged or removed, not synced back yet. */
 export type Normalized = {
@@ -82,7 +83,7 @@ export function $recordNormalized(
       (docNode === first || merged(docNode));
       docNode = docNode.next
     ) {
-      const member = memberOf(docNode);
+      const member = $memberOf(docNode);
       members.push(member);
       joined += member.text;
     }
@@ -94,9 +95,10 @@ export function $recordNormalized(
  * A text DocNode as it is now: its id, its JSON as Lexical reads it, and
  * its text.
  */
-function memberOf(docNode: DocNode<typeof LexicalDocNode>) {
-  const text = docNode.state.t.get();
-  return { id: docNode.id, json: { ...docNode.state.j.get(), text }, text };
+function $memberOf(docNode: DocNode<typeof LexicalDocNode>) {
+  const json = $serializedOf(docNode);
+  const text = typeof json.text === "string" ? json.text : "";
+  return { id: docNode.id, json, text };
 }
 
 /**

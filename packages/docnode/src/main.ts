@@ -17,6 +17,8 @@ import {
   type TransactionFlags,
   type StateDefinition,
   type TextEngine,
+  type AdditionalState,
+  type AdditionalStateMethods,
 } from "./types.js";
 import {
   detachRange,
@@ -27,6 +29,7 @@ import {
   ULID_REGEX,
   defineNode,
   ownId,
+  ownKey,
   textEngines,
 } from "./utils.js";
 import * as ops from "./operations.js";
@@ -196,6 +199,19 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     return this.doc["_resolvedNodeDefs"]
       .get(this.type)!
       .methods(this) as NodeState.Methods<T>;
+  }
+
+  /**
+   * The keys of the node that its type does not declare in `state`, each
+   * read and written with the type's `additionalState` definition.
+   *
+   * @throws if the node's type has no `additionalState`.
+   */
+  get additionalState(): NodeState.Additional<T> {
+    const additional = this.doc["_resolvedNodeDefs"].get(this.type)!.additional;
+    if (!additional)
+      throw new Error(`Node type '${this.type}' has no additionalState.`);
+    return additional.methods(this) as NodeState.Additional<T>;
   }
 
   private _set(
@@ -640,12 +656,12 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
   private _stateJson(withText = true): Record<string, Json> {
     const jsonState: Record<string, Json> = {};
     const definition = this.doc["_resolvedNodeDefs"].get(this.type)!;
-    const defaults = definition.defaultJson;
     const textKeys = withText ? undefined : definition.textKeys;
     for (const key in this._state) {
       if (textKeys?.includes(key)) continue;
       const json = ops.stateKeyToJson(this, key);
-      if (!equalJson(json, defaults[key])) jsonState[key] = json;
+      if (!equalJson(json, ops.defaultJsonOf(definition, key)))
+        jsonState[key] = json;
     }
     return jsonState;
   }
@@ -732,6 +748,7 @@ export class Doc {
         defaultJson: {},
         methods: undefined as unknown as ResolvedNodeDefinition["methods"],
         textKeys: undefined,
+        additional: undefined,
       };
 
       for (const key in nodeDef.state) {
@@ -746,19 +763,10 @@ export class Doc {
           );
         } else {
           resolvedNodeDef.state[key] = state;
-          const defaultState = state.fromJSON(undefined);
-          resolvedNodeDef.defaultState[key] = defaultState;
-          const defaultJson = state.toJSON
-            ? state.toJSON(defaultState)
-            : defaultState;
-          const stringified = JSON.stringify(defaultJson);
-          if (stringified === undefined) {
-            throw new Error(
-              `JSON serialization of the default value for state '${key}' of node type '${nodeDef.type}' is 'undefined', which is not allowed.`,
-            );
-          }
-          resolvedNodeDef.defaultStrings[key] = stringified;
-          resolvedNodeDef.defaultJson[key] = JSON.parse(stringified) as Json;
+          const defaults = defaultOf(state, nodeDef.type, key);
+          resolvedNodeDef.defaultState[key] = defaults.value;
+          resolvedNodeDef.defaultStrings[key] = defaults.stringified;
+          resolvedNodeDef.defaultJson[key] = defaults.json;
           const textEngine = textEngines.get(state);
           if (textEngine) {
             // An insert at the start of a text names the key:
@@ -772,6 +780,18 @@ export class Doc {
             this._textEngine = textEngine;
           }
         }
+      }
+
+      if (nodeDef.additionalState) {
+        if (resolvedNodeDef.additional)
+          throw new Error(
+            `Node type '${nodeDef.type}' has two definitions of additionalState.`,
+          );
+        resolvedNodeDef.additional = additionalStateOf(
+          nodeDef.type,
+          nodeDef.additionalState,
+          resolvedNodeDef.state,
+        );
       }
 
       this._resolvedNodeDefs.set(nodeDef.type, resolvedNodeDef);
@@ -1227,7 +1247,8 @@ export class Doc {
   private _writeJson(): JsonDoc {
     const root = this.root;
     const values: Json[] = [];
-    const rootType = this._storedType(root.type);
+    const storedNames = this._storedNames();
+    const rootType = this._storedType(root.type, storedNames);
     const rootMasks: number[] = [];
     const ids = new IdsWriter(this._nodeIds);
     const letters = this._textEngine?.lettersWriter((session) =>
@@ -1269,7 +1290,7 @@ export class Doc {
         let index = typeIndexes.get(typeName);
         if (index === undefined) {
           index = types.length;
-          types.push(this._storedType(typeName));
+          types.push(this._storedType(typeName, storedNames));
           typeIndexes.set(typeName, index);
         }
         lastTypeName = typeName;
@@ -1326,19 +1347,79 @@ export class Doc {
     return json;
   }
 
-  /** A registered type as stored documents write it: its state keys in order. */
-  private _storedType(name: string): StoredType {
+  /**
+   * A registered type as stored documents write it: its state keys in order,
+   * then the names of its `additionalState` that its nodes store (see
+   * `_storedNames`), in alphabetical order. Replicas with the same nodes
+   * write the same keys, whatever order their names came in, and a name no
+   * node has any more is not written.
+   */
+  private _storedType(
+    name: string,
+    storedNames: Map<string, Set<string>>,
+  ): StoredType {
     const definition = this._resolvedNodeDefs.get(name)!;
-    const keys = Object.keys(definition.state);
+    const names: string[] = [];
+    for (const key of storedNames.get(name) ?? []) names.push(key);
+    const keys = Object.keys(definition.state).concat(names.sort());
     const textKeys = definition.textKeys;
     return {
       name,
       keys,
       texts: textKeys && keys.map((key) => textKeys.includes(key)),
-      definitions: keys.map((key) => definition.state[key]!),
-      defaults: keys.map((key) => definition.defaultJson[key]!),
+      definitions: keys.map((key) => ops.definitionOf(definition, key)!),
+      defaults: keys.map((key) => ops.defaultJsonOf(definition, key)!),
       firstEnd: Math.min(keys.length, MASK_BITS),
     };
+  }
+
+  /**
+   * The names of `additionalState` that the nodes store (not at the
+   * default), by type. `known` has the declared keys of a type and the names
+   * already found, which are not checked again. Empty when no type has
+   * `additionalState`, without a walk.
+   */
+  private _storedNames() {
+    const stored = new Map<string, Set<string>>();
+    const definitions = this._resolvedNodeDefs;
+    let additional = false;
+    for (const definition of definitions.values())
+      if (definition.additional) additional = true;
+    if (!additional) return stored;
+    const knownOf = new Map<string, Set<string>>();
+    let lastType = "";
+    let stores: AdditionalState["stores"] | undefined;
+    let known = new Set<string>();
+    let names = known;
+    const root = this.root;
+    let node: DocNode | undefined = root;
+    while (node) {
+      const type = node.type;
+      if (type !== lastType) {
+        lastType = type;
+        const definition = definitions.get(type)!;
+        stores = definition.additional?.stores;
+        known = knownOf.get(type) ?? new Set(Object.keys(definition.state));
+        knownOf.set(type, known);
+        names = stored.get(type) ?? new Set<string>();
+        stored.set(type, names);
+      }
+      if (stores) {
+        const state: Record<string, unknown> = node["_state"];
+        for (const key in state)
+          if (!known.has(key) && stores(key, state[key])) {
+            known.add(key);
+            names.add(key);
+          }
+      }
+      if (node.first) {
+        node = node.first;
+        continue;
+      }
+      while (node !== root && !node.next) node = node.parent!;
+      node = node === root ? undefined : node.next;
+    }
+    return stored;
   }
 
   // NOTE: Maybe someday, if I find it necessary, I can make a non-static method.
@@ -1722,17 +1803,23 @@ export class Doc {
     ]);
   }
 
-  /** The definition of a stored state, which must be registered. */
+  /**
+   * The definition of a stored state, which must be registered: a declared
+   * key, or a name of the type's `additionalState`, which the document then
+   * has used.
+   */
   private _storedStateDefinition(
     definition: ResolvedNodeDefinition,
     key: string,
   ) {
-    const stateDefinition = definition.state[key];
-    if (!stateDefinition)
+    if (Object.hasOwn(definition.state, key)) return definition.state[key]!;
+    const additional = definition.additional;
+    if (!additional)
       throw new Error(
         `Attempted to create a node of type '${definition.type}' with a state that is not registered: ${key}`,
       );
-    return stateDefinition;
+    ownKey(key);
+    return additional.definition;
   }
 
   /**
@@ -1982,6 +2069,81 @@ function writeMask(
 }
 
 /**
+ * The default of a state definition, and its JSON, which cannot be
+ * `undefined`.
+ */
+function defaultOf(definition: StateDefinition, type: string, key: string) {
+  const value = definition.fromJSON(undefined);
+  const stringified = JSON.stringify(
+    definition.toJSON ? definition.toJSON(value) : value,
+  );
+  if (stringified === undefined) {
+    throw new Error(
+      `JSON serialization of the default value for state '${key}' of node type '${type}' is 'undefined', which is not allowed.`,
+    );
+  }
+  return { value, stringified, json: JSON.parse(stringified) as Json };
+}
+
+/**
+ * The `additionalState` of a node type (see `AdditionalState`). `declared`
+ * is the type's declared keys: a name cannot be one of them. A name is a key
+ * of the node's state, written with the operations of a declared key.
+ */
+function additionalStateOf(
+  type: string,
+  definition: StateDefinition,
+  declared: Record<string, StateDefinition>,
+): AdditionalState {
+  if (textEngines.has(definition))
+    throw new Error(
+      `The additionalState of node type '${type}' cannot be a text().`,
+    );
+  const defaults = defaultOf(definition, type, "additionalState");
+  const defaultValue = defaults.value;
+  const defaultJson = defaults.json;
+  const checked = (name: string) => {
+    if (Object.hasOwn(declared, ownKey(name)))
+      throw new Error(
+        `'${name}' is a declared key of node type '${type}': it is not additional state.`,
+      );
+    return name;
+  };
+  const methods = (
+    node: DocNode<UnsafeDefinition>,
+  ): AdditionalStateMethods<unknown> => ({
+    get: (name) => {
+      const state = node["_state"];
+      return checked(name) in state ? state[name] : defaultValue;
+    },
+    // Only a value, never an updater: a function is a value like any other.
+    // A missing name is at the default, but one that holds another value
+    // (the `null` of a definition whose default is not `null`) is not.
+    set: (name, value) =>
+      withTransaction(node.doc, () => {
+        const state = node["_values"]();
+        if (
+          checked(name) in state
+            ? state[name] === value
+            : value === defaultValue
+        )
+          return;
+        writeState(node, state, name, value);
+      }),
+    keys: () => {
+      const keys: string[] = [];
+      const state = node["_state"];
+      for (const key in state) if (stores(key, state[key])) keys.push(key);
+      return keys;
+    },
+  });
+  const stores = (key: string, value: unknown) =>
+    !Object.hasOwn(declared, key) &&
+    !equalJson(ops.stateValueToJson(type, key, definition, value), defaultJson);
+  return { definition, defaultJson, stores, methods };
+}
+
+/**
  * The methods of one state key, chosen once per node definition. Reading
  * `node.state[key]` only binds them to the node, so `get`, `set` and
  * `getPrev` can still be called on their own (`this: void`).
@@ -1991,11 +2153,20 @@ function stateKeyMethods(
   definition: StateDefinition,
   defaultValue: unknown,
 ) {
+  const methods = defaultMethods(key, defaultValue);
+  // Called through `definition` (it may use `this`); `?.` only narrows the
+  // type, the branch already checked it.
+  if (definition.methods)
+    return (node: DocNode<UnsafeDefinition>): StateKeyMethods =>
+      definition.methods?.(methods(node));
+  return methods;
+}
+
+/** The default methods of one state key (see `stateKeyMethods`). */
+function defaultMethods(key: string, defaultValue: unknown) {
   // The logic is written inside each method instead of calling a shared
   // helper: an extra call per read measured ~50% slower once optimized.
-  const methods = (
-    node: DocNode<UnsafeDefinition>,
-  ): DefaultStateMethods<unknown> => ({
+  return (node: DocNode<UnsafeDefinition>): DefaultStateMethods<unknown> => ({
     get: () => {
       const state = node["_state"];
       return key in state ? state[key] : defaultValue;
@@ -2028,16 +2199,7 @@ function stateKeyMethods(
           typeof valueOrUpdaterFn === "function"
             ? (valueOrUpdaterFn as (prev: unknown) => unknown)(state[key])
             : valueOrUpdaterFn;
-
-        // [#4GOSK] we update patchState only when setting state for an attached
-        // node or when inserting a node, but not when setting state for a node
-        // that is not attached yet
-        const isAttached = node["_isAttached"]();
-        if (isAttached) ops.onSetState.inverseOps(node, key);
-        // Frozen in development: a value changed in place would change the
-        // document without an operation (see `freezeInDev`).
-        state[key] = freezeInDev(value);
-        if (isAttached) ops.onSetState.operations(node, key);
+        writeState(node, state, key, value);
 
         // TODO: Subdocs. This is not implemented yet
         // if (valueOrUpdaterFn instanceof Doc) {
@@ -2073,13 +2235,27 @@ function stateKeyMethods(
         : [false, node["_state"][key]];
     },
   });
+}
 
-  // Called through `definition` (it may use `this`); `?.` only narrows the
-  // type, the branch already checked it.
-  if (definition.methods)
-    return (node: DocNode<UnsafeDefinition>): StateKeyMethods =>
-      definition.methods?.(methods(node));
-  return methods;
+/**
+ * Sets `key` of the node's `state` (its `_values`) to `value`, with its
+ * operation and inverse.
+ */
+function writeState(
+  node: DocNode,
+  state: Record<string, unknown>,
+  key: string,
+  value: unknown,
+) {
+  // [#4GOSK] we update patchState only when setting state for an attached
+  // node or when inserting a node, but not when setting state for a node
+  // that is not attached yet
+  const isAttached = node["_isAttached"]();
+  if (isAttached) ops.onSetState.inverseOps(node, key);
+  // Frozen in development: a value changed in place would change the
+  // document without an operation (see `freezeInDev`).
+  state[key] = freezeInDev(value);
+  if (isAttached) ops.onSetState.operations(node, key);
 }
 
 /**

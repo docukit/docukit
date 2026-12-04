@@ -73,6 +73,22 @@ export type DefaultStateMethods<V> = {
   set(this: void, value: V | ((prev: V) => V)): void;
 };
 
+/**
+ * What `node.additionalState` gives: the keys of the node that its type does
+ * not declare, each a key of its own.
+ */
+export type AdditionalStateMethods<V> = {
+  /** The value of `name`, or the default if it has none. */
+  get(this: void, name: string): DeepImmutable<V>;
+  /**
+   * Sets the value of `name`. The default removes it. There is no updater
+   * function: a function is stored as the value.
+   */
+  set(this: void, name: string, value: V): void;
+  /** The names that have a value that is not the default. */
+  keys(this: void): string[];
+};
+
 export type StateRecord = Record<string, StateDefinition>;
 
 export type NodeDefinition<
@@ -109,9 +125,19 @@ export namespace NodeState {
       ? M
       : never;
   };
+
+  /** `node.additionalState`, which only a type with one can use. */
+  export type Additional<T extends NodeDefinition> = T extends {
+    additionalState: StateDefinition<infer V, infer _J, infer _M>;
+  }
+    ? AdditionalStateMethods<V>
+    : never;
 }
 
-export type UnsafeDefinition = NodeDefinition<string, StateRecord>;
+export type UnsafeDefinition = NodeDefinition<string, StateRecord> & {
+  /** The definition of each key that `state` does not declare. */
+  additionalState?: StateDefinition;
+};
 
 export type ResolvedNodeDefinition = UnsafeDefinition & {
   defaultState: NodeState.State<UnsafeDefinition>;
@@ -121,6 +147,24 @@ export type ResolvedNodeDefinition = UnsafeDefinition & {
   methods: (node: DocNode) => NodeState.Methods<UnsafeDefinition>;
   /** Its keys of `text()`, if it has any. */
   textKeys: string[] | undefined;
+  /** Its `additionalState`, if it has one (see `AdditionalState`). */
+  additional: AdditionalState | undefined;
+};
+
+/**
+ * The keys a type does not declare, which its `additionalState` defines.
+ * They are not in `state`: each has the same definition.
+ */
+export type AdditionalState = {
+  definition: StateDefinition;
+  defaultJson: Json;
+  /**
+   * Whether `key` of a node's state is one of these, with a value that is
+   * not the default: a stored document lists those with the type's keys.
+   */
+  stores: (key: string, value: unknown) => boolean;
+  /** What `node.additionalState` gives. */
+  methods: (node: DocNode) => AdditionalStateMethods<unknown>;
 };
 
 /**

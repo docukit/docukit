@@ -12,10 +12,9 @@ import {
   type LexicalNode,
   type NodeKey,
   type NodeMap,
-  type SerializedLexicalNode,
 } from "lexical";
 
-import { LexicalDocNode } from "./lexicalDocNode.js";
+import { LexicalDocNode, writeLexicalJson } from "./lexicalDocNode.js";
 import {
   $planLetterMoves,
   moveLetters,
@@ -66,14 +65,16 @@ export function syncLexicalToDocNode(
       // loop. Its text nodes merged by Lexical are synced back with the next
       // local update.
       if (tags.has(COLLABORATION_TAG)) {
-        editorState.read(() =>
-          $recordNormalized(
-            doc,
-            normalized,
-            keyBinding,
-            normalizedNodes,
-            dirtyLeaves,
-          ),
+        editorState.read(
+          () =>
+            $recordNormalized(
+              doc,
+              normalized,
+              keyBinding,
+              normalizedNodes,
+              dirtyLeaves,
+            ),
+          { editor },
         );
         return;
       }
@@ -286,26 +287,35 @@ function $reconcileChildren(
     if (!stays.has(child)) sync.removed.push(child);
   }
 
+  // New children next to each other are inserted together: one row.
   let prev: DocNode | undefined;
+  let fresh: LexicalNode[] = [];
+  const $insertFresh = () => {
+    if (fresh.length === 0) return;
+    prev = $insertDocNodes(fresh, docParentNode, prev, sync);
+    fresh = [];
+  };
   // How many of the next children moved with one before them.
   let moving = 0;
   lexicalChildren.forEach((lexicalChild, i) => {
-    let docNode = docNodes[i];
-    if (docNode) {
-      if (moving) moving--;
-      else if (!kept.has(i))
-        moving = place(
-          docNode,
-          docParentNode,
-          prev,
-          (next, k) => next === docNodes[i + k],
-        );
-      $syncNodeContent(docNode, lexicalChild, sync);
-    } else {
-      docNode = $insertDocNode(lexicalChild, docParentNode, prev, sync);
+    const docNode = docNodes[i];
+    if (!docNode) {
+      fresh.push(lexicalChild);
+      return;
     }
+    $insertFresh();
+    if (moving) moving--;
+    else if (!kept.has(i))
+      moving = place(
+        docNode,
+        docParentNode,
+        prev,
+        (next, k) => next === docNodes[i + k],
+      );
+    $syncNodeContent(docNode, lexicalChild, sync);
     prev = docNode;
   });
+  $insertFresh();
 }
 
 /** The DocNode of a Lexical key, if it has one in the document. */
@@ -371,30 +381,27 @@ function longestIncreasing(order: number[]): Set<number> {
 }
 
 /**
- * Inserts the DocNode of a new Lexical node under `parent`, right after
- * `prev` or first, with its descendants. A descendant that already has a
- * DocNode is moved into it.
+ * Inserts the DocNodes of new Lexical nodes under `parent`, right after
+ * `prev` or first, with their descendants, and returns the last one. A
+ * descendant that already has a DocNode is moved into its new parent.
  */
-function $insertDocNode(
-  lexicalNode: LexicalNode,
+function $insertDocNodes(
+  lexicalNodes: LexicalNode[],
   parent: DocNode,
   prev: DocNode | undefined,
   sync: Sync,
-): DocNode {
+): DocNode | undefined {
   const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = sync.keyBinding;
   const created: [NodeKey, DocNode][] = [];
   const moved: Moved[] = [];
-  const newDocNode = createDocNodeFromLexical(
-    lexicalNode,
-    created,
-    moved,
-    sync,
+  const newDocNodes = lexicalNodes.map((lexicalNode) =>
+    createDocNodeFromLexical(lexicalNode, created, moved, sync),
   );
 
   if (prev) {
-    prev.insertAfter(newDocNode);
+    prev.insertAfter(...newDocNodes);
   } else {
-    parent.prepend(newDocNode);
+    parent.prepend(...newDocNodes);
   }
 
   // A node gets its id when it is inserted: map the keys only now.
@@ -419,7 +426,7 @@ function $insertDocNode(
     $syncNodeContent(docNode, child, sync);
   });
 
-  return newDocNode;
+  return newDocNodes.at(-1);
 }
 
 /**
@@ -480,75 +487,33 @@ function $syncNodeContent(
   }
 }
 
-function areJsonValuesEqual(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) {
-    return true;
-  }
-
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right)) {
-      return false;
-    }
-
-    return (
-      left.length === right.length &&
-      left.every((value, index) => areJsonValuesEqual(value, right[index]))
-    );
-  }
-
-  if (
-    typeof left !== "object" ||
-    left === null ||
-    typeof right !== "object" ||
-    right === null
-  ) {
-    return false;
-  }
-
-  const leftRecord = left as Record<string, unknown>;
-  const rightRecord = right as Record<string, unknown>;
-  const leftKeys = Object.keys(leftRecord);
-  const rightKeys = Object.keys(rightRecord);
-
-  return (
-    leftKeys.length === rightKeys.length &&
-    leftKeys.every(
-      (key) =>
-        Object.hasOwn(rightRecord, key) &&
-        areJsonValuesEqual(leftRecord[key], rightRecord[key]),
-    )
-  );
-}
-
 /**
- * Writes a Lexical node into its DocNode: its JSON in `j`, and the text of a
- * `TextNode` in `t`, with the smallest edit (`set` keeps the start and the
- * end the old and the new text share).
- *
- * Lexical can mark nodes dirty while initializing plugins even when their
- * serialized content did not change. Avoid turning those normalization
- * updates into local DocNode operations: during stale-while-revalidate, a
- * redundant local state operation could overwrite newer server content.
- * Compare the already-parsed JSON values structurally so object key order
- * does not create a false difference.
+ * Writes a Lexical node into its DocNode: its JSON (see `writeLexicalJson`),
+ * and the text of a `TextNode` in `t`, with the smallest edit (`set` keeps
+ * the start and the end the old and the new text share). The text is the
+ * one its JSON writes, as Lexical reads it back: a node's `exportJSON` can
+ * write another text than `getTextContent()`. Compact JSON leaves out a text
+ * at its default (a `TabNode`'s `\t`): then it is `getTextContent()`.
  */
 function writeLexicalNode(
   docNode: DocNode<typeof LexicalDocNode>,
   lexicalNode: LexicalNode,
   sync: Sync,
 ): void {
-  let serialized: SerializedLexicalNode;
-  if ($isTextNode(lexicalNode)) {
-    const { text, ...rest } = lexicalNode.exportJSON();
-    const key = lexicalNode.getKey();
-    // The letters of a move are written once the structure is in place.
-    if (!sync.letterMoves?.keys.has(key))
-      writeText(docNode, text, cursorIn(key));
-    serialized = rest;
-  } else serialized = lexicalNode.exportJSON();
-  if (!areJsonValuesEqual(docNode.state.j.get(), serialized)) {
-    docNode.state.j.set(serialized);
+  if (!$isTextNode(lexicalNode)) {
+    writeLexicalJson(docNode, lexicalNode.exportJSON(true), false);
+    return;
   }
+  const json = lexicalNode.exportJSON(true);
+  const key = lexicalNode.getKey();
+  // The letters of a move are written once the structure is in place.
+  if (!sync.letterMoves?.keys.has(key))
+    writeText(
+      docNode,
+      json.text ?? lexicalNode.getTextContent(),
+      cursorIn(key),
+    );
+  writeLexicalJson(docNode, json, true);
 }
 
 /**

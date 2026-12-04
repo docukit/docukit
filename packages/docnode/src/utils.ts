@@ -1,6 +1,7 @@
 import type { Doc, DocNode } from "./main.js";
 import type {
   Json,
+  NodeDefinition,
   StateDefinition,
   StateRecord,
   TextEngine,
@@ -16,11 +17,29 @@ export const textEngines = new WeakMap<StateDefinition, TextEngine>();
 // lowercase ulid
 export const ULID_REGEX = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 
+/**
+ * A node type: its `type`, the keys it declares in `state`, and optionally
+ * the definition of every other key (`additionalState`).
+ */
 export function defineNode<
   T extends string,
   S extends StateRecord,
->(nodeDefinition: { type: T; state?: S }) {
-  return { state: {} as S, ...nodeDefinition };
+  A extends StateDefinition,
+>(nodeDefinition: {
+  type: T;
+  state?: S;
+  additionalState: A;
+}): NodeDefinition<T, S> & { additionalState: A };
+export function defineNode<
+  T extends string,
+  S extends StateRecord,
+>(nodeDefinition: { type: T; state?: S }): NodeDefinition<T, S>;
+export function defineNode(nodeDefinition: {
+  type: string;
+  state?: StateRecord;
+  additionalState?: StateDefinition;
+}) {
+  return { state: {}, ...nodeDefinition };
 }
 
 export function detachRange(startNode: DocNode, endNode: DocNode) {

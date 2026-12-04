@@ -3,6 +3,7 @@ import {
   _INTERNAL_decodeOperations as decodeOperations,
   type DocNode,
   type JsonDoc,
+  type JsonDocNode,
   type Operations,
 } from "@docukit/docnode";
 import {
@@ -10,30 +11,23 @@ import {
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
 } from "@docukit/docnode-lexical";
+import { AutoLinkNode, LinkNode } from "@lexical/link";
+import { ListItemNode, ListNode } from "@lexical/list";
+import { MarkNode } from "@lexical/mark";
+import { HeadingNode, QuoteNode } from "@lexical/rich-text";
 import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
   $isParagraphNode,
   $isTextNode,
+  $parseSerializedNode,
   createEditor,
+  type Klass,
   type LexicalEditor,
-  type SerializedLexicalNode,
+  type LexicalNode,
 } from "lexical";
 import { expect } from "vitest";
-
-/**
- * Writes the JSON of a Lexical node into a DocNode as the binding stores it:
- * the text of a text node in `t`, the rest in `j`.
- */
-export function setLexicalJson(
-  docNode: DocNode<typeof LexicalDocNode>,
-  json: SerializedLexicalNode & { text?: string; [prop: string]: unknown },
-) {
-  const { text, ...rest } = json;
-  docNode.state.j.set(rest);
-  if (text !== undefined) docNode.state.t.set(text);
-}
 
 export const createLexicalDoc = ({
   enableUndoManager = true,
@@ -72,11 +66,27 @@ const peerConfig = {
   id: "01kc52hq510g6y44jhq0wqrjb3",
 };
 
-function createPeer(json: JsonDoc): Peer {
+/** The core nodes of Lexical's packages, which every test editor has. */
+const CORE_NODES: Klass<LexicalNode>[] = [
+  HeadingNode,
+  QuoteNode,
+  ListNode,
+  ListItemNode,
+  LinkNode,
+  AutoLinkNode,
+  MarkNode,
+];
+
+/** A replica of the stored document `json`, with the `nodes` of its editor. */
+export function createPeer(
+  json: JsonDoc,
+  nodes: Klass<LexicalNode>[] = [],
+): Peer {
   const doc = Doc.fromJSON(peerConfig, json);
   doc.forceCommit();
   const editor = createEditor({
     namespace: "test",
+    nodes: [...CORE_NODES, ...nodes],
     onError: (error) => {
       throw error;
     },
@@ -107,15 +117,51 @@ export function createParagraphPeers(texts: string[], count = 2): Peer[] {
   }, count);
 }
 
-/** `count` replicas of the editor `$build` makes. */
-export function createPeers($build: () => void, count = 2): Peer[] {
-  const json = seedOf($build).doc.toJSON();
-  return Array.from({ length: count }, () => createPeer(json));
+/** `count` replicas of the editor `$build` makes, with `nodes`. */
+export function createPeers(
+  $build: () => void,
+  count = 2,
+  nodes: Klass<LexicalNode>[] = [],
+): Peer[] {
+  const json = seedOf($build, nodes).doc.toJSON();
+  return Array.from({ length: count }, () => createPeer(json, nodes));
 }
 
-/** A replica of the editor `$build` makes. */
-function seedOf($build: () => void) {
-  const seed = createPeer(["root", {}]);
+/**
+ * Writes the JSON of a Lexical node into a DocNode, as the binding stores
+ * it: its compact JSON, with its type in `k` (but `text`), its text in `t`,
+ * and each other prop under its name.
+ */
+export function setLexicalJson(
+  docNode: DocNode,
+  json: { type: string } & Record<string, unknown>,
+) {
+  if (!docNode.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
+  let compact: Record<string, unknown> = {};
+  jsonEditor.update(
+    () => {
+      compact = { ...$parseSerializedNode(json).exportJSON(true) };
+    },
+    { discrete: true },
+  );
+  const { type, text, children: _children, ...props } = compact;
+  if (typeof type === "string" && type !== "text") docNode.state.k.set(type);
+  if (typeof text === "string") docNode.state.t.set(text);
+  for (const [name, value] of Object.entries(props))
+    docNode.additionalState.set(name, value);
+}
+
+/** An editor that reads JSON for `setLexicalJson`. */
+const jsonEditor = createEditor({
+  nodes: CORE_NODES,
+  onError: (error) => {
+    throw error;
+  },
+});
+
+/** A replica of the editor `$build` makes, with `nodes`. */
+function seedOf($build: () => void, nodes: Klass<LexicalNode>[] = []) {
+  const seed = createPeer(["root", {}], nodes);
   update(seed, $build);
   return seed;
 }
@@ -278,7 +324,7 @@ function apply(to: Peer, batch: Operations) {
   applying.delete(to);
 }
 
-/** The text of the editor, and of the document (`t`), which must be the same. */
+/** The text of the editor, and of the document, which must be the same. */
 export function textOf(peer: Peer) {
   const editorText = peer.editor
     .getEditorState()
@@ -287,4 +333,37 @@ export function textOf(peer: Peer) {
   if (!node?.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
   expect(node.state.t.get()).toBe(editorText);
   return editorText;
+}
+
+/**
+ * The editor's JSON. The stored document must give the same editor when it
+ * is loaded again, with the same `nodes`.
+ */
+export function editorJsonOf(peer: Peer, nodes: Klass<LexicalNode>[] = []) {
+  const json = peer.editor.getEditorState().toJSON();
+  expect(
+    createPeer(peer.doc.toJSON(), nodes).editor.getEditorState().toJSON(),
+  ).toStrictEqual(json);
+  return json;
+}
+
+/** The state keys of each node in each batch the peer sent, in order. */
+export function stateKeysSent(peer: Peer) {
+  return peer.sent.flatMap((batch) =>
+    [...decodeOperations(batch)[1].values()].map((patch) => Object.keys(patch)),
+  );
+}
+
+/**
+ * What the node at `path` (a child index for each level, from the root)
+ * stores: its state values that are not the default.
+ */
+export function storedAt(peer: Peer, ...path: number[]): JsonDocNode[2] {
+  let node: DocNode | undefined = peer.doc.root;
+  for (const index of path) {
+    node = node?.first;
+    for (let i = 0; i < index; i++) node = node?.next;
+  }
+  if (!node) throw new Error(`No node at ${path.join(", ")}`);
+  return node.toJSON()[2];
 }

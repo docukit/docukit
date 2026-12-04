@@ -19,6 +19,7 @@ import {
   deleteAt,
   docTextsOf,
   letterOperationsSent,
+  nodeOperationsSent,
   paragraphsOf,
   serverOrder,
   sync,
@@ -90,6 +91,23 @@ describe("letters that go to another text node keep their ids", () => {
     expect(docTextsOf(a!)).toStrictEqual([
       ["Revenue ", "grew by 4%", " in Q3."],
     ]);
+  });
+
+  test("a letter typed in another format moves the rest of the text at once", () => {
+    // The typed "o" is also in the tail: it must not take that letter, which
+    // would cut the tail's move in three.
+    const [a, b] = createTextPeers("Hello world");
+    update(a!, () => {
+      const selection = $textAt(0).select(5, 5);
+      selection.format = 1;
+      selection.insertText("o");
+    });
+    typeIn(b!, [0, 0], 8, "X");
+    expect(nodeOperationsSent(a!)).toStrictEqual(["insert"]);
+    expect(letterOperationsSent(a!)).toStrictEqual(["insert", "move"]);
+    sync([a!, b!]);
+    expectBoth([a!, b!], ["Helloo woXrld"]);
+    expect(docTextsOf(a!)).toStrictEqual([["Hello", "o", " woXrld"]]);
   });
 
   test("Enter in the middle of a text node moves its tail", () => {
@@ -273,7 +291,8 @@ describe("text nodes that Lexical merges while it applies a change", () => {
     const two = c!.doc.root.first!.last!;
     const added = c!.doc.createNode(LexicalDocNode);
     if (!two.is(LexicalDocNode)) throw new Error("Expected a text DocNode");
-    added.state.j.set(two.state.j.get());
+    for (const key of two.additionalState.keys())
+      added.additionalState.set(key, two.additionalState.get(key));
     added.state.t.insert(0, "new");
     two.insertAfter(added);
     two.move(c!.doc.root.last!, "append");
