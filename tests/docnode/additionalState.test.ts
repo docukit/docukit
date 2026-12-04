@@ -13,6 +13,7 @@ import {
   applyInServerOrder,
   batchesOf,
   checkUndoManager,
+  emptyUpdate,
   readable,
   replicaAfter,
 } from "./utils.js";
@@ -142,6 +143,16 @@ describe("additionalState", () => {
     );
     for (const doc of [server, ...replicas])
       expect(firstOf(doc, Labeled).additionalState.get("label")).toBe("unset");
+  });
+
+  test("setting the value a name has, or the default of a missing one, writes nothing", () => {
+    const doc = Doc.fromJSON(config, savedShape());
+    const props = shapeOf(doc).additionalState;
+    props.set("width", 10);
+    emptyUpdate(doc, () => {
+      props.set("width", 10);
+      props.set("height", 0);
+    });
   });
 
   test("a function is set as a value, not called as an updater", () => {
