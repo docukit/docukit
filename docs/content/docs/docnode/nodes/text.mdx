@@ -74,15 +74,15 @@ What other people do at the same time:
 | type at the start of a text whose letters you all move, and the server gets them first | takes their letters too, while your first letter is still in that text (Backspace keeps the whole paragraph).                                                              |
 | move some of the letters you move to other texts (Enter, a format that splits text)    | moves each part, in order. It takes only the texts of nodes with the same parent as your first letter's node; under another parent, it stops at the end of the first text. |
 | move the letters of your Enter or Backspace to another text                            | moves only your letters there, not the ones around them.                                                                                                                   |
-| move some of the letters you delete to other texts                                     | is dropped: the texts between could hold letters nobody meant to delete.                                                                                                   |
+| move some of the letters you delete to other texts                                     | deletes each part, as a move does: with the texts between, of nodes with the same parent as your first letter's node. Under another parent, it is dropped.                 |
 | delete the last letter of a move that went to the end of its text                      | moves what is left, up to the end of the text, while the first letter is still in it.                                                                                      |
 | split the text right where your move of its tail starts                                | is dropped: their split already put the letters apart.                                                                                                                     |
 
-The same-parent rule expects the texts of a paragraph to be children of that paragraph, as Lexical's text nodes are: then it keeps a move inside one paragraph. If each paragraph has a text of its own and all of them share a parent, the rule cannot tell paragraphs apart: a move whose letters another person split with Enter also takes the ones now in the next paragraph.
+The same-parent rule expects the texts of a paragraph to be children of that paragraph, as Lexical's text nodes are: then it keeps a move inside one paragraph. If each paragraph has a text of its own and all of them share a parent, the rule cannot tell paragraphs apart: a move or a delete whose letters another person split with Enter also takes the ones now in the next paragraph, and the texts of the paragraphs between.
 
 ## Nodes after a letter
 
-An editor that keeps each run of one format as its own node (Lexical's text nodes) splits a text when someone formats part of it: the letters after the format go to new nodes. If two people split the same text at the same time, a new node inserted after the old one can end up before the other person's new node, while its letters come after theirs. `insertNodesAfter(index, ...nodes)` inserts the nodes right after the text's node, following its letter at `index`: on a replica where another person moved that letter to a text of a sibling node, they go right after that node.
+An editor that keeps each run of one format as its own node (Lexical's text nodes) splits a text when someone formats part of it: the letters after the format go to new nodes. If two people split the same text at the same time, a new node inserted after the old one can end up before the other person's new node, while its letters come after theirs. `insertNodesAfter(index, ...nodes)` inserts the nodes right after the text's node, following its letter at `index`: on a replica where another person moved that letter to another text (a node they inserted, or another paragraph with Enter or Backspace), they go right after that text's node.
 
 ```ts
 // Bold "world" in "Hello world": it goes to a new node that follows the space.
@@ -91,7 +91,7 @@ run.state.text.insertNodesAfter(5, bold);
 run.state.text.moveTo(6, 5, bold.state.text, 0);
 ```
 
-If the letter is gone, or under another parent, the nodes go right after the text's node. The node must be in the document.
+If the letter is gone, the nodes go right after the text's node. The node must be in the document.
 
 The rest of the text after the format keeps the old format, and goes to a new node too. Move it with `{ oneText: true }` (only for the last letters of a text): if another person split the same text at the same time, the move takes only the letters still in the text of its first letter, and the other person's new nodes keep theirs. Without it, a move takes the texts of the sibling nodes between its first and last letters, which suits a merge and the letters a format changes.
 

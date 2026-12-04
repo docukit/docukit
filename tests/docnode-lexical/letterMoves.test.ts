@@ -249,6 +249,15 @@ describe("text nodes that two people split at the same time", () => {
     ).toStrictEqual([all, all]);
   });
 
+  test("a delete of letters that the other person formats deletes all of them", () => {
+    // The format splits the text node: the delete takes each part.
+    const remove = (peer: Peer) => deleteAt(peer, 4, 13);
+    const all = ["The editor"];
+    expect(
+      serverOrders("The Peritext editor", remove, formatAt(5, 11)),
+    ).toStrictEqual([all, all]);
+  });
+
   test("a format of the start of a text node that repeats it moves its start", () => {
     const typeX = (peer: Peer) =>
       update(peer, () => $textAt(0).select(1, 1).insertText("x"));

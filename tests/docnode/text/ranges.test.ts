@@ -77,14 +77,24 @@ function expectRace(...[, setup, a, b, result]: Race) {
 }
 
 describe("a delete of letters that another replica moved to other texts", () => {
-  // The letters between its parts may be letters nobody meant to delete.
+  // It deletes each part, as a move moves them (see `rangeOf`).
   test.each<Race>([
     [
       "across Enter",
       (doc) => paragraph(doc, "abcdef"),
       enterAt(3, 0),
       (doc) => bodyAt(doc, 0).delete(2, 2),
-      ["abc", "def"],
+      ["ab", "ef"],
+    ],
+    [
+      "with the whole texts between",
+      (doc) => paragraph(doc, "abcdefgh"),
+      (doc) => {
+        enterAt(5, 0)(doc);
+        enterAt(2, 0)(doc);
+      },
+      (doc) => bodyAt(doc, 0).delete(1, 6),
+      ["a", "", "h"],
     ],
     [
       "between two texts of one node",
@@ -96,8 +106,11 @@ describe("a delete of letters that another replica moved to other texts", () => 
       },
       (doc) => pairAt(doc, 0).a.moveTo(3, 2, pairAt(doc, 0).b, 0),
       (doc) => pairAt(doc, 0).a.delete(2, 3),
-      ["hel", "loworld"],
+      ["he", "world"],
     ],
+  ])("%s", (...race) => expectRace(...race));
+
+  test.each<Race>([
     [
       "in a text before",
       (doc) => {
@@ -108,19 +121,28 @@ describe("a delete of letters that another replica moved to other texts", () => 
       (doc) => bodyAt(doc, 1).delete(0, 2),
       ["bc", "a"],
     ],
-  ])("is dropped, %s", (...race) => expectRace(...race));
+    [
+      "in a node of another parent",
+      (doc) => put(paragraph(doc, "abc"), loose(doc)),
+      (doc) => bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 0, 0), 0),
+      (doc) => bodyAt(doc, 0).delete(0, 2),
+      ["a", "bc"],
+    ],
+  ])("is dropped if its last letter is now %s", (...race) =>
+    expectRace(...race),
+  );
 
-  test("does not delete the letters of a text between its parts", () => {
+  test("takes the texts of the siblings between, as a move does", () => {
     const setup = (doc: Doc) => {
       paragraph(doc, "abcdef");
-      paragraph(doc, "KEEP");
+      paragraph(doc, "between");
       paragraph(doc, "xyz");
     };
     const move = (doc: Doc) => bodyAt(doc, 0).moveTo(3, 3, bodyAt(doc, 2), 3);
     const remove = (doc: Doc) => bodyAt(doc, 0).delete(2, 2);
-    expectRace("", setup, move, remove, ["abc", "KEEP", "xyzdef"]);
-    // The move of letters that are gone is dropped too.
-    expectRace("", setup, remove, move, ["abef", "KEEP", "xyz"]);
+    expectRace("", setup, move, remove, ["ab", "", "ef"]);
+    // The move of letters that are gone is dropped.
+    expectRace("", setup, remove, move, ["abef", "between", "xyz"]);
   });
 });
 
@@ -358,6 +380,22 @@ describe("a move of a whole text", () => {
     const b = (doc: Doc) => bodyAt(doc, 1).moveTo(0, 2, bodyAt(doc, 2), 1);
     expectRace("", setup, a, b, ["X", "", "Ycd"]);
     expectRace("", setup, b, a, ["Xc", "", "Yd"]);
+  });
+
+  test("of a whole text starts at its start if its first letter is gone", () => {
+    const setup = (doc: Doc) => {
+      paragraph(doc, "ab");
+      paragraph(doc, "cde");
+    };
+    const join = (doc: Doc) => {
+      const node = nodeAt(doc, 1);
+      if (node.is(Paragraph)) backspace(node);
+    };
+    const remove = (doc: Doc) => bodyAt(doc, 1).delete(0, 1);
+    expectRace("", setup, remove, join, ["abde"]);
+    // With its last letter gone too, nothing is left to say which text.
+    const removeAll = (doc: Doc) => bodyAt(doc, 1).delete(0, 3);
+    expectRace("", setup, removeAll, join, ["ab"]);
   });
 });
 

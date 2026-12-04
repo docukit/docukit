@@ -140,7 +140,7 @@ import { ownId, ownKey } from "./utils.js";
 //   shorter than a letter, and needs no tag of its own (a `7` or `8` of one
 //   letter names it as `last` too). A move whose letters another replica
 //   moved to other texts at the same time moves in parts, and such a delete
-//   is dropped (see `partsOf` in `text.ts`).
+//   deletes in parts (see `partsOf` and `rangeOf` in `text.ts`).
 // - A row that is not a string is written flat, its items one after another
 //   in the batch, without its brackets, when that is not longer: the last
 //   row of the batch (the state patch always) without its trailing zeros,

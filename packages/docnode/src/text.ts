@@ -818,25 +818,59 @@ const invalidLetters = (what: string) =>
   new Error(`Invalid stored document: ${what}.`);
 
 /**
- * The letters from `first` to `last` (`0`: `first` only), if both are in one
- * text of the document, in that order. A delete takes only these: if another
- * replica moved some of them to other texts at the same time, it is dropped,
- * since the letters between may now be letters nobody meant to delete.
+ * The letters that a delete from `first` to `last` (`0`: `first` only)
+ * takes, as parts of texts in document order. A delete names letters of one
+ * text, but another replica may have moved some of them to other texts at
+ * the same time: a format splits a Lexical text node into sibling nodes, and
+ * Enter makes a paragraph that has a text of its own a sibling. As a move
+ * does (see `partsOf`), it then takes the letters from `first` to the end of
+ * its text, the whole texts of the siblings between, and the letters from
+ * the start of the text of `last` to `last`. The letters between are those
+ * of the range, or letters typed in it at the same time (lost, as in one
+ * text). If `last` is in a node of another parent, it is dropped: the texts
+ * between could be text nobody meant to delete. Nothing if `first` or
+ * `last` is gone, or if `last` comes before `first`.
  */
 function rangeOf(doc: Doc, first: string, last: string | 0) {
   const from = indexOf(doc, first);
   if (!from) return undefined;
   const to = last === 0 ? from : indexOf(doc, last);
-  if (to?.state !== from.state || to.index < from.index) return undefined;
-  return {
-    state: from.state,
-    index: from.index,
-    length: to.index - from.index + 1,
-  };
+  if (!to || (to.state === from.state && to.index < from.index))
+    return undefined;
+  return partsTo(from.state, from.index, to.state, to.index + 1, false);
 }
 
 /** `length` letters from `index` of a text: a part of a range of letters. */
 type Part = { state: TextState; index: number; length: number };
+
+/**
+ * The parts of a range of letters (see `rangeOf` and `partsOf`), from
+ * `index` of `state` to `end` (not included) of `to`: from `index` to the
+ * end of `state`, the whole texts between (see `textsBetween`), and from the
+ * start of `to` to `end`. If `to` is in a node of another parent, only the
+ * first part if `head` (a move), and nothing if not (a delete). Nothing if
+ * `to` comes before `state`.
+ */
+function partsTo(
+  state: TextState,
+  index: number,
+  to: TextState,
+  end: number,
+  head: boolean,
+) {
+  if (to === state) return [{ state, index, length: end - index }];
+  const { node } = state;
+  const sibling = to.node === node || to.node.parent === node.parent;
+  if (!sibling && !head) return undefined;
+  const parts: Part[] = [{ state, index, length: state.length - index }];
+  if (!sibling) return parts;
+  const between = textsBetween(state, to);
+  if (!between) return undefined;
+  for (const text of between)
+    parts.push({ state: text, index: 0, length: text.length });
+  parts.push({ state: to, index: 0, length: end });
+  return parts;
+}
 
 /**
  * The letters that a move (`tag` `6`, `7`, `8`, see `moveOf`) from `first`
@@ -876,8 +910,9 @@ type Part = { state: TextState; index: number; length: number };
  *   Enter at the same place), and the move is dropped, so that it does not
  *   undo what the other replica did.
  *
- * Nothing if `first` is gone, if `last` is gone (but see above), or if
- * `last` comes before `first`.
+ * Nothing if `first` is gone (unless `8` and `last` is there: a whole text
+ * starts at the start of the text of `last`), if `last` is gone (but see
+ * above), or if `last` comes before `first`.
  */
 function partsOf(
   doc: Doc,
@@ -888,16 +923,20 @@ function partsOf(
   sourceKey: string | undefined,
   target: { state: TextState; index: number },
 ): Part[] | undefined {
-  const from = indexOf(doc, first);
+  const end = last === 0 ? undefined : indexOf(doc, last);
+  // A whole text starts at its start: if another replica deleted `first`,
+  // it is the text of `last`.
+  const from =
+    indexOf(doc, first) ??
+    (tag === 8 && end ? { ...end, index: 0 } : undefined);
   if (!from) return undefined;
-  const end = last === 0 ? from : indexOf(doc, last);
   const inSource = (at: { state: TextState }) =>
     at.state.key === sourceKey && nodeRef(at.state.node) === source;
   const firstInSource = inSource(from);
   // Without `last`, a `7` or `8` takes one text (see `moveTo`; one letter
   // names `last`): it goes to the end of the text that has `first` now.
   const toEnd = last === 0 ? tag !== 6 : end ? inSource(end) : firstInSource;
-  const to = end ?? (toEnd ? from : undefined);
+  const to = (last === 0 ? from : end) ?? (toEnd ? from : undefined);
   if (!to || (to.state === from.state && to.index < from.index))
     return undefined;
   if (tag === 7 && !firstInSource && from.index === 0) return undefined;
@@ -909,18 +948,7 @@ function partsOf(
   else if (tag === 8 && from.state === target.state && target.index <= index)
     index = target.index;
   const length = toEnd ? to.state.length : to.index + 1;
-  if (to.state === state) return [{ state, index, length: length - index }];
-  const head = { state, index, length: state.length - index };
-  const { node } = state;
-  if (to.state.node !== node && to.state.node.parent !== node.parent)
-    return [head];
-  const between = textsBetween(state, to.state);
-  if (!between) return undefined;
-  const parts = [head];
-  for (const text of between)
-    parts.push({ state: text, index: 0, length: text.length });
-  parts.push({ state: to.state, index: 0, length });
-  return parts;
+  return partsTo(state, index, to.state, length, true);
 }
 
 /** No text keys: a node type without texts. */
@@ -1209,9 +1237,9 @@ export class TextMethods {
 
   /**
    * Inserts `nodes` right after this text's node, following its letter at
-   * `index`: on a replica where another replica moved that letter to the
-   * text of a sibling node (one it inserted at the same time), they go right
-   * after that node instead. An editor whose text nodes split a text by
+   * `index`: on a replica where another replica moved that letter to
+   * another text (of a node it inserted at the same time, or of another
+   * parent), they go right after that text's node instead. An editor whose text nodes split a text by
    * format (Lexical) inserts the new ones this way, so that two people who
    * split the same text at the same time keep the order of its letters.
    * The node must be in the document.
@@ -1291,8 +1319,8 @@ const engine: TextEngine = {
   },
 
   delete: (doc, start, end) => {
-    const range = rangeOf(doc, start, end);
-    if (range) deleteLetters(range.state, range.index, range.length);
+    for (const part of rangeOf(doc, start, end) ?? [])
+      deleteLetters(part.state, part.index, part.length);
   },
 
   holder: (doc, id) => find(doc, id)?.run.owner.node,
