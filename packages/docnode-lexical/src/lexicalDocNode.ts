@@ -120,7 +120,10 @@ export function $serializedOf(docNode: LexicalDocNode): SerializedPartialNode {
   return json;
 }
 
-/** The JSON of a DocNode that is not in `j`, without its text or children. */
+/**
+ * The JSON of a DocNode, without its text or children. Each value is a copy
+ * (see `toJson`): Lexical can keep it, and change it.
+ */
 function propsOf(docNode: LexicalDocNode): SerializedPartialNode {
   const props = docNode.additionalState;
   const json: SerializedPartialNode = { type: docNode.state.k.get() };
@@ -128,11 +131,25 @@ function propsOf(docNode: LexicalDocNode): SerializedPartialNode {
   for (const key of props.keys()) {
     const [inState, name] = placeOf(key);
     const value = valueOf(toJson(props.get(key)) ?? null);
-    if (inState) (nodeState ??= {})[name] = value;
-    else json[name] = value;
+    setOwn(inState ? (nodeState ??= {}) : json, name, value);
   }
   if (nodeState) json.$ = nodeState;
   return json;
+}
+
+/**
+ * Sets `name` of `object` as a prop of its own: `object.__proto__ = value`
+ * would set its prototype instead.
+ */
+function setOwn(object: Record<string, unknown>, name: string, value: Json) {
+  if (name !== "__proto__") object[name] = value;
+  else
+    Object.defineProperty(object, name, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
 }
 
 /** Whether nodes of `type` are `TextNode`s in the current editor. */
@@ -182,24 +199,22 @@ export function writeLexicalJson(
 }
 
 /**
- * `value` as JSON stores it: without the `undefined` props of its objects,
- * and `null` for an `undefined` in an array, as JSON.stringify does.
- * `undefined` for a value JSON cannot store (`undefined`, a function, a
- * symbol, a bigint).
+ * `value` as JSON stores it, a copy made with JSON.stringify and JSON.parse:
+ * a Date is its ISO string, a hole in a list is `null`, and every prop is
+ * the object's own, `__proto__` too. `undefined` for a value JSON cannot
+ * store (`undefined`, a function, a symbol, a bigint): in a list it is
+ * `null`, and an object leaves it out, as JSON.stringify does.
  */
 function toJson(value: unknown): Json | undefined {
-  if (value === null || typeof value === "string" || typeof value === "boolean")
-    return value;
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  if (Array.isArray(value)) return value.map((item) => toJson(item) ?? null);
-  if (typeof value !== "object") return undefined;
-  const object: Record<string, Json> = {};
-  for (const [name, item] of Object.entries(value)) {
-    const stored = toJson(item);
-    if (stored !== undefined) object[name] = stored;
-  }
-  return object;
+  const text = JSON.stringify(value, withoutBigInts);
+  return text === undefined ? undefined : parseJson(text);
 }
+
+/** JSON.stringify writes no bigint, as it writes no function or symbol. */
+const withoutBigInts = (_name: string, value: unknown) =>
+  typeof value === "bigint" ? undefined : value;
+
+const parseJson: (text: string) => Json = JSON.parse;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

@@ -31,6 +31,7 @@ import {
   createPeers,
   editorJsonOf,
   serverOrder,
+  type Peer,
   stateKeysSent,
   storedAt,
   sync,
@@ -192,6 +193,40 @@ class LevelNode extends ParagraphNode {
   }
 }
 
+/** A custom element with a prop named `__proto__`, as JSON.parse can give. */
+class ProtoNode extends ElementNode {
+  __value: unknown = "";
+
+  static override getType() {
+    return "proto";
+  }
+
+  static override clone(node: ProtoNode) {
+    const clone = new ProtoNode(node.__key);
+    clone.__value = node.__value;
+    return clone;
+  }
+
+  static override importJSON(json: SerializedElementNode) {
+    return new ProtoNode().updateFromJSON(json);
+  }
+
+  override updateFromJSON(json: LexicalUpdateJSON<SerializedElementNode>) {
+    const self = super.updateFromJSON(json).getWritable();
+    self.__value = Object.getOwnPropertyDescriptor(json, "__proto__")?.value;
+    return self;
+  }
+
+  override exportJSON(): SerializedElementNode {
+    const json = super.exportJSON();
+    Object.defineProperty(json, "__proto__", {
+      value: this.getLatest().__value,
+      enumerable: true,
+    });
+    return json;
+  }
+}
+
 /** "MIXED" as "MiXeD": each other letter in lower case. */
 const mixedCase = (text: string) =>
   [...text]
@@ -215,6 +250,15 @@ class MixedNode extends TextNode {
   override exportJSON(): SerializedTextNode {
     return { ...super.exportJSON(), text: mixedCase(this.getTextContent()) };
   }
+}
+
+/** The data of the `DataNode` at `index` of the root, in the peer's editor. */
+function dataAt(peer: Peer, index: number) {
+  return peer.editor.getEditorState().read(() => {
+    const node = $getRoot().getChildAtIndex(index);
+    if (!(node instanceof DataNode)) throw new Error("No data node");
+    return node.__data;
+  });
 }
 
 /** Every core node, with props that are not their usual values. */
@@ -389,6 +433,51 @@ describe("each prop of a Lexical node has a key of its own", () => {
       stored.map((data) => ({ data })),
     );
     expect(editorJsonOf(b!, nodes)).toStrictEqual(editorJsonOf(a!, nodes));
+  });
+
+  test("a Date is stored as its ISO string, as JSON.stringify writes it", () => {
+    const nodes = [DataNode];
+    const [a, b] = createPeers(() => undefined, 2, nodes);
+    update(a!, () => $getRoot().append(new DataNode(new Date(0))));
+    sync([a!, b!]);
+    const iso = "1970-01-01T00:00:00.000Z";
+    expect(storedAt(a!, 0)).toMatchObject({ k: "data", data: iso });
+    expect(dataAt(b!, 0)).toBe(iso);
+  });
+
+  test("a list with holes is stored with nulls, and a change of them is sent", () => {
+    const nodes = [DataNode];
+    const [a, b] = createPeers(() => undefined, 2, nodes);
+    update(a!, () => $getRoot().append(new DataNode(new Array(2))));
+    sync([a!, b!]);
+    expect(storedAt(a!, 0)).toMatchObject({ k: "data", data: [null, null] });
+    update(a!, () => {
+      const node = $getRoot().getFirstChild();
+      if (node instanceof DataNode) node.getWritable().__data = [1, null];
+    });
+    sync([a!, b!]);
+    expect(dataAt(b!, 0)).toStrictEqual([1, null]);
+  });
+
+  test("a prop named __proto__ is kept, in a value and as a prop", () => {
+    const nodes = [DataNode, ProtoNode];
+    const data: unknown = JSON.parse('{"__proto__": {"a": 1}}');
+    const [a, b] = createPeers(() => undefined, 2, nodes);
+    update(a!, () => {
+      const proto = new ProtoNode();
+      proto.__value = "own";
+      $getRoot().append(new DataNode(data), proto);
+    });
+    sync([a!, b!]);
+    expect(dataAt(b!, 0)).toStrictEqual(data);
+    expect(Object.getOwnPropertyNames(dataAt(b!, 0))).toStrictEqual([
+      "__proto__",
+    ]);
+    b!.editor.getEditorState().read(() => {
+      const proto = $getRoot().getChildAtIndex(1);
+      expect(proto instanceof ProtoNode && proto.__value).toBe("own");
+      expect(Object.getPrototypeOf(proto)).toBe(ProtoNode.prototype);
+    });
   });
 
   test("a text node stores the text its JSON writes", () => {
