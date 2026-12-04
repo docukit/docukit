@@ -1,7 +1,6 @@
 import {
   defineNode,
   defineState,
-  dynamicKeys,
   string,
   text,
   type DocConfig,
@@ -21,29 +20,26 @@ import {
 /**
  * A Lexical node, stored from its compact JSON (`exportJSON(true)`), which
  * leaves out each prop at its default (parsing restores it):
- * - `y`: its `type` (`text` is the default).
+ * - `k`: its `type` (`text` is the default).
  * - `t`: the text of a `TextNode`, so that the edits of several people to
  *   the same text node all stay (see `text()`).
- * - `p`: each other prop under its own name (see `keyOfProp`), and each
- *   NodeState key as `$` and its name. Two people who change two props, or
+ * - `additionalState`: each other prop under its own name (see
+ *   `keyOfProp`), and each NodeState key as `$` and its name. Two people who change two props, or
  *   two NodeState keys, of a node both keep theirs. Nothing here knows the
  *   props of a node: custom nodes and NodeState sync the same way.
  */
 export const LexicalDocNode = defineNode({
   type: "l",
-  state: {
-    t: text(),
-    y: string("text"),
-    // `unknown`: the immutable type of any JSON is too deep for TypeScript.
-    // The values are JSON (see `toJson`), and `null` is the default.
-    p: dynamicKeys(defineState({ fromJSON: (json): unknown => json ?? null })),
-  },
+  state: { t: text(), k: string("text") },
+  // `unknown`: the immutable type of any JSON is too deep for TypeScript.
+  // The values are JSON (see `toJson`), and `null` is the default.
+  additionalState: defineState({ fromJSON: (json): unknown => json ?? null }),
 });
 
 type LexicalDocNode = DocNode<typeof LexicalDocNode>;
 
 /** The keys of `LexicalDocNode` that are not props. */
-const OWN_KEYS = new Set(["t", "y"]);
+const OWN_KEYS = new Set(["t", "k"]);
 
 /**
  * The key of a prop: its name, or `_` and its name for a name that is one of
@@ -66,7 +62,7 @@ function placeOf(key: string): [state: boolean, name: string] {
 }
 
 /**
- * A value as `p` stores it. `null` is a prop at its default, which compact
+ * A value as `additionalState` stores it. `null` is a prop at its default, which compact
  * JSON leaves out: a `null` that is not the default is `[]`, and a list that
  * could be read as one of those (`[]`, or one list) is in a list of its own.
  */
@@ -127,12 +123,12 @@ export function $serializedOf(docNode: LexicalDocNode): SerializedPartialNode {
 
 /** The JSON of a DocNode that is not in `j`, without its text or children. */
 function propsOf(docNode: LexicalDocNode): SerializedPartialNode {
-  const { y, p } = docNode.state;
-  const json: SerializedPartialNode = { type: y.get() };
+  const props = docNode.additionalState;
+  const json: SerializedPartialNode = { type: docNode.state.k.get() };
   let nodeState: Record<string, Json> | undefined;
-  for (const key of p.keys()) {
+  for (const key of props.keys()) {
     const [inState, name] = placeOf(key);
-    const value = valueOf(toJson(p.get(key)) ?? null);
+    const value = valueOf(toJson(props.get(key)) ?? null);
     if (inState) (nodeState ??= {})[name] = value;
     else json[name] = value;
   }
@@ -163,7 +159,7 @@ export function writeLexicalJson(
 ) {
   const { state } = docNode;
   const json = lexicalNode.exportJSON(true);
-  if (state.y.get() !== json.type) state.y.set(json.type);
+  if (state.k.get() !== json.type) state.k.set(json.type);
   const props = new Map<string, Json>();
   for (const [name, value] of Object.entries(json)) {
     if (name === "type" || name === "children" || name === "$slots") continue;
@@ -179,10 +175,11 @@ export function writeLexicalJson(
     const stored = toJson(value);
     if (stored !== undefined) props.set(keyOfProp(name), storedValue(stored));
   }
-  const { p } = state;
+  const additional = docNode.additionalState;
   for (const [key, value] of props)
-    if (!equalJson(p.get(key), value)) p.set(key, value);
-  for (const key of p.keys()) if (!props.has(key)) p.set(key, null);
+    if (!equalJson(additional.get(key), value)) additional.set(key, value);
+  for (const key of additional.keys())
+    if (!props.has(key)) additional.set(key, null);
 }
 
 /**

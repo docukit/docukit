@@ -92,12 +92,12 @@ describe("docnode to lexical", () => {
       [
         [
           "l",
-          { y: '"paragraph"', direction: '"ltr"' },
+          { k: '"paragraph"', direction: '"ltr"' },
           [["l", { t: '"Hello, world!"' }]],
         ],
         [
           "l",
-          { y: '"paragraph"', direction: '"ltr"' },
+          { k: '"paragraph"', direction: '"ltr"' },
           [["l", { t: '"Hello, world!"' }]],
         ],
       ],
@@ -237,7 +237,7 @@ describe("lexical to docnode sync", () => {
     // Should sync to DocNode synchronously
     expect(doc.root.first).toBeDefined();
     const docChild = doc.root.first;
-    expect(docChild?.is(LexicalDocNode) && docChild.state.y.get()).toBe(
+    expect(docChild?.is(LexicalDocNode) && docChild.state.k.get()).toBe(
       "paragraph",
     );
   });
@@ -307,7 +307,7 @@ describe("lexical to docnode sync", () => {
     expect(docParagraph?.is(LexicalDocNode)).toBe(true);
 
     // Only what is not Lexical's usual value is stored.
-    expect(docParagraph?.toJSON()[2]).toStrictEqual({ y: "paragraph" });
+    expect(docParagraph?.toJSON()[2]).toStrictEqual({ k: "paragraph" });
     const docText = docParagraph?.first;
     expect(docText?.is(LexicalDocNode)).toBe(true);
     expect(docText?.toJSON()[2]).toStrictEqual({ t: "Hello, world!" });

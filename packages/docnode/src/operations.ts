@@ -28,7 +28,7 @@ export function stateKeyToJson(node: DocNode, key: string): Json {
 
 /**
  * The definition of a state key of a type: a declared key's, or for another
- * key the definition of its `dynamicKeys()`, if it has one.
+ * key the type's `additionalState`, if it has one.
  */
 export function definitionOf(
   definition: ResolvedNodeDefinition,
@@ -36,7 +36,7 @@ export function definitionOf(
 ): StateDefinition | undefined {
   return Object.hasOwn(definition.state, key)
     ? definition.state[key]
-    : definition.dynamic?.definition;
+    : definition.additional?.definition;
 }
 
 /** The JSON of the default of a state key of a type (see `definitionOf`). */
@@ -46,7 +46,7 @@ export function defaultJsonOf(
 ): Json | undefined {
   return Object.hasOwn(definition.defaultJson, key)
     ? definition.defaultJson[key]
-    : definition.dynamic?.defaultJson;
+    : definition.additional?.defaultJson;
 }
 
 /**
@@ -418,12 +418,12 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
     if (!node) continue;
     const insertedInSameTransaction = doc["_diff"].inserted.has(id);
     const definition = doc["_resolvedNodeDefs"].get(node.type)!;
-    const { textKeys, dynamic } = definition;
+    const { textKeys, additional } = definition;
     for (const key in state) {
       // A text changes only through its letters (see `text.ts`).
       if (textKeys?.includes(key)) continue;
-      if (dynamic && !Object.hasOwn(definition.state, key))
-        dynamic.names.add(key);
+      if (additional && !Object.hasOwn(definition.state, key))
+        additional.names.add(key);
       const value = state[key]!;
       // The state of a node inserted in this transaction is part of its
       // creation and needs no inverse: the inverse operation is a delete.

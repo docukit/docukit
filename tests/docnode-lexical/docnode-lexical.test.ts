@@ -81,12 +81,12 @@ describe("docnode to lexical", () => {
       [
         [
           "l",
-          { y: '"paragraph"', direction: '"ltr"' },
+          { k: '"paragraph"', direction: '"ltr"' },
           [["l", { t: '"Hello, world!"' }]],
         ],
         [
           "l",
-          { y: '"paragraph"', direction: '"ltr"' },
+          { k: '"paragraph"', direction: '"ltr"' },
           [["l", { t: '"Hello, world!"' }]],
         ],
       ],

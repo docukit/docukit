@@ -2,7 +2,6 @@ import { describe, expect, expectTypeOf, test } from "vitest";
 import {
   Doc,
   defineNode,
-  dynamicKeys,
   number,
   string,
   text,
@@ -12,13 +11,16 @@ import { applyInServerOrder, checkUndoManager, readable } from "./utils.js";
 
 const Shape = defineNode({
   type: "shape",
-  state: { name: string(""), props: dynamicKeys(number(0)) },
+  state: { name: string("") },
+  additionalState: number(0),
 });
+
+const Plain = defineNode({ type: "plain", state: { name: string("") } });
 
 const config = {
   id: "01kc52hq2wb2tqdx9yeh0r5k4t",
   type: "root",
-  extensions: [{ nodes: [Shape] }],
+  extensions: [{ nodes: [Shape, Plain] }],
 } satisfies DocConfig;
 
 /** A document with one shape, saved. */
@@ -35,14 +37,15 @@ const shapeOf = (doc: Doc) => {
   return node;
 };
 
-describe("dynamicKeys", () => {
-  test("reaches any name with the definition of its keys", () => {
+describe("additionalState", () => {
+  test("reaches any name with the definition of the type", () => {
     const doc = new Doc(config);
     checkUndoManager(2, doc, () => {
       const shape = doc.createNode(Shape);
       doc.root.append(shape);
-      const { props } = shape.state;
+      const props = shape.additionalState;
       expectTypeOf(props.get("width")).toEqualTypeOf<number>();
+      expectTypeOf(shape.state.name.get()).toEqualTypeOf<string>();
       expect(props.get("width")).toBe(0);
       expect(props.keys()).toStrictEqual([]);
       props.set("width", 10);
@@ -56,16 +59,24 @@ describe("dynamicKeys", () => {
     });
   });
 
+  test("a type without it cannot use it", () => {
+    const plain = new Doc(config).createNode(Plain);
+    expectTypeOf<typeof plain.additionalState>().toBeNever();
+    expect(() => plain.additionalState).toThrowError(
+      "Node type 'plain' has no additionalState.",
+    );
+  });
+
   test("two people who set two names both keep theirs", () => {
     const { server, replicas } = applyInServerOrder(
       config,
       savedShape(),
-      (doc) => shapeOf(doc).state.props.set("width", 10),
-      (doc) => shapeOf(doc).state.props.set("height", 5),
+      (doc) => shapeOf(doc).additionalState.set("width", 10),
+      (doc) => shapeOf(doc).additionalState.set("height", 5),
     );
     for (const doc of [server, ...replicas]) {
-      expect(shapeOf(doc).state.props.get("width")).toBe(10);
-      expect(shapeOf(doc).state.props.get("height")).toBe(5);
+      expect(shapeOf(doc).additionalState.get("width")).toBe(10);
+      expect(shapeOf(doc).additionalState.get("height")).toBe(5);
     }
   });
 
@@ -73,18 +84,18 @@ describe("dynamicKeys", () => {
     const doc = new Doc(config);
     const shapes = [doc.createNode(Shape), doc.createNode(Shape)];
     doc.root.append(...shapes);
-    shapes[0]!.state.props.set("width", 10);
-    shapes[1]!.state.props.set("width", 20);
+    shapes[0]!.additionalState.set("width", 10);
+    shapes[1]!.additionalState.set("width", 20);
     shapes[1]!.state.name.set("box");
     doc.forceCommit();
     const json = doc.toJSON();
     expect(readable(json)[2]).toStrictEqual([["shape", "name", "width"]]);
     const loaded = Doc.fromJSON(config, json);
     loaded.forceCommit();
-    expect(shapeOf(loaded).state.props.get("width")).toBe(10);
+    expect(shapeOf(loaded).additionalState.get("width")).toBe(10);
     expect(loaded.toJSON()).toStrictEqual(json);
     // A name no node has any more is left out of the next load's types.
-    for (const shape of shapes) shape.state.props.set("width", 0);
+    for (const shape of shapes) shape.additionalState.set("width", 0);
     doc.forceCommit();
     const reloaded = Doc.fromJSON(config, doc.toJSON());
     reloaded.forceCommit();
@@ -93,9 +104,9 @@ describe("dynamicKeys", () => {
   });
 
   test("a name is not a declared key, nor a key every object has", () => {
-    const { props } = new Doc(config).createNode(Shape).state;
+    const props = new Doc(config).createNode(Shape).additionalState;
     expect(() => props.set("name", 1)).toThrowError(
-      "'name' is a declared key of the node type: it is not one of its dynamic keys.",
+      "'name' is a declared key of node type 'shape': it is not additional state.",
     );
     expect(() => props.get("toString")).toThrowError(
       "Invalid state key: 'toString' is a key that every object has.",
@@ -104,7 +115,7 @@ describe("dynamicKeys", () => {
 
   test("a stored document cannot give a name that every object has", () => {
     const doc = Doc.fromJSON(config, savedShape());
-    shapeOf(doc).state.props.set("width", 10);
+    shapeOf(doc).additionalState.set("width", 10);
     doc.forceCommit();
     const json = doc.toJSON();
     if (json.length === 2) throw new Error("Expected the long form");
@@ -116,28 +127,15 @@ describe("dynamicKeys", () => {
   });
 
   test("a type has at most one, and it is not a text", () => {
-    const Twice = defineNode({
-      type: "twice",
-      state: { a: dynamicKeys(number(0)), b: dynamicKeys(number(0)) },
-    });
+    const Other = defineNode({ type: "shape", additionalState: number(0) });
     expect(
-      () => new Doc({ type: "root", extensions: [{ nodes: [Twice] }] }),
-    ).toThrowError("Node type 'twice' has two keys of dynamicKeys(): a and b.");
-    const Texts = defineNode({
-      type: "texts",
-      state: { a: dynamicKeys(text()) },
-    });
+      () => new Doc({ type: "root", extensions: [{ nodes: [Shape, Other] }] }),
+    ).toThrowError("Node type 'shape' has two definitions of additionalState.");
+    const Texts = defineNode({ type: "texts", additionalState: text() });
     expect(
       () => new Doc({ type: "root", extensions: [{ nodes: [Texts] }] }),
     ).toThrowError(
-      "The key 'a' of node type 'texts' cannot be dynamicKeys(text()).",
+      "The additionalState of node type 'texts' cannot be a text().",
     );
-  });
-
-  test("its key collides with a key of another definition of the type", () => {
-    const Other = defineNode({ type: "shape", state: { props: number(0) } });
-    expect(
-      () => new Doc({ type: "root", extensions: [{ nodes: [Shape, Other] }] }),
-    ).toThrowError(/share the state property props/);
   });
 });

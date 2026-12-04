@@ -106,3 +106,24 @@ counter.state.value.increment(3);
 counter.state.value.decrement();
 counter.state.value.get(); // 2
 ```
+
+## Additional State
+
+When a node type cannot list all its keys ahead of time, `additionalState` gives one definition for every key that `state` does not declare. Each name is a key of its own: two people who set two different names both keep theirs.
+
+```ts
+const Shape = defineNode({
+  type: "shape",
+  state: { name: string("") },
+  additionalState: number(0),
+});
+
+const shape = doc.createNode(Shape);
+shape.additionalState.set("width", 10);
+shape.additionalState.get("width"); // 10
+shape.additionalState.get("height"); // 0 (the default)
+shape.additionalState.keys(); // ["width"]
+shape.additionalState.set("width", 0); // the default removes it
+```
+
+A name cannot be a key declared in `state`, nor a key every object has (such as `toString`). `additionalState` cannot be a `text()`. Nodes whose type has no `additionalState` cannot use it.

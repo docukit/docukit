@@ -153,12 +153,12 @@ class DataNode extends ElementNode {
 
 /**
  * A custom element declared with a schema, as Lexical 0.51 added: its
- * compact JSON leaves out each prop at its default. `y` is also the name of
+ * compact JSON leaves out each prop at its default. `k` is also the name of
  * a key of the binding's own.
  */
 class PinNode extends ElementNode {
   __x = 0;
-  __y = 0;
+  __k = 0;
   __label = "";
 
   override $config() {
@@ -166,7 +166,7 @@ class PinNode extends ElementNode {
       extends: ElementNode,
       json: nodeSchema<PinNode>()({
         x: withField(numberValue(), { field: "__x" }),
-        y: withField(numberValue(), { field: "__y" }),
+        k: withField(numberValue(), { field: "__k" }),
         label: withField(stringValue(), { field: "__label" }),
       }),
     });
@@ -242,11 +242,11 @@ describe("each prop of a Lexical node has a key of its own", () => {
 
   test("only what is not Lexical's usual value is stored, under Lexical's names", () => {
     const [a] = createPeers($buildCoreNodes, 1);
-    expect(storedAt(a!, 0)).toStrictEqual({ y: "heading", tag: "h2" });
+    expect(storedAt(a!, 0)).toStrictEqual({ k: "heading", tag: "h2" });
     expect(storedAt(a!, 0, 0)).toStrictEqual({ t: "Title" });
     // A paragraph writes the format and style of its first text.
     expect(storedAt(a!, 2)).toStrictEqual({
-      y: "paragraph",
+      k: "paragraph",
       direction: "rtl",
       format: "center",
       indent: 2,
@@ -261,22 +261,22 @@ describe("each prop of a Lexical node has a key of its own", () => {
       style: "color: red",
     });
     expect(storedAt(a!, 2, 3)).toStrictEqual({
-      y: "link",
+      k: "link",
       url: "https://a.com",
       rel: "noopener",
       target: "_blank",
       title: "A",
     });
     expect(storedAt(a!, 2, 5)).toStrictEqual({
-      y: "autolink",
+      k: "autolink",
       url: "https://c.com",
       isUnlinked: true,
     });
-    expect(storedAt(a!, 2, 6)).toStrictEqual({ y: "mark", ids: ["c1", "c2"] });
+    expect(storedAt(a!, 2, 6)).toStrictEqual({ k: "mark", ids: ["c1", "c2"] });
     // A numbered list is the default, and its tag comes from its type.
-    expect(storedAt(a!, 3)).toStrictEqual({ y: "list", start: 3 });
-    expect(storedAt(a!, 3, 1)).toStrictEqual({ y: "listitem", value: 4 });
-    expect(storedAt(a!, 4, 0)).toStrictEqual({ y: "listitem", checked: true });
+    expect(storedAt(a!, 3)).toStrictEqual({ k: "list", start: 3 });
+    expect(storedAt(a!, 3, 1)).toStrictEqual({ k: "listitem", value: 4 });
+    expect(storedAt(a!, 4, 0)).toStrictEqual({ k: "listitem", checked: true });
   });
 
   test("a custom node declared with a schema syncs, and stores only what is not its default", () => {
@@ -285,13 +285,13 @@ describe("each prop of a Lexical node has a key of its own", () => {
     update(a!, () => {
       const pin = new PinNode();
       pin.__x = 3;
-      pin.__y = 5;
+      pin.__k = 5;
       $getRoot().append(pin, new PinNode());
     });
     sync([a!, b!]);
-    // `_y`: `y` is the key of the type.
-    expect(storedAt(a!, 0)).toStrictEqual({ y: "pin", x: 3, _y: 5 });
-    expect(storedAt(a!, 1)).toStrictEqual({ y: "pin" });
+    // `_k`: `k` is the key of the type.
+    expect(storedAt(a!, 0)).toStrictEqual({ k: "pin", x: 3, _k: 5 });
+    expect(storedAt(a!, 1)).toStrictEqual({ k: "pin" });
     expect(editorJsonOf(b!, nodes)).toStrictEqual(editorJsonOf(a!, nodes));
   });
 
@@ -311,7 +311,7 @@ describe("each prop of a Lexical node has a key of its own", () => {
       if (pin instanceof PinNode) pin.getWritable().__label = "home";
     });
     sync([a!, b!]);
-    expect(storedAt(a!, 0)).toStrictEqual({ y: "pin", x: 7, label: "home" });
+    expect(storedAt(a!, 0)).toStrictEqual({ k: "pin", x: 7, label: "home" });
     expect(editorJsonOf(b!, nodes)).toStrictEqual(editorJsonOf(a!, nodes));
   });
 
@@ -326,7 +326,7 @@ describe("each prop of a Lexical node has a key of its own", () => {
     sync([a!, b!]);
     // It ignores the compact form: its `null` direction is `[]`.
     expect(storedAt(a!, 0)).toStrictEqual({
-      y: "banner",
+      k: "banner",
       color: "red",
       direction: [],
       format: "",
@@ -343,7 +343,7 @@ describe("each prop of a Lexical node has a key of its own", () => {
     update(a!, () => $getRoot().append(new CardNode("Saved title")));
     sync([a!, b!]);
     expect(storedAt(a!, 0)).toMatchObject({
-      y: "card",
+      k: "card",
       meta: { title: "Saved title" },
     });
     expect(editorJsonOf(b!, nodes)).toStrictEqual(editorJsonOf(a!, nodes));
@@ -390,7 +390,7 @@ describe("each prop of a Lexical node has a key of its own", () => {
     sync([a!, b!]);
     expect(editorJsonOf(b!)).toStrictEqual(editorJsonOf(a!));
     expect(storedAt(a!, 0)).toStrictEqual({
-      y: "paragraph",
+      k: "paragraph",
       format: "center",
       indent: 2,
       textFormat: 1,
@@ -419,14 +419,14 @@ describe("each prop of a Lexical node has a key of its own", () => {
     update(b!, () => $setState($paragraphAt(0), sizeState, 2));
     sync([a!, b!]);
     expect(storedAt(a!, 0)).toStrictEqual({
-      y: "paragraph",
+      k: "paragraph",
       $color: "red",
       $size: 2,
     });
     expect(editorJsonOf(b!)).toStrictEqual(editorJsonOf(a!));
     update(b!, () => $setState($paragraphAt(0), colorState, ""));
     sync([a!, b!]);
-    expect(storedAt(a!, 0)).toStrictEqual({ y: "paragraph", $size: 2 });
+    expect(storedAt(a!, 0)).toStrictEqual({ k: "paragraph", $size: 2 });
     expect(editorJsonOf(b!)).toStrictEqual(editorJsonOf(a!));
   });
 
@@ -444,10 +444,10 @@ describe("each prop of a Lexical node has a key of its own", () => {
     };
     update(a!, () => $setState($level(), sizeState, 3));
     sync([a!, b!]);
-    expect(storedAt(a!, 0)).toStrictEqual({ y: "level", size: 3 });
+    expect(storedAt(a!, 0)).toStrictEqual({ k: "level", size: 3 });
     update(a!, () => $setState($level(), sizeState, 0));
     sync([a!, b!]);
-    expect(storedAt(a!, 0)).toStrictEqual({ y: "level" });
+    expect(storedAt(a!, 0)).toStrictEqual({ k: "level" });
     b!.editor.getEditorState().read(() => {
       expect($getState($level(), sizeState)).toBe(0);
     });

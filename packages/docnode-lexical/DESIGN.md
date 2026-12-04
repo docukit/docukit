@@ -265,8 +265,9 @@ Operations: 2 updates
 
 ```typescript
 export const LexicalDocNode = defineNode({
-  state: { j: defineState({ fromJSON: (json) => json ?? {} }) },
   type: "l",
+  state: { t: text(), k: string("text") }, // text, kind (Lexical `type`)
+  additionalState: defineState({ fromJSON: (json): unknown => json ?? null }),
 });
 ```
 
@@ -323,7 +324,7 @@ const LexicalDocNodeExtension: Extension = {
       // E.g., root must have at least one paragraph
       if (doc.root.children.length === 0) {
         const paragraph = doc.createNode(LexicalDocNode);
-        paragraph.state.y.set("paragraph");
+        paragraph.state.k.set("paragraph");
         doc.root.append(paragraph);
       }
     });
@@ -335,15 +336,15 @@ const LexicalDocNodeExtension: Extension = {
 
 The binding stores Lexical's compact JSON (`exportJSON(true)`, Lexical 0.51+),
 which leaves out each prop at its default (parsing restores it). It knows no
-Lexical prop: each prop is a key of its own (`dynamicKeys()` of DocNode).
+Lexical prop: each prop is a key of its own (`additionalState` of DocNode).
 
 ```typescript
 // Lexical → DocNode (see writeLexicalJson)
 const { type, text, ...props } = lexicalNode.exportJSON(true);
-docNode.state.y.set(type); // `text` is the default
+docNode.state.k.set(type); // `text` is the default
 docNode.state.t.set(text); // a text(): concurrent edits merge
-docNode.state.p.set("format", 1); // each prop under Lexical's own name
-docNode.state.p.set("$color", "red"); // each NodeState key as `$` and its name
+docNode.additionalState.set("format", 1); // each prop under Lexical's own name
+docNode.additionalState.set("$color", "red"); // each NodeState key as `$` and its name
 
 // DocNode → Lexical (see $serializedOf)
 const lexicalNode = $parseSerializedNode({ type, text, ...props });

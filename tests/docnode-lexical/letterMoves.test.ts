@@ -291,8 +291,8 @@ describe("text nodes that Lexical merges while it applies a change", () => {
     const two = c!.doc.root.first!.last!;
     const added = c!.doc.createNode(LexicalDocNode);
     if (!two.is(LexicalDocNode)) throw new Error("Expected a text DocNode");
-    for (const key of two.state.p.keys())
-      added.state.p.set(key, two.state.p.get(key));
+    for (const key of two.additionalState.keys())
+      added.additionalState.set(key, two.additionalState.get(key));
     added.state.t.insert(0, "new");
     two.insertAfter(added);
     two.move(c!.doc.root.last!, "append");

@@ -17,7 +17,9 @@ describe("the text of a text node is a text()", () => {
     typeAt(a!, 5, 5, "!");
     const node = a!.doc.root.first!.first!;
     expect(node.is(LexicalDocNode) && node.state.t.get()).toBe("Hello!");
-    expect(node.is(LexicalDocNode) && node.state.p.keys()).toStrictEqual([]);
+    expect(
+      node.is(LexicalDocNode) && node.additionalState.keys(),
+    ).toStrictEqual([]);
   });
 
   test("two people typing in the same text node keep both edits", () => {

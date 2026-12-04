@@ -10,7 +10,6 @@ export {
   type Diff,
   type JsonDocNode,
   type DefaultStateMethods,
-  type DynamicKeysMethods,
   type Extension,
   type ChangeEvent,
   type TransactionFlags,
@@ -18,13 +17,7 @@ export {
   type UndoManagerConfig,
 } from "../types.js";
 export { defineNode } from "../utils.js";
-export {
-  boolean,
-  number,
-  string,
-  defineState,
-  dynamicKeys,
-} from "../stateDefinitions.js";
+export { boolean, number, string, defineState } from "../stateDefinitions.js";
 export { text, type TextMethods } from "../text.js";
 export { mergeOperations, type Operations } from "../operations.js";
 export { _INTERNAL_decodeOperations } from "../wire.js";

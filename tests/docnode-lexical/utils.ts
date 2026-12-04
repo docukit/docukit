@@ -129,7 +129,7 @@ export function createPeers(
 
 /**
  * Writes the JSON of a Lexical node into a DocNode, as the binding stores
- * it: its compact JSON, with its type in `y` (but `text`), its text in `t`,
+ * it: its compact JSON, with its type in `k` (but `text`), its text in `t`,
  * and each other prop under its name.
  */
 export function setLexicalJson(
@@ -145,10 +145,10 @@ export function setLexicalJson(
     { discrete: true },
   );
   const { type, text, children: _children, ...props } = compact;
-  if (typeof type === "string" && type !== "text") docNode.state.y.set(type);
+  if (typeof type === "string" && type !== "text") docNode.state.k.set(type);
   if (typeof text === "string") docNode.state.t.set(text);
   for (const [name, value] of Object.entries(props))
-    docNode.state.p.set(name, value);
+    docNode.additionalState.set(name, value);
 }
 
 /** An editor that reads JSON for `setLexicalJson`. */

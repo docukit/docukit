@@ -1,11 +1,9 @@
 import {
   type StateDefinition,
   type DefaultStateMethods,
-  type DynamicKeysMethods,
   type Json,
   type DefaultJ,
 } from "./types.js";
-import { dynamicDefinitions } from "./utils.js";
 
 export const string = (defaultValue: string) =>
   defineState({
@@ -16,38 +14,6 @@ export const number = (defaultValue: number) =>
   defineState({
     fromJSON: (json) => (typeof json === "number" ? json : defaultValue),
   });
-
-/**
- * A key that reaches the keys a node type does not declare: any name, each
- * value read and written with `definition`. Each name is a key of its own,
- * so two people who change two names both keep theirs, and a stored
- * document writes each name once for its type. The key itself has no value.
- *
- * A type has at most one. A name cannot be one of the type's declared keys,
- * nor a key that every object has (`toString`, `__proto__`).
- *
- * @example
- * ```ts
- * const Shape = defineNode({
- *   type: "shape",
- *   state: { props: dynamicKeys(number(0)) },
- * });
- * node.state.props.set("width", 10);
- * node.state.props.get("width"); // 10
- * node.state.props.keys(); // ["width"]
- * ```
- */
-export function dynamicKeys<V, J extends Json, M>(
-  definition: StateDefinition<V, J, M>,
-): StateDefinition<0, 0, DynamicKeysMethods<V>> {
-  const keys: StateDefinition<0, 0, DynamicKeysMethods<V>> = {
-    // The key itself has no value: the document reads its names instead.
-    /* v8 ignore next -- @preserve */
-    fromJSON: () => 0,
-  };
-  dynamicDefinitions.set(keys, definition);
-  return keys;
-}
 
 export const boolean = (defaultValue: boolean) =>
   defineState({

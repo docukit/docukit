@@ -17,8 +17,8 @@ import {
   type TransactionFlags,
   type StateDefinition,
   type TextEngine,
-  type DynamicKeys,
-  type DynamicKeysMethods,
+  type AdditionalState,
+  type AdditionalStateMethods,
 } from "./types.js";
 import {
   detachRange,
@@ -31,7 +31,6 @@ import {
   ownId,
   ownKey,
   textEngines,
-  dynamicDefinitions,
 } from "./utils.js";
 import * as ops from "./operations.js";
 import { readInts, writeInts } from "./ints.js";
@@ -200,6 +199,19 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     return this.doc["_resolvedNodeDefs"]
       .get(this.type)!
       .methods(this) as NodeState.Methods<T>;
+  }
+
+  /**
+   * The keys of the node that its type does not declare in `state`, each
+   * read and written with the type's `additionalState` definition.
+   *
+   * @throws if the node's type has no `additionalState`.
+   */
+  get additionalState(): NodeState.Additional<T> {
+    const additional = this.doc["_resolvedNodeDefs"].get(this.type)!.additional;
+    if (!additional)
+      throw new Error(`Node type '${this.type}' has no additionalState.`);
+    return additional.methods(this) as NodeState.Additional<T>;
   }
 
   private _set(
@@ -736,31 +748,18 @@ export class Doc {
         defaultJson: {},
         methods: undefined as unknown as ResolvedNodeDefinition["methods"],
         textKeys: undefined,
-        dynamic: undefined,
+        additional: undefined,
       };
 
       for (const key in nodeDef.state) {
         const state = nodeDef.state[key]!;
-        if (
-          resolvedNodeDef.state[key] !== undefined ||
-          resolvedNodeDef.dynamic?.key === key
-        ) {
+        if (resolvedNodeDef.state[key] !== undefined) {
           throw new Error(
             [
               `Collision error: attempt to register 2 node definitions of type`,
               `'${nodeDef.type}' that share the state property ${key}. Remove`,
               `that and any other repeated states in either of the two node definitions.`,
             ].join(" "),
-          );
-        } else if (dynamicDefinitions.has(state)) {
-          if (resolvedNodeDef.dynamic)
-            throw new Error(
-              `Node type '${nodeDef.type}' has two keys of dynamicKeys(): ${resolvedNodeDef.dynamic.key} and ${key}.`,
-            );
-          resolvedNodeDef.dynamic = dynamicKeysOf(
-            nodeDef.type,
-            key,
-            dynamicDefinitions.get(state)!,
           );
         } else {
           resolvedNodeDef.state[key] = state;
@@ -781,6 +780,18 @@ export class Doc {
             this._textEngine = textEngine;
           }
         }
+      }
+
+      if (nodeDef.additionalState) {
+        if (resolvedNodeDef.additional)
+          throw new Error(
+            `Node type '${nodeDef.type}' has two definitions of additionalState.`,
+          );
+        resolvedNodeDef.additional = additionalStateOf(
+          nodeDef.type,
+          nodeDef.additionalState,
+          resolvedNodeDef.state,
+        );
       }
 
       this._resolvedNodeDefs.set(nodeDef.type, resolvedNodeDef);
@@ -805,16 +816,6 @@ export class Doc {
           ? (node: DocNode) => textEngine.methods(node, key)
           : stateKeyMethods(key, definition, resolvedNodeDef.defaultState[key]);
         Object.defineProperty(State.prototype, key, {
-          enumerable: true,
-          get(this: State) {
-            return methodsOf(this[STATE_NODE]);
-          },
-        });
-      }
-      const dynamic = resolvedNodeDef.dynamic;
-      if (dynamic) {
-        const methodsOf = dynamicKeysMethods(dynamic, resolvedNodeDef.state);
-        Object.defineProperty(State.prototype, dynamic.key, {
           enumerable: true,
           get(this: State) {
             return methodsOf(this[STATE_NODE]);
@@ -1347,12 +1348,12 @@ export class Doc {
 
   /**
    * A registered type as stored documents write it: its state keys in order,
-   * then the names of its `dynamicKeys()` that the document has used.
+   * then the names of its `additionalState` that the document has used.
    */
   private _storedType(name: string): StoredType {
     const definition = this._resolvedNodeDefs.get(name)!;
     const keys = Object.keys(definition.state);
-    if (definition.dynamic) keys.push(...definition.dynamic.names);
+    if (definition.additional) keys.push(...definition.additional.names);
     const textKeys = definition.textKeys;
     return {
       name,
@@ -1747,7 +1748,7 @@ export class Doc {
 
   /**
    * The definition of a stored state, which must be registered: a declared
-   * key, or a name of the type's `dynamicKeys()`, which the document then
+   * key, or a name of the type's `additionalState`, which the document then
    * has used.
    */
   private _storedStateDefinition(
@@ -1755,13 +1756,13 @@ export class Doc {
     key: string,
   ) {
     if (Object.hasOwn(definition.state, key)) return definition.state[key]!;
-    const dynamic = definition.dynamic;
-    if (!dynamic)
+    const additional = definition.additional;
+    if (!additional)
       throw new Error(
         `Attempted to create a node of type '${definition.type}' with a state that is not registered: ${key}`,
       );
-    dynamic.names.add(ownKey(key));
-    return dynamic.definition;
+    additional.names.add(ownKey(key));
+    return additional.definition;
   }
 
   /**
@@ -2027,44 +2028,35 @@ function defaultOf(definition: StateDefinition, type: string, key: string) {
   return { value, stringified, json: JSON.parse(stringified) as Json };
 }
 
-/** The key `key` of `dynamicKeys(definition)` of a node type (see `DynamicKeys`). */
-function dynamicKeysOf(
+/**
+ * The `additionalState` of a node type (see `AdditionalState`). `declared`
+ * is the type's declared keys: a name cannot be one of them. A name is a key
+ * of the node's state, set with the methods of a declared key.
+ */
+function additionalStateOf(
   type: string,
-  key: string,
   definition: StateDefinition,
-): DynamicKeys {
+  declared: Record<string, StateDefinition>,
+): AdditionalState {
   if (textEngines.has(definition))
     throw new Error(
-      `The key '${key}' of node type '${type}' cannot be dynamicKeys(text()).`,
+      `The additionalState of node type '${type}' cannot be a text().`,
     );
-  const defaults = defaultOf(definition, type, `${key}.*`);
-  return {
-    key,
-    definition,
-    defaultValue: defaults.value,
-    defaultJson: defaults.json,
-    names: new Set(),
-  };
-}
-
-/**
- * The methods of a key of `dynamicKeys()` (see `DynamicKeysMethods`). A name
- * is a key of the node's state, set with the methods of a declared key.
- */
-function dynamicKeysMethods(
-  dynamic: DynamicKeys,
-  declared: Record<string, StateDefinition>,
-) {
-  const { definition, defaultValue, defaultJson, names } = dynamic;
+  const defaults = defaultOf(definition, type, "additionalState");
+  const defaultValue = defaults.value;
+  const defaultJson = defaults.json;
+  const names = new Set<string>();
   const methodsOf = new Map<string, ReturnType<typeof defaultMethods>>();
   const checked = (name: string) => {
     if (Object.hasOwn(declared, ownKey(name)))
       throw new Error(
-        `'${name}' is a declared key of the node type: it is not one of its dynamic keys.`,
+        `'${name}' is a declared key of node type '${type}': it is not additional state.`,
       );
     return name;
   };
-  return (node: DocNode<UnsafeDefinition>): DynamicKeysMethods<unknown> => ({
+  const methods = (
+    node: DocNode<UnsafeDefinition>,
+  ): AdditionalStateMethods<unknown> => ({
     get: (name) => {
       const state = node["_state"];
       return checked(name) in state ? state[name] : defaultValue;
@@ -2083,17 +2075,13 @@ function dynamicKeysMethods(
       const state = node["_state"];
       for (const key in state) {
         if (Object.hasOwn(declared, key)) continue;
-        const json = ops.stateValueToJson(
-          node.type,
-          key,
-          definition,
-          state[key],
-        );
+        const json = ops.stateValueToJson(type, key, definition, state[key]);
         if (!equalJson(json, defaultJson)) keys.push(key);
       }
       return keys;
     },
   });
+  return { definition, defaultJson, names, methods };
 }
 
 /**
