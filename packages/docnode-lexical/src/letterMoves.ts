@@ -1,7 +1,7 @@
 import { type DocNode } from "@docukit/docnode";
 import { $getNodeByKey, $isTextNode, type NodeKey } from "lexical";
 
-import { LexicalDocNode } from "./lexicalDocNode.js";
+import { $hasTextPropsOf, LexicalDocNode } from "./lexicalDocNode.js";
 import type { KeyBinding } from "./types.js";
 
 // When Lexical splits a text node (formatting part of it, Enter in the
@@ -36,7 +36,13 @@ type Change = {
  * of `source` (from `start`), or new letters (`text`).
  */
 type Segment = { at: number } & (
-  | { source: Change; start: number; length: number }
+  | {
+      source: Change;
+      start: number;
+      length: number;
+      /** A move of one text (see `$markSplitRests`). */
+      oneText?: true;
+    }
   | { text: string }
 );
 
@@ -49,7 +55,12 @@ export type LetterMoves = {
    * The nodes that get letters of others: a new node, or one that grew and
    * keeps all of its letters. Their segments are what they got.
    */
-  receivers: { change: Change; segments: Segment[] }[];
+  receivers: {
+    change: Change;
+    segments: Segment[];
+    /** Where the first of the letters it gets is, in their old text. */
+    first: number;
+  }[];
   sources: Source[];
   /** The keys of the text nodes whose text the plan writes. */
   keys: Set<NodeKey>;
@@ -76,9 +87,77 @@ const MAX_MATCHES = 10_000;
  * letters move: then each text is written with the cursor diff.
  */
 export function $planLetterMoves(update: Update): LetterMoves | undefined {
-  const moves = plan($textChanges(update));
-  if (!moves || !rekey(moves, update.keyBinding)) return moves;
-  return plan($textChanges(update));
+  const keptAt = $keepUnformatted(update);
+  let moves = plan($textChanges(update), keptAt);
+  if (moves && rekey(moves, update.keyBinding))
+    moves = plan($textChanges(update), keptAt);
+  if (moves) $markSplitRests(moves);
+  return moves;
+}
+
+/**
+ * When Lexical formats a part of a text node, the rest after it goes, in the
+ * old format, to a new node right after it. Its move is a move of one text
+ * (`moveTo`'s `oneText`): if another person split the same text at the same
+ * time, the move does not cross their new nodes and take their letters with
+ * it. Other moves (a merge, the letters a format changes, Enter) take the
+ * letters of the siblings between (see `partsOf` in DocNode).
+ */
+function $markSplitRests(moves: LetterMoves) {
+  for (const { change, segments } of moves.receivers) {
+    const last = segments.at(-1);
+    if (change.docNode || !last || !("source" in last)) continue;
+    const { source } = last;
+    const node = $getNodeByKey(change.key);
+    const split = $getNodeByKey(source.key);
+    if (
+      source.docNode &&
+      $isTextNode(node) &&
+      $isTextNode(split) &&
+      split.isAttached() &&
+      node.getParent() === split.getParent() &&
+      last.start + last.length === source.old.length &&
+      $hasTextPropsOf(node, source.docNode)
+    )
+      last.oneText = true;
+  }
+}
+
+/**
+ * When Lexical formats the start of a text node, it keeps the start in the
+ * node and puts the rest, in the old format, in a new node. The DocNode goes
+ * to the rest instead: only the letters whose format changes move, and a
+ * format that another person gives the rest at the same time stays.
+ *
+ * Returns where the rest starts in the old text, by the key of its node: a
+ * text that repeats letters (`ABCABC`) has the rest at its start too.
+ */
+function $keepUnformatted({ doc, keyBinding, dirtyLeaves }: Update) {
+  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+  const keptAt = new Map<NodeKey, number>();
+  for (const key of dirtyLeaves) {
+    const node = $getNodeByKey(key);
+    const id = lexicalKeyToDocNodeId.get(key);
+    if (!$isTextNode(node) || id === undefined) continue;
+    const rest = node.getNextSibling();
+    if (!$isTextNode(rest) || lexicalKeyToDocNodeId.has(rest.getKey()))
+      continue;
+    const docNode = doc.getNodeById(id);
+    if (!docNode?.is(LexicalDocNode)) continue;
+    const old = docNode.state.t.get();
+    const start = node.getTextContent();
+    if (
+      old !== start + rest.getTextContent() ||
+      $hasTextPropsOf(node, docNode) ||
+      !$hasTextPropsOf(rest, docNode)
+    )
+      continue;
+    lexicalKeyToDocNodeId.delete(key);
+    lexicalKeyToDocNodeId.set(rest.getKey(), id);
+    docNodeIdToLexicalKey.set(id, rest.getKey());
+    keptAt.set(rest.getKey(), start.length);
+  }
+  return keptAt;
 }
 
 /** The dirty text nodes whose length changed, or that left the editor. */
@@ -110,15 +189,25 @@ function $textChanges({ doc, keyBinding, dirtyLeaves }: Update): Change[] {
   return changes;
 }
 
-/** Matches the letters that left texts with the ones that appeared. */
-function plan(changes: Change[]): LetterMoves | undefined {
+/**
+ * Matches the letters that left texts with the ones that appeared. `keptAt`
+ * says where the letters a text keeps start in its old text, if known (see
+ * `$keepUnformatted`).
+ */
+function plan(
+  changes: Change[],
+  keptAt: Map<NodeKey, number>,
+): LetterMoves | undefined {
   const pool: Range[] = [];
   const sources: Source[] = [];
   for (const change of changes) {
     const { old, next = "" } = change;
     if (next.length >= old.length) continue;
     // Lexical keeps the start of a text in the node it splits.
-    const start = change.next === undefined ? 0 : occurrence(old, next);
+    const start =
+      change.next === undefined
+        ? 0
+        : (keptAt.get(change.key) ?? occurrence(old, next));
     if (start < 0) continue;
     if (start > 0) pool.push({ change, start: 0, end: start });
     if (start + next.length < old.length)
@@ -148,14 +237,19 @@ function plan(changes: Change[]): LetterMoves | undefined {
       ...fill(next.slice(0, at), 0, pool),
       ...fill(next.slice(at + old.length), at + old.length, pool),
     ];
+    let first = Infinity;
     for (const segment of segments)
       if ("source" in segment) {
         moved.add(change);
         moved.add(segment.source);
+        first = Math.min(first, segment.start);
       }
-    if (moved.has(change)) receivers.push({ change, segments });
+    if (moved.has(change)) receivers.push({ change, segments, first });
   }
   if (moved.size === 0) return undefined;
+  // The letters move from left to right: a part from the middle of a text
+  // is not its last letters when it moves (see `moveLetters`).
+  receivers.sort((a, b) => a.first - b.first);
   return {
     receivers,
     sources: sources.filter((source) => moved.has(source.change)),
@@ -282,6 +376,16 @@ function rekey(moves: LetterMoves, keyBinding: KeyBinding): boolean {
 }
 
 /**
+ * The index of the last letter that the text of `key` keeps, in its text
+ * before the plan, or -1 if it keeps none or gets letters.
+ */
+export function lastKept(moves: LetterMoves, key: NodeKey): number {
+  for (const { change, kept } of moves.sources)
+    if (change.key === key) return kept.start + kept.length - 1;
+  return -1;
+}
+
+/**
  * Moves the letters of the plan, and deletes the letters a text lost that
  * no other text got. Every DocNode is in the document: new nodes are
  * inserted before, and nodes that leave are deleted after.
@@ -305,7 +409,10 @@ export function moveLetters(
   };
 
   // A receiver has its old letters, and gets the others from left to right:
-  // each segment goes where it is in its new text.
+  // each segment goes where it is in its new text. The receivers go in the
+  // order of the letters they get: only the last letters of a text are a
+  // move of its end, which also takes what others type after them (and is
+  // dropped where another replica split the text right before them).
   for (const { change, segments } of moves.receivers) {
     const target = textOf(change);
     for (const segment of segments) {
@@ -313,8 +420,14 @@ export function moveLetters(
         target.insert(segment.at, segment.text);
         continue;
       }
-      const { source, start, length } = segment;
-      textOf(source).moveTo(indexIn(source, start), length, target, segment.at);
+      const { source, start, length, oneText } = segment;
+      textOf(source).moveTo(
+        indexIn(source, start),
+        length,
+        target,
+        segment.at,
+        { oneText: oneText ?? false },
+      );
       const ranges = gone.get(source);
       if (ranges) ranges.push([start, length]);
       else gone.set(source, [[start, length]]);

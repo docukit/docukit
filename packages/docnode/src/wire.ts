@@ -36,6 +36,8 @@ import { ownId, ownKey } from "./utils.js";
 //   `count` nodes of a type, each made right after the one before (like a
 //   run of Yjs structs, or of ids in a stored document). One node is
 //   inserted as `[0, node, type, parent, prev, next]`, without the list.
+//   An insert that follows a letter (`insertNodesAfter`) has it after
+//   `next`: `[0, nodes, parent, prev, next, letter]`.
 // - The batch counts the ids it inserts, from the head on, as a stored
 //   document counts its letters: nodes and letters take the clocks of one
 //   counter (see `NodeIds`), in the order of the rows. Nodes whose ids are
@@ -90,9 +92,13 @@ import { ownId, ownKey } from "./utils.js";
 //   may type at the same time. `8` moves a whole text (Backspace at the
 //   start of a paragraph): also the letters before `first` in it. Both name
 //   that text right after the tag, `"node,key"` as in `"@node,key|text"`:
-//   `[7, "node,key", first, last, prev, next]`. A move whose letters
-//   another replica moved to other texts at the same time moves in parts,
-//   and such a delete is dropped (see `partsOf` in `text.ts`).
+//   `[7, "node,key", first, last, prev, next]`. A `7` or `8` with `last`
+//   `0` moves only the letters of the text that has `first`, to its end
+//   (`moveTo`'s `oneText`): the `0` is shorter than a letter, and needs no
+//   tag of its own (a `7` or `8` of one letter names it as `last` too). A
+//   move whose letters another replica moved to other texts at the same
+//   time moves in parts, and such a delete is dropped (see `partsOf` in
+//   `text.ts`).
 
 /** The tag of the state patch row. */
 const PATCH = 3;
@@ -306,15 +312,17 @@ function countedRowOf(
   const parent = refOf(op[2], prefix, dot, base);
   const prev = refOf(op[3], prefix, dot, base);
   const next = refOf(op[4], prefix, dot, base);
+  const after = refOf(op[5] ?? 0, prefix, dot, base);
   // One node is its type, without the list.
   if (list.length === 1) {
-    const row: [typeof COUNTED, string, NodeRef?, NodeRef?, NodeRef?] = [
-      COUNTED,
-      list[0]![1],
-      parent,
-      prev,
-      next,
-    ];
+    const row: [
+      typeof COUNTED,
+      string,
+      NodeRef?,
+      NodeRef?,
+      NodeRef?,
+      NodeRef?,
+    ] = [COUNTED, list[0]![1], parent, prev, next, after];
     return trimmed(row);
   }
   const types: (string | [string, number])[] = [];
@@ -325,13 +333,14 @@ function countedRowOf(
     types.push(count > 1 ? [type, count] : type);
     at += count;
   }
-  const row: [typeof COUNTED, typeof types, NodeRef?, NodeRef?, NodeRef?] = [
-    COUNTED,
-    types,
-    parent,
-    prev,
-    next,
-  ];
+  const row: [
+    typeof COUNTED,
+    typeof types,
+    NodeRef?,
+    NodeRef?,
+    NodeRef?,
+    NodeRef?,
+  ] = [COUNTED, types, parent, prev, next, after];
   return trimmed(row);
 }
 
@@ -402,14 +411,16 @@ function rowOf(
   const parent = refOf(op[2], prefix, dot, base);
   const prev = refOf(op[3], prefix, dot, base);
   const next = refOf(op[4], prefix, dot, base);
+  const after = refOf(op[5] ?? 0, prefix, dot, base);
   if (list.length === 1) {
-    const row: [0, NodeRef, string, NodeRef?, NodeRef?, NodeRef?] = [
+    const row: [0, NodeRef, string, NodeRef?, NodeRef?, NodeRef?, NodeRef?] = [
       0,
       refOf(list[0]![0], prefix, dot, base),
       list[0]![1],
       parent,
       prev,
       next,
+      after,
     ];
     return trimmed(row);
   }
@@ -428,12 +439,13 @@ function rowOf(
     nodes.push(count > 1 ? [ref, type, count] : [ref, type]);
     at += count;
   }
-  const row: [0, typeof nodes, NodeRef?, NodeRef?, NodeRef?] = [
+  const row: [0, typeof nodes, NodeRef?, NodeRef?, NodeRef?, NodeRef?] = [
     0,
     nodes,
     parent,
     prev,
     next,
+    after,
   ];
   return trimmed(row);
 }
@@ -796,6 +808,29 @@ function idOf(ref: Json | undefined, prefix: string, base: number) {
 }
 
 /**
+ * The insert of `nodes` whose parent, `prev`, `next` and letter (see the
+ * format above) are in `row` from `at` on.
+ */
+function insertOf(
+  nodes: [string, string][],
+  row: readonly (Json | undefined)[],
+  at: number,
+  prefix: string,
+  base: number,
+): InsertOperation {
+  const op: InsertOperation = [
+    0,
+    nodes,
+    idOf(row[at], prefix, base),
+    idOf(row[at + 1], prefix, base),
+    idOf(row[at + 2], prefix, base),
+  ];
+  const after = row[at + 3];
+  if (after !== undefined) op.push(nodeOf(after, prefix, base));
+  return op;
+}
+
+/**
  * Throws unless `count` nodes from `first`, at `clock`, are a run: nodes of
  * a session one right after the other.
  */
@@ -868,14 +903,8 @@ function readRow(
           nodes.push([session + numberToBase64(clock + i), type]);
       }
     }
-    ordered.push([
-      0,
-      nodes,
-      idOf(row[to], prefix, base),
-      idOf(row[to + 1], prefix, base),
-      idOf(row[to + 2], prefix, base),
-    ]);
-    end = to + 2;
+    ordered.push(insertOf(nodes, row, to, prefix, base));
+    end = to + 3;
   } else if (tag === COUNTED) {
     const dot = expected.lastIndexOf(".");
     const session = expected.slice(0, dot + 1);
@@ -904,14 +933,8 @@ function readRow(
       for (let i = 0; i < count; i++)
         nodes.push([session + numberToBase64(clock++), type]);
     }
-    ordered.push([
-      0,
-      nodes,
-      idOf(row[at + 2], prefix, base),
-      idOf(row[at + 3], prefix, base),
-      idOf(row[at + 4], prefix, base),
-    ]);
-    end = at + 4;
+    ordered.push(insertOf(nodes, row, at + 2, prefix, base));
+    end = at + 5;
   } else if (tag === 1 || tag === 5) {
     ordered.push([
       tag,

@@ -28,16 +28,17 @@ A text starts empty, and it takes no default value. It is plain text: formatting
 
 ## Methods
 
-| Method                                       | What it does                                                                                          |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `get()`                                      | The text.                                                                                             |
-| `insert(index, text)`                        | Inserts `text` before the letter at `index`.                                                          |
-| `delete(index, length)`                      | Deletes `length` letters from `index`.                                                                |
-| `set(value)`                                 | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
-| `length`                                     | The length of the text, without building the string.                                                  |
-| `moveTo(index, length, target, targetIndex)` | Moves letters to another text of the document, or inside this one (see below).                        |
-| `changes()`                                  | What changed in the text in this transaction (see below).                                             |
-| `getPrev()`                                  | `[changed, text]`: the text at the start of the transaction, like `getPrev` of other states.          |
+| Method                                                    | What it does                                                                                          |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `get()`                                                   | The text.                                                                                             |
+| `insert(index, text)`                                     | Inserts `text` before the letter at `index`.                                                          |
+| `delete(index, length)`                                   | Deletes `length` letters from `index`.                                                                |
+| `set(value)`                                              | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
+| `length`                                                  | The length of the text, without building the string.                                                  |
+| `moveTo(index, length, target, targetIndex, { oneText })` | Moves letters to another text of the document, or inside this one (see below).                        |
+| `insertNodesAfter(index, ...nodes)`                       | Inserts nodes after this text's node, following its letter at `index` (see below).                    |
+| `changes()`                                               | What changed in the text in this transaction (see below).                                             |
+| `getPrev()`                                               | `[changed, text]`: the text at the start of the transaction, like `getPrev` of other states.          |
 
 Indexes and lengths count like `string.length` and `slice`: most letters count as 1, and an emoji such as `👍` counts as 2. Unlike `slice`, an edit cannot cut an emoji in half: it throws.
 
@@ -78,6 +79,30 @@ What other people do at the same time:
 | split the text right where your move of its tail starts                                | is dropped: their split already put the letters apart.                                                                                                                     |
 
 The same-parent rule expects the texts of a paragraph to be children of that paragraph, as Lexical's text nodes are: then it keeps a move inside one paragraph. If each paragraph has a text of its own and all of them share a parent, the rule cannot tell paragraphs apart: a move whose letters another person split with Enter also takes the ones now in the next paragraph.
+
+## Nodes after a letter
+
+An editor that keeps each run of one format as its own node (Lexical's text nodes) splits a text when someone formats part of it: the letters after the format go to new nodes. If two people split the same text at the same time, a new node inserted after the old one can end up before the other person's new node, while its letters come after theirs. `insertNodesAfter(index, ...nodes)` inserts the nodes right after the text's node, following its letter at `index`: on a replica where another person moved that letter to a text of a sibling node, they go right after that node.
+
+```ts
+// Bold "world" in "Hello world": it goes to a new node that follows the space.
+const bold = doc.createNode(Run);
+run.state.text.insertNodesAfter(5, bold);
+run.state.text.moveTo(6, 5, bold.state.text, 0);
+```
+
+If the letter is gone, or under another parent, the nodes go right after the text's node. The node must be in the document.
+
+The rest of the text after the format keeps the old format, and goes to a new node too. Move it with `{ oneText: true }` (only for the last letters of a text): if another person split the same text at the same time, the move takes only the letters still in the text of its first letter, and the other person's new nodes keep theirs. Without it, a move takes the texts of the sibling nodes between its first and last letters, which suits a merge and the letters a format changes.
+
+```ts
+// Bold "B" in "ABCDEF": "B" and the rest "CDEF" go to new nodes.
+const bold = doc.createNode(Run);
+const rest = doc.createNode(Run);
+run.state.text.insertNodesAfter(0, bold, rest);
+run.state.text.moveTo(1, 1, bold.state.text, 0);
+run.state.text.moveTo(1, 4, rest.state.text, 0, { oneText: true });
+```
 
 ## What changed
 

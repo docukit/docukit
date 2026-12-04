@@ -144,6 +144,19 @@ function setOwn(object: Record<string, unknown>, name: string, value: Json) {
     });
 }
 
+/**
+ * Whether a text node has the props of a DocNode, all but its text: the
+ * letters that move between them keep their format (see `letterMoves.ts`).
+ */
+export function $hasTextPropsOf(textNode: TextNode, docNode: LexicalDocNode) {
+  const stored: Record<string, unknown> = propsOf(docNode);
+  const json: Record<string, unknown> = textNode.exportJSON(true);
+  for (const name of new Set([...Object.keys(json), ...Object.keys(stored)]))
+    if (name !== "text" && !equalJson(toJson(json[name]), toJson(stored[name])))
+      return false;
+  return true;
+}
+
 /** Whether nodes of `type` are `TextNode`s in the current editor. */
 function $isTextType(type: string) {
   const klass = getRegisteredNode($getEditor(), type)?.klass;

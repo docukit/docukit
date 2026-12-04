@@ -17,6 +17,7 @@ import {
 import { LexicalDocNode, writeLexicalJson } from "./lexicalDocNode.js";
 import {
   $planLetterMoves,
+  lastKept,
   moveLetters,
   splitsPair,
   type LetterMoves,
@@ -398,7 +399,13 @@ function $insertDocNodes(
     createDocNodeFromLexical(lexicalNode, created, moved, sync),
   );
 
-  if (prev) {
+  // After a text, they follow its last letter: if another replica splits
+  // that text at the same time, they stay after the letters they followed.
+  const text = prev?.is(LexicalDocNode) ? prev : undefined;
+  const last = text ? lastLetter(text, sync) : -1;
+  if (text && last >= 0) {
+    text.state.t.insertNodesAfter(last, ...newDocNodes);
+  } else if (prev) {
     prev.insertAfter(...newDocNodes);
   } else {
     parent.prepend(...newDocNodes);
@@ -427,6 +434,18 @@ function $insertDocNodes(
   });
 
   return newDocNodes.at(-1);
+}
+
+/**
+ * The index in the text of `docNode` now of the letter that ends its text
+ * after the update, or -1 if it has none (its letters move at the end of the
+ * update, see `lastKept`).
+ */
+function lastLetter(docNode: DocNode<typeof LexicalDocNode>, sync: Sync) {
+  const key = sync.keyBinding.docNodeIdToLexicalKey.get(docNode.id);
+  if (key !== undefined && sync.letterMoves?.keys.has(key))
+    return lastKept(sync.letterMoves, key);
+  return docNode.state.t.length - 1;
 }
 
 /**
