@@ -1,6 +1,7 @@
 import { type Doc, type DocNode } from "@docukit/docnode";
 import {
   $getNodeByKey,
+  $getRoot,
   $isElementNode,
   $isTextNode,
   $parseSerializedNode,
@@ -160,36 +161,53 @@ export function $splitNormalized(
       docNodeIdToLexicalKey.delete(id);
   }
 
-  const $lexicalOf = (docNode: DocNode | undefined) => {
-    const key = docNode && docNodeIdToLexicalKey.get(docNode.id);
-    const node = key === undefined ? null : $getNodeByKey(key);
-    return node?.isAttached() ? node : undefined;
-  };
   // From left to right, so that the node before each one is in place.
   const pending = new Set(missing);
-  const $place = (docNode: DocNode) => {
-    if (!docNode.is(LexicalDocNode)) return;
-    const node = $createLexicalNode(docNode);
-    lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
-    docNodeIdToLexicalKey.set(docNode.id, node.getKey());
-    normalized.keys.add(node.getKey());
-    let prev: LexicalNode | undefined;
-    for (let sibling = docNode.prev; sibling && !prev; sibling = sibling.prev)
-      prev = $lexicalOf(sibling);
-    if (prev) return void prev.insertAfter(node);
-    let next: LexicalNode | undefined;
-    for (let sibling = docNode.next; sibling && !next; sibling = sibling.next)
-      next = $lexicalOf(sibling);
-    if (next) return void next.insertBefore(node);
-    const parent = docNode.parent && $lexicalOf(docNode.parent);
-    if ($isElementNode(parent)) parent.append(node);
-  };
   for (const docNode of missing) {
     if (!pending.has(docNode)) continue;
     let node: DocNode | undefined = docNode;
     while (node.prev && pending.has(node.prev)) node = node.prev;
-    for (; node && pending.delete(node); node = node.next) $place(node);
+    for (; node && pending.delete(node); node = node.next) {
+      const placed = $placeLexicalNode(node, keyBinding);
+      if (placed) normalized.keys.add(placed.getKey());
+    }
   }
+}
+
+/**
+ * Gives a DocNode a new Lexical node, where it is in the document: after
+ * the Lexical node of the sibling before it, else before the one of the
+ * sibling after it, else last in its parent. Returns it, or nothing if its
+ * parent has no element in the editor.
+ */
+export function $placeLexicalNode(docNode: DocNode, keyBinding: KeyBinding) {
+  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+  const $lexicalOf = (other: DocNode | undefined) => {
+    const key = other && docNodeIdToLexicalKey.get(other.id);
+    const node = key === undefined ? null : $getNodeByKey(key);
+    return node?.isAttached() ? node : undefined;
+  };
+  const parent =
+    docNode.parent === docNode.doc.root
+      ? $getRoot()
+      : $lexicalOf(docNode.parent);
+  if (!docNode.is(LexicalDocNode) || !$isElementNode(parent)) return undefined;
+  const node = $createLexicalNode(docNode);
+  const oldKey = docNodeIdToLexicalKey.get(docNode.id);
+  if (oldKey !== undefined && lexicalKeyToDocNodeId.get(oldKey) === docNode.id)
+    lexicalKeyToDocNodeId.delete(oldKey);
+  lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
+  docNodeIdToLexicalKey.set(docNode.id, node.getKey());
+  let prev: LexicalNode | undefined;
+  for (let sibling = docNode.prev; sibling && !prev; sibling = sibling.prev)
+    prev = $lexicalOf(sibling);
+  let next: LexicalNode | undefined;
+  for (let sibling = docNode.next; sibling && !next; sibling = sibling.next)
+    next = $lexicalOf(sibling);
+  if (prev) prev.insertAfter(node);
+  else if (next) next.insertBefore(node);
+  else parent.append(node);
+  return node;
 }
 
 /**

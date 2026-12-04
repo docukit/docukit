@@ -157,6 +157,11 @@ export function $hasTextPropsOf(textNode: TextNode, docNode: LexicalDocNode) {
   return true;
 }
 
+/** Whether a DocNode is the DocNode of a `TextNode`. */
+export function $isTextDocNode(docNode: DocNode): docNode is LexicalDocNode {
+  return docNode.is(LexicalDocNode) && $isTextType(docNode.state.k.get());
+}
+
 /** Whether nodes of `type` are `TextNode`s in the current editor. */
 function $isTextType(type: string) {
   const klass = getRegisteredNode($getEditor(), type)?.klass;

@@ -130,20 +130,21 @@ describe("letters that go to another text node keep their ids", () => {
     expect(docTextsOf(a!)).toStrictEqual([["Hello wXorld"]]);
   });
 
-  test("a text node that another person empties is deleted with the next edit", () => {
+  test("a paragraph that another person empties keeps its text node", () => {
     const [a, b, c] = createTextPeers("Hello world", 3);
     enter(a!, [0, 0], 6);
     deleteAt(b!, 6, 11);
     typeIn(c!, [0, 0], 0, "> ");
     sync([a!, b!, c!]);
-    // Lexical removed the empty text node; the next local edit deletes it.
+    // Lexical removed the empty text node; its DocNode stays, empty, in the
+    // paragraph (see `$keepEmptyText`), also after the next local edit.
     expectBoth([a!, b!, c!], ["> Hello ", ""]);
     expect(docTextsOf(a!)).toStrictEqual([["> Hello "], [""]]);
     typeIn(a!, [0, 0], 8, "!");
     sync([a!, b!, c!]);
     expectBoth([a!, b!, c!], ["> Hello !", ""]);
     for (const peer of [a!, b!, c!])
-      expect(docTextsOf(peer)).toStrictEqual([["> Hello !"], []]);
+      expect(docTextsOf(peer)).toStrictEqual([["> Hello !"], [""]]);
   });
 
   test("a text node replaced by a new one keeps what others type at its end", () => {
@@ -341,7 +342,7 @@ describe("text nodes that Lexical merges while it applies a change", () => {
     update(c!, () => $paragraphAt(0).clear());
     sync([a!, b!, c!]);
     expectBoth([a!, b!, c!], [""]);
-    expect(docTextsOf(a!)).toStrictEqual([[]]);
+    expect(docTextsOf(a!)).toStrictEqual([[""]]);
     update(b!, () => $paragraphAt(0).select().insertText("!"));
     sync([a!, b!, c!]);
     expectBoth([a!, b!, c!], ["!"]);
