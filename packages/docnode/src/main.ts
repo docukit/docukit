@@ -2031,7 +2031,7 @@ function defaultOf(definition: StateDefinition, type: string, key: string) {
 /**
  * The `additionalState` of a node type (see `AdditionalState`). `declared`
  * is the type's declared keys: a name cannot be one of them. A name is a key
- * of the node's state, set with the methods of a declared key.
+ * of the node's state, written with the operations of a declared key.
  */
 function additionalStateOf(
   type: string,
@@ -2046,7 +2046,6 @@ function additionalStateOf(
   const defaultValue = defaults.value;
   const defaultJson = defaults.json;
   const names = new Set<string>();
-  const methodsOf = new Map<string, ReturnType<typeof defaultMethods>>();
   const checked = (name: string) => {
     if (Object.hasOwn(declared, ownKey(name)))
       throw new Error(
@@ -2061,15 +2060,21 @@ function additionalStateOf(
       const state = node["_state"];
       return checked(name) in state ? state[name] : defaultValue;
     },
-    set: (name, value) => {
-      let methods = methodsOf.get(checked(name));
-      if (!methods) {
-        methods = defaultMethods(name, defaultValue);
-        methodsOf.set(name, methods);
-      }
-      names.add(name);
-      methods(node).set(value);
-    },
+    // Only a value, never an updater: a function is a value like any other.
+    // A missing name is at the default, but one that holds another value
+    // (the `null` of a definition whose default is not `null`) is not.
+    set: (name, value) =>
+      withTransaction(node.doc, () => {
+        const state = node["_values"]();
+        if (
+          checked(name) in state
+            ? state[name] === value
+            : value === defaultValue
+        )
+          return;
+        names.add(name);
+        writeState(node, state, name, value);
+      }),
     keys: () => {
       const keys: string[] = [];
       const state = node["_state"];
@@ -2140,16 +2145,7 @@ function defaultMethods(key: string, defaultValue: unknown) {
           typeof valueOrUpdaterFn === "function"
             ? (valueOrUpdaterFn as (prev: unknown) => unknown)(state[key])
             : valueOrUpdaterFn;
-
-        // [#4GOSK] we update patchState only when setting state for an attached
-        // node or when inserting a node, but not when setting state for a node
-        // that is not attached yet
-        const isAttached = node["_isAttached"]();
-        if (isAttached) ops.onSetState.inverseOps(node, key);
-        // Frozen in development: a value changed in place would change the
-        // document without an operation (see `freezeInDev`).
-        state[key] = freezeInDev(value);
-        if (isAttached) ops.onSetState.operations(node, key);
+        writeState(node, state, key, value);
 
         // TODO: Subdocs. This is not implemented yet
         // if (valueOrUpdaterFn instanceof Doc) {
@@ -2185,6 +2181,27 @@ function defaultMethods(key: string, defaultValue: unknown) {
         : [false, node["_state"][key]];
     },
   });
+}
+
+/**
+ * Sets `key` of the node's `state` (its `_values`) to `value`, with its
+ * operation and inverse.
+ */
+function writeState(
+  node: DocNode,
+  state: Record<string, unknown>,
+  key: string,
+  value: unknown,
+) {
+  // [#4GOSK] we update patchState only when setting state for an attached
+  // node or when inserting a node, but not when setting state for a node
+  // that is not attached yet
+  const isAttached = node["_isAttached"]();
+  if (isAttached) ops.onSetState.inverseOps(node, key);
+  // Frozen in development: a value changed in place would change the
+  // document without an operation (see `freezeInDev`).
+  state[key] = freezeInDev(value);
+  if (isAttached) ops.onSetState.operations(node, key);
 }
 
 /**

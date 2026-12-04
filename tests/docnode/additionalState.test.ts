@@ -2,10 +2,12 @@ import { describe, expect, expectTypeOf, test } from "vitest";
 import {
   Doc,
   defineNode,
+  defineState,
   number,
   string,
   text,
   type DocConfig,
+  type DocNode,
 } from "@docukit/docnode";
 import { applyInServerOrder, checkUndoManager, readable } from "./utils.js";
 
@@ -17,10 +19,30 @@ const Shape = defineNode({
 
 const Plain = defineNode({ type: "plain", state: { name: string("") } });
 
+/** Its default is "unset": `null` is a value of its own. */
+const Labeled = defineNode({
+  type: "labeled",
+  additionalState: defineState({
+    fromJSON: (json) =>
+      typeof json === "string" || json === null ? json : "unset",
+  }),
+});
+
+const upper = (text: string) => text.toUpperCase();
+
+/** Its values are functions, stored by name. */
+const Formatter = defineNode({
+  type: "formatter",
+  additionalState: defineState({
+    fromJSON: (json) => (json === "upper" ? upper : (text: string) => text),
+    toJSON: (format) => (format === upper ? "upper" : "none"),
+  }),
+});
+
 const config = {
   id: "01kc52hq2wb2tqdx9yeh0r5k4t",
   type: "root",
-  extensions: [{ nodes: [Shape, Plain] }],
+  extensions: [{ nodes: [Shape, Plain, Labeled, Formatter] }],
 } satisfies DocConfig;
 
 /** A document with one shape, saved. */
@@ -34,6 +56,28 @@ function savedShape() {
 const shapeOf = (doc: Doc) => {
   const node = doc.root.first;
   if (!node?.is(Shape)) throw new Error("Expected a shape");
+  return node;
+};
+
+/** A document with one node of `type`, after `change`, saved. */
+function savedWith<T extends typeof Labeled | typeof Formatter>(
+  type: T,
+  change: (node: DocNode<T>) => void,
+) {
+  const doc = new Doc(config);
+  const node = doc.createNode(type);
+  doc.root.append(node);
+  change(node);
+  doc.forceCommit();
+  return doc.toJSON();
+}
+
+const firstOf = <T extends typeof Labeled | typeof Formatter>(
+  doc: Doc,
+  type: T,
+) => {
+  const node = doc.root.first;
+  if (!node?.is(type)) throw new Error(`Expected a ${type.type}`);
   return node;
 };
 
@@ -78,6 +122,31 @@ describe("additionalState", () => {
       expect(shapeOf(doc).additionalState.get("width")).toBe(10);
       expect(shapeOf(doc).additionalState.get("height")).toBe(5);
     }
+  });
+
+  test("setting the default over a stored null reaches the other replicas", () => {
+    const initial = savedWith(Labeled, (node) =>
+      node.additionalState.set("label", null),
+    );
+    const { server, replicas } = applyInServerOrder(
+      config,
+      initial,
+      (doc) => firstOf(doc, Labeled).additionalState.set("label", "unset"),
+      () => undefined,
+    );
+    for (const doc of [server, ...replicas])
+      expect(firstOf(doc, Labeled).additionalState.get("label")).toBe("unset");
+  });
+
+  test("a function is set as a value, not called as an updater", () => {
+    const { server, replicas } = applyInServerOrder(
+      config,
+      savedWith(Formatter, () => undefined),
+      (doc) => firstOf(doc, Formatter).additionalState.set("title", upper),
+      () => undefined,
+    );
+    for (const doc of [server, ...replicas])
+      expect(firstOf(doc, Formatter).additionalState.get("title")).toBe(upper);
   });
 
   test("a stored document writes each name once, with the keys of its type", () => {

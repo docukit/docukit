@@ -80,7 +80,10 @@ export type DefaultStateMethods<V> = {
 export type AdditionalStateMethods<V> = {
   /** The value of `name`, or the default if it has none. */
   get(this: void, name: string): DeepImmutable<V>;
-  /** Sets the value of `name`. The default removes it. */
+  /**
+   * Sets the value of `name`. The default removes it. There is no updater
+   * function: a function is stored as the value.
+   */
   set(this: void, name: string, value: V): void;
   /** The names that have a value that is not the default. */
   keys(this: void): string[];
