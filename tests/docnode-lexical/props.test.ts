@@ -16,10 +16,12 @@ import {
   numberValue,
   ParagraphNode,
   stringValue,
+  TextNode,
   withField,
   type LexicalUpdateJSON,
   type NodeKey,
   type SerializedElementNode,
+  type SerializedTextNode,
 } from "lexical";
 import { describe, expect, test } from "vitest";
 
@@ -187,6 +189,31 @@ class LevelNode extends ParagraphNode {
       extends: ParagraphNode,
       stateConfigs: [{ stateConfig: sizeState, flat: true }],
     });
+  }
+}
+
+/** "MIXED" as "MiXeD": each other letter in lower case. */
+const mixedCase = (text: string) =>
+  [...text]
+    .map((letter, index) => (index % 2 ? letter.toLowerCase() : letter))
+    .join("");
+
+/** A text node whose JSON writes its text in mixed case (see `mixedCase`). */
+class MixedNode extends TextNode {
+  static override getType() {
+    return "mixed";
+  }
+
+  static override clone(node: MixedNode) {
+    return new MixedNode(node.__text, node.__key);
+  }
+
+  static override importJSON(json: SerializedTextNode) {
+    return new MixedNode().updateFromJSON(json);
+  }
+
+  override exportJSON(): SerializedTextNode {
+    return { ...super.exportJSON(), text: mixedCase(this.getTextContent()) };
   }
 }
 
@@ -361,6 +388,19 @@ describe("each prop of a Lexical node has a key of its own", () => {
     expect(values.map((_, index) => storedAt(a!, index))).toMatchObject(
       stored.map((data) => ({ data })),
     );
+    expect(editorJsonOf(b!, nodes)).toStrictEqual(editorJsonOf(a!, nodes));
+  });
+
+  test("a text node stores the text its JSON writes", () => {
+    const nodes = [MixedNode];
+    const [a, b] = createPeers(
+      () => $getRoot().append($createParagraphNode()),
+      2,
+      nodes,
+    );
+    update(a!, () => $paragraphAt(0).append(new MixedNode("MIXED")));
+    sync([a!, b!]);
+    expect(storedAt(a!, 0, 0)).toMatchObject({ t: "MiXeD", k: "mixed" });
     expect(editorJsonOf(b!, nodes)).toStrictEqual(editorJsonOf(a!, nodes));
   });
 

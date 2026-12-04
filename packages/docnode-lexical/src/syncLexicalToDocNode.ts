@@ -490,20 +490,30 @@ function $syncNodeContent(
 /**
  * Writes a Lexical node into its DocNode: its JSON (see `writeLexicalJson`),
  * and the text of a `TextNode` in `t`, with the smallest edit (`set` keeps
- * the start and the end the old and the new text share).
+ * the start and the end the old and the new text share). The text is the
+ * one its JSON writes, as Lexical reads it back: a node's `exportJSON` can
+ * write another text than `getTextContent()`. Compact JSON leaves out a text
+ * at its default (a `TabNode`'s `\t`): then it is `getTextContent()`.
  */
 function writeLexicalNode(
   docNode: DocNode<typeof LexicalDocNode>,
   lexicalNode: LexicalNode,
   sync: Sync,
 ): void {
-  if ($isTextNode(lexicalNode)) {
-    const key = lexicalNode.getKey();
-    // The letters of a move are written once the structure is in place.
-    if (!sync.letterMoves?.keys.has(key))
-      writeText(docNode, lexicalNode.getTextContent(), cursorIn(key));
+  if (!$isTextNode(lexicalNode)) {
+    writeLexicalJson(docNode, lexicalNode.exportJSON(true), false);
+    return;
   }
-  writeLexicalJson(docNode, lexicalNode);
+  const json = lexicalNode.exportJSON(true);
+  const key = lexicalNode.getKey();
+  // The letters of a move are written once the structure is in place.
+  if (!sync.letterMoves?.keys.has(key))
+    writeText(
+      docNode,
+      json.text ?? lexicalNode.getTextContent(),
+      cursorIn(key),
+    );
+  writeLexicalJson(docNode, json, true);
 }
 
 /**

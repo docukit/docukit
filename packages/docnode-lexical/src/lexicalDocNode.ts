@@ -9,7 +9,6 @@ import {
 } from "@docukit/docnode";
 import {
   $getEditor,
-  $isTextNode,
   $parseSerializedNode,
   getRegisteredNode,
   TextNode,
@@ -143,10 +142,10 @@ function $isTextType(type: string) {
 }
 
 /**
- * Writes a Lexical node into its DocNode, but not its text (see
- * `LexicalDocNode`): each prop and NodeState key that changed, from its
- * compact JSON. Values that JSON cannot store are left out, as
- * JSON.stringify does (see `toJson`).
+ * Writes the compact JSON of a Lexical node (`exportJSON(true)`) into its
+ * DocNode, but not the text of a `TextNode` (see `LexicalDocNode`): each
+ * prop and NodeState key that changed. Values that JSON cannot store are
+ * left out, as JSON.stringify does (see `toJson`).
  *
  * Lexical can mark nodes dirty while initializing plugins even when their
  * serialized content did not change. Those updates write nothing: during
@@ -155,15 +154,15 @@ function $isTextType(type: string) {
  */
 export function writeLexicalJson(
   docNode: LexicalDocNode,
-  lexicalNode: LexicalNode,
+  json: SerializedPartialNode,
+  isText: boolean,
 ) {
   const { state } = docNode;
-  const json = lexicalNode.exportJSON(true);
   if (state.k.get() !== json.type) state.k.set(json.type);
   const props = new Map<string, Json>();
   for (const [name, value] of Object.entries(json)) {
     if (name === "type" || name === "children" || name === "$slots") continue;
-    if (name === "text" && $isTextNode(lexicalNode)) continue;
+    if (name === "text" && isText) continue;
     if (name === "$") {
       if (isRecord(value))
         for (const [key, item] of Object.entries(value)) {
