@@ -822,4 +822,54 @@ export const BATTERY: CaseDefinition[] = [
     { a: $moveAfter(2, 0), b: () => void $block([2]).remove() },
     exact('paragraph("one") / paragraph("two")'),
   ),
+
+  // --- rare conflicts (2026-12-06): shown, never counted (subjective in classification.ts) ---
+  concurrent(
+    {
+      slug: "two-enters-different-places",
+      title: "two Enters in different places of a paragraph keep its order",
+      source: "simple-ops",
+      story:
+        '"one two three": A presses Enter after "one " while B presses Enter after "two "',
+    },
+    $initParagraphs("one two three"),
+    { a: $enterAt(4), b: $enterAt(8) },
+    exact('paragraph("one ") / paragraph("two ") / paragraph("three")'),
+  ),
+  concurrent(
+    {
+      slug: "bold-in-paragraph-joined-with-previous",
+      title:
+        "a word bolded in a paragraph that another joins with the one before",
+      source: "simple-ops",
+      story:
+        '"one " / "two three four": A bolds "three" while B presses Backspace at the start of the second paragraph',
+    },
+    $initParagraphs("one ", "two three four"),
+    { a: $bold(4, 9, [1]), b: $joinWithPrevious(1) },
+    exact('paragraph("one two " "three"{1} " four")'),
+  ),
+  concurrent(
+    {
+      slug: "bold-in-tail-while-enter",
+      title: "a word bolded in the tail of a line that another splits",
+      source: "simple-ops",
+      story:
+        '"one two three four": A bolds "three" while B presses Enter after "one "',
+    },
+    $initParagraphs("one two three four"),
+    { a: $bold(8, 13), b: $enterAt(4) },
+    exact('paragraph("one ") / paragraph("two " "three"{1} " four")'),
+  ),
+  concurrent(
+    {
+      slug: "two-words-formatted",
+      title: "two people format different words of the same text",
+      source: "simple-ops",
+      story: '"one two three four": A bolds "two" while B makes "four" italic',
+    },
+    $initParagraphs("one two three four"),
+    { a: $bold(4, 7), b: $italic(14, 18) },
+    exact('paragraph("one " "two"{1} " three " "four"{2})'),
+  ),
 ];

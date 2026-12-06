@@ -250,6 +250,22 @@ export const classification: Record<string, { kind: CaseKind; why: string }> = {
     kind: "objective",
     why: "Deleting is an explicit intent; moving does not ask to keep the block.",
   },
+  "battery/two-enters-different-places": {
+    kind: "subjective",
+    why: "A rare conflict: shown, not counted (owner rule, 2026-12-06).",
+  },
+  "battery/bold-in-paragraph-joined-with-previous": {
+    kind: "subjective",
+    why: "A rare conflict: shown, not counted (owner rule, 2026-12-06).",
+  },
+  "battery/bold-in-tail-while-enter": {
+    kind: "subjective",
+    why: "A rare conflict: shown, not counted (owner rule, 2026-12-06).",
+  },
+  "battery/two-words-formatted": {
+    kind: "subjective",
+    why: "A rare conflict: shown, not counted (owner rule, 2026-12-06).",
+  },
   "peritext/handles-concurrent-deletion-and-insertion": {
     kind: "objective",
     why: "Concurrent edits with one reasonable result; no edit or format is lost.",
