@@ -1,5 +1,6 @@
 import {
   $createRangeSelection,
+  $getNodeByKey,
   $getRoot,
   $getSelection,
   $isElementNode,
@@ -47,6 +48,7 @@ export function captureSelectionTransformState():
 export function transformSelection(
   state: SelectionTransformState | undefined,
 ): void {
+  $clampSelection();
   if (!state) {
     return;
   }
@@ -54,6 +56,21 @@ export function transformSelection(
   const textSelection = resolveSelectionFromDocumentText(state);
   if (textSelection) {
     setRangeSelection(textSelection.anchor, textSelection.focus);
+  }
+}
+
+/**
+ * Puts each point of the selection that is past the end of its text at its
+ * end: the change made the text shorter.
+ */
+function $clampSelection() {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection)) return;
+  for (const point of [selection.anchor, selection.focus]) {
+    const node = $getNodeByKey(point.key);
+    if (point.type !== "text" || !$isTextNode(node)) continue;
+    const size = node.getTextContentSize();
+    if (point.offset > size) point.set(point.key, size, "text");
   }
 }
 

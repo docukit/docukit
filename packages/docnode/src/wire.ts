@@ -1090,7 +1090,7 @@ export function decodeOperations(operations: Operations): DraftOperations {
 }
 
 /**
- * @internal For tests and `@docukit/docnode-lexical`: what a batch stands
+ * @internal For tests: what a batch stands
  * for, in order and with whole ids.
  */
 export const _INTERNAL_decodeOperations = decodeOperations;
