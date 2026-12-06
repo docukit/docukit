@@ -1,3 +1,4 @@
+import type { Doc } from "@docukit/docnode";
 import type { LexicalEditor, NodeKey } from "lexical";
 import type { KeyBinding, PresenceSelection } from "../types.js";
 
@@ -38,4 +39,6 @@ export type PresenceBinding = {
   cursorsContainer: HTMLElement | undefined;
   cursors: Map<string, Cursor>;
   keyBinding: KeyBinding;
+  /** The document, to find the letters of the points (see `PresenceSelection`). */
+  doc: Doc;
 };
