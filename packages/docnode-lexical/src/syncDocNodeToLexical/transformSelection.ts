@@ -1,6 +1,7 @@
 import type { Doc } from "@docukit/docnode";
 import {
   $createRangeSelection,
+  $getNodeByKey,
   $getRoot,
   $getSelection,
   $isElementNode,
@@ -55,6 +56,7 @@ export function $transformSelection(
   doc: Doc,
   keyBinding: KeyBinding,
 ): void {
+  $clampSelection();
   if (kept?.state !== prevState) {
     const byText = $selectionByText(prevState);
     if (byText) setRangeSelection(byText.anchor, byText.focus);
@@ -95,6 +97,21 @@ export function $transformSelection(
   if (selection !== current) $setSelection(selection);
   if (anchor) selection.anchor.set(anchor.key, anchor.offset, "text");
   if (focus) selection.focus.set(focus.key, focus.offset, "text");
+}
+
+/**
+ * Puts each point of the selection that is past the end of its text at its
+ * end: the change made the text shorter.
+ */
+function $clampSelection() {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection)) return;
+  for (const point of [selection.anchor, selection.focus]) {
+    const node = $getNodeByKey(point.key);
+    if (point.type !== "text" || !$isTextNode(node)) continue;
+    const size = node.getTextContentSize();
+    if (point.offset > size) point.set(point.key, size, "text");
+  }
 }
 
 /**

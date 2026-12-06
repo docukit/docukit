@@ -71,7 +71,9 @@ export function initializeEditorFromDoc(
 
       processChildren(doc.root, root);
     },
-    { discrete: true, tag: COLLABORATION_TAG },
+    // Without transforms, as remote changes: the document has what those of
+    // its authors' editors did, and the editor shows the document.
+    { discrete: true, skipTransforms: true, tag: COLLABORATION_TAG },
   );
   offNormalized();
 
