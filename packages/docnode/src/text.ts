@@ -1,5 +1,5 @@
 import type { Doc, DocNode } from "./main.js";
-import type { LettersMove, TextOperation, TextRef } from "./operations.js";
+import type { LettersInsert, LettersMove, TextRef } from "./operations.js";
 import type { StateDefinition, TextEngine } from "./types.js";
 import { MAX_CLOCK, numberToBase64 } from "./idGenerator.js";
 import { MAX_STORED_NODES, readIdColumns } from "./columns.js";
@@ -21,10 +21,10 @@ import { TextTree, type Leaf } from "./textTree.js";
 //   session sorted by clock (as Yjs's `findIndexSS`). It is built the first
 //   time an operation names a letter by its id: a replica that only types
 //   never builds it.
-// - Operations: see `TextOperation` and `wire.ts`. Deleting letters is
-//   `[5, start, end]`, apart from deleting nodes (`1`): a custom node id
-//   can be the id of a letter, so each row says which one it names. An undo
-//   puts letters back with their own ids.
+// - Operations: see the table in `wire.ts`. Deleting letters (`6`) is apart
+//   from deleting nodes (`1`): a custom node id can be the id of a letter, so
+//   each row says which one it names. An undo puts letters back with their
+//   own ids.
 // - Moving letters (`moveTo`, for Enter and for Backspace at the start of a
 //   paragraph, see `LettersMove`) is apart from moving nodes (`2`) for the
 //   same reason: the letters keep their ids, so the edits of other replicas
@@ -391,20 +391,12 @@ function insertsOf(
   next: string | 0,
 ) {
   const doc = state.node.doc;
-  const inserts: TextOperation[] = [];
+  const inserts: LettersInsert[] = [];
   for (const run of runs) {
     const start = idOf(doc, run, 0);
     // At the start: the row names its text (see `insertLetters`).
     if (prev === 0)
-      inserts.push([
-        4,
-        start,
-        0,
-        next,
-        run.text,
-        nodeRef(state.node),
-        state.key,
-      ]);
+      inserts.push([5, start, nodeRef(state.node), next, run.text, state.key]);
     else inserts.push([4, start, prev, next, run.text]);
     prev = idOf(doc, run, run.text.length - 1);
   }
@@ -465,12 +457,11 @@ function insertLetters(
   // the text, which cannot be deleted.
   if (index === 0)
     doc["_operations"][0].push([
-      4,
+      5,
       start,
-      0,
+      nodeRef(node),
       state.length > 0 ? letterAt(state, 0) : 0,
       text,
-      nodeRef(node),
       state.key,
     ]);
   else
@@ -488,12 +479,12 @@ function insertLetters(
     // Right after the letters the delete before deletes (an undo that puts
     // back a long delete, or typing): one delete for them all.
     if (
-      before?.[0] === 5 &&
+      before?.[0] === 6 &&
       index > 0 &&
       (before[2] || before[1]) === letterAt(state, index - 1)
     )
-      inverse[inverse.length - 1] = [5, before[1], end || start];
-    else inverse.push([5, start, end]);
+      inverse[inverse.length - 1] = [6, before[1], end || start];
+    else inverse.push([6, start, end]);
   }
   addUpdated(node);
   addChange(state, [index, "", text]);
@@ -512,7 +503,7 @@ function deleteLetters(state: TextState, index: number, length: number) {
     index + length < state.length ? letterAt(state, index + length) : 0;
   const start = letterAt(state, index);
   const end = length > 1 ? letterAt(state, index + length - 1) : 0;
-  doc["_operations"][0].push([5, start, end]);
+  doc["_operations"][0].push([6, start, end]);
   const taken = cut(state, index, length);
   let deleted = "";
   for (const run of taken) deleted += run.text;
@@ -750,7 +741,7 @@ function valueOf(node: DocNode, key: string) {
 
 /**
  * Where an insert or a move at the start of the text of `key` of a node
- * (`0` for the root) puts letters (see `TextOperation`): right before
+ * (`0` for the root) puts letters (see `InsertLettersAtStart`): right before
  * `next`, the letter that was first, wherever it is now, so that letters
  * typed at the start of a text follow the letters after them; if it is
  * gone (or `0`), at the start of that text, if the node is in the
@@ -781,10 +772,10 @@ function anchorTarget(doc: Doc, prev: string, next: string | 0) {
   return next === 0 ? undefined : indexOf(doc, next);
 }
 
-/** Where an insert of letters puts them (see `TextOperation`). */
-const insertTarget = (doc: Doc, operation: TextOperation) =>
-  operation[2] === 0
-    ? startTarget(doc, operation[3], operation[5], operation[6])
+/** Where an insert of letters puts them (see `LettersInsert`). */
+const insertTarget = (doc: Doc, operation: LettersInsert) =>
+  operation[0] === 5
+    ? startTarget(doc, operation[3], operation[2], operation[5])
     : anchorTarget(doc, operation[2], operation[3]);
 
 /** Where a move of letters puts them (see `LettersMove`). */
@@ -803,7 +794,7 @@ function moveTarget(doc: Doc, operation: LettersMove) {
  */
 function insertMissing(
   doc: Doc,
-  operation: TextOperation,
+  operation: LettersInsert,
   letters: Letters,
   here: Run,
   s: number,
@@ -859,7 +850,7 @@ function rangeBetween(
   return { state, index, length: end.index - index + 1 };
 }
 
-/** The letters that a delete takes (see `LettersDeleteOperation`), if any. */
+/** The letters that a delete takes (see `DeleteLetters`), if any. */
 function deletedBy(doc: Doc, start: string, end: string | 0) {
   const from = indexOf(doc, start);
   return rangeBetween(from, end === 0 ? from : indexOf(doc, end));
@@ -901,7 +892,7 @@ function moveLetters(
   // Where they go in the parent as it is now, with them.
   const at = oldParent === parent && to > index ? to + length : to;
   doc["_operations"][0].push([
-    6,
+    7,
     textRef(oldParent),
     index === 0 ? 0 : start,
     index + length === oldParent.length ? 0 : end,
@@ -912,7 +903,7 @@ function moveLetters(
   const oldParentIsAllNew = isAllNew(oldParent);
   if (!oldParentIsAllNew || !isAllNew(parent))
     doc["_inverseOperations"][0].push([
-      6,
+      7,
       textRef(parent),
       at === 0 ? 0 : start,
       at === parent.length ? 0 : end,

@@ -555,12 +555,13 @@ export function humanReadableOperations(doc: Doc, changeEvent: ChangeEvent) {
           break;
         }
         case 4:
+        case 5:
           humanReadableOperations.push(`INSERT LETTERS: ${operation[4]}`);
           break;
-        case 5:
+        case 6:
           humanReadableOperations.push("DELETE LETTERS");
           break;
-        case 6:
+        case 7:
           humanReadableOperations.push("MOVE LETTERS");
           break;
         default:
@@ -752,7 +753,7 @@ export function checkUndoManager(
           break;
         }
         case 1:
-        case 5: {
+        case 6: {
           // DELETE NODES OR LETTERS
           const [, start, end] = op;
           expect(start).toMatch(DOCNODE_ID());
@@ -771,18 +772,19 @@ export function checkUndoManager(
           expect(start).not.toBe(end);
           break;
         }
-        case 6: {
+        case 7: {
           // MOVE LETTERS
           const [, oldParent, start, end, parent, prev, next] = op;
           for (const id of [oldParent[0], start, end, parent[0], prev, next])
             if (id !== 0) expect(id).toMatch(DOCNODE_ID());
           break;
         }
-        case 4: {
-          // INSERT LETTERS
-          const [, first, prev, next, letters] = op;
+        case 4:
+        case 5: {
+          // INSERT LETTERS, NEXT TO A LETTER OR AT THE START OF A TEXT
+          const [, first, prevOrNode, next, letters] = op;
           expect(first).toMatch(DOCNODE_ID());
-          if (prev !== 0) expect(prev).toMatch(DOCNODE_ID());
+          if (prevOrNode !== 0) expect(prevOrNode).toMatch(DOCNODE_ID());
           if (next !== 0) expect(next).toMatch(DOCNODE_ID());
           expect(letters).not.toBe("");
           break;

@@ -71,19 +71,19 @@ describe("letter rows (design table 4.3)", () => {
     const { doc, body } = docWithParagraph();
     body.insert(0, "abc");
     const one = batchOf(doc, () => body.delete(1, 1));
-    expect(one).toStrictEqual([one[0], 5, 1]);
+    expect(one).toStrictEqual([one[0], 6, 1]);
     body.insert(0, "L");
     body.insert(1, "f".repeat(29));
     body.insert(0, "F");
     const range = batchOf(doc, () => body.delete(0, 2));
-    expect(range).toStrictEqual([range[0], 5, 1, -30]);
+    expect(range).toStrictEqual([range[0], 6, 1, -30]);
   });
 
   test("a new node with text", () => {
     // The node is the head, and its letters the next ids of the count.
     const doc = textDoc();
     expect(rowsOf(doc, () => paragraph(doc, "Hola"))).toStrictEqual([
-      [4, "p"],
+      [0, "p"],
       "@1,body|Hola",
     ]);
   });
@@ -100,7 +100,7 @@ describe("letter rows", () => {
     });
     const letter = decode(batch)[0][1]!;
     expect(batch[0]).toBe(letter[1]);
-    expect(batch.slice(1)).toStrictEqual([[5, -2], "-1|c", [3, -3, "bold", 1]]);
+    expect(batch.slice(1)).toStrictEqual([[6, -2], "-1|c", [3, -3, "bold", 1]]);
   });
 
   test("a node inserted between letters takes the next id of the count", () => {
@@ -113,7 +113,7 @@ describe("letter rows", () => {
     });
     // "X" is the head, the node the clock after it and "Y" the next one: no
     // row writes an id. "X" goes before "a", made right after the paragraph.
-    expect(rows).toStrictEqual(["+@-4,body|X", [4, "p", 0, -4], "-1,0|Y"]);
+    expect(rows).toStrictEqual(["+@-4,body|X", [0, "p", 0, -4], "-1,0|Y"]);
   });
 
   test("letters of another session are whole ids", () => {
@@ -158,14 +158,14 @@ describe("letter rows", () => {
 
   test("the text after the first '|' is read as it is", () => {
     expect(decode(["a.5", "a.1>@0,key|x|,>@"])[0]).toStrictEqual([
-      [4, "a.1", 0, 0, "x|,>@", 0, "key"],
+      [5, "a.1", 0, 0, "x|,>@", "key"],
     ]);
     expect(
       decode(["a.5", "-1|b", "-2@0,key|c", "+@-2,key|d"])[0],
     ).toStrictEqual([
       [4, "a.5", "a.4", 0, "b"],
-      [4, "a.6", 0, "a.3", "c", 0, "key"],
-      [4, "a.7", 0, "a.4", "d", "a.3", "key"],
+      [5, "a.6", 0, "a.3", "c", "key"],
+      [5, "a.7", "a.3", "a.4", "d", "key"],
     ]);
   });
 
@@ -238,7 +238,7 @@ describe("letter rows of an undo", () => {
     const { doc, body } = deletedRuns();
     doc.undoManager.undo();
     expect(batchOf(doc, () => doc.undoManager.redo()).slice(1)).toStrictEqual([
-      5, 1, 4,
+      6, 1, 4,
     ]);
     expect(body.get()).toBe("");
   });
