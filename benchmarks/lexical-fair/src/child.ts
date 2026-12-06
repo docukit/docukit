@@ -45,6 +45,14 @@ import {
   type History,
 } from "./cases/randomized.ts";
 import { hasDuplicatedText, matchesPublished } from "./cases/score.ts";
+import {
+  $execEdit,
+  MIXES,
+  PARAGRAPHS,
+  SEEDS,
+  generateSession,
+  type GerardSession,
+} from "./cases/sessions.ts";
 import { expectedText, type CaseDefinition } from "./cases/types.ts";
 
 const message = (error: unknown): string =>
@@ -277,6 +285,82 @@ async function randomSeed(history: History): Promise<SeedResult> {
   }
 }
 
+// ---------------------------------------------------------------- correctness: Gerard's sessions
+
+/** One session (see `cases/sessions.ts`): how many words it typed, how many are kept, and whether both editors agree. */
+async function playSession(
+  { paragraphs, edits }: GerardSession,
+  order: PeerName[],
+) {
+  const session = await subject.createSession(
+    () => $initHistory(paragraphs),
+    ["a", "b"],
+  );
+  try {
+    const typed: string[] = [];
+    session.offline();
+    for (const name of ["a", "b"] as const)
+      for (const edit of edits[name]) {
+        peerOf(session, name).edit(() => {
+          const word = $execEdit(edit);
+          if (word !== undefined) typed.push(word);
+        });
+        await session.settle();
+      }
+    await session.sync(order);
+    const [a, b] = (["a", "b"] as const).map((name) =>
+      peerOf(session, name).view(),
+    ) as [DocumentView, DocumentView];
+    const text = a.blocks.map((block) => block.text).join("\n");
+    return {
+      words: typed.length,
+      kept: typed.filter((word) => text.split(word).length === 2).length,
+      converged: a.describe === b.describe && session.errors().length === 0,
+    };
+  } finally {
+    session.dispose();
+  }
+}
+
+/** Every point of Gerard's chart: a mix of edits and a number of paragraphs. */
+async function gerardSessions() {
+  const points = [];
+  for (const mix of MIXES)
+    for (const paragraphs of PARAGRAPHS) {
+      const point = {
+        mix,
+        paragraphs,
+        sessions: 0,
+        converged: 0,
+        withLoss: 0,
+        words: 0,
+        kept: 0,
+      };
+      for (let seed = 1; seed <= SEEDS; seed++)
+        for (const order of [
+          ["a", "b"],
+          ["b", "a"],
+        ] satisfies PeerName[][]) {
+          point.sessions++;
+          try {
+            const result = await playSession(
+              generateSession(mix, paragraphs, seed),
+              order,
+            );
+            if (result.converged) point.converged++;
+            if (result.kept < result.words) point.withLoss++;
+            point.words += result.words;
+            point.kept += result.kept;
+          } catch {
+            // It counts as a session that did not converge and lost words.
+            point.withLoss++;
+          }
+        }
+      points.push(point);
+    }
+  return points;
+}
+
 /** The steps in one line: consecutive edits of one peer are grouped ("A: 3 edits"). */
 function renderSteps(definition: CaseDefinition): string {
   const parts: string[] = [];
@@ -357,6 +441,9 @@ async function commandCorrectness(out: string, seeds: number) {
     save();
   }
   output.randomMs = Date.now() - randomStarted;
+  const sessionsStarted = Date.now();
+  output.sessions = await gerardSessions();
+  output.sessionsMs = Date.now() - sessionsStarted;
   save();
 }
 

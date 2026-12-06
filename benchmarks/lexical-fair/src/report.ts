@@ -40,10 +40,21 @@ type Seed = {
   error?: string;
   lostTokens?: string[];
 };
+/** A point of Gerard's chart (see `cases/sessions.ts`). */
+type SessionsPoint = {
+  mix: string;
+  paragraphs: number;
+  sessions: number;
+  converged: number;
+  withLoss: number;
+  words: number;
+  kept: number;
+};
 type Correctness = {
   cases?: CaseResult[];
   catalog?: CatalogEntry[];
   random?: Seed[];
+  sessions?: SessionsPoint[];
   run?: { code: number | null; ms: number; stderr: string };
 };
 type Sizes = { raw: number; gzip: number };
@@ -156,6 +167,17 @@ function correctnessRows(
   const battery = cases.filter((result) => result.id.startsWith("battery/"));
   const peritext = cases.filter((result) => result.id.startsWith("peritext/"));
   const random = correctness?.random ?? [];
+  const sessions = correctness?.sessions ?? [];
+  const total = (
+    points: SessionsPoint[],
+    key: "sessions" | "converged" | "withLoss" | "words" | "kept",
+  ) => points.reduce((sum, point) => sum + point[key], 0);
+  const wordsKept = (mix: string) => {
+    const points = sessions.filter((point) => point.mix === mix);
+    const words = total(points, "words");
+    if (words === 0) return "—";
+    return `${((100 * total(points, "kept")) / words).toFixed(2)} % (${words - total(points, "kept")} of ${words} words wrong, ${total(points, "withLoss")} of ${total(points, "sessions")} sessions)`;
+  };
   const intentOk = (seed: Seed) =>
     seed.lost === 0 && seed.duplicated === 0 && seed.undoneStillPresent === 0;
   const kindOf = (id: string): Kind => classification[id]?.kind ?? "objective";
@@ -167,6 +189,9 @@ function correctnessRows(
     races: `${races.filter(racePagePass).length}/${races.length}`,
     battery: `${battery.filter(casePass).length}/${battery.length}`,
     batteryConverged: `${battery.filter((result) => result.outcomes.every((o) => o.converged)).length}/${battery.length}`,
+    sessionsConverged: `${total(sessions, "converged")}/${total(sessions, "sessions")}`,
+    sessionsTyping: wordsKept("typing"),
+    sessionsStructure: wordsKept("typing, Enter and bold"),
     randomConverged: `${random.filter((seed) => seed.converged).length}/${random.length}`,
     randomIntent: `${random.filter(intentOk).length}/${random.length}`,
     randomLost: `${random.reduce((sum, seed) => sum + seed.lost, 0)} lost, ${random.reduce((sum, seed) => sum + seed.duplicated, 0)} duplicated (of ${random.reduce((sum, seed) => sum + seed.expected, 0)} typed)`,
@@ -234,12 +259,24 @@ export async function writeReport(outDir: string, results: Results) {
       "Peritext: objective cases (classification.ts): pass",
       (s) => rowsFor(s).peritextObjective,
     );
+    add("Gerard's sessions: converge", (s) => rowsFor(s).sessionsConverged);
+    add(
+      "Gerard's sessions, typing only: words kept",
+      (s) => rowsFor(s).sessionsTyping,
+    );
+    add(
+      "Gerard's sessions, typing, Enter and bold: words kept",
+      (s) => rowsFor(s).sessionsStructure,
+    );
     add("Random histories: converge", (s) => rowsFor(s).randomConverged);
     add(
-      "Random histories: intention respected",
+      "Random histories: intention respected (shown, not counted)",
       (s) => rowsFor(s).randomIntent,
     );
-    add("Random histories: words", (s) => rowsFor(s).randomLost);
+    add(
+      "Random histories: words (shown, not counted)",
+      (s) => rowsFor(s).randomLost,
+    );
     add(
       "Objective cases (classification.ts): pass",
       (s) => rowsFor(s).objective,
@@ -589,9 +626,18 @@ export async function writeCompareReport(outDir: string, results: Results) {
             ["Battery: pass in every order", "battery"],
             ["Peritext: pass in every order", "peritext"],
             ["Peritext: objective cases: pass", "peritextObjective"],
+            ["Gerard's sessions: converge", "sessionsConverged"],
+            ["Gerard's sessions, typing only: words kept", "sessionsTyping"],
+            [
+              "Gerard's sessions, typing, Enter and bold: words kept",
+              "sessionsStructure",
+            ],
             ["Random histories: converge", "randomConverged"],
-            ["Random histories: intention respected", "randomIntent"],
-            ["Random histories: words", "randomLost"],
+            [
+              "Random histories: intention respected (shown, not counted)",
+              "randomIntent",
+            ],
+            ["Random histories: words (shown, not counted)", "randomLost"],
             ["Objective cases: pass", "objective"],
           ] as const
         ).map(([label, key]) => [label, baseRows[key], nextRows[key]]),
