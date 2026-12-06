@@ -71,16 +71,12 @@ const splitRestAt = (at: number) => (doc: Doc) => {
 const insertAfter = (index: number) => (doc: Doc) =>
   pieceAt(doc, 0).state.body.insertNodesAfter(index, loose(doc, "X"));
 
-/** The insert of nodes in the batch of `edit` on `doc`. */
+/** The insert of nodes after a letter in the batch of `edit` on `doc`. */
 function insertOf(doc: Doc, edit: () => void) {
-  const insert = decode(batchOf(doc, edit))[0].find((op) => op[0] === 0);
+  const insert = decode(batchOf(doc, edit))[0].find((op) => op[0] === 7);
   if (!insert) throw new Error("No insert");
   return insert;
 }
-
-/** Whether `item` of a batch is a row in brackets with `tag`. */
-const isTag = (item: unknown, tag: number) =>
-  Array.isArray(item) && item[0] === tag;
 
 /** The server and both replicas end with `result`. */
 function expectRace(
@@ -146,7 +142,7 @@ describe("nodes inserted after a letter", () => {
 
   test("go after their node in a document without texts", () => {
     const doc = new Doc({ type: "root", extensions: [{ nodes: [Box] }] });
-    doc.applyOperations(["", [0, "a.1", "box", 0, 0, 0, "b.2"]]);
+    doc.applyOperations(["", [7, [["a.1", "box"]], 0, 0, 0, "b.2"]]);
     doc.forceCommit();
     expect(doc.root.first?.id).toBe("a.1");
   });
@@ -205,11 +201,11 @@ describe("the row of nodes inserted after a letter", () => {
     const doc = orderedServer(boxOf("abc")).replica();
     const [box, piece] = [doc.root.first!.id, pieceAt(doc, 0).id];
     const split = batchOf(doc, () => splitAt(1)(doc));
-    // `9` in place of `4`: the letter before "b", where the move starts.
-    expect(split[1]).toStrictEqual([9, "p", box, piece]);
+    // The letter before "b", where the move starts, is left out.
+    expect(split[1]).toStrictEqual([7, "p", box, piece]);
     const a = insertOf(doc, () => insertAfter(0)(doc))[5];
     expect(decode(split)[0][0]).toStrictEqual([
-      0,
+      7,
       [[split[0], "p"]],
       box,
       piece,
@@ -218,9 +214,36 @@ describe("the row of nodes inserted after a letter", () => {
     ]);
   });
 
+  test("leaves out the letter of nodes that write their ids too", () => {
+    const doc = orderedServer(boxOf("abc")).replica();
+    const [box, piece] = [doc.root.first!.id, pieceAt(doc, 0).id];
+    const body = pieceAt(doc, 0).state.body;
+    const old = loose(doc);
+    doc.root.append(old);
+    doc.forceCommit();
+    old.delete();
+    const batch = batchOf(doc, () => {
+      // It takes its id back, and a new node is the head.
+      body.insertNodesAfter(0, loose(doc), old);
+      body.moveTo(1, 2, old.state.body, 0);
+    });
+    expect(batch[1]).toStrictEqual([
+      7,
+      [
+        [1, "p"],
+        [-1, "p"],
+      ],
+      box,
+      piece,
+    ]);
+    const a = insertOf(doc, () => insertAfter(0)(doc))[5];
+    expect(decode(batch)[0][0]?.[5]).toBe(a);
+  });
+
   test("leaves out the letter of each insert before the same move", () => {
     const server = orderedServer(boxOf("abc"));
     const doc = server.replica();
+    const [box, piece] = [doc.root.first!.id, pieceAt(doc, 0).id];
     const body = pieceAt(doc, 0).state.body;
     const batch = batchOf(doc, () => {
       const [first, second] = [loose(doc), loose(doc)];
@@ -228,11 +251,15 @@ describe("the row of nodes inserted after a letter", () => {
       body.insertNodesAfter(0, second);
       body.moveTo(1, 2, second.state.body, 0);
     });
-    const tags = batch.filter((item) => item === 9 || isTag(item, 9));
-    expect(tags).toHaveLength(2);
+    // Neither has its letter, after `next` (the second goes before the first,
+    // the head).
+    expect(batch.slice(1, 7)).toStrictEqual([
+      [7, "p", box, piece],
+      ...[7, "p", box, piece, 1],
+    ]);
     const other = server.replica();
     const a = insertOf(other, () => insertAfter(0)(other))[5];
-    const inserts = decode(batch)[0].filter((op) => op[0] === 0);
+    const inserts = decode(batch)[0].filter((op) => op[0] === 7);
     expect(inserts.map((op) => op[5])).toStrictEqual([a, a]);
   });
 
@@ -246,7 +273,7 @@ describe("the row of nodes inserted after a letter", () => {
       body.moveTo(2, 1, next.state.body, 0);
     });
     const a = decode(batch)[0][0]![5];
-    expect(batch[1]).toStrictEqual([4, "p", box, piece, 0, a]);
+    expect(batch[1]).toStrictEqual([7, "p", box, piece, 0, a]);
   });
 
   test("of a subtree names the letter in its first row only", () => {
@@ -258,11 +285,8 @@ describe("the row of nodes inserted after a letter", () => {
         pieceAt(doc, 0).state.body.insertNodesAfter(0, parent),
       ),
     );
-    const inserts = ordered.filter((op) => op[0] === 0);
-    expect(inserts.map((op) => op[5] !== undefined)).toStrictEqual([
-      true,
-      false,
-    ]);
+    // The box, its paragraph and the letter of the paragraph.
+    expect(ordered.map(([number]) => number)).toStrictEqual([7, 0, 5]);
   });
 });
 
@@ -287,10 +311,35 @@ describe("the rest of a split moved as one text", () => {
     checkUndoManager(2, doc, () => {
       box(doc, "abcd");
       doc.forceCommit();
+      const { id } = pieceAt(doc, 0);
       const [ordered] = decode(batchOf(doc, () => splitRestAt(2)(doc)));
-      const move = ordered.find((op) => op[0] === 7);
-      expect(move?.[2]).toBe(0);
+      const next = pieceAt(doc, 1).id;
+      const c: unknown = expect.any(String);
+      expect(ordered[1]).toStrictEqual([15, c, next, "body", id, "body"]);
       expect(texts(doc)).toStrictEqual(["ab", "cd"]);
+    });
+  });
+
+  test("goes next to a letter too, from the middle of a text or all of it", () => {
+    const doc = textDoc();
+    checkUndoManager(3, doc, () => {
+      const from = paragraph(doc, "abcd").state.body;
+      const to = paragraph(doc, "xy").state.body;
+      doc.forceCommit();
+      const letter: unknown = expect.any(String);
+      const { id } = doc.root.first!;
+      const move = (index: number, targetIndex: number) =>
+        decode(
+          batchOf(doc, () =>
+            from.moveTo(index, 2, to, targetIndex, { oneText: true }),
+          ),
+        )[0];
+      expect(move(2, 1)).toStrictEqual([
+        [14, letter, letter, letter, id, "body"],
+      ]);
+      expect(texts(doc)).toStrictEqual(["ab", "xcdy"]);
+      expect(move(0, 4)).toStrictEqual([[14, letter, letter, 0, id, "body"]]);
+      expect(texts(doc)).toStrictEqual(["", "xcdyab"]);
     });
   });
 

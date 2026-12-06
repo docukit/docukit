@@ -132,8 +132,9 @@ function $applyDocNodeOperations(
   // Process ordered operations
   for (const op of orderedOps) {
     switch (op[0]) {
-      // INSERT: [0, nodes, parent, prev, next]
-      case 0: {
+      // INSERT: [0, nodes, parent, prev, next], or 7, after a letter
+      case 0:
+      case 7: {
         const [, nodeInfos, parentId, prevId, nextId] = op;
         const nodeIds = nodeInfos.map(([id]) => id);
         const lexicalNodes = createLexicalNodes(nodeIds);

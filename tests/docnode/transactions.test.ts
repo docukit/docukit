@@ -1039,7 +1039,7 @@ describe("applyOperations", () => {
       doc.forceCommit();
       doc.applyOperations([
         "",
-        [0, existing!.id, "text"],
+        [0, [[existing!.id, "text"]]],
         [3, existing!.id, "value", "updated"],
       ]);
       assertDoc(doc, ["updated"]);
@@ -1055,7 +1055,7 @@ describe("applyOperations", () => {
     expect(() =>
       doc.applyOperations([
         "",
-        [0, id, "unregistered"],
+        [0, [[id, "unregistered"]]],
         [3, existing!.id, "value", "updated"],
       ]),
     ).not.toThrow();

@@ -154,8 +154,8 @@ export const onInsertRange = (
  * tree, the order a stored document lists them in, where they make one run
  * of ids (see `IdsWriter`). With one row for all the paragraphs of a paste
  * and then one for the children of each, a stored document had a run for
- * every node. `after` is the letter of the first row (see
- * `InsertOperation`).
+ * every node. With the letter `after`, the first row follows it (see
+ * `InsertNodesAfterLetter`).
  */
 function insertRows(
   doc: Doc,
@@ -176,15 +176,14 @@ function insertRows(
       node["_takeId"]();
       written.push([node.id, node.type]);
     }
-    const row: InsertOperation = [
-      0,
-      written,
-      parent === doc.root ? 0 : parent.id,
-      prev?.id ?? 0,
-      next?.id ?? 0,
-    ];
-    if (after !== undefined && start === 0) row.push(after);
-    doc["_operations"][0].push(row);
+    const parentId = parent === doc.root ? 0 : parent.id;
+    const prevId = prev?.id ?? 0;
+    const nextId = next?.id ?? 0;
+    doc["_operations"][0].push(
+      after !== undefined && start === 0
+        ? [7, written, parentId, prevId, nextId, after]
+        : [0, written, parentId, prevId, nextId],
+    );
     const last = nodes[end]!;
     // A delete for each row, as a replica that applies the rows has.
     if (undo)
@@ -340,6 +339,7 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
     const operation = ordered[index]!;
     switch (operation[0]) {
       case 0:
+      case 7:
         // Deleting or moving a missing node skips that operation and keeps
         // applying the batch. Inserting a node that already exists is treated
         // the same way: the intent is already satisfied. Undo steps depend on
@@ -352,18 +352,17 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         }
         if (nodes.length === 0) break;
         const parent = operation[2] ? doc.getNodeById(operation[2]) : doc.root;
-        // After the text that has the letter `after` now: another replica
-        // may have moved the letter to the text of a node it inserted at the
-        // same time, or to another parent (Enter, Backspace), and the nodes
-        // follow it (see `insertNodesAfter`).
-        const after = operation[5];
-        const holder =
-          after === undefined
-            ? undefined
-            : doc["_textEngine"]?.holder(doc, after);
-        if (holder?.parent) {
-          doc["_insertRange"](holder, "after", nodes, after);
-          break;
+        if (operation[0] === 7) {
+          // After the text that has the letter `after` now: another replica
+          // may have moved the letter to the text of a node it inserted at
+          // the same time, or to another parent (Enter, Backspace), and the
+          // nodes follow it (see `insertNodesAfter`).
+          const after = operation[5];
+          const holder = doc["_textEngine"]?.holder(doc, after);
+          if (holder?.parent) {
+            doc["_insertRange"](holder, "after", nodes, after);
+            break;
+          }
         }
         const prev = operation[3] ? doc.getNodeById(operation[3]) : undefined;
         if (prev) {
@@ -409,16 +408,14 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         } catch {}
         break;
       case 4:
+      case 5:
         doc["_textEngine"]?.insert(doc, operation);
         break;
-      case 5:
+      case 6:
         doc["_textEngine"]?.delete(doc, operation[1], operation[2]);
         break;
-      case 6:
-      case 7:
-      case 8:
+      default:
         doc["_textEngine"]?.move(doc, operation);
-        break;
     }
   }
   // Apply state patch
@@ -539,24 +536,31 @@ const copyDeletedToDiff = (node: DocNode) => {
   }
 };
 
+// The operations, one type for each, whose first item is its number (see
+// the table in `wire.ts`). `3`, the state patch, is not one of them: it is
+// apart from the ordered operations (see `StatePatch`).
+//
+// A letter or a node is its id. As a node, `0` is the root; as a neighbour
+// (`prev`, `next`), it is none; and as the end of a range, it is the one that
+// starts it, alone.
+
 /**
  * An insert of nodes into `parent`, right after `prev`, or if it is gone
- * right before `next`. With `after`, right after the node whose text has
- * that letter, if it is in the document (see `insertNodesAfter`).
+ * right before `next`.
  */
-export type InsertOperation = [
+type InsertNodes = [
   operation: 0,
   nodes: [id: string, type: string][],
   parent: string | 0,
   prev: string | 0,
   next: string | 0,
-  after?: string,
 ];
 
-type DeleteOperation = [operation: 1, start: string, end: string | 0];
+/** A delete of the nodes from `start` to `end`. */
+type DeleteNodes = [operation: 1, start: string, end: string | 0];
 
-/** A move of nodes from `start` to `end` (`0`: `start` only). */
-export type MoveOperation = [
+/** A move of the nodes from `start` to `end`, to a place as `InsertNodes`. */
+export type MoveNodes = [
   operation: 2,
   start: string,
   end: string | 0,
@@ -565,88 +569,166 @@ export type MoveOperation = [
   next: string | 0,
 ];
 
-/** A delete of the letters from `first` to `last` (see `text.ts`). */
-type LettersDeleteOperation = [operation: 5, first: string, last: string | 0];
+/**
+ * An insert of `text`, whose letters (see `text.ts`) take the clocks from
+ * `first` on, next to a letter: right after `prev`, or if it is gone right
+ * before `next`.
+ */
+type InsertLetters = [
+  operation: 4,
+  first: string,
+  prev: string,
+  next: string | 0,
+  text: string,
+];
 
 /**
- * A move of the letters from `first` to `last` (`0`: `first` only, see
- * `text.ts`): right after `prev`, or if it is gone right before `next`. With
- * `key`, to the start of the text of that key of `node` (`0` for the root).
- * `7` moves the letters at the end of their text: with the letters after
- * `last` in its text (see `partsOf`). `8` moves a whole text: also with the
- * letters before `first` in its text. Both name that text, the `sourceKey`
- * of `source`, as it was when the move was made.
+ * An insert of `text`, as `InsertLetters`, at the start of the text of `key`
+ * of `node`: right before `next`, the letter that was first, wherever it is
+ * now, or at the start of that text if it is gone or `0`.
  */
-export type LettersMoveOperation =
-  | [
-      operation: 6,
-      first: string,
-      last: string | 0,
-      prev: string,
-      next: string | 0,
-    ]
-  | [
-      operation: 6,
-      first: string,
-      last: string | 0,
-      prev: 0,
-      next: 0,
-      node: string | 0,
-      key: string,
-    ]
-  | [
-      operation: 7 | 8,
-      first: string,
-      last: string | 0,
-      prev: string,
-      next: string | 0,
-      node: undefined,
-      key: undefined,
-      source: string | 0,
-      sourceKey: string,
-    ]
-  | [
-      operation: 7 | 8,
-      first: string,
-      last: string | 0,
-      prev: 0,
-      next: 0,
-      node: string | 0,
-      key: string,
-      source: string | 0,
-      sourceKey: string,
-    ];
+type InsertLettersAtStart = [
+  operation: 5,
+  first: string,
+  node: string | 0,
+  next: string | 0,
+  text: string,
+  key: string,
+];
+
+/** A delete of the letters from `first` to `last`. */
+type DeleteLetters = [operation: 6, first: string, last: string | 0];
 
 /**
- * An insert of letters (see `text.ts`): `text`, whose letters take the
- * clocks from `first` on, right after `prev`, or if it is gone right before
- * `next` (`0` for none). With `key`, at the start of the text of that key of
- * `node` (`0` for the root): right before `next`, the letter that was first,
- * wherever it is now, or at the start of that text if it is gone or `0`.
+ * An insert of nodes right after the node whose text has the letter `after`,
+ * or if it is gone as `InsertNodes` (see `insertNodesAfter`).
  */
-export type TextOperation =
-  | [operation: 4, first: string, prev: string, next: string | 0, text: string]
-  | [
-      operation: 4,
-      first: string,
-      prev: 0,
-      next: string | 0,
-      text: string,
-      node: string | 0,
-      key: string,
-    ];
+export type InsertNodesAfterLetter = [
+  operation: 7,
+  nodes: [id: string, type: string][],
+  parent: string | 0,
+  prev: string | 0,
+  next: string | 0,
+  after: string,
+];
+
+// The moves of letters (see `partsOf` in `text.ts`): an even number moves
+// them next to a letter (right after `prev`, or if it is gone right before
+// `next`), and the odd one after it to the start of the text of `key` of
+// `node`. `source` and `sourceKey` are the node and the key of the text that
+// had the letters when the move was made.
+
+/** A move of the letters from `first` to `last`. */
+type MoveLetters = [
+  operation: 8,
+  first: string,
+  last: string | 0,
+  prev: string,
+  next: string | 0,
+];
+type MoveLettersToStart = [
+  operation: 9,
+  first: string,
+  last: string | 0,
+  node: string | 0,
+  key: string,
+];
+
+/**
+ * A move of the letters from `first` to `last`, the last ones of their text:
+ * also the letters that others typed after `last` in it.
+ */
+type MoveLastLetters = [
+  operation: 10,
+  first: string,
+  last: string,
+  prev: string,
+  next: string | 0,
+  source: string | 0,
+  sourceKey: string,
+];
+type MoveLastLettersToStart = [
+  operation: 11,
+  first: string,
+  last: string,
+  node: string | 0,
+  key: string,
+  source: string | 0,
+  sourceKey: string,
+];
+
+/**
+ * A move of the letters from `first` to `last`, a whole text: also the
+ * letters that others typed before `first` and after `last` in it.
+ */
+type MoveText = [
+  operation: 12,
+  first: string,
+  last: string,
+  prev: string,
+  next: string | 0,
+  source: string | 0,
+  sourceKey: string,
+];
+type MoveTextToStart = [
+  operation: 13,
+  first: string,
+  last: string,
+  node: string | 0,
+  key: string,
+  source: string | 0,
+  sourceKey: string,
+];
+
+/**
+ * A move of letters of one text (`oneText` of `moveTo`): from `first` to the
+ * end of the text that has it.
+ */
+type MoveLettersOfOneText = [
+  operation: 14,
+  first: string,
+  prev: string,
+  next: string | 0,
+  source: string | 0,
+  sourceKey: string,
+];
+type MoveLettersOfOneTextToStart = [
+  operation: 15,
+  first: string,
+  node: string | 0,
+  key: string,
+  source: string | 0,
+  sourceKey: string,
+];
+
+/** An operation that inserts nodes. */
+export type NodesInsert = InsertNodes | InsertNodesAfterLetter;
+
+/** An operation that inserts letters. */
+export type LettersInsert = InsertLetters | InsertLettersAtStart;
+
+/** An operation that moves letters. */
+export type LettersMove =
+  | MoveLetters
+  | MoveLettersToStart
+  | MoveLastLetters
+  | MoveLastLettersToStart
+  | MoveText
+  | MoveTextToStart
+  | MoveLettersOfOneText
+  | MoveLettersOfOneTextToStart;
 
 export type OrderedOperation =
-  | InsertOperation
-  | DeleteOperation
-  | MoveOperation
-  | TextOperation
-  | LettersDeleteOperation
-  | LettersMoveOperation;
+  | NodesInsert
+  | DeleteNodes
+  | MoveNodes
+  | LettersInsert
+  | DeleteLetters
+  | LettersMove;
 
 // TODO: not implemented yet
-// type ChangeTypeOperation = [
-//   operation: 3,
+// type ChangeType = [
+//   operation: number,
 //   type: string,
 //   start: string,
 //   end: string | 0,

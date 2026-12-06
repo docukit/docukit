@@ -117,7 +117,7 @@ describe("text()", () => {
     const [, ...rows] = batchOf(doc, () => doc.root.append(node));
     // The node takes its id when inserted, and then its letters, in order:
     // both are counted from the head, which is the node.
-    expect(rows).toStrictEqual([[4, "p"], "@1,body|ola"]);
+    expect(rows).toStrictEqual([[0, "p"], "@1,body|ola"]);
   });
 
   test("set on a text of a node not inserted yet", () => {
@@ -130,7 +130,7 @@ describe("text()", () => {
     expect([body.get(), body.length]).toStrictEqual(["abc", 3]);
     expect(() => body.getPrev()).toThrowError("getPrev cannot be used");
     const [, ...rows] = batchOf(doc, () => doc.root.append(node));
-    expect(rows).toStrictEqual([[4, "p"], "@1,body|abc"]);
+    expect(rows).toStrictEqual([[0, "p"], "@1,body|abc"]);
   });
 
   test("a subtree takes the ids of each node and then of its letters, in the order of the rows", () => {
@@ -146,9 +146,9 @@ describe("text()", () => {
     // No row writes an id: the parent is 1, its letters 2 and 3, the child
     // 4 and its letters 5 and 6.
     expect(rows).toStrictEqual([
-      [4, "p"],
+      [0, "p"],
       "@1,body|ab",
-      [4, "p", 1],
+      [0, "p", 1],
       // The key is the last one the batch named.
       "@4|cd",
     ]);
@@ -160,7 +160,7 @@ describe("text()", () => {
     const node = paragraph(doc, "ab");
     doc.forceCommit();
     const [, ...rows] = batchOf(doc, () => node.copy(node, "after"));
-    expect(rows).toStrictEqual([[4, "p", 0, -3], "@1,body|ab"]);
+    expect(rows).toStrictEqual([[0, "p", 0, -3], "@1,body|ab"]);
     expect(bodies(doc)).toStrictEqual(["ab", "ab"]);
   });
 
@@ -318,12 +318,12 @@ describe("text() errors", () => {
 
   test("a node whose id is not session.clock writes its text with its id quoted", () => {
     const doc = textDoc();
-    doc.applyOperations(["", [0, "a,b|c", "p"]]);
+    doc.applyOperations(["", [0, [["a,b|c", "p"]]]]);
     doc.forceCommit();
     const batch = batchOf(doc, () => first(doc).state.body.insert(0, "x"));
     expect(batch.slice(1)).toStrictEqual(['@"a,b|c",body|x']);
     const other = textDoc({ id: doc.root.id });
-    other.applyOperations(["", [0, "a,b|c", "p"]]);
+    other.applyOperations(["", [0, [["a,b|c", "p"]]]]);
     other.applyOperations(batch);
     expect(bodies(other)).toStrictEqual(["x"]);
   });
@@ -332,12 +332,12 @@ describe("text() errors", () => {
     "a node whose id looks like session.clock but has '%s' is quoted too",
     (id) => {
       const doc = textDoc();
-      doc.applyOperations(["", [0, id, "p"]]);
+      doc.applyOperations(["", [0, [[id, "p"]]]]);
       doc.forceCommit();
       const batch = batchOf(doc, () => first(doc).state.body.insert(0, "x"));
       expect(batch.slice(1)).toStrictEqual([`@${JSON.stringify(id)},body|x`]);
       const other = textDoc({ id: doc.root.id });
-      other.applyOperations(["", [0, id, "p"]]);
+      other.applyOperations(["", [0, [[id, "p"]]]]);
       other.applyOperations(batch);
       expect(bodies(other)).toStrictEqual(["x"]);
     },

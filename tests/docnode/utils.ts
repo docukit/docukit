@@ -524,7 +524,8 @@ export function humanReadableOperations(doc: Doc, changeEvent: ChangeEvent) {
     const humanReadableOperations = [];
     for (const operation of operations[0]) {
       switch (operation[0]) {
-        case 0: {
+        case 0:
+        case 7: {
           const values: string[] = [];
           operation[1].forEach((jsonNode) => {
             values.push(id(jsonNode[0]));
@@ -555,14 +556,20 @@ export function humanReadableOperations(doc: Doc, changeEvent: ChangeEvent) {
           break;
         }
         case 4:
+        case 5:
           humanReadableOperations.push(`INSERT LETTERS: ${operation[4]}`);
           break;
-        case 5:
+        case 6:
           humanReadableOperations.push("DELETE LETTERS");
           break;
-        case 6:
-        case 7:
         case 8:
+        case 9:
+        case 10:
+        case 11:
+        case 12:
+        case 13:
+        case 14:
+        case 15:
           humanReadableOperations.push("MOVE LETTERS");
           break;
         default:
@@ -739,8 +746,9 @@ export function checkUndoManager(
     const allOperations = [...operations[0], ...inverseOperations[0]];
     allOperations.forEach((op) => {
       switch (op[0]) {
-        case 0: {
-          // INSERT
+        case 0:
+        case 7: {
+          // INSERT NODES, THE LATTER AFTER A LETTER
           const [, nodes, parent, prev, next] = op;
           expect(nodes).toBeInstanceOf(Array);
           nodes.forEach((insertTuple: [string, string]) => {
@@ -751,10 +759,11 @@ export function checkUndoManager(
           if (parent !== 0) expect(parent).toMatch(DOCNODE_ID());
           if (prev !== 0) expect(prev).toMatch(DOCNODE_ID());
           if (next !== 0) expect(next).toMatch(DOCNODE_ID());
+          if (op[0] === 7) expect(op[5]).toMatch(DOCNODE_ID());
           break;
         }
         case 1:
-        case 5: {
+        case 6: {
           // DELETE NODES OR LETTERS
           const [, start, end] = op;
           expect(start).toMatch(DOCNODE_ID());
@@ -773,28 +782,46 @@ export function checkUndoManager(
           expect(start).not.toBe(end);
           break;
         }
-        case 6:
-        case 7:
-        case 8: {
-          // MOVE LETTERS
-          const [, first, last, prev, next, node] = op;
+        case 4:
+        case 5: {
+          // INSERT LETTERS, NEXT TO A LETTER OR AT THE START OF A TEXT
+          const [, first, prevOrNode, next, letters] = op;
           expect(first).toMatch(DOCNODE_ID());
-          if (last !== 0) expect(last).toMatch(DOCNODE_ID());
-          if (prev !== 0) expect(prev).toMatch(DOCNODE_ID());
-          if (next !== 0) expect(next).toMatch(DOCNODE_ID());
-          if (node) expect(node).toMatch(DOCNODE_ID());
-          // A `7` or `8` of one letter names it as `last` too (see `moveTo`'s
-          // `oneText`).
-          if (op[0] === 6) expect(first).not.toBe(last);
-          break;
-        }
-        case 4: {
-          // INSERT LETTERS
-          const [, first, prev, next, letters] = op;
-          expect(first).toMatch(DOCNODE_ID());
-          if (prev !== 0) expect(prev).toMatch(DOCNODE_ID());
+          if (prevOrNode !== 0) expect(prevOrNode).toMatch(DOCNODE_ID());
           if (next !== 0) expect(next).toMatch(DOCNODE_ID());
           expect(letters).not.toBe("");
+          break;
+        }
+        case 8:
+        case 10:
+        case 12: {
+          // MOVE LETTERS NEXT TO A LETTER
+          const [, first, last, prev, next] = op;
+          expect(first).toMatch(DOCNODE_ID());
+          if (last !== 0) expect(last).toMatch(DOCNODE_ID());
+          expect(prev).toMatch(DOCNODE_ID());
+          if (next !== 0) expect(next).toMatch(DOCNODE_ID());
+          // Only a range can be its first letter alone, with no last one.
+          if (op[0] === 8) expect(first).not.toBe(last);
+          break;
+        }
+        case 9:
+        case 11:
+        case 13: {
+          // MOVE LETTERS TO THE START OF A TEXT
+          const [, first, last, node] = op;
+          expect(first).toMatch(DOCNODE_ID());
+          if (last !== 0) expect(last).toMatch(DOCNODE_ID());
+          if (node !== 0) expect(node).toMatch(DOCNODE_ID());
+          if (op[0] === 9) expect(first).not.toBe(last);
+          break;
+        }
+        case 14:
+        case 15: {
+          // MOVE LETTERS OF ONE TEXT, NEXT TO A LETTER OR TO A START
+          const [, first, prevOrNode] = op;
+          expect(first).toMatch(DOCNODE_ID());
+          if (prevOrNode !== 0) expect(prevOrNode).toMatch(DOCNODE_ID());
           break;
         }
         default:

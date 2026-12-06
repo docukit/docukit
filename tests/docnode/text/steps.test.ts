@@ -32,11 +32,11 @@ describe("a batch far from the head steps", () => {
     // "Hola mundo" is 10,014 clocks below the new paragraph (1). "b" is 11
     // after it (`-1 - 2 * 11`), " mundo" goes from 6 back to 5 ahead of
     // that (`-1 - (2 * 6 - 1)`, `-1 - 2 * 5`). As distances from the head:
-    // -10003, -10009 and -10004. The `7` leaves out the text of " mundo":
+    // -10003, -10009 and -10004. The `11` leaves out the text of " mundo":
     // the one of "Hola mundo", which the new paragraph is inserted after.
     expect(batch.slice(1)).toStrictEqual([
-      ...[4, "p", 0, -10014, -23],
-      ...[7, -12, -11, [1, "body"]],
+      ...[0, "p", 0, -10014, -23],
+      ...[11, -12, -11, [1, "body"]],
     ]);
     appliesAsIs(doc, before, batch);
   });
@@ -54,7 +54,7 @@ describe("a batch far from the head steps", () => {
     // paragraph, the one before the head, is `1 + 1 + zigzag(-1)`, and "b"
     // is the same node as the step before (`-1`).
     expect(batch.slice(1)).toStrictEqual([
-      ...[4, "p", 0, -10015, -23],
+      ...[0, "p", 0, -10015, -23],
       ...[2, 3, 0, 0, 1, -1],
     ]);
     appliesAsIs(doc, before, batch);

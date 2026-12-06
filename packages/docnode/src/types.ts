@@ -1,9 +1,9 @@
 import { type Doc, type DocNode } from "./main.js";
 import type {
-  LettersMoveOperation,
+  LettersInsert,
+  LettersMove,
   Operations,
   OrderedOperation,
-  TextOperation,
 } from "./operations.js";
 
 // For convention, we are not goint to uppercase all letters in Json (JSON),
@@ -186,11 +186,11 @@ export type TextEngine = {
    */
   detach(node: DocNode, keys: string[], inverse?: OrderedOperation[]): void;
   /** Applies an insert of letters. */
-  insert(doc: Doc, operation: TextOperation): void;
+  insert(doc: Doc, operation: LettersInsert): void;
   /** Applies a delete of the letters from `start` to `end`. */
   delete(doc: Doc, start: string, end: string | 0): void;
   /** Applies a move of letters. */
-  move(doc: Doc, operation: LettersMoveOperation): void;
+  move(doc: Doc, operation: LettersMove): void;
   /** The node whose text has the letter `id`, if it is in the document. */
   holder(doc: Doc, id: string): DocNode | undefined;
   /**
