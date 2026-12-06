@@ -216,7 +216,7 @@ export function letterOperationsSent(peer: Peer) {
     decodeOperations(batch)[0].flatMap(([tag]) => {
       if (tag === 4 || tag === 5) return "insert";
       if (tag === 6) return "delete";
-      return tag >= 8 ? "move" : [];
+      return tag === 8 ? "move" : [];
     }),
   );
 }

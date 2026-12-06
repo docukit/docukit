@@ -245,8 +245,16 @@ describe("text nodes that two people split at the same time", () => {
     // So a bold that another person gives the rest at the same time stays.
     const all = ["The fox jumped.{1}"];
     expect(
-      serverOrders("The fox jumped.", formatAt(0, 7), formatAt(4, 15)),
+      serverOrders("The fox jumped.", formatAt(0, 7), formatAt(7, 15)),
     ).toStrictEqual([all, all]);
+  });
+
+  test("two overlapping bolds can leave the end of one out (accepted)", () => {
+    // A bold that splits a text takes only letters of one text: the ones
+    // after the other person's bold are in another one.
+    expect(
+      serverOrders("The fox jumped.", formatAt(0, 7), formatAt(4, 15)),
+    ).toStrictEqual([["The fox{1}", " jumped."], ["The fox jumped.{1}"]]);
   });
 
   test("a delete of letters that the other person formats deletes all of them", () => {

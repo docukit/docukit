@@ -563,13 +563,6 @@ export function humanReadableOperations(doc: Doc, changeEvent: ChangeEvent) {
           humanReadableOperations.push("DELETE LETTERS");
           break;
         case 8:
-        case 9:
-        case 10:
-        case 11:
-        case 12:
-        case 13:
-        case 14:
-        case 15:
           humanReadableOperations.push("MOVE LETTERS");
           break;
         default:
@@ -792,36 +785,11 @@ export function checkUndoManager(
           expect(letters).not.toBe("");
           break;
         }
-        case 8:
-        case 10:
-        case 12: {
-          // MOVE LETTERS NEXT TO A LETTER
-          const [, first, last, prev, next] = op;
-          expect(first).toMatch(DOCNODE_ID());
-          if (last !== 0) expect(last).toMatch(DOCNODE_ID());
-          expect(prev).toMatch(DOCNODE_ID());
-          if (next !== 0) expect(next).toMatch(DOCNODE_ID());
-          // Only a range can be its first letter alone, with no last one.
-          if (op[0] === 8) expect(first).not.toBe(last);
-          break;
-        }
-        case 9:
-        case 11:
-        case 13: {
-          // MOVE LETTERS TO THE START OF A TEXT
-          const [, first, last, node] = op;
-          expect(first).toMatch(DOCNODE_ID());
-          if (last !== 0) expect(last).toMatch(DOCNODE_ID());
-          if (node !== 0) expect(node).toMatch(DOCNODE_ID());
-          if (op[0] === 9) expect(first).not.toBe(last);
-          break;
-        }
-        case 14:
-        case 15: {
-          // MOVE LETTERS OF ONE TEXT, NEXT TO A LETTER OR TO A START
-          const [, first, prevOrNode] = op;
-          expect(first).toMatch(DOCNODE_ID());
-          if (prevOrNode !== 0) expect(prevOrNode).toMatch(DOCNODE_ID());
+        case 8: {
+          // MOVE LETTERS
+          const [, source, first, last, target, prev, next] = op;
+          for (const id of [source[0], first, last, target[0], prev, next])
+            if (id !== 0) expect(id).toMatch(DOCNODE_ID());
           break;
         }
         default:

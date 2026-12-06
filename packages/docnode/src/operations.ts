@@ -612,93 +612,23 @@ export type InsertNodesAfterLetter = [
   after: string,
 ];
 
-// The moves of letters (see `partsOf` in `text.ts`): an even number moves
-// them next to a letter (right after `prev`, or if it is gone right before
-// `next`), and the odd one after it to the start of the text of `key` of
-// `node`. `source` and `sourceKey` are the node and the key of the text that
-// had the letters when the move was made.
+/** A text: its node (`0` is the root) and its key. */
+export type TextRef = [node: string | 0, key: string];
 
-/** A move of the letters from `first` to `last`. */
-type MoveLetters = [
+/**
+ * A move of the letters from `first` to `last` of the text `source` to the
+ * text `target`: right after `prev`, or if it is gone right before `next`, or
+ * if it is gone too to the start of `target`. A `first` or `last` that is `0`
+ * is the edge (see `partsOf` in `text.ts`): the first or the last letter.
+ */
+export type LettersMove = [
   operation: 8,
-  first: string,
+  source: TextRef,
+  first: string | 0,
   last: string | 0,
-  prev: string,
+  target: TextRef,
+  prev: string | 0,
   next: string | 0,
-];
-type MoveLettersToStart = [
-  operation: 9,
-  first: string,
-  last: string | 0,
-  node: string | 0,
-  key: string,
-];
-
-/**
- * A move of the letters from `first` to `last`, the last ones of their text:
- * also the letters that others typed after `last` in it.
- */
-type MoveLastLetters = [
-  operation: 10,
-  first: string,
-  last: string,
-  prev: string,
-  next: string | 0,
-  source: string | 0,
-  sourceKey: string,
-];
-type MoveLastLettersToStart = [
-  operation: 11,
-  first: string,
-  last: string,
-  node: string | 0,
-  key: string,
-  source: string | 0,
-  sourceKey: string,
-];
-
-/**
- * A move of the letters from `first` to `last`, a whole text: also the
- * letters that others typed before `first` and after `last` in it.
- */
-type MoveText = [
-  operation: 12,
-  first: string,
-  last: string,
-  prev: string,
-  next: string | 0,
-  source: string | 0,
-  sourceKey: string,
-];
-type MoveTextToStart = [
-  operation: 13,
-  first: string,
-  last: string,
-  node: string | 0,
-  key: string,
-  source: string | 0,
-  sourceKey: string,
-];
-
-/**
- * A move of letters of one text (`oneText` of `moveTo`): from `first` to the
- * end of the text that has it.
- */
-type MoveLettersOfOneText = [
-  operation: 14,
-  first: string,
-  prev: string,
-  next: string | 0,
-  source: string | 0,
-  sourceKey: string,
-];
-type MoveLettersOfOneTextToStart = [
-  operation: 15,
-  first: string,
-  node: string | 0,
-  key: string,
-  source: string | 0,
-  sourceKey: string,
 ];
 
 /** An operation that inserts nodes. */
@@ -706,17 +636,6 @@ export type NodesInsert = InsertNodes | InsertNodesAfterLetter;
 
 /** An operation that inserts letters. */
 export type LettersInsert = InsertLetters | InsertLettersAtStart;
-
-/** An operation that moves letters. */
-export type LettersMove =
-  | MoveLetters
-  | MoveLettersToStart
-  | MoveLastLetters
-  | MoveLastLettersToStart
-  | MoveText
-  | MoveTextToStart
-  | MoveLettersOfOneText
-  | MoveLettersOfOneTextToStart;
 
 export type OrderedOperation =
   | NodesInsert

@@ -206,10 +206,13 @@ describe("a move of letters that another replica split", () => {
       paragraph(doc, "abcd");
       paragraph(doc, "XY");
     };
-    const a = (doc: Doc) => bodyAt(doc, 0).moveTo(2, 2, bodyAt(doc, 1), 0);
+    const a = (doc: Doc) => {
+      bodyAt(doc, 0).moveTo(2, 2, bodyAt(doc, 1), 0);
+      bodyAt(doc, 1).delete(2, 1);
+    };
     const b = (doc: Doc) => bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 1), 0);
-    expectRace("", setup, a, b, ["a", "bcdXY"]);
-    expectRace("", setup, b, a, ["ad", "bcXY"]);
+    // "X" is gone: to the start of the text, where "c" is already.
+    expectRace("", setup, a, b, ["a", "bcdY"]);
   });
 });
 
@@ -222,8 +225,13 @@ describe("a move of letters split into sibling texts", () => {
     };
     const a = (doc: Doc) => bodyAt(doc, 0).moveTo(2, 1, bodyAt(doc, 1), 0);
     const b = (doc: Doc) => bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 2), 0);
-    expectRace("", setup, a, b, ["a", "KEEP", "", "bcxyz"]);
-    expectRace("", setup, b, a, ["a", "KEEP", "c", "bxyz"]);
+    // A move of the last letters goes to the end of the text of its first.
+    expectRace("", setup, a, b, ["a", "KEEP", "c", "bxyz"]);
+    expectRace("", setup, b, a, ["a", "KEEP", "cxyz", "b"]);
+    // A range goes over the siblings between, but not over their children.
+    const range = (doc: Doc) => bodyAt(doc, 0).moveTo(0, 2, bodyAt(doc, 2), 0);
+    const move = (doc: Doc) => bodyAt(doc, 0).moveTo(1, 1, bodyAt(doc, 1), 0);
+    expectRace("", setup, move, range, ["", "KEEP", "", "acbxyz"]);
   });
 
   test.each<Race>([
@@ -327,7 +335,7 @@ describe("a move of the last letters of a text", () => {
     expectRace("", twoTexts, removeA, moveB, ["", "XYb"]);
   });
 
-  test("goes to the end only of its own text", () => {
+  test("goes to the end of the text that has its first letter now", () => {
     const setup = (doc: Doc) => {
       paragraph(doc, "abc");
       paragraph(doc, "PX");
@@ -335,7 +343,7 @@ describe("a move of the last letters of a text", () => {
     };
     const a = (doc: Doc) => bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 1), 1);
     const b = (doc: Doc) => bodyAt(doc, 0).moveTo(1, 2, bodyAt(doc, 2), 1);
-    expectRace("", setup, a, b, ["a", "PX", "Ybc"]);
+    expectRace("", setup, a, b, ["a", "P", "YbcX"]);
     expectRace("", setup, b, a, ["a", "PbcX", "Y"]);
   });
 
@@ -359,7 +367,7 @@ describe("a move of a whole text", () => {
     if (node.is(Paragraph)) backspace(node);
   };
 
-  test("also takes what another typed at its start", () => {
+  test("and one of the first letters, also take what another typed at the start", () => {
     const setup = (doc: Doc) => {
       paragraph(doc, "ab");
       paragraph(doc, "cd");
@@ -368,9 +376,17 @@ describe("a move of a whole text", () => {
     // The other order depends on what an insert at the start of a text
     // names (#172).
     expectRace("", setup, type, join, ["abXcd"]);
+    // A format of the first letter: its node goes before the rest.
+    const format = (doc: Doc) => {
+      const start = loose(doc);
+      nodeAt(doc, 1).insertBefore(start);
+      bodyAt(doc, 2).moveTo(0, 1, start.state.body, 0);
+    };
+    expectRace("", setup, type, format, ["ab", "Xc", "d"]);
+    expectRace("", setup, format, type, ["ab", "Xc", "d"]);
   });
 
-  test("starts at its first letter if another replica moved it away", () => {
+  test("leaves a letter that another replica moved to another text", () => {
     const setup = (doc: Doc) => {
       paragraph(doc, "X");
       paragraph(doc, "cd");
@@ -378,8 +394,7 @@ describe("a move of a whole text", () => {
     };
     const a = (doc: Doc) => bodyAt(doc, 1).moveTo(0, 1, bodyAt(doc, 0), 1);
     const b = (doc: Doc) => bodyAt(doc, 1).moveTo(0, 2, bodyAt(doc, 2), 1);
-    expectRace("", setup, a, b, ["X", "", "Ycd"]);
-    expectRace("", setup, b, a, ["Xc", "", "Yd"]);
+    expectRace("", setup, a, b, ["Xc", "", "Yd"]);
   });
 
   test("of a whole text starts at its start if its first letter is gone", () => {
@@ -399,8 +414,45 @@ describe("a move of a whole text", () => {
   });
 });
 
+describe("a move to another parent", () => {
+  /** A box with a text split in three, as a format does, and another text. */
+  const setup = (doc: Doc) => {
+    put(doc.root, put(doc.createNode(Box), loose(doc, "abcdef")));
+    put(doc.root, put(doc.createNode(Box), loose(doc, "xy")));
+  };
+  /** "cd" in a node of its own, and "ef" in another one after it. */
+  const format = (doc: Doc) => {
+    const node = nodeAt(doc, 0, 0);
+    const body = bodyAt(doc, 0, 0);
+    const [middle, rest] = [loose(doc), loose(doc)];
+    node.insertAfter(middle, rest);
+    body.moveTo(2, 2, middle.state.body, 0);
+    body.moveTo(2, 2, rest.state.body, 0);
+  };
+  /** "ab" in a node of its own, before the rest. */
+  const formatStart = (doc: Doc) => {
+    const start = loose(doc);
+    nodeAt(doc, 0, 0).insertBefore(start);
+    bodyAt(doc, 0, 1).moveTo(0, 2, start.state.body, 0);
+  };
+  /** Moves the letters from `index` on to the end of the other box. */
+  const leave = (index: number) => (doc: Doc) => {
+    const body = bodyAt(doc, 0, 0);
+    body.moveTo(index, body.length - index, bodyAt(doc, 1, 0), 2);
+  };
+
+  test("of the last letters takes the pieces that another replica split off after them", () => {
+    expectRace("", setup, format, leave(1), ["a", "", "", "xybcdef"]);
+  });
+
+  test("of a whole text also takes the ones before it", () => {
+    expectRace("", setup, format, leave(0), ["", "", "", "xyabcdef"]);
+    expectRace("", setup, formatStart, leave(0), ["", "", "xyabcdef"]);
+  });
+});
+
 describe("the undo of a move", () => {
-  test("of the last letters of a text takes back what others typed after them", () => {
+  test("takes back the letters that it moved, not what others typed after them", () => {
     const { replica, edit, send } = orderedServer((doc) => {
       paragraph(doc, "ab");
       paragraph(doc, "cd");
@@ -420,7 +472,7 @@ describe("the undo of a move", () => {
     docA.forceCommit();
     expect(texts(docA)).toStrictEqual(["abcdX"]);
     docA.undoManager.undo();
-    expect(texts(docA)).toStrictEqual(["ab", "cdX"]);
+    expect(texts(docA)).toStrictEqual(["abX", "cd"]);
   });
 
   test("into a new node leaves what the same transaction typed there", () => {

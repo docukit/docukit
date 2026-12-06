@@ -56,17 +56,6 @@ const splitAt = (at: number) => (doc: Doc) => {
   body.moveTo(at, body.length - at, next.state.body, 0);
 };
 
-/**
- * `splitAt`, its rest moved as one text (`moveTo`'s `oneText`), as Lexical
- * moves the rest of a text node that a format splits.
- */
-const splitRestAt = (at: number) => (doc: Doc) => {
-  const body = pieceAt(doc, 0).state.body;
-  const next = loose(doc);
-  body.insertNodesAfter(at - 1, next);
-  body.moveTo(at, body.length - at, next.state.body, 0, { oneText: true });
-};
-
 /** Inserts a paragraph "X" after the letter at `index` of the first one. */
 const insertAfter = (index: number) => (doc: Doc) =>
   pieceAt(doc, 0).state.body.insertNodesAfter(index, loose(doc, "X"));
@@ -102,7 +91,7 @@ describe("nodes inserted after a letter", () => {
   test("stay after the letters they followed when another replica splits the text", () => {
     const setup = boxOf("abcde");
     expectRace(setup, splitAt(2), splitAt(3), ["ab", "c", "de"]);
-    expectRace(setup, splitAt(3), splitAt(2), ["ab", "cde", ""]);
+    expectRace(setup, splitAt(3), splitAt(2), ["ab", "c", "de"]);
     expectRace(setup, splitAt(2), insertAfter(3), ["ab", "cde", "X"]);
   });
 
@@ -290,65 +279,28 @@ describe("the row of nodes inserted after a letter", () => {
   });
 });
 
-describe("the rest of a split moved as one text", () => {
+describe("the rest of a split", () => {
   test("leaves the letters another replica split off at the same time", () => {
+    // It goes to a node of the same parent: the edge is the one of its text.
     const setup = boxOf("abcdef");
-    // A move of a range takes the letters of the sibling nodes between.
-    expectRace(setup, splitAt(4), splitAt(2), ["ab", "cdef", ""]);
-    expectRace(setup, splitAt(4), splitRestAt(2), ["ab", "cd", "ef"]);
-    expectRace(setup, splitRestAt(2), splitAt(4), ["ab", "cd", "ef"]);
+    expectRace(setup, splitAt(4), splitAt(2), ["ab", "cd", "ef"]);
+    expectRace(setup, splitAt(2), splitAt(4), ["ab", "cd", "ef"]);
   });
 
   test("takes the rest of its text where another replica moved it", () => {
     // The other split moves "bcdef" first: the rest "ef" is still one text.
     const setup = boxOf("abcdef");
-    expectRace(setup, splitRestAt(1), splitRestAt(4), ["a", "bcd", "ef"]);
-    expectRace(setup, splitRestAt(4), splitRestAt(1), ["a", "bcd", "ef"]);
+    expectRace(setup, splitAt(1), splitAt(4), ["a", "bcd", "ef"]);
+    expectRace(setup, splitAt(4), splitAt(1), ["a", "bcd", "ef"]);
   });
 
-  test("names its first letter only, and an undo moves it back", () => {
+  test("goes back with an undo", () => {
     const doc = textDoc();
     checkUndoManager(2, doc, () => {
       box(doc, "abcd");
       doc.forceCommit();
-      const { id } = pieceAt(doc, 0);
-      const [ordered] = decode(batchOf(doc, () => splitRestAt(2)(doc)));
-      const next = pieceAt(doc, 1).id;
-      const c: unknown = expect.any(String);
-      expect(ordered[1]).toStrictEqual([15, c, next, "body", id, "body"]);
+      splitAt(2)(doc);
       expect(texts(doc)).toStrictEqual(["ab", "cd"]);
     });
-  });
-
-  test("goes next to a letter too, from the middle of a text or all of it", () => {
-    const doc = textDoc();
-    checkUndoManager(3, doc, () => {
-      const from = paragraph(doc, "abcd").state.body;
-      const to = paragraph(doc, "xy").state.body;
-      doc.forceCommit();
-      const letter: unknown = expect.any(String);
-      const { id } = doc.root.first!;
-      const move = (index: number, targetIndex: number) =>
-        decode(
-          batchOf(doc, () =>
-            from.moveTo(index, 2, to, targetIndex, { oneText: true }),
-          ),
-        )[0];
-      expect(move(2, 1)).toStrictEqual([
-        [14, letter, letter, letter, id, "body"],
-      ]);
-      expect(texts(doc)).toStrictEqual(["ab", "xcdy"]);
-      expect(move(0, 4)).toStrictEqual([[14, letter, letter, 0, id, "body"]]);
-      expect(texts(doc)).toStrictEqual(["", "xcdyab"]);
-    });
-  });
-
-  test("throws for letters that are not the last ones of the text", () => {
-    const doc = textDoc();
-    const [from, to] = [paragraph(doc, "abc"), paragraph(doc)];
-    doc.forceCommit();
-    expect(() =>
-      from.state.body.moveTo(0, 2, to.state.body, 0, { oneText: true }),
-    ).toThrowError("A move of one text takes the last letters of the text.");
   });
 });

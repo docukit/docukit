@@ -28,17 +28,17 @@ A text starts empty, and it takes no default value. It is plain text: formatting
 
 ## Methods
 
-| Method                                                    | What it does                                                                                          |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `get()`                                                   | The text.                                                                                             |
-| `insert(index, text)`                                     | Inserts `text` before the letter at `index`.                                                          |
-| `delete(index, length)`                                   | Deletes `length` letters from `index`.                                                                |
-| `set(value)`                                              | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
-| `length`                                                  | The length of the text, without building the string.                                                  |
-| `moveTo(index, length, target, targetIndex, { oneText })` | Moves letters to another text of the document, or inside this one (see below).                        |
-| `insertNodesAfter(index, ...nodes)`                       | Inserts nodes after this text's node, following its letter at `index` (see below).                    |
-| `changes()`                                               | What changed in the text in this transaction (see below).                                             |
-| `getPrev()`                                               | `[changed, text]`: the text at the start of the transaction, like `getPrev` of other states.          |
+| Method                                       | What it does                                                                                          |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `get()`                                      | The text.                                                                                             |
+| `insert(index, text)`                        | Inserts `text` before the letter at `index`.                                                          |
+| `delete(index, length)`                      | Deletes `length` letters from `index`.                                                                |
+| `set(value)`                                 | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
+| `length`                                     | The length of the text, without building the string.                                                  |
+| `moveTo(index, length, target, targetIndex)` | Moves letters to another text of the document, or inside this one (see below).                        |
+| `insertNodesAfter(index, ...nodes)`          | Inserts nodes after this text's node, following its letter at `index` (see below).                    |
+| `changes()`                                  | What changed in the text in this transaction (see below).                                             |
+| `getPrev()`                                  | `[changed, text]`: the text at the start of the transaction, like `getPrev` of other states.          |
 
 Indexes and lengths count like `string.length` and `slice`: most letters count as 1, and an emoji such as `👍` counts as 2. Unlike `slice`, an edit cannot cut an emoji in half: it throws.
 
@@ -68,17 +68,19 @@ p.state.body.moveTo(5, 6, next.state.body, 0);
 
 What other people do at the same time:
 
-| They…                                                                                  | Your move or delete…                                                                                                                                                       |
-| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| type right after the letters you move, and they were the end of the text               | takes their letters too, while your last letter is still in that text (Enter keeps the whole tail).                                                                        |
-| type at the start of a text whose letters you all move, and the server gets them first | takes their letters too, while your first letter is still in that text (Backspace keeps the whole paragraph).                                                              |
-| move some of the letters you move to other texts (Enter, a format that splits text)    | moves each part, in order. It takes only the texts of nodes with the same parent as your first letter's node; under another parent, it stops at the end of the first text. |
-| move the letters of your Enter or Backspace to another text                            | moves only your letters there, not the ones around them.                                                                                                                   |
-| move some of the letters you delete to other texts                                     | deletes each part, as a move does: with the texts between, of nodes with the same parent as your first letter's node. Under another parent, it is dropped.                 |
-| delete the last letter of a move that went to the end of its text                      | moves what is left, up to the end of the text, while the first letter is still in it.                                                                                      |
-| split the text right where your move of its tail starts                                | is dropped: their split already put the letters apart.                                                                                                                     |
+| They…                                                                                                                         | Your move or delete…                                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| type right after the letters you move, and they were the end of the text                                                      | takes their letters too (Enter keeps the whole tail).                                                                                                                      |
+| type at the start of a text whose first letters you move, and the server gets them first                                      | takes their letters too (Backspace keeps the whole paragraph).                                                                                                             |
+| split the start or the end of a text that you move to a node of another parent (a format, while you press Enter or Backspace) | takes their pieces too: the texts of the sibling nodes before or after it.                                                                                                 |
+| split the end of a text that you move to a node of the same parent (two formats)                                              | takes only the letters still in the text of your first letter.                                                                                                             |
+| move other letters that you move to other texts                                                                               | moves each part, in order. It takes only the texts of nodes with the same parent as your first letter's node; under another parent, it stops at the end of the first text. |
+| move the last letters that you move to another text                                                                           | goes from your first letter to the end of that text.                                                                                                                       |
+| split the text right where your move of its tail starts                                                                       | is dropped: their split already put the letters apart.                                                                                                                     |
+| move some of the letters you delete to other texts                                                                            | deletes each part, as a move does: with the texts between, of nodes with the same parent as your first letter's node. Under another parent, it is dropped.                 |
+| delete the letters that you move yours next to                                                                                | goes to the start of the target text.                                                                                                                                      |
 
-The same-parent rule expects the texts of a paragraph to be children of that paragraph, as Lexical's text nodes are: then it keeps a move inside one paragraph. If each paragraph has a text of its own and all of them share a parent, the rule cannot tell paragraphs apart: a move or a delete whose letters another person split with Enter also takes the ones now in the next paragraph, and the texts of the paragraphs between.
+The same-parent rule expects the texts of a paragraph to be children of that paragraph, as Lexical's text nodes are: then it keeps a move inside one paragraph. If each paragraph has a text of its own and all of them share a parent, the rule cannot tell paragraphs apart: a move or a delete whose letters another person split with Enter also takes the ones now in the next paragraph, and the texts of the paragraphs between. And a move of a whole text, or of its start or its end, to a node of another parent also takes what other people type at the same time in empty paragraphs next to it.
 
 ## Nodes after a letter
 
@@ -93,7 +95,7 @@ run.state.text.moveTo(6, 5, bold.state.text, 0);
 
 If the letter is gone, the nodes go right after the text's node. The node must be in the document.
 
-The rest of the text after the format keeps the old format, and goes to a new node too. Move it with `{ oneText: true }` (only for the last letters of a text): if another person split the same text at the same time, the move takes only the letters still in the text of its first letter, and the other person's new nodes keep theirs. Without it, a move takes the texts of the sibling nodes between its first and last letters, which suits a merge and the letters a format changes.
+The rest of the text after the format keeps the old format, and goes to a new node too:
 
 ```ts
 // Bold "B" in "ABCDEF": "B" and the rest "CDEF" go to new nodes.
@@ -101,7 +103,7 @@ const bold = doc.createNode(Run);
 const rest = doc.createNode(Run);
 run.state.text.insertNodesAfter(0, bold, rest);
 run.state.text.moveTo(1, 1, bold.state.text, 0);
-run.state.text.moveTo(1, 4, rest.state.text, 0, { oneText: true });
+run.state.text.moveTo(1, 4, rest.state.text, 0);
 ```
 
 ## What changed
