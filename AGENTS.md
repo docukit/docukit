@@ -21,6 +21,15 @@
   - In `pnpm fix` all pass.
 - Vitest tests should never take more than 8 seconds. If this happens, investigate the regression and let us know so we can fix it.
 
+## DocNode Range Rule
+
+An operation with a range (a delete or a move, of nodes or of letters) applies to all of it, or does nothing.
+
+- **Nodes:** the last node is the first one, or a later sibling of it.
+- **Letters:** the last letter is the first one, or after it in the same `text()`. A move also names the text they must be in.
+
+If another replica broke the range, the operation is a no-op, and the rest of the batch applies. **NEVER** make a range go over several parents or several texts (not even those of sibling nodes), or apply it in parts. `tests/docnode/rangeRule.test.ts` checks it: do not change those tests without explicit approval.
+
 ## DocSync Architecture Rules
 
 **CRDT Agnostic:** DocSync must remain completely CRDT-agnostic. It should work with Yjs, Loro, DocNode, or any other CRDT library without inspecting or understanding the structure of operations or documents.

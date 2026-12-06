@@ -211,36 +211,36 @@ describe("text nodes that two people split at the same time", () => {
     (peer: Peer) =>
       format(peer, [0, 0], start, end, type);
 
-  // The new text nodes go right after the one they split, also when the other
-  // person's split, which the server got first, left there only the letters
-  // before theirs: the letters of the second person then go first.
-  test("can end in another order, if the server gets the first format first (accepted)", () => {
-    const boldB = formatAt(1, 2);
-    const boldC = formatAt(2, 3);
-    expect(serverOrders("ABCDE", boldB, boldC)).toStrictEqual([
-      ["A", "CB{1}", "DE"],
-      ["A", "BC{1}", "DE"],
-    ]);
-  });
-
-  test("letters that both format get the format the server got last", () => {
-    // A text node has one format: letters that both format get the last one.
-    const bold = formatAt(8, 15);
-    const italic = formatAt(11, 19, "italic");
-    expect(serverOrders("Revenue grew 4% in Q3.", bold, italic)).toStrictEqual([
-      ["Revenue ", "w 4% in {2}", "gre{1}", "Q3."],
-      ["Revenue ", "grew 4%{1}", " in {2}", "Q3."],
-    ]);
-  });
-
-  test("formats of separate letters keep both formats", () => {
-    // The rest after each format moves only the letters still in its text:
-    // it does not take the other person's new text nodes with it.
+  // THE RANGE RULE: the letters that the second format moves must still be in
+  // their text. If the first one moved them, it does nothing: the second
+  // person formats again. The letters never change their order.
+  test("keep the format of the second person if its letters are still in their text", () => {
     expect(
       serverOrders("ABCDEF", formatAt(1, 2), formatAt(3, 4, "italic")),
     ).toStrictEqual([
-      ["A", "D{2}", "EF", "B{1}", "C"],
+      ["A", "B{1}", "CDEF"],
       ["A", "B{1}", "C", "D{2}", "EF"],
+    ]);
+    expect(serverOrders("ABCDE", formatAt(1, 2), formatAt(2, 3))).toStrictEqual(
+      [
+        ["A", "B{1}", "CDE"],
+        ["A", "BC{1}", "DE"],
+      ],
+    );
+  });
+
+  test("of letters that both format keep the format of the first person", () => {
+    const bold = formatAt(8, 15);
+    const italic = formatAt(11, 19, "italic");
+    expect(serverOrders("Revenue grew 4% in Q3.", bold, italic)).toStrictEqual([
+      ["Revenue ", "grew 4%{1}", " in Q3."],
+      ["Revenue gre", "w 4% in {2}", "Q3."],
+    ]);
+    expect(
+      serverOrders("The fox jumped.", formatAt(0, 7), formatAt(4, 15)),
+    ).toStrictEqual([
+      ["The fox{1}", " jumped."],
+      ["The ", "fox jumped.{1}"],
     ]);
   });
 
@@ -257,24 +257,12 @@ describe("text nodes that two people split at the same time", () => {
     ).toStrictEqual([all, all]);
   });
 
-  test("two overlapping bolds can leave the end of one out (accepted)", () => {
-    // A bold that splits a text takes only letters of one text: the ones
-    // after the other person's bold are in another one.
-    expect(
-      serverOrders("The fox jumped.", formatAt(0, 7), formatAt(4, 15)),
-    ).toStrictEqual([
-      ["The {1}", " jumped.", "fox{1}"],
-      ["The fox jumped.{1}"],
-    ]);
-  });
-
-  test("a delete of letters that the other person formats deletes all of them", () => {
-    // The format splits the text node: the delete takes each part.
+  test("a delete of letters that the other person formatted before does nothing", () => {
+    // THE RANGE RULE: the format put them in several texts.
     const remove = (peer: Peer) => deleteAt(peer, 4, 13);
-    const all = ["The editor"];
     expect(
       serverOrders("The Peritext editor", remove, formatAt(5, 11)),
-    ).toStrictEqual([all, all]);
+    ).toStrictEqual([["The editor"], ["The P", "eritex{1}", "t editor"]]);
   });
 
   test("a format of the start of a text node that repeats it moves its start", () => {

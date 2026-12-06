@@ -9,7 +9,6 @@ import {
 import { describe, expect, test } from "vitest";
 import { checkUndoManager } from "../utils.js";
 import {
-  Box,
   Pair,
   Paragraph,
   backspace,
@@ -176,34 +175,6 @@ describe("rows of a move", () => {
     // The last letter, "f", to the start, before "a".
     const last = batchOf(doc, () => body.moveTo(5, 1, body, 0));
     expect(last.slice(1)).toStrictEqual([[7, [1, "body"], 7, 0, [1], 0, 2]]);
-  });
-
-  test("to another parent, it names an end that has letters after it there", () => {
-    const doc = textDoc();
-    const box = doc.createNode(Box);
-    const left = doc.createNode(Paragraph);
-    const right = doc.createNode(Paragraph);
-    box.append(left, right);
-    doc.root.append(box);
-    doc.forceCommit();
-    /** Types `letter`, and gives its id. */
-    const type = (body: Body, letter: string) =>
-      decode(batchOf(doc, () => body.insert(body.length, letter)))[0][0]![1];
-    type(left.state.body, "a");
-    const b = type(left.state.body, "b");
-    const c = type(right.state.body, "c");
-    type(right.state.body, "d");
-    const out = paragraph(doc).state.body;
-    const move = (from: Body, to: Body) => {
-      const batch = batchOf(doc, () => from.moveTo(0, from.length, to, 0));
-      return decode(batch)[0][0]!.slice(2, 4);
-    };
-    // "cd" is after "ab" in the box, and "ab" before "cd".
-    expect(move(left.state.body, out)).toStrictEqual([0, b]);
-    expect(move(out, left.state.body)).toStrictEqual([0, 0]);
-    expect(move(right.state.body, out)).toStrictEqual([c, 0]);
-    // Now "ab" is alone in the box.
-    expect(move(left.state.body, out)).toStrictEqual([0, 0]);
   });
 
   test("after an insert, a split leaves out its text if it is the insert's `prev`, with the key it names", () => {

@@ -49,10 +49,9 @@ describe("the rest of a split", () => {
     expectRace(splitAt(4), splitAt(1), ["a", "bcd", "ef"]);
   });
 
-  test("can go before letters it followed, if the server gets a split before it first (accepted)", () => {
-    // The node "ef" goes to goes right after "ab", whose letters are not the
-    // ones it followed any more.
-    expectRace(splitAt(2), splitAt(4), ["ab", "ef", "cd"]);
+  test("does nothing if another replica split the text before it", () => {
+    // THE RANGE RULE: its letters are in another text now.
+    expectRace(splitAt(2), splitAt(4), ["ab", "", "cdef"]);
   });
 
   test("goes nowhere if its parent is gone", () => {

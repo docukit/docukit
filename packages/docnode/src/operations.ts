@@ -323,6 +323,42 @@ export const onMoveRange = (
   });
 };
 
+/**
+ * The nodes from `startId` to `endId` (`0`: `startId` alone), if the last one
+ * is the first one or a later sibling of it. Else there is no such range, and
+ * the operation does nothing: THE RANGE RULE (see `onApplyOperations`). It is
+ * checked before anything changes: an error would undo the operations before
+ * it too (see `withTransaction`).
+ */
+function nodesBetween(doc: Doc, startId: string, endId: string | 0) {
+  const start = doc.getNodeById(startId);
+  const end = doc.getNodeById(endId || startId);
+  if (!start?.parent) return undefined;
+  const nodes = new Set<DocNode>();
+  for (let node: DocNode | undefined = start; node; node = node.next) {
+    nodes.add(node);
+    if (node === end) return { start, end, nodes };
+  }
+  return undefined;
+}
+
+/**
+ * Applies the operations of a batch, in order.
+ *
+ * THE RANGE RULE: an operation with a range (a delete or a move, of nodes or
+ * of letters) applies to all of it, or does nothing.
+ *
+ * - Nodes (`1`, `2`): the last one is the first one, or a later sibling of it.
+ * - Letters (`6`, `7`): the last one is the first one, or after it in the
+ *   same `text()`. For a move, the text it says they are in.
+ *
+ * Other replicas can break a range before the operation arrives: they move
+ * one end to another parent, or split the text (Enter, a format). The
+ * operation then does nothing, and the rest of the batch applies. A range
+ * never goes over several parents or several texts, not even over those of
+ * sibling nodes: DocNode does not know that they were one, and moving the
+ * pieces left texts in another order.
+ */
 export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
   // Up to the length it has now, like `forEach`: an abort applies the inverse
   // batch, and applying it adds to that same batch.
@@ -357,16 +393,13 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         if (parent) doc["_insertRange"](parent, "append", nodes);
         break;
       case 1:
-        const start = doc.getNodeById(operation[1]);
-        if (!start) break;
-        try {
-          start.to(doc.getNodeById(operation[2] || operation[1])!).delete();
-        } catch {}
+        const deleted = nodesBetween(doc, operation[1], operation[2]);
+        if (deleted) deleted.start.to(deleted.end).delete();
         break;
       case 2:
-        const startNode = doc.getNodeById(operation[1]);
-        const endNode = doc.getNodeById(operation[2] || operation[1]);
-        if (!startNode || !endNode) break;
+        const moved = nodesBetween(doc, operation[1], operation[2]);
+        if (!moved) break;
+        const range = moved.start.to(moved.end);
         // A move is a delete plus an insert. Like an insert, it is dropped
         // when its new parent was deleted by a concurrent change, so the range
         // ends up deleted. Otherwise an anchor deleted concurrently falls back
@@ -380,12 +413,20 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         const nextNode = operation[5]
           ? doc.getNodeById(operation[5])
           : undefined;
-        try {
-          if (!parentNode) startNode.to(endNode).delete();
-          else if (prevNode) startNode.to(endNode).move(prevNode, "after");
-          else if (nextNode) startNode.to(endNode).move(nextNode, "before");
-          else startNode.to(endNode).move(parentNode, "append");
-        } catch {}
+        if (!parentNode) {
+          range.delete();
+          break;
+        }
+        const target = prevNode ?? nextNode ?? parentNode;
+        // Not into itself: another replica moved the target into the range.
+        if (
+          moved.nodes.has(target) ||
+          target.ancestors().find((node) => moved.nodes.has(node))
+        )
+          break;
+        if (prevNode) range.move(prevNode, "after");
+        else if (nextNode) range.move(nextNode, "before");
+        else range.move(parentNode, "append");
         break;
       case 4:
       case 5:
@@ -576,7 +617,11 @@ type InsertLettersAtStart = [
   key: string,
 ];
 
-/** A delete of the letters from `first` to `last`. */
+/**
+ * A delete of the letters from `first` to `last` (`0` is `first` alone).
+ * Nothing if they are not in one text: THE RANGE RULE (see
+ * `onApplyOperations`).
+ */
 type DeleteLetters = [operation: 6, first: string, last: string | 0];
 
 /** A text: its node (`0` is the root) and its key. */
@@ -586,7 +631,9 @@ export type TextRef = [node: string | 0, key: string];
  * A move of the letters from `first` to `last` of the text `source` to the
  * text `target`: right after `prev`, or if it is gone right before `next`, or
  * if it is gone too to the start of `target`. A `first` or `last` that is `0`
- * is the edge (see `partsOf` in `text.ts`): the first or the last letter.
+ * is the first or the last letter that `source` has when the move is applied.
+ * Nothing if they are not all in `source`: THE RANGE RULE (see
+ * `onApplyOperations`).
  */
 export type LettersMove = [
   operation: 7,

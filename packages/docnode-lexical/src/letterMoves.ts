@@ -366,8 +366,7 @@ export function moveLetters(
   // A receiver has its old letters, and gets the others from left to right:
   // each segment goes where it is in its new text. The receivers go in the
   // order of the letters they get: only the last letters of a text are a
-  // move of its end, which also takes what others type after them (and is
-  // dropped where another replica split the text right before them).
+  // move of its end, which also takes what others type after them.
   for (const { change, segments } of moves.receivers) {
     const target = textOf(change);
     for (const segment of segments) {

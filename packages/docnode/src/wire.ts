@@ -141,9 +141,8 @@ import { ownId, ownKey } from "./utils.js";
 //   the second: a split of a text node inserts the new nodes right after it,
 //   then moves its last letters to them. A move next to a letter, with its
 //   `prev` and `next`, is always in brackets.
-// - A move whose letters another replica moved to other texts at the same
-//   time moves in parts, and such a delete deletes in parts (see `partsOf`
-//   and `rangeOf` in `text.ts`).
+// - A delete or a move whose letters are not in one text any more does
+//   nothing: THE RANGE RULE (see `onApplyOperations`).
 // - A row that is not a string is written flat, its items one after another
 //   in the batch, without its brackets, when that is not longer: the last
 //   row of the batch (the state patch always) without its trailing zeros,
