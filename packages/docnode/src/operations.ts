@@ -348,11 +348,19 @@ function nodesBetween(doc: Doc, startId: string, endId: string | 0) {
 /**
  * Applies the operations of a batch, in order.
  *
- * THE RANGE RULE: an operation with a range of nodes (a delete or a move)
- * applies to all of it, or does nothing. The range exists if its last node is
- * the first one, or a later sibling of it. Other replicas can break it before
- * the operation arrives (they move one end to another parent): the operation
- * then does nothing, and the rest of the batch applies.
+ * THE RANGE RULE: an operation with a range (a delete or a move, of nodes or
+ * of letters) applies to all of it, or does nothing.
+ *
+ * - Nodes (`1`, `2`): the last one is the first one, or a later sibling of it.
+ * - Letters (`5`, `6`): the last one is the first one, or after it in the
+ *   same `text()`. For a move, the text it says they are in.
+ *
+ * Other replicas can break a range before the operation arrives: they move
+ * one end to another parent, or split the text (Enter, a format). The
+ * operation then does nothing, and the rest of the batch applies. A range
+ * never goes over several parents or several texts, not even over those of
+ * sibling nodes: DocNode does not know that they were one, and moving the
+ * pieces left texts in another order.
  */
 export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
   // Up to the length it has now, like `forEach`: an abort applies the inverse
@@ -430,8 +438,6 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         doc["_textEngine"]?.delete(doc, operation[1], operation[2]);
         break;
       case 6:
-      case 7:
-      case 8:
         doc["_textEngine"]?.move(doc, operation);
         break;
     }
@@ -574,57 +580,32 @@ type MoveOperation = [
   next: string | 0,
 ];
 
-/** A delete of the letters from `first` to `last` (see `text.ts`). */
+/**
+ * A delete of the letters from `first` to `last` (`0`: `first` only). Nothing
+ * if they are not in one text: THE RANGE RULE (see `onApplyOperations`).
+ */
 type LettersDeleteOperation = [operation: 5, first: string, last: string | 0];
 
+/** A text: its node (`0` is the root) and its key. */
+export type TextRef = [node: string | 0, key: string];
+
 /**
- * A move of the letters from `first` to `last` (`0`: `first` only, see
- * `text.ts`): right after `prev`, or if it is gone right before `next`. With
- * `key`, to the start of the text of that key of `node` (`0` for the root).
- * `7` moves the letters at the end of their text: with the letters after
- * `last` in its text (see `partsOf`). `8` moves a whole text: also with the
- * letters before `first` in its text. Both name that text, the `sourceKey`
- * of `source`, as it was when the move was made.
+ * A move of the letters from `first` to `last` of the text `source` to the
+ * text `target`: right after `prev`, or if it is gone right before `next`, or
+ * if it is gone too to the start of `target`. A `first` or `last` that is `0`
+ * is the first or the last letter that `source` has when the move is applied.
+ * Nothing if they are not all in `source`: THE RANGE RULE (see
+ * `onApplyOperations`).
  */
-export type LettersMoveOperation =
-  | [
-      operation: 6,
-      first: string,
-      last: string | 0,
-      prev: string,
-      next: string | 0,
-    ]
-  | [
-      operation: 6,
-      first: string,
-      last: string | 0,
-      prev: 0,
-      next: 0,
-      node: string | 0,
-      key: string,
-    ]
-  | [
-      operation: 7 | 8,
-      first: string,
-      last: string | 0,
-      prev: string,
-      next: string | 0,
-      node: undefined,
-      key: undefined,
-      source: string | 0,
-      sourceKey: string,
-    ]
-  | [
-      operation: 7 | 8,
-      first: string,
-      last: string | 0,
-      prev: 0,
-      next: 0,
-      node: string | 0,
-      key: string,
-      source: string | 0,
-      sourceKey: string,
-    ];
+export type LettersMove = [
+  operation: 6,
+  source: TextRef,
+  first: string | 0,
+  last: string | 0,
+  target: TextRef,
+  prev: string | 0,
+  next: string | 0,
+];
 
 /**
  * An insert of letters (see `text.ts`): `text`, whose letters take the
@@ -651,7 +632,7 @@ export type OrderedOperation =
   | MoveOperation
   | TextOperation
   | LettersDeleteOperation
-  | LettersMoveOperation;
+  | LettersMove;
 
 // TODO: not implemented yet
 // type ChangeTypeOperation = [
@@ -752,36 +733,12 @@ export type OrderedRow =
   | readonly [op: 5, first: NodeRef, last?: NodeRef]
   | readonly [
       op: 6,
-      first: NodeRef,
-      last?: NodeRef,
-      prev?: NodeRef,
-      next?: NodeRef,
-    ]
-  /** A move of letters to the start of the text of `key` of `node`. */
-  | readonly [
-      op: 6,
+      source: readonly [node: NodeRef, key: string],
       first: NodeRef,
       last: NodeRef,
-      text: readonly [node: NodeRef, key: string],
-    ]
-  /**
-   * `7`: letters at the end of their text, `8`: a whole text (see
-   * `LettersMoveOperation`), with that text as `"node,key"` first.
-   */
-  | readonly [
-      op: 7 | 8,
-      source: string,
-      first: NodeRef,
-      last?: NodeRef,
+      target: readonly [node: NodeRef, key: string],
       prev?: NodeRef,
       next?: NodeRef,
-    ]
-  | readonly [
-      op: 7 | 8,
-      source: string,
-      first: NodeRef,
-      last: NodeRef,
-      text: readonly [node: NodeRef, key: string],
     ];
 
 /**

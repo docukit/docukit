@@ -1,11 +1,17 @@
 import { mergeOperations, type Doc, type DocNode } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
-import { Box, Paragraph, orderedServer } from "./text/utils.js";
+import { Box, Pair, Paragraph, orderedServer } from "./text/utils.js";
 
-// THE RANGE RULE (see `onApplyOperations`): a delete or a move of a range of
-// nodes applies to all of it or does nothing. The range exists if its last
-// node is the first one, or a later sibling of it. If a test here fails, the
-// change is wrong.
+// THE RANGE RULE (see `onApplyOperations`): an operation with a range, a
+// delete or a move of nodes or of letters, applies to all of it or does
+// nothing.
+//
+// - Nodes: the last one is the first one, or a later sibling of it.
+// - Letters: the last one is the first one, or after it in the same `text()`.
+//   For a move, the text it says they are in.
+//
+// A range that another replica broke must never be stretched over several
+// parents or several texts. If a test here fails, the change is wrong.
 
 /** The node of `doc` at `path` of child indexes from the root. */
 function at(doc: Doc, ...path: number[]) {
@@ -15,6 +21,13 @@ function at(doc: Doc, ...path: number[]) {
     for (let i = 0; i < index; i++) node = node.next!;
   }
   return node;
+}
+
+/** The text of the paragraph at `path` (see `at`). */
+function body(doc: Doc, ...path: number[]) {
+  const node = at(doc, ...path);
+  if (!node.is(Paragraph)) throw new Error(`No paragraph at ${path.join()}`);
+  return node.state.body;
 }
 
 function paragraph(doc: Doc, letters: string) {
@@ -37,6 +50,7 @@ function shown(doc: Doc) {
     const row: string[] = [];
     child.descendants({ includeSelf: true }).forEach((node) => {
       if (node.is(Paragraph)) row.push(node.state.body.get());
+      if (node.is(Pair)) row.push(node.state.a.get(), node.state.b.get());
     });
     rows.push(row.join(" "));
   });
@@ -130,5 +144,108 @@ describe("a range of nodes", () => {
       at(doc, 1, 3).insertAfter(paragraph(doc, "new"));
     };
     expect(race(setup, first, remove)).toStrictEqual(["d", "x y", "+", "-"]);
+  });
+});
+
+describe("a range of letters", () => {
+  const setup = (doc: Doc) => {
+    addBox(doc, "abcdef", "");
+    addBox(doc, "xy");
+  };
+  /** The letters "cd". */
+  const remove = (doc: Doc) => body(doc, 0, 0).delete(2, 2);
+  const move = (doc: Doc) => body(doc, 0, 0).moveTo(2, 2, body(doc, 1, 0), 1);
+  /** The letters "cdef", to the end of their text. */
+  const moveEnd = (doc: Doc) =>
+    body(doc, 0, 0).moveTo(2, 4, body(doc, 1, 0), 1);
+
+  test.each<[string, Edit]>([
+    [
+      "its last letter is in the text of the next node",
+      (doc) => body(doc, 0, 0).moveTo(3, 3, body(doc, 0, 1), 0),
+    ],
+    [
+      "its last letter is in a text under another parent",
+      (doc) => body(doc, 0, 0).moveTo(3, 3, body(doc, 1, 0), 0),
+    ],
+    [
+      "its first letter is in another text",
+      (doc) => body(doc, 0, 0).moveTo(0, 3, body(doc, 0, 1), 0),
+    ],
+    [
+      "its last letter is before the first",
+      (doc) => body(doc, 0, 0).moveTo(3, 1, body(doc, 0, 0), 0),
+    ],
+    ["its first letter is gone", (doc) => body(doc, 0, 0).delete(2, 1)],
+    ["its last letter is gone", (doc) => body(doc, 0, 0).delete(3, 1)],
+    ["its text is gone", (doc) => at(doc, 0, 0).delete()],
+  ])("does nothing if %s", (_, first) => {
+    expectNoOp(setup, first, remove);
+    expectNoOp(setup, first, move);
+  });
+
+  test("is in one of the texts of a node", () => {
+    const pair = (doc: Doc) => {
+      const node = doc.createNode(Pair);
+      doc.root.append(node);
+      node.state.a.insert(0, "abcd");
+      addBox(doc, "xy");
+    };
+    const texts = (doc: Doc) => {
+      const node = at(doc, 0);
+      if (!node.is(Pair)) throw new Error("No pair");
+      return node.state;
+    };
+    const split = (doc: Doc) => texts(doc).a.moveTo(2, 2, texts(doc).b, 0);
+    expectNoOp(pair, split, (doc) => texts(doc).a.delete(1, 2));
+    expectNoOp(pair, split, (doc) =>
+      texts(doc).a.moveTo(1, 2, body(doc, 1, 0), 0),
+    );
+  });
+
+  test("to the end of its text does nothing if it starts in another text", () => {
+    const split = (index: number) => (doc: Doc) =>
+      body(doc, 0, 0).moveTo(index, 6 - index, body(doc, 0, 1), 0);
+    expectNoOp(setup, split(1), moveEnd);
+    expectNoOp(setup, split(2), moveEnd);
+    // The end is the one of the text now, not the letter that was last.
+    expect(race(setup, split(4), moveEnd)).toStrictEqual([
+      "ab ef",
+      "xcdy",
+      "+",
+      "-",
+    ]);
+  });
+
+  test("does not move into itself", () => {
+    const inside = (doc: Doc) =>
+      body(doc, 1, 0).moveTo(0, 1, body(doc, 0, 0), 3);
+    expectNoOp(setup, inside, (doc) =>
+      body(doc, 0, 0).moveTo(2, 2, body(doc, 1, 0), 1),
+    );
+  });
+
+  test("that went together to another text is deleted, but not moved", () => {
+    const together = (doc: Doc) =>
+      body(doc, 0, 0).moveTo(1, 4, body(doc, 0, 1), 0);
+    expect(race(setup, together, remove)).toStrictEqual([
+      "af be",
+      "xy",
+      "+",
+      "-",
+    ]);
+    // A move says which text its letters are in.
+    expectNoOp(setup, together, move);
+  });
+
+  test("takes what is between its ends now", () => {
+    const type = (doc: Doc) => body(doc, 0, 0).insert(3, "new");
+    expect(race(setup, type, remove)).toStrictEqual(["abef ", "xy", "+", "-"]);
+    expect(race(setup, type, move)).toStrictEqual([
+      "abef ",
+      "xcnewdy",
+      "+",
+      "-",
+    ]);
   });
 });

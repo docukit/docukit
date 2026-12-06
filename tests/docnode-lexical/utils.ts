@@ -218,7 +218,6 @@ export function docTextsOf(peer: Peer) {
 
 /** The letter inserts, deletes and moves the peer sent, in order. */
 export function letterOperationsSent(peer: Peer) {
-  // `7` and `8` move the letters at the end of their text, or all of it.
   return peer.sent.flatMap((batch) =>
     decodeOperations(batch)[0].flatMap(([tag]) =>
       tag === 4 ? "insert" : tag === 5 ? "delete" : tag >= 6 ? "move" : [],
@@ -330,6 +329,48 @@ function apply(to: Peer, batch: Operations) {
   to.doc.applyOperations(batch);
   to.doc.forceCommit();
   applying.delete(to);
+}
+
+/**
+ * Two people edit replicas of a paragraph of `text` at once, `a` and `b`,
+ * and the server applies their batches in each order (see `serverOrder`),
+ * with new replicas for each. Both editors must end the same. Returns the
+ * text nodes of the paragraph for `a` first and for `b` first, as
+ * `text{format}` (see `runsOf`).
+ */
+export function serverOrders(
+  text: string,
+  a: (peer: Peer) => void,
+  b: (peer: Peer) => void,
+) {
+  return ["a first", "b first"].map((order) => {
+    const [peerA, peerB] = createTextPeers(text);
+    a(peerA!);
+    b(peerB!);
+    const [first, second] =
+      order === "a first" ? [peerA!, peerB!] : [peerB!, peerA!];
+    const rebased = serverOrder(first, second);
+    expect(editorJsonOf(rebased)).toStrictEqual(editorJsonOf(first));
+    return runsOf(rebased);
+  });
+}
+
+/**
+ * The text nodes of the first paragraph, as `text{format}` (`text` when the
+ * format is 0). The document must give the same editor when it is loaded
+ * again.
+ */
+export function runsOf(peer: Peer) {
+  paragraphsOf(peer);
+  return peer.editor.getEditorState().read(() =>
+    $paragraphAt(0)
+      .getChildren()
+      .map((node) => {
+        const format = $isTextNode(node) ? node.getFormat() : 0;
+        const text = node.getTextContent();
+        return format ? `${text}{${format}}` : text;
+      }),
+  );
 }
 
 /** The text of the editor, and of the document, which must be the same. */

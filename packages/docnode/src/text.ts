@@ -1,5 +1,5 @@
 import type { Doc, DocNode } from "./main.js";
-import type { LettersMoveOperation, TextOperation } from "./operations.js";
+import type { LettersMove, TextOperation, TextRef } from "./operations.js";
 import type { StateDefinition, TextEngine } from "./types.js";
 import { MAX_CLOCK, numberToBase64 } from "./idGenerator.js";
 import { MAX_STORED_NODES, readIdColumns } from "./columns.js";
@@ -26,12 +26,11 @@ import { TextTree, type Leaf } from "./textTree.js";
 //   can be the id of a letter, so each row says which one it names. An undo
 //   puts letters back with their own ids.
 // - Moving letters (`moveTo`, for Enter and for Backspace at the start of a
-//   paragraph) is `[6, first, last, prev, next]` (see `LettersMoveOperation`),
-//   apart from moving nodes (`2`) for the same reason: the letters keep
-//   their ids, so the edits of other replicas follow them. Its undo is a
-//   move back. Like Loro's `MovableList`, a letter's id does not change when
-//   it moves; without concurrent moves to settle (the server orders them),
-//   no other place is kept for it.
+//   paragraph, see `LettersMove`) is apart from moving nodes (`2`) for the
+//   same reason: the letters keep their ids, so the edits of other replicas
+//   follow them. Its undo is a move back. Like Loro's `MovableList`, a
+//   letter's id does not change when it moves; without concurrent moves to
+//   settle (the server orders them), no other place is kept for it.
 // - A stored document keeps a text as its string, in `values`, and the id
 //   runs of its letters in the `letters` column (see `engine.lettersWriter`).
 
@@ -771,6 +770,14 @@ const insertTarget = (doc: Doc, operation: TextOperation) =>
     ? startTarget(doc, operation[3], operation[5], operation[6])
     : anchorTarget(doc, operation[2], operation[3]);
 
+/** Where a move of letters puts them (see `LettersMove`). */
+function moveTarget(doc: Doc, operation: LettersMove) {
+  const [, , , , [node, key], prev, next] = operation;
+  const after = prev === 0 ? undefined : indexOf(doc, prev);
+  if (after) return { state: after.state, index: after.index + 1 };
+  return startTarget(doc, next, node, key);
+}
+
 /**
  * Applies an insert of letters of session `s` from clock `c` of which some
  * are here already, from `here` on: the others go together where its row
@@ -817,186 +824,46 @@ function insertMissing(
 const invalidLetters = (what: string) =>
   new Error(`Invalid stored document: ${what}.`);
 
-/**
- * The letters from `first` to `last` (`0`: `first` only), if both are in one
- * text of the document, in that order. A delete takes only these: if another
- * replica moved some of them to other texts at the same time, it is dropped,
- * since the letters between may now be letters nobody meant to delete.
- */
-function rangeOf(doc: Doc, first: string, last: string | 0) {
-  const from = indexOf(doc, first);
-  if (!from) return undefined;
-  const to = last === 0 ? from : indexOf(doc, last);
-  if (to?.state !== from.state || to.index < from.index) return undefined;
-  return {
-    state: from.state,
-    index: from.index,
-    length: to.index - from.index + 1,
-  };
-}
-
-/** `length` letters from `index` of a text: a part of a range of letters. */
-type Part = { state: TextState; index: number; length: number };
+/** A letter of a text: the one at `index`. */
+type LetterPlace = { state: TextState; index: number };
 
 /**
- * The letters that a move (`tag` `6`, `7`, `8`, see `moveOf`) from `first`
- * to `last` (`0`: `first` only) takes, as parts of texts in document order
- * (see `textsBetween`). A move names letters of one text, but another
- * replica may have moved some of them to other texts at the same time
- * (formatting a word splits a Lexical text node, Enter splits a paragraph).
- * Then the range is in parts: from `first` to the end of its text, the whole
- * texts between, and from the start of the text of `last` to `last`.
- *
- * - It takes texts of other nodes only if they are siblings of the node of
- *   `first`: the texts of one paragraph, which a format splits, if they are
- *   children of the paragraph, as Lexical's text nodes are. If `last` is in
- *   a node of another parent (another replica pressed Enter in the range),
- *   it takes the letters from `first` to the end of its text: the ones after
- *   them are where the other replica put them. With paragraphs that have a
- *   text of their own and share a parent, an Enter makes siblings: the move
- *   takes the letters in the next paragraph too.
- * - `7` and `8` name the text of their letters when they were made, the
- *   `sourceKey` of `source`. While `last` is still in it, the move goes on
- *   to its end: it also takes the letters that other replicas typed after
- *   `last` at the same time. If `last` is gone, it goes to the end of the
- *   text of `first` while `first` is still in the source text, and is
- *   dropped if not: with no tombstones, where `last` was is not known.
- * - `8` also starts at the start of the source text while `first` is still
- *   in it: it takes what others typed at its start. If `first` is now in
- *   the target text, at or after the target, it starts at the target: the
- *   move was applied already (DocSync can apply a batch again), and the
- *   letters between came with it.
- * - At the author, the letters of a `7` never start their text (all of it
- *   is `8`). If `first` left the source text and starts its text now,
- *   another replica split it right there (formatting the same letters,
- *   Enter at the same place), and the move is dropped, so that it does not
- *   undo what the other replica did.
- *
- * Nothing if `first` is gone, if `last` is gone (but see above), or if
- * `last` comes before `first`.
+ * The letters from `first` to `last`, both included, if they are in the same
+ * text, in that order. Else there is no such range, and the operation does
+ * nothing: THE RANGE RULE (see `onApplyOperations`).
  */
-function partsOf(
-  doc: Doc,
-  tag: 6 | 7 | 8,
-  first: string,
-  last: string | 0,
-  source: string | 0 | undefined,
-  sourceKey: string | undefined,
-  target: { state: TextState; index: number },
-): Part[] | undefined {
-  const from = indexOf(doc, first);
-  if (!from) return undefined;
-  const end = last === 0 ? from : indexOf(doc, last);
-  const inSource = (at: { state: TextState }) =>
-    at.state.key === sourceKey && nodeRef(at.state.node) === source;
-  const firstInSource = inSource(from);
-  const toEnd = end ? inSource(end) : firstInSource;
-  const to = end ?? (toEnd ? from : undefined);
-  if (!to || (to.state === from.state && to.index < from.index))
+function rangeBetween(
+  first: LetterPlace | undefined,
+  last: LetterPlace | undefined,
+) {
+  if (!first || first.state !== last?.state || last.index < first.index)
     return undefined;
-  if (tag === 7 && !firstInSource && from.index === 0) return undefined;
-  const { state } = from;
-  let index = from.index;
-  if (tag === 8 && firstInSource) index = 0;
-  // Applied again (DocSync rebases batches that the server may have): it
-  // took the letters between the target and `first` with it.
-  else if (tag === 8 && from.state === target.state && target.index <= index)
-    index = target.index;
-  const length = toEnd ? to.state.length : to.index + 1;
-  if (to.state === state) return [{ state, index, length: length - index }];
-  const head = { state, index, length: state.length - index };
-  const { node } = state;
-  if (to.state.node !== node && to.state.node.parent !== node.parent)
-    return [head];
-  const between = textsBetween(state, to.state);
-  if (!between) return undefined;
-  const parts = [head];
-  for (const text of between)
-    parts.push({ state: text, index: 0, length: text.length });
-  parts.push({ state: to.state, index: 0, length });
-  return parts;
+  const { state, index } = first;
+  return { state, index, length: last.index - index + 1 };
 }
 
-/** No text keys: a node type without texts. */
-const NO_KEYS: readonly string[] = [];
-
-/**
- * The non-empty texts between `from` and `to`, two texts of one node or of
- * two siblings, in document order: the texts of a node in the order of its
- * keys, then those of the next sibling. It looks only at the texts of these
- * nodes, never at those of their children: a child is not part of the
- * paragraph's text. Nothing if `to` comes before `from`.
- */
-function textsBetween(from: TextState, to: TextState) {
-  const defs = from.node.doc["_resolvedNodeDefs"];
-  const keysOf = (node: DocNode) => defs.get(node.type)!.textKeys ?? NO_KEYS;
-  let node = from.node;
-  let keys = keysOf(node);
-  let k = keys.indexOf(from.key) + 1;
-  if (node === to.node ? keys.indexOf(to.key) < k : !comesAfter(node, to.node))
-    return undefined;
-  const texts: TextState[] = [];
-  for (;;) {
-    for (; k < keys.length; k++) {
-      const key = keys[k]!;
-      if (node === to.node && key === to.key) return texts;
-      const value = valueAt(node, key);
-      if (value instanceof TextState && value.length > 0) texts.push(value);
-    }
-    // `to` comes after: `node` has a next sibling.
-    node = node.next!;
-    keys = keysOf(node);
-    k = 0;
-  }
+/** The letters that a delete takes (see `LettersDeleteOperation`), if any. */
+function deletedBy(doc: Doc, first: string, last: string | 0) {
+  const start = indexOf(doc, first);
+  return rangeBetween(start, last === 0 ? start : indexOf(doc, last));
 }
 
 /**
- * Whether `b` comes after `a`, two different siblings. It walks the
- * siblings between them only, from both sides at once.
+ * The letters that a move takes (see `LettersMove`), if any: they are still
+ * in its source text.
  */
-function comesAfter(a: DocNode, b: DocNode) {
-  let next = a.next;
-  let prev = a.prev;
-  while (next !== b) {
-    if (prev === b) return false;
-    next = next?.next;
-    prev = prev?.prev;
-  }
-  return true;
+function movedBy(doc: Doc, [, source, first, last]: LettersMove) {
+  const state = startTarget(doc, 0, ...source)?.state;
+  if (!state) return undefined;
+  const range = rangeBetween(
+    first === 0 ? { state, index: 0 } : indexOf(doc, first),
+    last === 0 ? { state, index: state.length - 1 } : indexOf(doc, last),
+  );
+  return range?.state === state ? range : undefined;
 }
 
-/**
- * The move of the letters from `first` to `last` between `prev` and `next`
- * of the text `into`, or to its start if `prev` is `0` (the row names the
- * text, see `insertLetters`). `tag` is `7` if they are the last letters of
- * their text, `from`: the move also takes what other replicas type after
- * `last` at the same time (see `partsOf`), as Enter takes all the letters
- * after the cursor; `8` if they are the whole text, as Backspace at the
- * start of a paragraph. Both name `from`.
- */
-function moveOf(
-  tag: 6 | 7 | 8,
-  into: TextState,
-  first: string,
-  last: string | 0,
-  prev: string | 0,
-  next: string | 0,
-  from: TextState,
-): LettersMoveOperation {
-  const node = nodeRef(into.node);
-  if (tag === 6)
-    return prev === 0
-      ? [6, first, last, 0, 0, node, into.key]
-      : [6, first, last, prev, next];
-  const source = nodeRef(from.node);
-  return prev === 0
-    ? [tag, first, last, 0, 0, node, into.key, source, from.key]
-    : [tag, first, last, prev, next, undefined, undefined, source, from.key];
-}
-
-/** The tag of a move of letters (see `moveOf`). */
-const moveTag = (toEnd: boolean, fromStart: boolean) =>
-  toEnd ? (fromStart ? 8 : 7) : 6;
+/** The text `state` as an operation names it. */
+const textRef = (state: TextState): TextRef => [nodeRef(state.node), state.key];
 
 /**
  * Moves `length` letters from `index` of `source` to `target`, where they
@@ -1013,40 +880,32 @@ function moveLetters(
 ) {
   const doc = source.node.doc;
   const first = letterAt(source, index);
-  const last = length > 1 ? letterAt(source, index + length - 1) : 0;
+  const last = letterAt(source, index + length - 1);
   // Where they go in the target as it is now, with them.
   const at = source === target && to > index ? to + length : to;
-  doc["_operations"][0].push(
-    moveOf(
-      moveTag(index + length === source.length, index === 0),
-      target,
-      first,
-      last,
-      at > 0 ? letterAt(target, at - 1) : 0,
-      at < target.length ? letterAt(target, at) : 0,
-      source,
-    ),
-  );
+  doc["_operations"][0].push([
+    6,
+    textRef(source),
+    index === 0 ? 0 : first,
+    index + length === source.length ? 0 : last,
+    textRef(target),
+    at > 0 ? letterAt(target, at - 1) : 0,
+    at < target.length ? letterAt(target, at) : 0,
+  ]);
   const inserted = doc["_diff"].inserted;
   const sourceIsNew = inserted.has(source.node.id);
   const targetIsNew = inserted.has(target.node.id);
   // If both nodes are new, the inverse deletes them.
   if (!sourceIsNew || !targetIsNew)
-    // Back from the end (or the whole) of the target if they are there after
-    // the move. Not from a new target: the letters this transaction puts
-    // around them there have no inverse of their own (the node's delete
-    // takes them).
-    doc["_inverseOperations"][0].push(
-      moveOf(
-        moveTag(!targetIsNew && at === target.length, at === 0),
-        source,
-        first,
-        last,
-        index > 0 ? letterAt(source, index - 1) : 0,
-        index + length < source.length ? letterAt(source, index + length) : 0,
-        target,
-      ),
-    );
+    doc["_inverseOperations"][0].push([
+      6,
+      textRef(target),
+      first,
+      last,
+      textRef(source),
+      index > 0 ? letterAt(source, index - 1) : 0,
+      index + length < source.length ? letterAt(source, index + length) : 0,
+    ]);
   if (!sourceIsNew) doc["_diff"].updated.add(source.node.id);
   if (!targetIsNew) doc["_diff"].updated.add(target.node.id);
   let moved = "";
@@ -1242,48 +1101,21 @@ const engine: TextEngine = {
   },
 
   delete: (doc, start, end) => {
-    const range = rangeOf(doc, start, end);
+    const range = deletedBy(doc, start, end);
     if (range) deleteLetters(range.state, range.index, range.length);
   },
 
   move: (doc, operation) => {
-    const [tag, first, last, , , , , source, sourceKey] = operation;
-    const target =
-      operation[3] === 0
-        ? startTarget(doc, 0, operation[5], operation[6])
-        : anchorTarget(doc, operation[3], operation[4]);
-    if (!target) return;
-    // Nothing to move (see `partsOf`): dropped, like a delete.
-    const parts = partsOf(doc, tag, first, last, source, sourceKey, target);
-    if (!parts) return;
-    const { state: into, index: to } = target;
-    if (parts.length === 1) {
-      const { state, index, length } = parts[0]!;
-      let at = to;
-      if (state === into) {
-        // Into the moved letters, or right before or after them: no change.
-        if (at >= index && at <= index + length) return;
-        if (at > index) at -= length;
-      }
-      return moveLetters(state, index, length, into, at);
-    }
-    // Strictly into a part: dropped. Right before or after one is fine.
-    for (const { state, index, length } of parts)
-      if (state === into && to > index && to < index + length) return;
-    // The parts go one after the other, in order. Moving one can move the
-    // next ones in their texts: each is found again by its first letter.
-    const firsts = parts.map(({ state, index }) => letterAt(state, index));
-    let at = to;
-    for (let i = 0; i < parts.length; i++) {
-      const { state, index } = indexOf(doc, firsts[i]!)!;
-      const { length } = parts[i]!;
-      // One before the target in its text moves the target back.
-      if (state === into && at > index) at -= length;
-      // Already in place, right where the part before ends.
-      if (state !== into || index !== at)
-        moveLetters(state, index, length, into, at);
-      at += length;
-    }
+    const target = moveTarget(doc, operation);
+    const range = movedBy(doc, operation);
+    if (!target || !range) return;
+    const { state, index, length } = range;
+    const inside = state === target.state ? target.index - index : 0;
+    // Strictly into the letters it moves, or where they are already.
+    if (inside > 0 && inside < length) return;
+    const to = inside > 0 ? target.index - length : target.index;
+    if (state === target.state && to === index) return;
+    moveLetters(state, index, length, target.state, to);
   },
 
   /**
