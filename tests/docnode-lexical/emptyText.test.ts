@@ -125,6 +125,20 @@ describe("a paragraph whose whole text is deleted keeps its text node", () => {
     expectAll([a!, rebased, c!], ["big "], [["big ", ""]]);
   });
 
+  test("and what is typed next shows, also in a paragraph with several empty ones", () => {
+    const [a, b, c] = createTextPeers("stone", 3);
+    deleteAt(a!, 0, 5);
+    // B formats letters that A deletes: one more text node without letters.
+    update(b!, () => $textAt(0).select(2, 5).formatText("bold"));
+    const rebased = serverOrder(a!, b!, [c!]);
+    expectAll([a!, rebased, c!], [""], [["", ""]]);
+    // A new text node next to the empty ones, which the same batch deletes:
+    // C has no Lexical node for them.
+    typeInEmpty(a!, 0, "river");
+    sync([a!, rebased, c!]);
+    expectAll([a!, rebased, c!], ["river"], [["river"]]);
+  });
+
   test("and an undo of the delete brings its letters back", () => {
     const [a, b] = createParagraphPeers(["stone"], 2, { undo: true });
     deleteAt(a!, 0, 5);

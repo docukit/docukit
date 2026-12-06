@@ -24,6 +24,7 @@ import {
 } from "../syncLexicalToDocNode.js";
 import {
   $placeLexicalNode,
+  $putWhereItIs,
   $splitNormalized,
   type Normalized,
 } from "../normalization.js";
@@ -150,6 +151,36 @@ function $applyDocNodeOperations(
     return nodes;
   };
 
+  // Helper: Put nodes where an insert or a move says. Inserting a node takes
+  // it out of its old parent; remove() would also remove an old parent left
+  // empty that cannot be empty (a list, a link), which the document keeps.
+  const $putNodes = (
+    nodes: LexicalNode[],
+    parentId: string | 0,
+    prevId: string | 0,
+    nextId: string | 0,
+  ) => {
+    const target = getLexicalNode(prevId || nextId || parentId);
+    if (!target) {
+      // Next to an empty text without a Lexical node, which the same batch
+      // deletes: where they are in the document.
+      for (const node of nodes) {
+        const id = lexicalKeyToDocNodeId.get(node.getKey());
+        const docNode = id === undefined ? undefined : doc.getNodeById(id);
+        if (docNode) $putWhereItIs(node, docNode, keyBinding);
+      }
+    } else if (prevId !== 0) {
+      let prev: LexicalNode = target;
+      for (const node of nodes) {
+        prev.insertAfter(node);
+        prev = node;
+      }
+    } else if (nextId !== 0) {
+      // Each one right before `target`, after the ones before it.
+      for (const node of nodes) target.insertBefore(node);
+    } else if ($isElementNode(target)) target.append(...nodes);
+  };
+
   // Process ordered operations
   for (const op of orderedOps) {
     switch (op[0]) {
@@ -157,31 +188,7 @@ function $applyDocNodeOperations(
       case 0: {
         const [, nodeInfos, parentId, prevId, nextId] = op;
         const nodeIds = nodeInfos.map(([id]) => id);
-        const lexicalNodes = createLexicalNodes(nodeIds);
-
-        // Determine insertion point
-        if (prevId !== 0) {
-          const prevNode = getLexicalNode(prevId);
-          if (prevNode) {
-            // Insert each node after the previous one
-            let insertAfter = prevNode;
-            lexicalNodes.forEach((node) => {
-              insertAfter.insertAfter(node);
-              insertAfter = node;
-            });
-          }
-        } else if (nextId !== 0) {
-          const nextNode = getLexicalNode(nextId);
-          // Each one right before nextNode, after the ones before it.
-          if (nextNode)
-            for (const node of lexicalNodes) nextNode.insertBefore(node);
-        } else {
-          // Append to parent
-          const parent = getLexicalNode(parentId);
-          if (parent && $isElementNode(parent)) {
-            parent.append(...lexicalNodes);
-          }
-        }
+        $putNodes(createLexicalNodes(nodeIds), parentId, prevId, nextId);
         break;
       }
 
@@ -263,26 +270,7 @@ function $applyDocNodeOperations(
           }
         }
 
-        // Determine new position. Inserting a node takes it out of its old
-        // parent; remove() would also remove an old parent left empty that
-        // cannot be empty (a list, a link), which the document keeps.
-        if (prevId !== 0) {
-          let prevNode = getLexicalNode(prevId);
-          for (const node of nodesToMove) {
-            if (!prevNode) break;
-            prevNode.insertAfter(node);
-            prevNode = node;
-          }
-        } else if (nextId !== 0) {
-          const nextNode = getLexicalNode(nextId);
-          for (const node of nodesToMove) nextNode?.insertBefore(node);
-        } else {
-          // Append to parent
-          const parent = getLexicalNode(parentId);
-          if (parent && $isElementNode(parent)) {
-            parent.append(...nodesToMove);
-          }
-        }
+        $putNodes(nodesToMove, parentId, prevId, nextId);
         break;
       }
     }

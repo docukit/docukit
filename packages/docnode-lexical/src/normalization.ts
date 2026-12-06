@@ -175,13 +175,34 @@ export function $splitNormalized(
 }
 
 /**
- * Gives a DocNode a new Lexical node, where it is in the document: after
- * the Lexical node of the sibling before it, else before the one of the
- * sibling after it, else last in its parent. Returns it, or nothing if its
- * parent has no element in the editor.
+ * Gives a DocNode a new Lexical node, where it is in the document (see
+ * `$putWhereItIs`). Returns it, or nothing if its parent has no element in
+ * the editor.
  */
 export function $placeLexicalNode(docNode: DocNode, keyBinding: KeyBinding) {
   const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+  if (!docNode.is(LexicalDocNode)) return undefined;
+  const node = $createLexicalNode(docNode);
+  if (!$putWhereItIs(node, docNode, keyBinding)) return undefined;
+  const oldKey = docNodeIdToLexicalKey.get(docNode.id);
+  if (oldKey !== undefined && lexicalKeyToDocNodeId.get(oldKey) === docNode.id)
+    lexicalKeyToDocNodeId.delete(oldKey);
+  lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
+  docNodeIdToLexicalKey.set(docNode.id, node.getKey());
+  return node;
+}
+
+/**
+ * Puts the Lexical node of a DocNode where the DocNode is in the document:
+ * after the Lexical node of the sibling before it, else before the one of the
+ * sibling after it, else last in its parent. Returns whether its parent has
+ * an element in the editor.
+ */
+export function $putWhereItIs(
+  node: LexicalNode,
+  docNode: DocNode,
+  { docNodeIdToLexicalKey }: KeyBinding,
+) {
   const $lexicalOf = (other: DocNode | undefined) => {
     const key = other && docNodeIdToLexicalKey.get(other.id);
     const node = key === undefined ? null : $getNodeByKey(key);
@@ -191,13 +212,7 @@ export function $placeLexicalNode(docNode: DocNode, keyBinding: KeyBinding) {
     docNode.parent === docNode.doc.root
       ? $getRoot()
       : $lexicalOf(docNode.parent);
-  if (!docNode.is(LexicalDocNode) || !$isElementNode(parent)) return undefined;
-  const node = $createLexicalNode(docNode);
-  const oldKey = docNodeIdToLexicalKey.get(docNode.id);
-  if (oldKey !== undefined && lexicalKeyToDocNodeId.get(oldKey) === docNode.id)
-    lexicalKeyToDocNodeId.delete(oldKey);
-  lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
-  docNodeIdToLexicalKey.set(docNode.id, node.getKey());
+  if (!$isElementNode(parent)) return false;
   let prev: LexicalNode | undefined;
   for (let sibling = docNode.prev; sibling && !prev; sibling = sibling.prev)
     prev = $lexicalOf(sibling);
@@ -207,7 +222,7 @@ export function $placeLexicalNode(docNode: DocNode, keyBinding: KeyBinding) {
   if (prev) prev.insertAfter(node);
   else if (next) next.insertBefore(node);
   else parent.append(node);
-  return node;
+  return true;
 }
 
 /**
