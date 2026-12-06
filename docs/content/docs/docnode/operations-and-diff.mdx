@@ -68,4 +68,10 @@ doc.applyOperations(operations, { skipUndo: true });
 
 In OT mode, the set of operations must be ordered. For all clients to converge on the same document, they must apply the same operations in the same order. Therefore, a central server is required as the source of truth.
 
+### The range rule
+
+Some operations have a range of nodes, from a first one to a last one: to delete or to move them. Such an operation applies to the whole range, or it does nothing. The range exists if the last node is the first one, or a later sibling of it.
+
+Another person can break a range before your operation arrives. For example, you delete the paragraphs A to C, and they moved C to another page before. Your delete does nothing, and the other operations of your transaction apply as usual.
+
 In CRDT mode, the operations will be commutative. This means that operations can be applied in any order or multiple times, and the resulting document will be the same. At the cost of higher metadata, CRDTs are suitable for P2P.
