@@ -149,7 +149,8 @@ describe("text()", () => {
       [0, "p"],
       "@1,body|ab",
       [0, "p", 1],
-      "@4,body|cd",
+      // The key is the last one the batch named.
+      "@4|cd",
     ]);
     expect(head).toBe(parent.id);
   });

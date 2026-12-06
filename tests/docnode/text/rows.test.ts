@@ -71,7 +71,8 @@ describe("letter rows (design table 4.3)", () => {
     const { doc, body } = docWithParagraph();
     body.insert(0, "abc");
     const one = batchOf(doc, () => body.delete(1, 1));
-    expect(one).toStrictEqual([one[0], 5, 1]);
+    // The head's letter alone: the batch is its head.
+    expect(one).toStrictEqual([one[0]]);
     body.insert(0, "L");
     body.insert(1, "f".repeat(29));
     body.insert(0, "F");
@@ -100,7 +101,11 @@ describe("letter rows", () => {
     });
     const letter = decode(batch)[0][1]!;
     expect(batch[0]).toBe(letter[1]);
-    expect(batch.slice(1)).toStrictEqual([[5, -2], "-1|c", [3, -3, "bold", 1]]);
+    expect(batch.slice(1)).toStrictEqual([
+      [5, -2],
+      "-1|c",
+      ...[3, -3, "bold", 1],
+    ]);
   });
 
   test("a node inserted between letters takes the next id of the count", () => {

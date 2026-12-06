@@ -684,71 +684,10 @@ export function patchOf(patch: StatePatch, id: string) {
 export type DraftOperations = readonly [OrderedOperation[], StatePatch];
 
 /**
- * A node in a batch: a number is a node of the head's session, by its
- * clock's distance from the head's (see `wire.ts`); a string is a whole node
- * id. `0` is none: the root as a parent, or no sibling.
- */
-export type NodeRef = string | number;
-
-/**
  * A batch of operations as it travels and is stored: plain JSON, read on its
  * own. See `wire.ts`.
  */
-export type Operations =
-  | readonly [head: string, ...rows: OperationsRow[]]
-  /** A batch of one row that is not a state patch, without its brackets. */
-  | readonly [head: string, ...row: OrderedRow];
-
-export type OperationsRow = OrderedRow | PatchRow | LetterRow;
-
-/**
- * An insert of letters (see `wire.ts`): `"prev,next|text"`, `"prev|text"`
- * or `"@node,key|text"`, after `"N>"` when its letters start elsewhere.
- */
-export type LetterRow = string;
-
-/** A row that is not an insert of letters or the state patch. */
-export type OrderedRow =
-  | readonly [
-      op: 0,
-      nodes:
-        | string
-        | readonly (
-            | string
-            | readonly [type: string, count: number]
-            | readonly [node: NodeRef, type: string]
-            | readonly [node: NodeRef, type: string, count: number]
-          )[],
-      parent?: NodeRef,
-      prev?: NodeRef,
-      next?: NodeRef,
-    ]
-  | readonly [op: 1, start: NodeRef, end?: NodeRef]
-  | readonly [
-      op: 2,
-      start: NodeRef,
-      end?: NodeRef,
-      parent?: NodeRef,
-      prev?: NodeRef,
-      next?: NodeRef,
-    ]
-  | readonly [op: 5, start: NodeRef, end?: NodeRef]
-  | readonly [
-      op: 6,
-      oldParent: readonly [node: NodeRef, key: string],
-      start: NodeRef,
-      end: NodeRef,
-      parent: readonly [node: NodeRef, key: string],
-      prev?: NodeRef,
-      next?: NodeRef,
-    ];
-
-/**
- * The state patch, always the last row: `[3, node, key, value, ...]`, a
- * triple per key a node changed, or `[node, count], key, values` for a key
- * set on a run of nodes.
- */
-export type PatchRow = readonly [op: 3, ...entries: Json[]];
+export type Operations = readonly [head: string, ...items: Json[]];
 
 /** Concatenates drafts (see `mergeOperations`). */
 export function mergeDrafts(...drafts: DraftOperations[]): DraftOperations {
