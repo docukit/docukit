@@ -981,7 +981,7 @@ function moveLetters(
   const isEdge = (side: "prev" | "next") =>
     !toOtherParent || siblingTexts(source, side).next().done === true;
   doc["_operations"][0].push([
-    8,
+    7,
     textRef(source),
     index === 0 && isEdge("prev") ? 0 : first,
     index + length === source.length && isEdge("next") ? 0 : last,
@@ -995,7 +995,7 @@ function moveLetters(
   // If both nodes are new, the inverse deletes them.
   if (!sourceIsNew || !targetIsNew)
     doc["_inverseOperations"][0].push([
-      8,
+      7,
       textRef(target),
       first,
       last,
@@ -1137,29 +1137,6 @@ export class TextMethods {
     });
   };
 
-  /**
-   * Inserts `nodes` right after this text's node, following its letter at
-   * `index`: on a replica where another replica moved that letter to
-   * another text (of a node it inserted at the same time, or of another
-   * parent), they go right after that text's node instead. An editor whose text nodes split a text by
-   * format (Lexical) inserts the new ones this way, so that two people who
-   * split the same text at the same time keep the order of its letters.
-   * The node must be in the document.
-   */
-  readonly insertNodesAfter = (index: number, ...nodes: DocNode[]) => {
-    const { _node: node, _key: key } = this;
-    withTransaction(node.doc, () => {
-      if (!isAttached(node))
-        throw new Error(
-          "Nodes can only follow a letter of a node in the document.",
-        );
-      const state = stateOf(node, key);
-      if (!Number.isInteger(index) || index < 0 || index >= state.length)
-        throw outOfRange("index", index, state.length);
-      node.doc["_insertRange"](node, "after", nodes, letterAt(state, index));
-    });
-  };
-
   /** The change of this transaction (local, remote or undo), as a delta. */
   readonly changes = (): TextDelta => deltaOf(splicesOf(this._node, this._key));
 
@@ -1224,8 +1201,6 @@ const engine: TextEngine = {
     for (const part of rangeOf(doc, start, end) ?? [])
       deleteLetters(part.state, part.index, part.length);
   },
-
-  holder: (doc, id) => find(doc, id)?.run.owner.node,
 
   move: (doc, operation) => {
     const target = moveTarget(doc, operation);

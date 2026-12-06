@@ -32,11 +32,11 @@ describe("a batch far from the head steps", () => {
     // "Hola mundo" is 10,014 clocks below the new paragraph (1). "b" is 11
     // after it (`-1 - 2 * 11`), and " mundo" starts 6 back from that
     // (`-1 - (2 * 6 - 1)`). As distances from the head: -10003 and -10009.
-    // The `8` leaves out the text of " mundo": the one of "Hola mundo",
+    // The `7` leaves out the text of " mundo": the one of "Hola mundo",
     // which the new paragraph is inserted after.
     expect(batch.slice(1)).toStrictEqual([
       ...[0, "p", 0, -10014, -23],
-      ...[8, -12, 0, [1, "body"]],
+      ...[7, -12, 0, [1, "body"]],
     ]);
     appliesAsIs(doc, before, batch);
   });

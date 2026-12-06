@@ -211,29 +211,37 @@ describe("text nodes that two people split at the same time", () => {
     (peer: Peer) =>
       format(peer, [0, 0], start, end, type);
 
-  test("keep the order of their letters, in either order", () => {
-    // Each new text node follows the letter before it, wherever the other
-    // person's split put that letter.
+  // The new text nodes go right after the one they split, also when the other
+  // person's split, which the server got first, left there only the letters
+  // before theirs: the letters of the second person then go first.
+  test("can end in another order, if the server gets the first format first (accepted)", () => {
     const boldB = formatAt(1, 2);
     const boldC = formatAt(2, 3);
-    const both = ["A", "BC{1}", "DE"];
-    expect(serverOrders("ABCDE", boldB, boldC)).toStrictEqual([both, both]);
+    expect(serverOrders("ABCDE", boldB, boldC)).toStrictEqual([
+      ["A", "CB{1}", "DE"],
+      ["A", "BC{1}", "DE"],
+    ]);
+  });
+
+  test("letters that both format get the format the server got last", () => {
     // A text node has one format: letters that both format get the last one.
     const bold = formatAt(8, 15);
     const italic = formatAt(11, 19, "italic");
     expect(serverOrders("Revenue grew 4% in Q3.", bold, italic)).toStrictEqual([
-      ["Revenue ", "gre{1}", "w 4% in {2}", "Q3."],
+      ["Revenue ", "w 4% in {2}", "gre{1}", "Q3."],
       ["Revenue ", "grew 4%{1}", " in {2}", "Q3."],
     ]);
   });
 
-  test("formats of separate letters keep the order of the letters and both formats", () => {
+  test("formats of separate letters keep both formats", () => {
     // The rest after each format moves only the letters still in its text:
     // it does not take the other person's new text nodes with it.
-    const runs = ["A", "B{1}", "C", "D{2}", "EF"];
     expect(
       serverOrders("ABCDEF", formatAt(1, 2), formatAt(3, 4, "italic")),
-    ).toStrictEqual([runs, runs]);
+    ).toStrictEqual([
+      ["A", "D{2}", "EF", "B{1}", "C"],
+      ["A", "B{1}", "C", "D{2}", "EF"],
+    ]);
   });
 
   test("a format of the start of a text node moves only the letters it formats", () => {
@@ -254,7 +262,10 @@ describe("text nodes that two people split at the same time", () => {
     // after the other person's bold are in another one.
     expect(
       serverOrders("The fox jumped.", formatAt(0, 7), formatAt(4, 15)),
-    ).toStrictEqual([["The fox{1}", " jumped."], ["The fox jumped.{1}"]]);
+    ).toStrictEqual([
+      ["The {1}", " jumped.", "fox{1}"],
+      ["The fox jumped.{1}"],
+    ]);
   });
 
   test("a delete of letters that the other person formats deletes all of them", () => {

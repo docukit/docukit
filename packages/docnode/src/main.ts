@@ -909,15 +909,11 @@ export class Doc {
     return node;
   }
 
-  /**
-   * Internal utility used for all the high level insert methods. `after`:
-   * the letter the insert follows (see `insertNodesAfter`).
-   */
+  /** Internal utility used for all the high level insert methods. */
   private _insertRange(
     target: DocNode,
     position: "append" | "prepend" | "before" | "after",
     nodes: DocNode[],
-    after?: string,
   ) {
     if (nodes.length === 0) return;
     withTransaction(this, () => {
@@ -932,7 +928,7 @@ export class Doc {
       switch (position) {
         case "append": {
           const attached = target["_isAttached"]();
-          if (attached) ops.onInsertRange(this, target, position, nodes, after);
+          if (attached) ops.onInsertRange(this, target, position, nodes);
           let current = target.last;
           for (const node of nodes) {
             node["_attachNode"](target, current, undefined, attached);
@@ -951,7 +947,7 @@ export class Doc {
         case "before": {
           const parent = target.parent!;
           const attached = parent["_isAttached"]();
-          if (attached) ops.onInsertRange(this, target, position, nodes, after);
+          if (attached) ops.onInsertRange(this, target, position, nodes);
           let current = target;
           for (let i = nodes.length - 1; i >= 0; i--) {
             const node = nodes[i]!;
@@ -964,9 +960,8 @@ export class Doc {
           break;
         }
         case "after": {
-          if (target.next)
-            this._insertRange(target.next, "before", nodes, after);
-          else this._insertRange(target.parent!, "append", nodes, after);
+          if (target.next) this._insertRange(target.next, "before", nodes);
+          else this._insertRange(target.parent!, "append", nodes);
           break;
         }
       }

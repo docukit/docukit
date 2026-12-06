@@ -341,16 +341,6 @@ function rekey(moves: LetterMoves, keyBinding: KeyBinding): boolean {
 }
 
 /**
- * The index of the last letter that the text of `key` keeps, in its text
- * before the plan, or -1 if it keeps none or gets letters.
- */
-export function lastKept(moves: LetterMoves, key: NodeKey): number {
-  for (const { change, kept } of moves.sources)
-    if (change.key === key) return kept.start + kept.length - 1;
-  return -1;
-}
-
-/**
  * Moves the letters of the plan, and deletes the letters a text lost that
  * no other text got. Every DocNode is in the document: new nodes are
  * inserted before, and nodes that leave are deleted after.

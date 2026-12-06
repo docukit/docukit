@@ -169,8 +169,6 @@ function seedOf($build: () => void, nodes: Klass<LexicalNode>[] = []) {
 /** The inserts, deletes and moves of nodes the peer sent, in order. */
 export function nodeOperationsSent(peer: Peer) {
   const kinds = ["insert", "delete", "move"];
-  // `7` inserts nodes too, after a letter.
-  kinds[7] = "insert";
   return peer.sent.flatMap((batch) =>
     decodeOperations(batch)[0].flatMap(
       (operation) => kinds[operation[0]] ?? [],
@@ -216,7 +214,7 @@ export function letterOperationsSent(peer: Peer) {
     decodeOperations(batch)[0].flatMap(([tag]) => {
       if (tag === 4 || tag === 5) return "insert";
       if (tag === 6) return "delete";
-      return tag === 8 ? "move" : [];
+      return tag === 7 ? "move" : [];
     }),
   );
 }

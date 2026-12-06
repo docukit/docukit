@@ -125,7 +125,6 @@ export const onInsertRange = (
   target: DocNode,
   position: "append" | "before",
   nodes: DocNode[],
-  after?: string,
 ) => {
   let newNext: DocNode | undefined;
   let newPrev: DocNode | undefined;
@@ -142,7 +141,7 @@ export const onInsertRange = (
       newParent = target.parent!;
       break;
   }
-  insertRows(doc, nodes, newParent, newPrev, newNext, after);
+  insertRows(doc, nodes, newParent, newPrev, newNext);
 };
 
 /**
@@ -154,8 +153,7 @@ export const onInsertRange = (
  * tree, the order a stored document lists them in, where they make one run
  * of ids (see `IdsWriter`). With one row for all the paragraphs of a paste
  * and then one for the children of each, a stored document had a run for
- * every node. With the letter `after`, the first row follows it (see
- * `InsertNodesAfterLetter`).
+ * every node.
  */
 function insertRows(
   doc: Doc,
@@ -163,7 +161,6 @@ function insertRows(
   parent: DocNode,
   prev: DocNode | undefined,
   next: DocNode | undefined,
-  after?: string,
 ) {
   // A new parent is deleted as a whole: its children need no undo.
   const undo = !doc["_diff"].inserted.has(parent.id);
@@ -179,11 +176,7 @@ function insertRows(
     const parentId = parent === doc.root ? 0 : parent.id;
     const prevId = prev?.id ?? 0;
     const nextId = next?.id ?? 0;
-    doc["_operations"][0].push(
-      after !== undefined && start === 0
-        ? [7, written, parentId, prevId, nextId, after]
-        : [0, written, parentId, prevId, nextId],
-    );
+    doc["_operations"][0].push([0, written, parentId, prevId, nextId]);
     const last = nodes[end]!;
     // A delete for each row, as a replica that applies the rows has.
     if (undo)
@@ -339,7 +332,6 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
     const operation = ordered[index]!;
     switch (operation[0]) {
       case 0:
-      case 7:
         // Deleting or moving a missing node skips that operation and keeps
         // applying the batch. Inserting a node that already exists is treated
         // the same way: the intent is already satisfied. Undo steps depend on
@@ -352,18 +344,6 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         }
         if (nodes.length === 0) break;
         const parent = operation[2] ? doc.getNodeById(operation[2]) : doc.root;
-        if (operation[0] === 7) {
-          // After the text that has the letter `after` now: another replica
-          // may have moved the letter to the text of a node it inserted at
-          // the same time, or to another parent (Enter, Backspace), and the
-          // nodes follow it (see `insertNodesAfter`).
-          const after = operation[5];
-          const holder = doc["_textEngine"]?.holder(doc, after);
-          if (holder?.parent) {
-            doc["_insertRange"](holder, "after", nodes, after);
-            break;
-          }
-        }
         const prev = operation[3] ? doc.getNodeById(operation[3]) : undefined;
         if (prev) {
           doc["_insertRange"](prev, "after", nodes);
@@ -548,7 +528,7 @@ const copyDeletedToDiff = (node: DocNode) => {
  * An insert of nodes into `parent`, right after `prev`, or if it is gone
  * right before `next`.
  */
-type InsertNodes = [
+export type InsertNodes = [
   operation: 0,
   nodes: [id: string, type: string][],
   parent: string | 0,
@@ -599,19 +579,6 @@ type InsertLettersAtStart = [
 /** A delete of the letters from `first` to `last`. */
 type DeleteLetters = [operation: 6, first: string, last: string | 0];
 
-/**
- * An insert of nodes right after the node whose text has the letter `after`,
- * or if it is gone as `InsertNodes` (see `insertNodesAfter`).
- */
-export type InsertNodesAfterLetter = [
-  operation: 7,
-  nodes: [id: string, type: string][],
-  parent: string | 0,
-  prev: string | 0,
-  next: string | 0,
-  after: string,
-];
-
 /** A text: its node (`0` is the root) and its key. */
 export type TextRef = [node: string | 0, key: string];
 
@@ -622,7 +589,7 @@ export type TextRef = [node: string | 0, key: string];
  * is the edge (see `partsOf` in `text.ts`): the first or the last letter.
  */
 export type LettersMove = [
-  operation: 8,
+  operation: 7,
   source: TextRef,
   first: string | 0,
   last: string | 0,
@@ -631,14 +598,11 @@ export type LettersMove = [
   next: string | 0,
 ];
 
-/** An operation that inserts nodes. */
-export type NodesInsert = InsertNodes | InsertNodesAfterLetter;
-
 /** An operation that inserts letters. */
 export type LettersInsert = InsertLetters | InsertLettersAtStart;
 
 export type OrderedOperation =
-  | NodesInsert
+  | InsertNodes
   | DeleteNodes
   | MoveNodes
   | LettersInsert

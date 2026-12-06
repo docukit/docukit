@@ -524,8 +524,7 @@ export function humanReadableOperations(doc: Doc, changeEvent: ChangeEvent) {
     const humanReadableOperations = [];
     for (const operation of operations[0]) {
       switch (operation[0]) {
-        case 0:
-        case 7: {
+        case 0: {
           const values: string[] = [];
           operation[1].forEach((jsonNode) => {
             values.push(id(jsonNode[0]));
@@ -562,7 +561,7 @@ export function humanReadableOperations(doc: Doc, changeEvent: ChangeEvent) {
         case 6:
           humanReadableOperations.push("DELETE LETTERS");
           break;
-        case 8:
+        case 7:
           humanReadableOperations.push("MOVE LETTERS");
           break;
         default:
@@ -739,9 +738,8 @@ export function checkUndoManager(
     const allOperations = [...operations[0], ...inverseOperations[0]];
     allOperations.forEach((op) => {
       switch (op[0]) {
-        case 0:
-        case 7: {
-          // INSERT NODES, THE LATTER AFTER A LETTER
+        case 0: {
+          // INSERT NODES
           const [, nodes, parent, prev, next] = op;
           expect(nodes).toBeInstanceOf(Array);
           nodes.forEach((insertTuple: [string, string]) => {
@@ -752,7 +750,6 @@ export function checkUndoManager(
           if (parent !== 0) expect(parent).toMatch(DOCNODE_ID());
           if (prev !== 0) expect(prev).toMatch(DOCNODE_ID());
           if (next !== 0) expect(next).toMatch(DOCNODE_ID());
-          if (op[0] === 7) expect(op[5]).toMatch(DOCNODE_ID());
           break;
         }
         case 1:
@@ -785,7 +782,7 @@ export function checkUndoManager(
           expect(letters).not.toBe("");
           break;
         }
-        case 8: {
+        case 7: {
           // MOVE LETTERS
           const [, source, first, last, target, prev, next] = op;
           for (const id of [source[0], first, last, target[0], prev, next])
