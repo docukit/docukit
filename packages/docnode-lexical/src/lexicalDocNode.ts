@@ -105,7 +105,7 @@ export function $updateLexicalNode(
  * creates a text node with its text: setting the text afterwards would make
  * Lexical write the node twice.
  */
-export function $serializedOf(docNode: LexicalDocNode): SerializedPartialNode {
+function $serializedOf(docNode: LexicalDocNode): SerializedPartialNode {
   const json = propsOf(docNode);
   if ($isTextType(json.type)) json.text = docNode.state.t.get();
   else json.children = [];

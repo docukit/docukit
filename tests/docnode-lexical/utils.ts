@@ -61,6 +61,9 @@ export type Peer = {
   start: JsonDoc;
 };
 
+/** What a replica has besides its editor: undo (`doc.undoManager`). */
+type PeerOptions = { undo?: boolean };
+
 const peerConfig = {
   ...createLexicalDocNodeConfig({ type: "root" }),
   id: "01kc52hq510g6y44jhq0wqrjb3",
@@ -81,8 +84,12 @@ const CORE_NODES: Klass<LexicalNode>[] = [
 export function createPeer(
   json: JsonDoc,
   nodes: Klass<LexicalNode>[] = [],
+  { undo = false }: PeerOptions = {},
 ): Peer {
-  const doc = Doc.fromJSON(peerConfig, json);
+  const config = undo
+    ? { ...peerConfig, undoManager: { maxUndoSteps: 100, mergeInterval: 0 } }
+    : peerConfig;
+  const doc = Doc.fromJSON(config, json);
   doc.forceCommit();
   const editor = createEditor({
     namespace: "test",
@@ -122,9 +129,10 @@ export function createPeers(
   $build: () => void,
   count = 2,
   nodes: Klass<LexicalNode>[] = [],
+  options: PeerOptions = {},
 ): Peer[] {
   const json = seedOf($build, nodes).doc.toJSON();
-  return Array.from({ length: count }, () => createPeer(json, nodes));
+  return Array.from({ length: count }, () => createPeer(json, nodes, options));
 }
 
 /**
