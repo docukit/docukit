@@ -9,6 +9,7 @@ import type {
   PatchRow,
   StatePatch,
   TextOperation,
+  TextRef,
 } from "./operations.js";
 import type { Json } from "./types.js";
 import { MAX_CLOCK, clockAt, numberToBase64 } from "./idGenerator.js";
@@ -80,19 +81,13 @@ import { ownId, ownKey } from "./utils.js";
 //   are one row: `"N:4,M:2,K>prev,next|text"` says where each run starts
 //   and how many letters it has (the last one has the rest). A start left
 //   out is the letter after the run before, as for a row.
-// - Deleting letters is `[5, first, last]`, and moving them `[6, first, last,
-//   prev, next]`, without their trailing zeros, with the letters as above:
-//   the letters keep their ids, so the row does not write them. `[6, first,
-//   last, [node, key]]` moves them to the start of the text of `key` of
-//   `node` (`0` for the root). `7` in place of `6` moves letters that are the
-//   last ones of their text (Enter, a split at the end of a word): the move
-//   also takes the letters after `last` in that text, which another replica
-//   may type at the same time. `8` moves a whole text (Backspace at the
-//   start of a paragraph): also the letters before `first` in it. Both name
-//   that text right after the tag, `"node,key"` as in `"@node,key|text"`:
-//   `[7, "node,key", first, last, prev, next]`. A move whose letters
-//   another replica moved to other texts at the same time moves in parts,
-//   and such a delete is dropped (see `partsOf` in `text.ts`).
+// - Deleting letters is `[5, start, end]`, and moving them
+//   `[6, oldParent, start, end, parent, prev, next]` (see
+//   `LettersMove`), without their trailing zeros, with the letters as above:
+//   the letters keep their ids, so the row does not write them.
+//   `oldParent` and `parent` are texts, each `[node, key]` (`0` for the
+//   root). One whose letters are not in one text any more does nothing: THE
+//   RANGE RULE (see `onApplyOperations`).
 
 /** The tag of the state patch row. */
 const PATCH = 3;
@@ -132,8 +127,10 @@ function headOf(draft: DraftOperations) {
     if (op[0] === 0 && clockOf(op[1][0]![0]) >= 0) return op[1][0]![0];
   }
   for (const op of draft[0]) {
-    const first = op[0] === 0 ? op[1][0]![0] : op[1];
-    if (clockOf(first) >= 0) return first;
+    let first: string | 0;
+    if (op[0] === 0) first = op[1][0]![0];
+    else first = op[0] === 6 ? op[1][0] : op[1];
+    if (first !== 0 && clockOf(first) >= 0) return first;
   }
   for (const id of draft[1].keys()) if (clockOf(id) >= 0) return id;
   return "";
@@ -351,39 +348,22 @@ function rowOf(
     return trimmed(row);
   }
   if (op[0] === 6) {
-    const first = refOf(op[1], prefix, dot, base);
-    const last = refOf(op[2], prefix, dot, base);
-    // Letters to the start of a text: its node and key, after the range.
-    if (op[6] !== undefined)
-      return [6, first, last, [refOf(op[5]!, prefix, dot, base), op[6]]];
-    const row: [6, NodeRef, NodeRef?, NodeRef?, NodeRef?] = [
+    const row: [
       6,
-      first,
-      last,
+      [NodeRef, string],
+      NodeRef,
+      NodeRef,
+      [NodeRef, string],
+      NodeRef?,
+      NodeRef?,
+    ] = [
+      6,
+      [refOf(op[1][0], prefix, dot, base), op[1][1]],
+      refOf(op[2], prefix, dot, base),
       refOf(op[3], prefix, dot, base),
-      refOf(op[4], prefix, dot, base),
-    ];
-    return trimmed(row);
-  }
-  if (op[0] === 7 || op[0] === 8) {
-    const source = textRefOf(op[7], op[8], prefix, dot, base);
-    const first = refOf(op[1], prefix, dot, base);
-    const last = refOf(op[2], prefix, dot, base);
-    if (op[6] !== undefined)
-      return [
-        op[0],
-        source,
-        first,
-        last,
-        [refOf(op[5], prefix, dot, base), op[6]],
-      ];
-    const row: [7 | 8, string, NodeRef, NodeRef?, NodeRef?, NodeRef?] = [
-      op[0],
-      source,
-      first,
-      last,
-      refOf(op[3], prefix, dot, base),
-      refOf(op[4], prefix, dot, base),
+      [refOf(op[4][0], prefix, dot, base), op[4][1]],
+      refOf(op[5], prefix, dot, base),
+      refOf(op[6], prefix, dot, base),
     ];
     return trimmed(row);
   }
@@ -662,24 +642,16 @@ function quotedIn(text: string, index: number) {
   return ownId(String(id));
 }
 
-/** The node and key of a text that a row names as `node,key` (see `textRefOf`). */
+/** A text that a move names, `[node, key]` (see the format above). */
 function textIn(
   ref: Json | undefined,
   prefix: string,
   base: number,
   index: number,
-): [node: string | 0, key: string] {
-  if (typeof ref !== "string")
-    throw invalid(`its row ${index} does not name a text`);
-  const comma = ref.startsWith('"')
-    ? closingQuote(ref, 1) + 1
-    : ref.indexOf(",");
-  if (ref[comma] !== ",") throw invalid(`its row ${index} does not name a key`);
-  const node = ref.slice(0, comma);
-  const key = ownKey(ref.slice(comma + 1));
-  if (node === "0") return [0, key];
-  if (node.startsWith('"')) return [quotedIn(node, index), key];
-  return [refIn(node, prefix, base, index), key];
+): TextRef {
+  if (!isList(ref) || ref.length !== 2 || typeof ref[1] !== "string")
+    throw invalid(`its row ${index} is not an operation`);
+  return [idOf(ref[0], prefix, base), ownKey(ref[1])];
 }
 
 /**
@@ -929,55 +901,17 @@ function readRow(
       idOf(row[at + 5], prefix, base),
     ]);
     end = at + 5;
-  } else if (tag === 6 || tag === 7 || tag === 8) {
-    // `7` and `8` name the text of their letters first (see the format).
-    const from = tag === 6 ? at : at + 1;
-    const source =
-      tag === 6 ? undefined : textIn(row[at + 1], prefix, base, index);
-    const first = nodeOf(row[from + 1], prefix, base);
-    const last = idOf(row[from + 2], prefix, base);
-    const text = row[from + 3];
-    let prev = "";
-    let next: string | 0 = 0;
-    let node: string | 0 = 0;
-    let key: string | undefined;
-    if (isList(text)) {
-      // Letters to the start of a text (see the format above).
-      const textKey = text[1];
-      if (text.length !== 2 || typeof textKey !== "string")
-        throw invalid(`its row ${index} is not an operation`);
-      node = idOf(text[0], prefix, base);
-      key = ownKey(textKey);
-      end = from + 3;
-    } else {
-      prev = nodeOf(text, prefix, base);
-      next = idOf(row[from + 4], prefix, base);
-      end = from + 4;
-    }
-    if (tag === 6)
-      ordered.push(
-        key === undefined
-          ? [6, first, last, prev, next]
-          : [6, first, last, 0, 0, node, key],
-      );
-    else {
-      const [sourceNode, sourceKey] = source!;
-      ordered.push(
-        key === undefined
-          ? [
-              tag,
-              first,
-              last,
-              prev,
-              next,
-              undefined,
-              undefined,
-              sourceNode,
-              sourceKey,
-            ]
-          : [tag, first, last, 0, 0, node, key, sourceNode, sourceKey],
-      );
-    }
+  } else if (tag === 6) {
+    ordered.push([
+      6,
+      textIn(row[at + 1], prefix, base, index),
+      idOf(row[at + 2], prefix, base),
+      idOf(row[at + 3], prefix, base),
+      textIn(row[at + 4], prefix, base, index),
+      idOf(row[at + 5], prefix, base),
+      idOf(row[at + 6], prefix, base),
+    ]);
+    end = at + 6;
   } else throw invalid(`its row ${index} is not an operation`);
   if (row.length > end + 1)
     throw invalid(`its row ${index} has items after its operation`);

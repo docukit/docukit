@@ -36,16 +36,18 @@ const orderedRowSchema = v.union([
     v.maxLength(3),
   ),
   v.pipe(
-    v.tupleWithRest([v.literal(6), nodeRefSchema], nodeRefSchema),
-    v.maxLength(5),
+    v.tupleWithRest(
+      [
+        v.literal(6),
+        v.tuple([nodeRefSchema, v.string()]),
+        nodeRefSchema,
+        nodeRefSchema,
+        v.tuple([nodeRefSchema, v.string()]),
+      ],
+      nodeRefSchema,
+    ),
+    v.maxLength(7),
   ),
-  // Into the empty text of a key of a node.
-  v.tuple([
-    v.literal(6),
-    nodeRefSchema,
-    nodeRefSchema,
-    v.tuple([nodeRefSchema, v.string()]),
-  ]),
   // New nodes whose ids the batch counts: their types, or one type.
   v.pipe(
     v.tupleWithRest(
