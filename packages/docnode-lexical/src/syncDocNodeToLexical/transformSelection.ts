@@ -78,16 +78,16 @@ export function $transformSelection(
       (byText ??= { value: $selectionByText(prevState) }).value?.[which]
     );
   };
-  // A caret and the start of a range prefer the letter before them, the end
-  // of a range the letter after it (see `$pointOf`).
+  // A caret and the end of a range prefer the letter before them, the start of
+  // a range the letter after it (see `$pointOf`).
   const anchor = $point(
     letters.anchor,
-    !letters.collapsed && letters.backward,
+    !letters.collapsed && !letters.backward,
     "anchor",
   );
   const focus = letters.collapsed
     ? anchor
-    : $point(letters.focus, !letters.backward, "focus");
+    : $point(letters.focus, letters.backward, "focus");
 
   const current = $getSelection();
   const selection = $isRangeSelection(current)

@@ -122,10 +122,10 @@ function $lettersAt(
  * its letter after; with `preferNext`, the other way round. `undefined` when
  * both are gone.
  *
- * A caret and the start of a range prefer the letter before them, and the
- * end of a range the letter after it: what someone types at the edge of the
- * selection goes outside a caret (after it stays what its owner typed) and
- * inside a range (it replaced the selected letters).
+ * A caret and the end of a range prefer the letter before them, and the start
+ * of a range the letter after it: a range keeps to the letters in it, so it
+ * does not grow with what someone else types at its edges (its owner could
+ * delete it unseen).
  */
 export function $pointOf(
   letters: LetterPoint,

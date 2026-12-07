@@ -122,7 +122,18 @@ describe("a range, while another person", () => {
     expect(markedTextOf(a!)).toBe("1He[llo 2wo]rld");
   });
 
-  test("types at its edges: what replaces its letters goes inside", () => {
+  // Else it grows, and its owner deletes what the other person typed.
+  test.each([
+    ["types right before it", "He|llo", type("x"), "Hex[ll]o", "Hex]ll[o"],
+    ["types right after it", "Hell|o", type("x"), "He[ll]xo", "He]ll[xo"],
+    ["presses Enter before it", "He|llo", enter, "He\n[ll]o", "He\n]ll[o"],
+    ["presses Enter after it", "Hell|o", enter, "He[ll]\no", "He]ll[\no"],
+  ])("%s: it does not grow", (_, at, edit, forward, backward) => {
+    expect(afterRemoteEdit("He[ll]o", at, edit)).toBe(forward);
+    expect(afterRemoteEdit("He]ll[o", at, edit)).toBe(backward);
+  });
+
+  test("replaces letters at its edges: the new ones are in it", () => {
     expect(afterRemoteEdit("He[ll]o", "He[l]lo", type("x"))).toBe("He[xl]o");
     expect(afterRemoteEdit("He[ll]o", "Hel[l]o", type("x"))).toBe("He[lx]o");
   });
