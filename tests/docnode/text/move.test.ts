@@ -129,7 +129,7 @@ describe("rows of a move", () => {
     // The letters are the last ones of their text: `end` is `0`, so the
     // move also takes what others type after them at the same time.
     expect(operations.slice(1)).toStrictEqual([
-      [4, "p", 0, -11],
+      [0, "p", 0, -11],
       [6, [-11, "body"], -6, 0, [1, "body"]],
     ]);
     // All the new node has goes back after "a", then the node, the head, is

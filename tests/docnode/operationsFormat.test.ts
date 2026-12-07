@@ -62,10 +62,10 @@ describe("operations format", () => {
     // document, which lists a, a1, a2, b, b1, a run for each.
     expect(batch).toStrictEqual([
       a!.id,
-      [4, "text"],
-      [4, [["text", 2]], 1],
-      [4, "text", 0, 1],
-      [4, "text", 4],
+      [0, "text"],
+      [0, [["text", 2]], 1],
+      [0, "text", 0, 1],
+      [0, "text", 4],
       [3, [1, 5], "value", ["a", "a1", "a2", "b", "b1"]],
     ]);
     // One run: session 0, clock 0, 5 nodes.
@@ -95,7 +95,7 @@ describe("operations format", () => {
     // list and the zeros of no parent and no siblings.
     expect(batch).toStrictEqual([
       doc.root.first!.id,
-      [4, "text"],
+      [0, "text"],
       [3, 1, "value", "a"],
     ]);
   });
@@ -113,7 +113,7 @@ describe("operations format", () => {
     );
     const [b, c] = batches.map(([head, ...rows]) => ({ head, rows }));
     expect(b!.rows).toStrictEqual([
-      [4, "text", 0, -1],
+      [0, "text", 0, -1],
       [3, 1, "value", "b"],
     ]);
     expect(c!.rows).toStrictEqual([b!.rows[0], [3, 1, "value", "c"]]);
@@ -127,7 +127,7 @@ describe("operations format", () => {
     );
     expect(batch).toStrictEqual([
       doc.root.first!.id,
-      [4, [["text", 3]]],
+      [0, [["text", 3]]],
       [3, [1, 3], "value", ["a", "b", "c"]],
     ]);
     expect(decode(batch!)[0][0]![1]).toStrictEqual(
@@ -143,7 +143,7 @@ describe("operations format", () => {
     const [batch] = batchesOf(doc, () =>
       doc.root.append(...text(doc, "a", "b"), doc.createNode(TestNode)),
     );
-    expect(batch![1]).toStrictEqual([4, [["text", 2], TestNode.type]]);
+    expect(batch![1]).toStrictEqual([0, [["text", 2], TestNode.type]]);
     expect(decode(batch!)[0][0]![1]).toStrictEqual(
       childIds(doc).map((id) => [id, doc.getNodeById(id)!.type]),
     );
@@ -154,7 +154,7 @@ describe("operations format", () => {
     doc.createNode(Text); // Never inserted: it takes no clock.
     const [a, b, c] = text(doc, "a", "b", "c");
     const [batch] = batchesOf(doc, () => doc.root.append(c!, a!, b!));
-    expect(batch![1]).toStrictEqual([4, [["text", 3]]]);
+    expect(batch![1]).toStrictEqual([0, [["text", 3]]]);
     expect(c!.id).toMatch(/\.-$/); // The first clock of the session.
   });
 
@@ -173,8 +173,8 @@ describe("operations format", () => {
     // `b` took the clock between them: `c` is not the next one of the count.
     const merged = mergeOperations(a!, c!);
     expect(merged.slice(1)).toStrictEqual([
-      [4, "text"],
-      [0, 3, "text", 0, 2],
+      [0, "text"],
+      [0, [[3, "text"]], 0, 2],
       [3, 1, "value", "a", 2, "value", "c"],
     ]);
     replica.applyOperations(merged);
@@ -283,7 +283,7 @@ describe("operations format", () => {
     const [a, b] = childIds(doc);
     expect(edited).toStrictEqual([
       replica.root.last!.id,
-      [4, "text", 0, b!],
+      [0, "text", 0, b!],
       [3, 1, "value", "c", [a!, 2], "value", ["A", "B"]],
     ]);
     doc.applyOperations(edited!);
@@ -300,7 +300,7 @@ describe("operations format", () => {
     );
     expect(plain).toStrictEqual([
       "",
-      [0, "n1", "text"],
+      [0, [["n1", "text"]]],
       [3, "n1", "value", "x"],
     ]);
   });
@@ -322,7 +322,7 @@ describe("operations format", () => {
     const a = `${"s".repeat(64)}.1`;
     expect(batchOfSession(64)).toStrictEqual([
       a,
-      [4, [["text", 2]]],
+      [0, [["text", 2]]],
       [3, [1, 2], "value", ["a", "b"]],
     ]);
     const [long, longer] = [`${"s".repeat(65)}.1`, `${"s".repeat(65)}.2`];
@@ -394,7 +394,7 @@ describe("a batch that does not follow the format", () => {
     [batch("s.zzzzzzzz", [0, [[1, "text", 2]]]), "a run of 2 nodes"],
     [batch("", 1, 5), "5 is not a node of the head's session"],
     [batch("s.0", 0, 1, 2), "its row 1 is not an operation"],
-    [batch("s.0", [0, ["text"]]), "its row 1 is not an operation"],
+    [batch("s.0", [0, [1]]), "its row 1 is not an operation"],
     [batch("s.0", [3, 1, "value"]), "not triples of node, key and value"],
     [batch("s.0", [3, 1, 2, "a"]), "a key that is not a string"],
     [batch("s.0", [3, 1, "__proto__", {}]), "every object has"],
@@ -409,7 +409,7 @@ describe("a batch that does not follow the format", () => {
     [batch("s.0", [0, []]), "its row 1 is not an operation"],
     [batch("s.0", [0, [[1, "text", 2, 0]]]), "its row 1 is not an operation"],
     [batch("s.0", [0, [[1, "text"]], 0, 0, 0, 0]), "row 1 has items after"],
-    [batch("s.0", [0, 1, "text", 0, 0, 0, 0]), "row 1 has items after"],
+    [batch("s.0", [0, 1, "text"]), "its row 1 is not an operation"],
     [batch("s.0", [1, 1, 0, 0]), "row 1 has items after"],
     [batch("s.0", [2, 1, 0, 0, 0, 0, 0]), "row 1 has items after"],
     [batch("s.0", [5, 1, 0, 0]), "row 1 has items after"],
@@ -427,15 +427,13 @@ describe("a batch that does not follow the format", () => {
     ],
     [batch("s.0", 1, 1, 0, 0), "row 1 has items after"],
     [batch("s.0", [3, [1, 2, 0], "value", ["a", "b"]]), "not a node and a"],
-    [batch("", [4, "text"]), "row 1 counts nodes without a head"],
-    [batch("s.0", [4, []]), "its row 1 is not an operation"],
-    [batch("s.0", [4, 1]), "its row 1 is not an operation"],
-    [batch("s.0", [4, [["text", "2"]]]), "its row 1 is not an operation"],
-    [batch("s.0", [4, [["text", 0]]]), "its row 1 is not an operation"],
-    [batch("s.0", [4, [["text", 2, 0]]]), "its row 1 is not an operation"],
-    [batch("s.0", [4, "text", 0, 0, 0, 0]), "row 1 has items after"],
-    [batch("s.0", [4, [["text", 1e6 + 1]]]), "more than 1000000"],
-    [batch("s.zzzzzzzz", [4, [["text", 2]]]), "counts nodes past the last"],
+    [batch("", [0, "text"]), "row 1 counts nodes without a head"],
+    [batch("s.0", [0, 1]), "its row 1 is not an operation"],
+    [batch("s.0", [0, [["text", 0]]]), "its row 1 is not an operation"],
+    [batch("s.0", [0, [["text", 2, 0]]]), "its row 1 is not an operation"],
+    [batch("s.0", [0, "text", 0, 0, 0, 0]), "row 1 has items after"],
+    [batch("s.0", [0, [["text", 1e6 + 1]]]), "more than 1000000"],
+    [batch("s.zzzzzzzz", [0, [["text", 2]]]), "counts nodes past the last"],
     // Each node counts, those before a run too, before the run is expanded.
     [
       batch("s.9", [
@@ -451,8 +449,8 @@ describe("a batch that does not follow the format", () => {
     [
       batch(
         "s.9",
-        [0, -1, "text"],
-        [0, -2, "text"],
+        [0, [[-1, "text"]]],
+        [0, [[-2, "text"]]],
         [0, [[1, "text", 1e6 - 1]]],
       ),
       "more than 1000000",
@@ -485,7 +483,7 @@ describe("a batch that does not follow the format", () => {
     doc.forceCommit();
     expect(doc.toJSON()).toStrictEqual(before);
     // Written whole, the same id is a node like any other.
-    doc.applyOperations([id, 0, id, "text"]);
+    doc.applyOperations([id, 0, [[id, "text"]]]);
     doc.forceCommit();
     expect(doc.root.last!.id).toBe(id);
   });
@@ -616,7 +614,7 @@ describe("upgradeOperations", () => {
       [[0, [[id, "text"]], 0, 0, 0]],
       { [id]: { value: '"old"' } },
     ]);
-    expect(upgraded).toStrictEqual([id, [4, "text"], [3, 1, "value", "old"]]);
+    expect(upgraded).toStrictEqual([id, [0, "text"], [3, 1, "value", "old"]]);
     doc.applyOperations(upgraded);
     doc.forceCommit();
     assertDoc(doc, ["old"]);
