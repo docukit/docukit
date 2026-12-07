@@ -352,7 +352,7 @@ function nodesBetween(doc: Doc, startId: string, endId: string | 0) {
  * of letters) applies to all of it, or does nothing.
  *
  * - Nodes (`1`, `2`): `end` is `start`, or a later sibling of it.
- * - Letters (`6`, `7`): `end` is `start`, or after it in the same parent, which
+ * - Letters (`5`, `6`): `end` is `start`, or after it in the same parent, which
  *   is a `text()`. For a move, the one it says (`oldParent`), where a `start`
  *   of `0` is the start of that text, and an `end` of `0` is its end.
  *
@@ -435,10 +435,9 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         else range.move(parentNode, "append");
         break;
       case 4:
-      case 5:
         doc["_textEngine"]?.insert(doc, operation);
         break;
-      case 6:
+      case 5:
         doc["_textEngine"]?.delete(doc, operation[1], operation[2]);
         break;
       default:
@@ -596,42 +595,39 @@ export type MoveNodes = [
   next: string | 0,
 ];
 
-/**
- * An insert of `text`, whose letters (see `text.ts`) take the clocks from
- * `start` on, next to a letter: right after `prev`, or if it is gone right
- * before `next`.
- */
-type InsertLetters = [
-  operation: 4,
-  start: string,
-  prev: string,
-  next: string | 0,
-  text: string,
-];
+/** A text, the parent of its letters: its node (`0` is the root) and its key. */
+export type TextRef = [node: string | 0, key: string];
 
 /**
- * An insert of `text`, as `InsertLetters`, at the start of the text of `key`
- * of `node`: right before `next`, the letter that was first, wherever it is
- * now, or at the start of that text if it is gone or `0`.
+ * An insert of `text`, whose letters (see `text.ts`) take the clocks from
+ * `start` on, into `parent`: right after `prev`, or if it is gone right before
+ * `next`, or if it is gone too at the start of `parent`. With a `prev`, which
+ * says the text, `parent` is `0`.
  */
-type InsertLettersAtStart = [
-  operation: 5,
-  start: string,
-  node: string | 0,
-  next: string | 0,
-  text: string,
-  key: string,
-];
+export type InsertLetters =
+  | [
+      operation: 4,
+      start: string,
+      text: string,
+      parent: 0,
+      prev: string,
+      next: string | 0,
+    ]
+  | [
+      operation: 4,
+      start: string,
+      text: string,
+      parent: TextRef,
+      prev: 0,
+      next: string | 0,
+    ];
 
 /**
  * A delete of the letters from `start` to `end` (`0` is `start` alone).
  * Nothing if they are not in one text: THE RANGE RULE (see
  * `onApplyOperations`).
  */
-type DeleteLetters = [operation: 6, start: string, end: string | 0];
-
-/** A text: its node (`0` is the root) and its key. */
-export type TextRef = [node: string | 0, key: string];
+type DeleteLetters = [operation: 5, start: string, end: string | 0];
 
 /**
  * A move of the letters from `start` to `end` of the text `oldParent` to the
@@ -640,8 +636,8 @@ export type TextRef = [node: string | 0, key: string];
  * `oldParent`, and an `end` of `0` is its end. Nothing if they are not both in
  * `oldParent`: THE RANGE RULE (see `onApplyOperations`).
  */
-export type LettersMove = [
-  operation: 7,
+export type MoveLetters = [
+  operation: 6,
   oldParent: TextRef,
   start: string | 0,
   end: string | 0,
@@ -650,16 +646,13 @@ export type LettersMove = [
   next: string | 0,
 ];
 
-/** An operation that inserts letters. */
-export type LettersInsert = InsertLetters | InsertLettersAtStart;
-
 export type OrderedOperation =
   | InsertNodes
   | DeleteNodes
   | MoveNodes
-  | LettersInsert
+  | InsertLetters
   | DeleteLetters
-  | LettersMove;
+  | MoveLetters;
 
 // TODO: not implemented yet
 // type ChangeType = [
@@ -738,9 +731,9 @@ export type OrderedRow =
       prev?: NodeRef,
       next?: NodeRef,
     ]
-  | readonly [op: 6, start: NodeRef, end?: NodeRef]
+  | readonly [op: 5, start: NodeRef, end?: NodeRef]
   | readonly [
-      op: 7,
+      op: 6,
       oldParent: readonly [node: NodeRef, key: string],
       start: NodeRef,
       end: NodeRef,

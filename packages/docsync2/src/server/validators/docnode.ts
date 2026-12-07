@@ -35,13 +35,13 @@ const orderedRowSchema = v.union([
   ),
   // Deleting and moving letters (see `text.ts` in `@docukit/docnode`).
   v.pipe(
-    v.tupleWithRest([v.literal(6), nodeRefSchema], nodeRefSchema),
+    v.tupleWithRest([v.literal(5), nodeRefSchema], nodeRefSchema),
     v.maxLength(3),
   ),
   v.pipe(
     v.tupleWithRest(
       [
-        v.literal(7),
+        v.literal(6),
         v.tuple([nodeRefSchema, v.string()]),
         nodeRefSchema,
         nodeRefSchema,

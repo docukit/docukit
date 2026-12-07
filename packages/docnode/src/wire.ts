@@ -1,5 +1,6 @@
 import type {
   DraftOperations,
+  InsertLetters,
   InsertNodes,
   NodeRef,
   Operations,
@@ -8,7 +9,6 @@ import type {
   OrderedRow,
   PatchRow,
   StatePatch,
-  LettersInsert,
   TextRef,
 } from "./operations.js";
 import type { Json } from "./types.js";
@@ -20,30 +20,24 @@ import { ownId, ownKey } from "./utils.js";
 // plain JSON read on its own.
 //
 // A row is an operation: its number, then what it carries (see
-// `OrderedOperation`). Two rows have the same number only if they carry the
-// same information: a reader reads them as the same operation in memory. A
-// row can have shorter forms, which keep its number and are told apart by
-// their content only:
+// `OrderedOperation`). The names are the same for nodes and for letters: the
+// parent of a letter is its text, `[node, key]`.
 //
-// | Nº | Operation                             | What its row carries                      | What a shorter form leaves out |
-// | -- | ------------------------------------- | ----------------------------------------- | ------------------------------ |
-// |  0 | insert nodes                          | nodes, parent, prev, next                 | the ids of `nodes`             |
-// |  1 | delete nodes                          | start, end                                |                                |
-// |  2 | move nodes                            | start, end, parent, prev, next            |                                |
-// |  3 | set state                             | node, key, value, …                       | the nodes after another        |
-// |  4 | insert letters next to a letter       | start, prev, next, text                   | the number, `start`, `next`    |
-// |  5 | insert letters at the start of a text | start, next, parent, text                 | the number, `start`, `next`    |
-// |  6 | delete letters                        | start, end                                |                                |
-// |  7 | move letters                          | oldParent, start, end, parent, prev, next |                                |
+// | Nº | Operation      | What it carries                           |
+// | -- | -------------- | ----------------------------------------- |
+// |  0 | insert nodes   | nodes, parent, prev, next                 |
+// |  1 | delete nodes   | start, end                                |
+// |  2 | move nodes     | start, end, parent, prev, next            |
+// |  3 | set state      | node, key, value, …                       |
+// |  4 | insert letters | letters, parent, prev, next               |
+// |  5 | delete letters | start, end                                |
+// |  6 | move letters   | oldParent, start, end, parent, prev, next |
 //
-// The names are the same for nodes and for letters: the parent of a letter is
-// its text, `[node, key]`.
-//
-// An insert of letters (`4`, `5`) is always in a shorter form, a string
-// without its number (`"prev,next|text"`): the `@` of `5` tells it from `4`,
-// and the number would take two characters (`4,`) for each key typed. Any
-// row can also leave out its trailing zeros. The rest of this comment is how
-// each part is written.
+// A row can have shorter forms, which leave out what a reader can work out,
+// and keep its number. Only an insert of letters leaves out its number, which
+// would take two characters (`4,`) for each key typed: it is the only row that
+// is a string. Any row can leave out its trailing zeros. The rest of this
+// comment is how each part is written.
 //
 // - `head` is the id of the first node or letter that the batch inserts, or
 //   else of the first node of the form `session.clock` (see `clockAt`) that
@@ -77,16 +71,16 @@ import { ownId, ownKey } from "./utils.js";
 //   `IntDiffOptRleEncoder` write ids.
 // - A batch of one row that is not a state patch is written without the
 //   row's brackets: `[head, 1, 1]` deletes the head's node.
-// - An insert of letters (`4`, see `text.ts`) is a string row:
+// - An insert of letters (see `text.ts`) is a string row:
 //   `"prev,next|text"`, the letters after the first `|` as they are. `prev`
 //   and `next` are letters as the nodes above (a number, or a whole id, which
 //   has a `.`), and `next` is `0` for the end of the text. `"prev|text"`
 //   leaves out a `next` that is the letter made right after `prev`; when that
 //   letter is the row's own first one (typing at the end of a text, which
 //   `next` cannot be), it is `0`, the end.
-// - An insert at the start of a text (`5`) names its text, so that a deleted
-//   first letter does not take it with it, and the letter that was first,
-//   `next`, which it goes before wherever it is now:
+// - At the start of a text, where there is no `prev`, it names its parent, so
+//   that a deleted first letter does not take it with it, and the letter that
+//   was first, `next`, which it goes before wherever it is now:
 //   `"next@node,key|text"` for the text of `key` of `node` (`0` for the
 //   root). `next` is left out if there is none (an empty text), and is `+`
 //   if it is the letter made right after `node`, the first one its text got
@@ -104,7 +98,7 @@ import { ownId, ownKey } from "./utils.js";
 //   are one row: `"N:4,M:2,K>prev,next|text"` says where each run starts
 //   and how many letters it has (the last one has the rest). A start left
 //   out is the letter after the run before, as for a row.
-// - Deletes (`6`) and moves (`7`) of letters name them as above: the letters
+// - Deletes (`5`) and moves (`6`) of letters name them as above: the letters
 //   keep their ids, so the row does not write them. A move names the text
 //   that its letters are in and the one they go to, each as `[node, key]`
 //   (`0` for the root). One whose letters are not in one text any more does
@@ -112,10 +106,6 @@ import { ownId, ownKey } from "./utils.js";
 
 /** The number of the state patch row. */
 const PATCH = 3;
-
-/** Whether an operation inserts letters. */
-const isLettersInsert = (op: OrderedOperation): op is LettersInsert =>
-  op[0] === 4 || op[0] === 5;
 
 /** The clock of `id` if it is `session.clock` (see `clockAt`), else -1. */
 const clockOf = (id: string) => clockAt(id, id.lastIndexOf("."));
@@ -145,13 +135,13 @@ function sameSession(id: string, next: string) {
  */
 function headOf(draft: DraftOperations) {
   for (const op of draft[0]) {
-    if (isLettersInsert(op)) return op[1];
+    if (op[0] === 4) return op[1];
     if (op[0] === 0 && clockOf(op[1][0]![0]) >= 0) return op[1][0]![0];
   }
   for (const op of draft[0]) {
     let first: string | 0;
     if (op[0] === 0) first = op[1][0]![0];
-    else first = op[0] === 7 ? op[1][0] : op[1];
+    else first = op[0] === 6 ? op[1][0] : op[1];
     if (first !== 0 && clockOf(first) >= 0) return first;
   }
   for (const id of draft[1].keys()) if (clockOf(id) >= 0) return id;
@@ -197,14 +187,14 @@ function idAfter(id: string, count: number) {
  * the text that `first` inserts into): it goes in the row of `first`.
  */
 function continues(
-  first: LettersInsert,
-  before: LettersInsert,
+  first: InsertLetters,
+  before: InsertLetters,
   op: OrderedOperation | undefined,
-): op is LettersInsert {
+): op is InsertLetters {
   return (
     op?.[0] === 4 &&
-    op[3] === first[3] &&
-    op[2] === idAfter(before[1], before[4].length - 1)
+    op[5] === first[5] &&
+    op[4] === idAfter(before[1], before[2].length - 1)
   );
 }
 
@@ -270,7 +260,7 @@ function textRefOf(
  * and `text` has their letters.
  */
 function letterRowOf(
-  op: LettersInsert,
+  op: InsertLetters,
   starts: string,
   text: string,
   prefix: string,
@@ -279,8 +269,9 @@ function letterRowOf(
   seen: LastSession,
 ) {
   let row = starts === "" ? "" : `${starts}>`;
-  if (op[0] === 5) {
-    const [, , node, next, , key] = op;
+  const next = op[5];
+  if (op[4] === 0) {
+    const [node, key] = op[3];
     if (next !== 0)
       row +=
         node !== 0 && follows(node, next)
@@ -288,7 +279,7 @@ function letterRowOf(
           : anchorOf(next, prefix, dot, base, seen);
     row += `@${textRefOf(node, key, prefix, dot, base)}`;
   } else {
-    const [, , prev, next] = op;
+    const prev = op[4];
     row += anchorOf(prev, prefix, dot, base, seen);
     // `next` is left out when it is the letter made right after `prev`, and
     // also when it is `0` (the end of the text) and the letter made right
@@ -352,22 +343,22 @@ function countedRowOf(
 
 /** An ordered operation as a row of a batch (see the format above). */
 function rowOf(
-  op: Exclude<OrderedOperation, LettersInsert>,
+  op: Exclude<OrderedOperation, InsertLetters>,
   prefix: string,
   dot: number,
   base: number,
 ): OrderedRow {
-  if (op[0] === 1 || op[0] === 6) {
-    const row: [1 | 6, NodeRef, NodeRef?] = [
+  if (op[0] === 1 || op[0] === 5) {
+    const row: [1 | 5, NodeRef, NodeRef?] = [
       op[0],
       refOf(op[1], prefix, dot, base),
       refOf(op[2], prefix, dot, base),
     ];
     return trimmed(row);
   }
-  if (op[0] === 7) {
+  if (op[0] === 6) {
     const row: [
-      7,
+      6,
       [NodeRef, string],
       NodeRef,
       NodeRef,
@@ -375,7 +366,7 @@ function rowOf(
       NodeRef?,
       NodeRef?,
     ] = [
-      7,
+      6,
       [refOf(op[1][0], prefix, dot, base), op[1][1]],
       refOf(op[2], prefix, dot, base),
       refOf(op[3], prefix, dot, base),
@@ -506,7 +497,7 @@ export function encodeOperations(draft: DraftOperations): Operations {
   const patch = patchRowOf(draft[1], prefix, dot, base);
   const only = ordered.length === 1 && !patch ? ordered[0]! : undefined;
   // One row without its brackets (see the format).
-  if (only && !isLettersInsert(only))
+  if (only && only[0] !== 4)
     return [
       head,
       ...(only[0] === 0 && isCounted(only[1], head)
@@ -522,7 +513,7 @@ export function encodeOperations(draft: DraftOperations): Operations {
   let counted: string | undefined;
   for (let i = 0; i < ordered.length; i++) {
     const op = ordered[i]!;
-    if (counted !== undefined && (op[0] === 0 || isLettersInsert(op))) {
+    if (counted !== undefined && (op[0] === 0 || op[0] === 4)) {
       expected = idAfter(counted, 1);
       counted = undefined;
     }
@@ -531,24 +522,24 @@ export function encodeOperations(draft: DraftOperations): Operations {
       counted = op[1][op[1].length - 1]![0];
       continue;
     }
-    if (!isLettersInsert(op)) {
+    if (op[0] !== 4) {
       rows.push(rowOf(op, prefix, dot, base));
       continue;
     }
     // The inserts after it that go in its row (see the format above).
     let starts = startOf(op[1], expected, prefix, dot, base);
-    let text = op[4];
+    let text = op[2];
     let last = op;
     let run = ordered[i + 1];
     while (continues(op, last, run)) {
-      const after = idAfter(last[1], last[4].length);
-      starts += `:${last[4].length},${startOf(run[1], after, prefix, dot, base)}`;
-      text += run[4];
+      const after = idAfter(last[1], last[2].length);
+      starts += `:${last[2].length},${startOf(run[1], after, prefix, dot, base)}`;
+      text += run[2];
       last = run;
       run = ordered[++i + 1];
     }
     rows.push(letterRowOf(op, starts, text, prefix, dot, base, seen));
-    expected = idAfter(last[1], last[4].length);
+    expected = idAfter(last[1], last[2].length);
   }
   if (patch) rows.push(patch);
   return rows;
@@ -707,7 +698,7 @@ function readLetters(
   let prev = "";
   let next: string | 0 = 0;
   // The node and key of the text of a row at its start.
-  let textKey: [node: string | 0, key: string] | undefined;
+  let textKey: TextRef | undefined;
   // The clock of `prev` when the row leaves out `next` (see the loop), else -1.
   let prevClock = -1;
   const named = anchors.indexOf("@");
@@ -768,9 +759,11 @@ function readLetters(
       !(clock === prevClock + 1 && sameSession(prev, first))
     )
       next = idAfter(prev, 1);
-    if (i === 0 && textKey)
-      ordered.push([5, first, textKey[0], next, letters, textKey[1]]);
-    else ordered.push([4, first, prev, next, letters]);
+    ordered.push(
+      i === 0 && textKey
+        ? [4, first, letters, textKey, 0, next]
+        : [4, first, letters, 0, prev, next],
+    );
     // The next run goes right after this one.
     prev = idAfter(first, length - 1);
     expected = idAfter(first, length);
@@ -889,7 +882,7 @@ function readRow(
       idOf(row[at + 4], prefix, base),
     ]);
     end = at + 4;
-  } else if (tag === 1 || tag === 6) {
+  } else if (tag === 1 || tag === 5) {
     ordered.push([
       tag,
       nodeOf(row[at + 1], prefix, base),
@@ -906,9 +899,9 @@ function readRow(
       idOf(row[at + 5], prefix, base),
     ]);
     end = at + 5;
-  } else if (tag === 7) {
+  } else if (tag === 6) {
     ordered.push([
-      7,
+      6,
       textIn(row[at + 1], prefix, base, index),
       idOf(row[at + 2], prefix, base),
       idOf(row[at + 3], prefix, base),

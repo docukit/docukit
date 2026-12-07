@@ -204,17 +204,17 @@ describe("applying letter rows", () => {
       paragraph(doc, "ab");
       paragraph(doc, "cd");
     });
-    const [ab, cd] = decode(log[0]!)[0].filter((op) => op[0] === 5);
+    const [ab, cd] = decode(log[0]!)[0].filter((op) => op[0] === 4);
     const a = ab![1];
     const c = cd![1];
     const b = `${a.slice(0, -1)}${String.fromCharCode(a.charCodeAt(a.length - 1) + 1)}`;
     const doc = replica();
-    doc.applyOperations(["", 6, b, a]);
-    doc.applyOperations(["", 6, c, a]);
-    doc.applyOperations(["", 6, "custom"]);
-    doc.applyOperations(["", 6, a, "custom"]);
+    doc.applyOperations(["", 5, b, a]);
+    doc.applyOperations(["", 5, c, a]);
+    doc.applyOperations(["", 5, "custom"]);
+    doc.applyOperations(["", 5, a, "custom"]);
     expect(bodies(doc)).toStrictEqual(["ab", "cd"]);
-    doc.applyOperations(["", 6, a, b]);
+    doc.applyOperations(["", 5, a, b]);
     expect(bodies(doc)).toStrictEqual(["", "cd"]);
   });
 
@@ -227,7 +227,7 @@ describe("applying letter rows", () => {
     doc.undoManager.undo();
     // A node of another replica whose custom id is the id of letter "a".
     doc.applyOperations(["", 0, [[a, "p"]]]);
-    doc.applyOperations(["", 6, a]);
+    doc.applyOperations(["", 5, a]);
     expect(bodies(doc)).toStrictEqual(["b", ""]);
     doc.applyOperations(["", 1, a]);
     expect(bodies(doc)).toStrictEqual(["b"]);
