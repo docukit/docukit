@@ -132,9 +132,10 @@ describe("rows of a move", () => {
       [4, "p", 0, -11],
       [6, [-11, "body"], -6, 0, [1, "body"]],
     ]);
-    // Back after "a", by their ids, then the new node, the head, is deleted.
+    // All the new node has goes back after "a", then the node, the head, is
+    // deleted.
     expect(inverseOperations.slice(1)).toStrictEqual([
-      [6, [1, "body"], -6, -1, [-11, "body"], -7],
+      [6, [1, "body"], 0, 0, [-11, "body"], -7],
       [1, 1],
     ]);
   });

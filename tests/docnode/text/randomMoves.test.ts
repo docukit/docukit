@@ -148,7 +148,9 @@ describe("random moves of letters", () => {
         const values = () => textsOf(author).map((text) => text.get());
         const states = [values()];
         for (let step = 0; step < 6; step++) {
-          for (let i = random(3); i >= 0; i--) move(author, random);
+          for (let i = random(3); i >= 0; i--)
+            if (random(4) === 0) change(author, random);
+            else move(author, random);
           author.forceCommit();
           states.push(values());
         }

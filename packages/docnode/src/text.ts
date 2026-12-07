@@ -83,7 +83,7 @@ class Run {
 }
 
 /** The text of a node's key: its runs in order. */
-class TextState {
+export class TextState {
   readonly node: DocNode;
   readonly key: string;
   readonly tree: TextTree<Run>;
@@ -411,6 +411,12 @@ function insertsOf(
   return inserts;
 }
 
+/** Adds a node whose text changes to `diff.updated`, if it is not new. */
+function addUpdated(node: DocNode) {
+  const { inserted, updated } = node.doc["_diff"];
+  if (!inserted.has(node.id)) updated.add(node.id);
+}
+
 /** Keeps a change of the text for `changes` and `getPrev`. */
 function addChange(state: TextState, splice: Splice) {
   const doc = state.node.doc;
@@ -424,6 +430,17 @@ function addChange(state: TextState, splice: Splice) {
   const splices = byKey.get(state.key);
   if (splices) splices.push(splice);
   else byKey.set(state.key, [splice]);
+}
+
+/**
+ * Whether the text and all its letters are of this transaction: its undo
+ * deletes the node, so what changes in the text needs no inverse. Not if the
+ * letters of another text were moved into it: the undo moves back all that
+ * it has (see `moveLetters`).
+ */
+function isAllNew(state: TextState) {
+  const { doc, id } = state.node;
+  return doc["_diff"].inserted.has(id) && !doc["_movedInto"]?.has(state);
 }
 
 /**
@@ -464,7 +481,7 @@ function insertLetters(
       index < state.length ? letterAt(state, index) : 0,
       text,
     ]);
-  if (!doc["_diff"].inserted.has(node.id)) {
+  if (!isAllNew(state)) {
     const end = text.length > 1 ? idOf(doc, run, text.length - 1) : 0;
     const inverse = doc["_inverseOperations"][0];
     const before = inverse[inverse.length - 1];
@@ -477,8 +494,8 @@ function insertLetters(
     )
       inverse[inverse.length - 1] = [5, before[1], end || start];
     else inverse.push([5, start, end]);
-    doc["_diff"].updated.add(node.id);
   }
+  addUpdated(node);
   addChange(state, [index, "", text]);
   place(state, index, text, s, c);
 }
@@ -499,13 +516,13 @@ function deleteLetters(state: TextState, index: number, length: number) {
   const taken = cut(state, index, length);
   let deleted = "";
   for (const run of taken) deleted += run.text;
-  if (!doc["_diff"].inserted.has(node.id)) {
+  if (!isAllNew(state)) {
     // Reversed with the rest of the inverse when the transaction commits.
     const inserts = insertsOf(state, taken, prev, next);
     for (let i = inserts.length - 1; i >= 0; i--)
       doc["_inverseOperations"][0].push(inserts[i]!);
-    doc["_diff"].updated.add(node.id);
   }
+  addUpdated(node);
   addChange(state, [index, deleted, ""]);
 }
 
@@ -755,8 +772,8 @@ function startTarget(
 }
 
 /**
- * Where an insert or a move puts letters right after `prev`, or if it is
- * gone right before `next`. If neither is in the document, nowhere.
+ * Where an insert puts letters right after `prev`, or if it is gone right
+ * before `next`. If neither is in the document, nowhere.
  */
 function anchorTarget(doc: Doc, prev: string, next: string | 0) {
   const after = indexOf(doc, prev);
@@ -892,24 +909,22 @@ function moveLetters(
     at > 0 ? letterAt(parent, at - 1) : 0,
     at < parent.length ? letterAt(parent, at) : 0,
   ]);
-  const inserted = doc["_diff"].inserted;
-  const oldParentIsNew = inserted.has(oldParent.node.id);
-  const parentIsNew = inserted.has(parent.node.id);
-  // If both nodes are new, the inverse deletes them.
-  if (!oldParentIsNew || !parentIsNew)
+  const oldParentIsAllNew = isAllNew(oldParent);
+  if (!oldParentIsAllNew || !isAllNew(parent))
     doc["_inverseOperations"][0].push([
       6,
       textRef(parent),
-      start,
-      end,
+      at === 0 ? 0 : start,
+      at === parent.length ? 0 : end,
       textRef(oldParent),
       index > 0 ? letterAt(oldParent, index - 1) : 0,
       index + length < oldParent.length
         ? letterAt(oldParent, index + length)
         : 0,
     ]);
-  if (!oldParentIsNew) doc["_diff"].updated.add(oldParent.node.id);
-  if (!parentIsNew) doc["_diff"].updated.add(parent.node.id);
+  if (!oldParentIsAllNew) (doc["_movedInto"] ??= new Set()).add(parent);
+  addUpdated(oldParent.node);
+  addUpdated(parent.node);
   let moved = "";
   for (const run of cut(oldParent, index, length)) {
     place(parent, to + moved.length, run.text, run.s, run.c);

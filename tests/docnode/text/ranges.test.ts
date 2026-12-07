@@ -54,6 +54,12 @@ const enterAt =
     if (node.is(Paragraph)) enter(doc, node, caret);
   };
 
+/** Backspace at the start of the second paragraph. */
+const join = (doc: Doc) => {
+  const node = nodeAt(doc, 1);
+  if (node.is(Paragraph)) backspace(node);
+};
+
 type Race = [
   name: string,
   setup: (doc: Doc) => void,
@@ -125,11 +131,6 @@ describe("a move of the last letters of a text", () => {
 });
 
 describe("a move of a whole text", () => {
-  const join = (doc: Doc) => {
-    const node = nodeAt(doc, 1);
-    if (node.is(Paragraph)) backspace(node);
-  };
-
   test("and one of the first letters, also take what another typed at the start", () => {
     const setup = (doc: Doc) => {
       paragraph(doc, "ab");
@@ -160,25 +161,21 @@ describe("a move of a whole text", () => {
     expectRace("", setup, a, b, ["Xc", "", "Yd"]);
   });
 
-  test("of a whole text starts at its start if its first letter is gone", () => {
+  test("starts at its start if its first letter is gone", () => {
     const setup = (doc: Doc) => {
       paragraph(doc, "ab");
       paragraph(doc, "cde");
     };
-    const join = (doc: Doc) => {
-      const node = nodeAt(doc, 1);
-      if (node.is(Paragraph)) backspace(node);
-    };
     const remove = (doc: Doc) => bodyAt(doc, 1).delete(0, 1);
     expectRace("", setup, remove, join, ["abde"]);
-    // With its last letter gone too, nothing is left to say which text.
+    // With all its letters gone, there is nothing to move.
     const removeAll = (doc: Doc) => bodyAt(doc, 1).delete(0, 3);
     expectRace("", setup, removeAll, join, ["ab"]);
   });
 });
 
 describe("a move to another parent", () => {
-  /** A box with a text split in three, as a format does, and another text. */
+  /** Two boxes with a text each. */
   const setup = (doc: Doc) => {
     put(doc.root, put(doc.createNode(Box), loose(doc, "abcdef")));
     put(doc.root, put(doc.createNode(Box), loose(doc, "xy")));
@@ -212,35 +209,68 @@ describe("a move to another parent", () => {
 });
 
 describe("the undo of a move", () => {
-  test("takes back the letters that it moved, not what others typed after them", () => {
-    const { replica, edit, send } = orderedServer((doc) => {
-      paragraph(doc, "ab");
-      paragraph(doc, "cd");
-    });
+  const setup = (doc: Doc) => {
+    paragraph(doc, "ab");
+    paragraph(doc, "cdef");
+  };
+  const type = (path: number, index: number) => (doc: Doc) =>
+    bodyAt(doc, path).insert(index, "X");
+  const remove = (path: number, index: number) => (doc: Doc) =>
+    bodyAt(doc, path).delete(index, 1);
+
+  test.each<[string, (doc: Doc) => void, (doc: Doc) => void, string[]]>([
+    ["typed after the letters of a join", join, type(0, 6), ["ab", "cdefX"]],
+    ["deleted the last letter of a join", join, remove(0, 5), ["ab", "cde"]],
+    ["typed at the start of Enter", enterAt(2, 1), type(2, 0), ["ab", "cdXef"]],
+    ["typed at the end of Enter", enterAt(2, 1), type(2, 2), ["ab", "cdefX"]],
+    [
+      "deleted the first letter of Enter",
+      enterAt(2, 1),
+      remove(2, 0),
+      ["ab", "cdf"],
+    ],
+    [
+      "deleted the last letter of Enter",
+      enterAt(2, 1),
+      remove(2, 1),
+      ["ab", "cde"],
+    ],
+    ["pressed Enter too", enterAt(1, 1), enterAt(1, 2), ["ab", "cd", "ef"]],
+  ])("if another %s", (_, move, then, result) => {
+    const { replica, edit, send } = orderedServer(setup);
     const undoManager = { maxUndoSteps: 10, mergeInterval: 0 };
     const [docA, docB] = [replica({ undoManager }), replica()];
-    const join = edit(docA, () => {
-      const node = nodeAt(docA, 1);
-      if (node.is(Paragraph)) backspace(node);
-    });
-    send(join);
-    for (const batch of join) docB.applyOperations(batch);
+    const batchesA = edit(docA, move);
+    send(batchesA);
+    for (const batch of batchesA) docB.applyOperations(batch);
     docB.forceCommit();
-    const typed = edit(docB, () => bodyAt(docB, 0).insert(4, "X"));
-    send(typed);
-    for (const batch of typed) docA.applyOperations(batch, { skipUndo: true });
+    const batchesB = edit(docB, then);
+    send(batchesB);
+    for (const batch of batchesB)
+      docA.applyOperations(batch, { skipUndo: true });
     docA.forceCommit();
-    expect(texts(docA)).toStrictEqual(["abcdX"]);
     docA.undoManager.undo();
-    expect(texts(docA)).toStrictEqual(["abX", "cd"]);
+    expect(texts(docA)).toStrictEqual(result);
   });
 
-  test("into a new node leaves what the same transaction typed there", () => {
+  test.each<[string, (doc: Doc) => void]>([
+    ["typed after them", (doc) => bodyAt(doc, 2).insert(2, "X")],
+    ["deleted some of them", (doc) => bodyAt(doc, 2).delete(0, 1)],
+    ["moved some of them to another new node", enterAt(1, 2)],
+    [
+      "moved new letters next to them",
+      (doc) => {
+        put(doc.root, loose(doc, "XY"));
+        bodyAt(doc, 3).moveTo(0, 1, bodyAt(doc, 2), 2);
+      },
+    ],
+  ])("into a new node, if the same transaction %s", (_, then) => {
     const doc = textDoc();
     checkUndoManager(2, doc, () => {
-      const node = paragraph(doc, "Hola mundo");
+      setup(doc);
       doc.forceCommit();
-      enter(doc, node, 4).state.body.insert(6, "!");
+      enterAt(2, 1)(doc);
+      then(doc);
     });
   });
 });

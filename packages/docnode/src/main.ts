@@ -52,7 +52,7 @@ import {
 import { decodeTime, ulid } from "ulid";
 import { UndoManager } from "./undoManager.js";
 import { decodeOperations } from "./wire.js";
-import type { Letters, Splice } from "./text.js";
+import type { Letters, Splice, TextState } from "./text.js";
 
 /** Where a node keeps its document (see `DocNode.doc`). */
 const DOC: unique symbol = Symbol("doc");
@@ -718,6 +718,8 @@ export class Doc {
   protected _letters: Letters | undefined;
   /** The changes of each text in the transaction (see `text.ts`). */
   protected _textChanges: Map<DocNode, Map<string, Splice[]>> | undefined;
+  /** The texts that got letters of others in the transaction (see `text.ts`). */
+  protected _movedInto: Set<TextState> | undefined;
   /**
    * The ids `session.clock` of this document's session: of its nodes, unless
    * a generator without `extractTime` makes them, and of the letters of its
@@ -1160,6 +1162,7 @@ export class Doc {
     this._inverseOperations = [[], new Map()];
     this._transactionFlags = {};
     this._textChanges = undefined;
+    this._movedInto = undefined;
     this._diff = {
       deleted: new Map(),
       inserted: new Set(),
