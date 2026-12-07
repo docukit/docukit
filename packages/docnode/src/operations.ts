@@ -353,12 +353,10 @@ function nodesBetween(doc: Doc, startId: string, endId: string | 0) {
  *
  * - Nodes (`1`, `2`): `end` is `start`, or a later sibling of it.
  * - Letters (`5`, `6`): `end` is `start`, or after it in the same parent, which
- *   is a `text()`. For a move, the one it says (`oldParent`).
+ *   is a `text()`. For a move, the one it says (`oldParent`), where a `start`
+ *   of `0` is the start of that text, and an `end` of `0` is its end.
  *
- * A move of letters can have `0` as its `start` or its `end`: the first or the
- * last letter of `oldParent`, whichever it is now. It takes what others type
- * at that edge (Enter takes a whole tail), and if they split the text, what is
- * left of it.
+ * A range has what is between its ends when the operation is applied.
  *
  * Other replicas can break a range before the operation arrives: they move
  * one end to another parent, or split the text (Enter, a format). The
@@ -597,10 +595,9 @@ export type TextRef = [node: string | 0, key: string];
 /**
  * A move of the letters from `start` to `end` of the text `oldParent` to the
  * text `parent`: right after `prev`, or if it is gone right before `next`, or
- * if it is gone too to the start of `parent`. A `start` or `end` that is `0`
- * is the first or the last letter that `oldParent` has when the move is
- * applied. Nothing if they are not all in `oldParent`: THE RANGE RULE (see
- * `onApplyOperations`).
+ * if it is gone too to the start of `parent`. A `start` of `0` is the start of
+ * `oldParent`, and an `end` of `0` is its end. Nothing if they are not both in
+ * `oldParent`: THE RANGE RULE (see `onApplyOperations`).
  */
 export type LettersMove = [
   operation: 6,

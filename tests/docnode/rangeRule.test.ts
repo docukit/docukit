@@ -208,7 +208,7 @@ describe("a range of letters", () => {
       body(doc, 0, 0).moveTo(index, 6 - index, body(doc, 0, 1), 0);
     expectNoOp(setup, split(1), moveEnd);
     expectNoOp(setup, split(2), moveEnd);
-    // The end is the one of the text now, not the letter that was last.
+    // Its end is the one of the text, wherever that is now.
     expect(race(setup, split(4), moveEnd)).toStrictEqual([
       "ab ef",
       "xcdy",
