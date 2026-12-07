@@ -773,8 +773,8 @@ export function checkUndoManager(
         }
         case 6: {
           // MOVE LETTERS
-          const [, source, first, last, target, prev, next] = op;
-          for (const id of [source[0], first, last, target[0], prev, next])
+          const [, oldParent, start, end, parent, prev, next] = op;
+          for (const id of [oldParent[0], start, end, parent[0], prev, next])
             if (id !== 0) expect(id).toMatch(DOCNODE_ID());
           break;
         }

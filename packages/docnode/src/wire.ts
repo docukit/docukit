@@ -81,12 +81,13 @@ import { ownId, ownKey } from "./utils.js";
 //   are one row: `"N:4,M:2,K>prev,next|text"` says where each run starts
 //   and how many letters it has (the last one has the rest). A start left
 //   out is the letter after the run before, as for a row.
-// - Deleting letters is `[5, first, last]`, and moving them `[6, source,
-//   first, last, target, prev, next]` (see `LettersMove`), without their
-//   trailing zeros, with the letters as above: the letters keep their ids, so
-//   the row does not write them. `source` and `target` are texts, each
-//   `[node, key]` (`0` for the root). One whose letters are not in one text
-//   any more does nothing: THE RANGE RULE (see `onApplyOperations`).
+// - Deleting letters is `[5, start, end]`, and moving them
+//   `[6, oldParent, start, end, parent, prev, next]` (see
+//   `LettersMove`), without their trailing zeros, with the letters as above:
+//   the letters keep their ids, so the row does not write them.
+//   `oldParent` and `parent` are texts, each `[node, key]` (`0` for the
+//   root). One whose letters are not in one text any more does nothing: THE
+//   RANGE RULE (see `onApplyOperations`).
 
 /** The tag of the state patch row. */
 const PATCH = 3;

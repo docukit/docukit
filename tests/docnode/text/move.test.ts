@@ -126,7 +126,7 @@ describe("rows of a move", () => {
     const { operations, inverseOperations } = eventOf(doc, () =>
       enter(doc, node, 4),
     );
-    // The letters are the last ones of their text: `last` is `0`, so the
+    // The letters are the last ones of their text: `end` is `0`, so the
     // move also takes what others type after them at the same time.
     expect(operations.slice(1)).toStrictEqual([
       [4, "p", 0, -11],

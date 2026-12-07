@@ -351,9 +351,14 @@ function nodesBetween(doc: Doc, startId: string, endId: string | 0) {
  * THE RANGE RULE: an operation with a range (a delete or a move, of nodes or
  * of letters) applies to all of it, or does nothing.
  *
- * - Nodes (`1`, `2`): the last one is the first one, or a later sibling of it.
- * - Letters (`5`, `6`): the last one is the first one, or after it in the
- *   same `text()`. For a move, the text it says they are in.
+ * - Nodes (`1`, `2`): `end` is `start`, or a later sibling of it.
+ * - Letters (`5`, `6`): `end` is `start`, or after it in the same parent, which
+ *   is a `text()`. For a move, the one it says (`oldParent`).
+ *
+ * A move of letters can have `0` as its `start` or its `end`: the first or the
+ * last letter of `oldParent`, whichever it is now. It takes what others type
+ * at that edge (Enter takes a whole tail), and if they split the text, what is
+ * left of it.
  *
  * Other replicas can break a range before the operation arrives: they move
  * one end to another parent, or split the text (Enter, a format). The
@@ -581,44 +586,44 @@ type MoveOperation = [
 ];
 
 /**
- * A delete of the letters from `first` to `last` (`0`: `first` only). Nothing
+ * A delete of the letters from `start` to `end` (`0`: `start` only). Nothing
  * if they are not in one text: THE RANGE RULE (see `onApplyOperations`).
  */
-type LettersDeleteOperation = [operation: 5, first: string, last: string | 0];
+type LettersDeleteOperation = [operation: 5, start: string, end: string | 0];
 
 /** A text: its node (`0` is the root) and its key. */
 export type TextRef = [node: string | 0, key: string];
 
 /**
- * A move of the letters from `first` to `last` of the text `source` to the
- * text `target`: right after `prev`, or if it is gone right before `next`, or
- * if it is gone too to the start of `target`. A `first` or `last` that is `0`
- * is the first or the last letter that `source` has when the move is applied.
- * Nothing if they are not all in `source`: THE RANGE RULE (see
+ * A move of the letters from `start` to `end` of the text `oldParent` to the
+ * text `parent`: right after `prev`, or if it is gone right before `next`, or
+ * if it is gone too to the start of `parent`. A `start` or `end` that is `0`
+ * is the first or the last letter that `oldParent` has when the move is
+ * applied. Nothing if they are not all in `oldParent`: THE RANGE RULE (see
  * `onApplyOperations`).
  */
 export type LettersMove = [
   operation: 6,
-  source: TextRef,
-  first: string | 0,
-  last: string | 0,
-  target: TextRef,
+  oldParent: TextRef,
+  start: string | 0,
+  end: string | 0,
+  parent: TextRef,
   prev: string | 0,
   next: string | 0,
 ];
 
 /**
  * An insert of letters (see `text.ts`): `text`, whose letters take the
- * clocks from `first` on, right after `prev`, or if it is gone right before
+ * clocks from `start` on, right after `prev`, or if it is gone right before
  * `next` (`0` for none). With `key`, at the start of the text of that key of
  * `node` (`0` for the root): right before `next`, the letter that was first,
  * wherever it is now, or at the start of that text if it is gone or `0`.
  */
 export type TextOperation =
-  | [operation: 4, first: string, prev: string, next: string | 0, text: string]
+  | [operation: 4, start: string, prev: string, next: string | 0, text: string]
   | [
       operation: 4,
-      first: string,
+      start: string,
       prev: 0,
       next: string | 0,
       text: string,
@@ -730,13 +735,13 @@ export type OrderedRow =
       prev?: NodeRef,
       next?: NodeRef,
     ]
-  | readonly [op: 5, first: NodeRef, last?: NodeRef]
+  | readonly [op: 5, start: NodeRef, end?: NodeRef]
   | readonly [
       op: 6,
-      source: readonly [node: NodeRef, key: string],
-      first: NodeRef,
-      last: NodeRef,
-      target: readonly [node: NodeRef, key: string],
+      oldParent: readonly [node: NodeRef, key: string],
+      start: NodeRef,
+      end: NodeRef,
+      parent: readonly [node: NodeRef, key: string],
       prev?: NodeRef,
       next?: NodeRef,
     ];

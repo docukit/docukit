@@ -22,7 +22,7 @@ import { TextTree, type Leaf } from "./textTree.js";
 //   time an operation names a letter by its id: a replica that only types
 //   never builds it.
 // - Operations: see `TextOperation` and `wire.ts`. Deleting letters is
-//   `[5, first, last]`, apart from deleting nodes (`1`): a custom node id
+//   `[5, start, end]`, apart from deleting nodes (`1`): a custom node id
 //   can be the id of a letter, so each row says which one it names. An undo
 //   puts letters back with their own ids.
 // - Moving letters (`moveTo`, for Enter and for Backspace at the start of a
@@ -393,19 +393,19 @@ function insertsOf(
   const doc = state.node.doc;
   const inserts: TextOperation[] = [];
   for (const run of runs) {
-    const first = idOf(doc, run, 0);
+    const start = idOf(doc, run, 0);
     // At the start: the row names its text (see `insertLetters`).
     if (prev === 0)
       inserts.push([
         4,
-        first,
+        start,
         0,
         next,
         run.text,
         nodeRef(state.node),
         state.key,
       ]);
-    else inserts.push([4, first, prev, next, run.text]);
+    else inserts.push([4, start, prev, next, run.text]);
     prev = idOf(doc, run, run.text.length - 1);
   }
   return inserts;
@@ -440,7 +440,7 @@ function insertLetters(
   const node = state.node;
   const doc = node.doc;
   const run = new Run(s, c, text, state);
-  const first = idOf(doc, run, 0);
+  const start = idOf(doc, run, 0);
   // At the start, the row names its text as well as the letter after it.
   // It goes before that letter wherever it is now: when another replica
   // moves the letters of the text (a join of two paragraphs), it follows
@@ -449,7 +449,7 @@ function insertLetters(
   if (index === 0)
     doc["_operations"][0].push([
       4,
-      first,
+      start,
       0,
       state.length > 0 ? letterAt(state, 0) : 0,
       text,
@@ -459,13 +459,13 @@ function insertLetters(
   else
     doc["_operations"][0].push([
       4,
-      first,
+      start,
       letterAt(state, index - 1),
       index < state.length ? letterAt(state, index) : 0,
       text,
     ]);
   if (!doc["_diff"].inserted.has(node.id)) {
-    const last = text.length > 1 ? idOf(doc, run, text.length - 1) : 0;
+    const end = text.length > 1 ? idOf(doc, run, text.length - 1) : 0;
     const inverse = doc["_inverseOperations"][0];
     const before = inverse[inverse.length - 1];
     // Right after the letters the delete before deletes (an undo that puts
@@ -475,8 +475,8 @@ function insertLetters(
       index > 0 &&
       (before[2] || before[1]) === letterAt(state, index - 1)
     )
-      inverse[inverse.length - 1] = [5, before[1], last || first];
-    else inverse.push([5, first, last]);
+      inverse[inverse.length - 1] = [5, before[1], end || start];
+    else inverse.push([5, start, end]);
     doc["_diff"].updated.add(node.id);
   }
   addChange(state, [index, "", text]);
@@ -493,9 +493,9 @@ function deleteLetters(state: TextState, index: number, length: number) {
   const prev = index > 0 ? letterAt(state, index - 1) : 0;
   const next =
     index + length < state.length ? letterAt(state, index + length) : 0;
-  const first = letterAt(state, index);
-  const last = length > 1 ? letterAt(state, index + length - 1) : 0;
-  doc["_operations"][0].push([5, first, last]);
+  const start = letterAt(state, index);
+  const end = length > 1 ? letterAt(state, index + length - 1) : 0;
+  doc["_operations"][0].push([5, start, end]);
   const taken = cut(state, index, length);
   let deleted = "";
   for (const run of taken) deleted += run.text;
@@ -828,36 +828,36 @@ const invalidLetters = (what: string) =>
 type LetterPlace = { state: TextState; index: number };
 
 /**
- * The letters from `first` to `last`, both included, if they are in the same
+ * The letters from `start` to `end`, both included, if they are in the same
  * text, in that order. Else there is no such range, and the operation does
  * nothing: THE RANGE RULE (see `onApplyOperations`).
  */
 function rangeBetween(
-  first: LetterPlace | undefined,
-  last: LetterPlace | undefined,
+  start: LetterPlace | undefined,
+  end: LetterPlace | undefined,
 ) {
-  if (!first || first.state !== last?.state || last.index < first.index)
+  if (!start || start.state !== end?.state || end.index < start.index)
     return undefined;
-  const { state, index } = first;
-  return { state, index, length: last.index - index + 1 };
+  const { state, index } = start;
+  return { state, index, length: end.index - index + 1 };
 }
 
 /** The letters that a delete takes (see `LettersDeleteOperation`), if any. */
-function deletedBy(doc: Doc, first: string, last: string | 0) {
-  const start = indexOf(doc, first);
-  return rangeBetween(start, last === 0 ? start : indexOf(doc, last));
+function deletedBy(doc: Doc, start: string, end: string | 0) {
+  const from = indexOf(doc, start);
+  return rangeBetween(from, end === 0 ? from : indexOf(doc, end));
 }
 
 /**
  * The letters that a move takes (see `LettersMove`), if any: they are still
- * in its source text.
+ * in the text it says.
  */
-function movedBy(doc: Doc, [, source, first, last]: LettersMove) {
-  const state = startTarget(doc, 0, ...source)?.state;
+function movedBy(doc: Doc, [, oldParent, start, end]: LettersMove) {
+  const state = startTarget(doc, 0, ...oldParent)?.state;
   if (!state) return undefined;
   const range = rangeBetween(
-    first === 0 ? { state, index: 0 } : indexOf(doc, first),
-    last === 0 ? { state, index: state.length - 1 } : indexOf(doc, last),
+    start === 0 ? { state, index: 0 } : indexOf(doc, start),
+    end === 0 ? { state, index: state.length - 1 } : indexOf(doc, end),
   );
   return range?.state === state ? range : undefined;
 }
@@ -866,55 +866,57 @@ function movedBy(doc: Doc, [, source, first, last]: LettersMove) {
 const textRef = (state: TextState): TextRef => [nodeRef(state.node), state.key];
 
 /**
- * Moves `length` letters from `index` of `source` to `target`, where they
+ * Moves `length` letters from `index` of `oldParent` to `parent`, where they
  * start at `to` after the move, with their ids. Both nodes are in the
  * document: it records the move, its inverse (a move back) and the changes
  * of both texts.
  */
 function moveLetters(
-  source: TextState,
+  oldParent: TextState,
   index: number,
   length: number,
-  target: TextState,
+  parent: TextState,
   to: number,
 ) {
-  const doc = source.node.doc;
-  const first = letterAt(source, index);
-  const last = letterAt(source, index + length - 1);
-  // Where they go in the target as it is now, with them.
-  const at = source === target && to > index ? to + length : to;
+  const doc = oldParent.node.doc;
+  const start = letterAt(oldParent, index);
+  const end = letterAt(oldParent, index + length - 1);
+  // Where they go in the parent as it is now, with them.
+  const at = oldParent === parent && to > index ? to + length : to;
   doc["_operations"][0].push([
     6,
-    textRef(source),
-    index === 0 ? 0 : first,
-    index + length === source.length ? 0 : last,
-    textRef(target),
-    at > 0 ? letterAt(target, at - 1) : 0,
-    at < target.length ? letterAt(target, at) : 0,
+    textRef(oldParent),
+    index === 0 ? 0 : start,
+    index + length === oldParent.length ? 0 : end,
+    textRef(parent),
+    at > 0 ? letterAt(parent, at - 1) : 0,
+    at < parent.length ? letterAt(parent, at) : 0,
   ]);
   const inserted = doc["_diff"].inserted;
-  const sourceIsNew = inserted.has(source.node.id);
-  const targetIsNew = inserted.has(target.node.id);
+  const oldParentIsNew = inserted.has(oldParent.node.id);
+  const parentIsNew = inserted.has(parent.node.id);
   // If both nodes are new, the inverse deletes them.
-  if (!sourceIsNew || !targetIsNew)
+  if (!oldParentIsNew || !parentIsNew)
     doc["_inverseOperations"][0].push([
       6,
-      textRef(target),
-      first,
-      last,
-      textRef(source),
-      index > 0 ? letterAt(source, index - 1) : 0,
-      index + length < source.length ? letterAt(source, index + length) : 0,
+      textRef(parent),
+      start,
+      end,
+      textRef(oldParent),
+      index > 0 ? letterAt(oldParent, index - 1) : 0,
+      index + length < oldParent.length
+        ? letterAt(oldParent, index + length)
+        : 0,
     ]);
-  if (!sourceIsNew) doc["_diff"].updated.add(source.node.id);
-  if (!targetIsNew) doc["_diff"].updated.add(target.node.id);
+  if (!oldParentIsNew) doc["_diff"].updated.add(oldParent.node.id);
+  if (!parentIsNew) doc["_diff"].updated.add(parent.node.id);
   let moved = "";
-  for (const run of cut(source, index, length)) {
-    place(target, to + moved.length, run.text, run.s, run.c);
+  for (const run of cut(oldParent, index, length)) {
+    place(parent, to + moved.length, run.text, run.s, run.c);
     moved += run.text;
   }
-  addChange(source, [index, moved, ""]);
-  addChange(target, [to, "", moved]);
+  addChange(oldParent, [index, moved, ""]);
+  addChange(parent, [to, "", moved]);
 }
 
 /**
