@@ -13,9 +13,10 @@ import {
   type Normalized,
 } from "../normalization.js";
 import type { KeyBinding } from "../types.js";
+import { $letterSelection } from "../letterSelection.js";
 import {
-  captureSelectionTransformState,
-  transformSelection,
+  $transformSelection,
+  type KeptSelection,
 } from "./transformSelection.js";
 
 export function syncDocNodeToLexical(
@@ -24,6 +25,20 @@ export function syncDocNodeToLexical(
   keyBinding: KeyBinding,
   normalized: Normalized,
 ) {
+  // The selection by its letters, read after each update of the editor,
+  // once its changes are in the document (this listener comes after the one
+  // of `syncLexicalToDocNode`). A remote change puts it back (see
+  // `$transformSelection`): the document has changed by then.
+  let kept: KeptSelection | undefined;
+  const unregisterSelectionListener = editor.registerUpdateListener(
+    ({ editorState }) => {
+      kept = {
+        state: editorState,
+        selection: editorState.read(() => $letterSelection(doc, keyBinding)),
+      };
+    },
+  );
+
   // Sync DocNode → Lexical
   const unregisterDocListener = doc.onChange(({ diff }) => {
     // Skip if this editor is currently applying its own changes to Doc
@@ -36,14 +51,12 @@ export function syncDocNodeToLexical(
     setIsApplyingOwnChanges(editor, true);
 
     try {
-      const selectionState = editor
-        .getEditorState()
-        .read(() => captureSelectionTransformState());
+      const prevState = editor.getEditorState();
 
       editor.update(
         () => {
           $showChanges(doc, diff, keyBinding, normalized);
-          transformSelection(selectionState);
+          $transformSelection(kept, prevState, doc, keyBinding);
         },
         {
           discrete: true,
@@ -58,7 +71,10 @@ export function syncDocNodeToLexical(
     }
   });
 
-  return unregisterDocListener;
+  return () => {
+    unregisterDocListener();
+    unregisterSelectionListener();
+  };
 }
 
 /**
