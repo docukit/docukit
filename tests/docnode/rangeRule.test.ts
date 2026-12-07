@@ -1,4 +1,4 @@
-import { type Doc, type DocNode } from "@docukit/docnode";
+import { mergeOperations, type Doc, type DocNode } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { Box, Paragraph, orderedServer } from "./text/utils.js";
 
@@ -49,7 +49,7 @@ type Edit = (doc: Doc) => void;
  * The server gets the batches of `first`, then one with three edits: a new
  * box "+", `then`, and a new box "-". Returns what every replica shows, which
  * must be the same: the ones that apply a batch at a time, and one that
- * applies them all in one transaction.
+ * applies them all as one.
  */
 function race(setup: Edit, first: Edit, then: Edit) {
   const { server, replica, edit, send, rebase } = orderedServer(setup);
@@ -63,8 +63,7 @@ function race(setup: Edit, first: Edit, then: Edit) {
   send(batchesA);
   send(batchesB);
   for (const batch of batchesB) docA.applyOperations(batch);
-  for (const batch of [...batchesA, ...batchesB])
-    together.applyOperations(batch);
+  together.applyOperations(mergeOperations(...batchesA, ...batchesB));
   const docs = [docA, rebase(batchesB), together];
   for (const doc of docs) {
     doc.forceCommit();
