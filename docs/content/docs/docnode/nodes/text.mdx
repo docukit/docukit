@@ -66,20 +66,20 @@ p.state.body.moveTo(5, 6, next.state.body, 0);
 
 `targetIndex` counts in the target after the letters leave, as in Loro's `MovableList.move`. Both nodes must be in the document. A move is also smaller to send: Enter in a paragraph of 200 letters is about 50 bytes as a move, and about 150 as a delete and an insert.
 
-## Places kept by letters
+## Keeping a cursor in place
 
-A cursor kept as an index moves to the wrong place when someone else types before it. `idAt(index)` gives the id of a letter, and `doc.getLetterById(id)` finds it again: its node, the key of its text and its index there. The letter keeps its id when it moves to another text (Enter, Backspace), so the place follows it, like a relative position of Yjs. The id is a string, so it can be sent to other people (presence).
+If you save a cursor as an index, it ends up in the wrong place when someone types before it. Save the id of a letter instead, and find the letter again later:
 
 ```ts
-// A cursor at 5 in "Hello world": right after the letter at 4.
-const after = p.state.body.idAt(4);
+// The cursor is after "Hello".
+const id = p.state.body.idAt(4);
 
-// Later, after other people edited the text:
-const letter = doc.getLetterById(after);
-if (letter) cursorAt(letter.node, letter.key, letter.index + 1);
+// Later, after other people's edits:
+const letter = doc.getLetterById(id);
+if (letter) setCursor(letter.node, letter.index + 1);
 ```
 
-A deleted letter is gone (there are no tombstones), and `getLetterById` gives `undefined`. Keep the letters on both sides of the place, and use the other one when one is gone.
+This also works if the letter moves to another text. If it was deleted, `getLetterById` returns `undefined`.
 
 ## What changed
 
