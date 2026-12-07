@@ -1464,6 +1464,7 @@ export class Doc {
     const sessions = nodes ? readStoredSessions(nodes[7]) : [];
     // The index in `NodeIds` of each stored session.
     const nodeIds = this._nodeIds;
+    nodeIds?.avoid(sessions);
     const sessionIndexes = sessions.map(
       (session) => nodeIds?.register(session) ?? -1,
     );

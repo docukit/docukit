@@ -109,6 +109,7 @@ function base64ToNumber(text: string, from: number) {
  * (`cleanupTransactions`), a replica that receives an id of its session that
  * it did not make yet takes a new session (`collides`, `renew`): what it
  * writes next can no longer collide. What collided before stays as it was.
+ * So does one that loads a document with nodes of its session (`avoid`).
  *
  * It also keeps the table of the sessions its nodes are of, like the client
  * ids of Yjs's struct store: a node keeps the index of its session and its
@@ -175,6 +176,14 @@ export class NodeIds {
     this._clock = FIRST_CHAR;
     this._made = 0;
     this._index = this.register(this._session);
+  }
+
+  /**
+   * Takes a new session if it is one of `sessions`, those of a document being
+   * loaded: the next ids would be the ones its nodes have.
+   */
+  avoid(sessions: readonly string[]) {
+    if (sessions.includes(this._session)) this.renew();
   }
 
   /** The index of `session` in the table, which gets it if it is new. */

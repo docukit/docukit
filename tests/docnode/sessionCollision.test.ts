@@ -122,6 +122,28 @@ describe("two replicas with the same session", () => {
     expect(b.doc.toJSON()).toStrictEqual(a.doc.toJSON());
   });
 
+  test("one that loads nodes of its session takes a new one", () => {
+    const [writer, loaded] = sameSession(() => {
+      const writer = replica(new Doc({ ...config, id: ROOT_ID }));
+      writer.write("first");
+      // The same random characters as the writer, and then others.
+      vi.mocked(crypto.getRandomValues)
+        .mockImplementationOnce((array) => array)
+        .mockImplementationOnce((array) => {
+          if (array instanceof Uint32Array) array.fill(1);
+          return array;
+        });
+      const json = writer.doc.toJSON();
+      const loaded = Doc.fromJSON({ ...config, id: ROOT_ID }, json);
+      loaded.forceCommit();
+      return [writer, replica(loaded)];
+    });
+    loaded.write("second");
+    expect(values(loaded.doc)).toStrictEqual(["first", "second"]);
+    for (const { operations } of loaded.sent) writer.apply(operations);
+    expect(writer.doc.toJSON()).toStrictEqual(loaded.doc.toJSON());
+  });
+
   test("with its own id generator, a document keeps its session: it has no other to take", () => {
     const sameIds = (): DocConfig => {
       let clock = 0;
