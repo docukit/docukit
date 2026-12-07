@@ -440,8 +440,9 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
       case 5:
         doc["_textEngine"]?.delete(doc, operation[1], operation[2]);
         break;
-      default:
+      case 6:
         doc["_textEngine"]?.move(doc, operation);
+        break;
     }
   }
   // Apply state patch
