@@ -24,7 +24,7 @@ p.state.body.get(); // "Hello"
 p.state.body.length; // 5
 ```
 
-A text starts empty, and it takes no default value. It is plain text: formatting such as bold goes on nodes.
+A text starts empty, and it takes no default value. It is plain text: formatting such as bold goes on nodes. Its key (`body` above) cannot contain `,`, `|` or `>`.
 
 ## Methods
 
@@ -63,7 +63,7 @@ p.insertAfter(next);
 p.state.body.moveTo(5, 6, next.state.body, 0);
 ```
 
-`targetIndex` counts in the target after the letters leave, as in Loro's `MovableList.move`. Both nodes must be in the document. A move is also smaller to send: Enter in a paragraph of 200 letters is about 50 bytes as a move, and about 150 as a delete and an insert.
+`targetIndex` counts in the target after the letters leave. Both nodes must be in the document.
 
 What other people do at the same time:
 
@@ -81,7 +81,7 @@ The same-parent rule expects the texts of a paragraph to be children of that par
 
 ## What changed
 
-In a [normalize or change event](/docs/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docs/operations-and-diff#diff). `changes()` says what changed in the transaction, whether the change was local, remote or an undo. It is a delta, the format of [Quill](https://quilljs.com/docs/delta), which Yjs and Loro also use: from the start of the text, letters kept (`retain`), inserted and deleted.
+In a [normalize or change event](/docs/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docs/operations-and-diff#diff). `changes()` says what changed in the transaction, whether the change was local, remote or an undo. It is a delta, the format of [Quill](https://quilljs.com/docs/delta): from the start of the text, letters kept (`retain`), inserted and deleted.
 
 ```ts
 // "Hello world" became "Oh, Hello!" in one transaction.
@@ -100,11 +100,4 @@ Several edits of one transaction come as one delta: letters typed one after the 
 
 An editor binding can apply these edits instead of comparing the old and the new string, which cannot tell where an edit went when letters repeat.
 
-`getPrev()` gives the text at the start of the transaction, rebuilt from the same changes. Like [`getPrev` of other states](/docs/nodes#node-state), it can only be used with nodes in `diff.updated`.
-
-## Rules
-
-- The text of a node that is not in the document yet is a plain string. Its letters get their ids when the node is inserted.
-- A saved document (`doc.toJSON()`) keeps each text as its string, and the ids of its letters in a compact column. A loaded document has the same ids, so the edits of others still find their letters.
-- A key of a `text()` cannot contain `,`, `|` or `>`.
-- Letters have ids of their own, short and made by DocNode, also when nodes use a custom [`nodeIdGenerator`](/docs/nodes/id).
+`getPrev()` gives the text at the start of the transaction. Like [`getPrev` of other states](/docs/nodes#node-state), it can only be used with nodes in `diff.updated`.
