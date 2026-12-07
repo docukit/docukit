@@ -3,6 +3,7 @@ import type { LettersMove, TextOperation, TextRef } from "./operations.js";
 import type { StateDefinition, TextEngine } from "./types.js";
 import { MAX_CLOCK, numberToBase64 } from "./idGenerator.js";
 import { MAX_STORED_NODES, readIdColumns } from "./columns.js";
+import { addMovedInto, isAllNew } from "./operations.js";
 import { textEngines, withTransaction } from "./utils.js";
 import { TextTree, type Leaf } from "./textTree.js";
 
@@ -83,7 +84,7 @@ class Run {
 }
 
 /** The text of a node's key: its runs in order. */
-export class TextState {
+class TextState {
   readonly node: DocNode;
   readonly key: string;
   readonly tree: TextTree<Run>;
@@ -433,17 +434,6 @@ function addChange(state: TextState, splice: Splice) {
 }
 
 /**
- * Whether the text and all its letters are of this transaction: its undo
- * deletes the node, so what changes in the text needs no inverse. Not if the
- * letters of another text were moved into it: the undo moves back all that
- * it has (see `moveLetters`).
- */
-function isAllNew(state: TextState) {
-  const { doc, id } = state.node;
-  return doc["_diff"].inserted.has(id) && !doc["_movedInto"]?.has(state);
-}
-
-/**
  * Inserts `text` at `index`, its letters of session `s` from clock `c`, and
  * records the insert, its inverse and the change.
  */
@@ -481,7 +471,7 @@ function insertLetters(
       index < state.length ? letterAt(state, index) : 0,
       text,
     ]);
-  if (!isAllNew(state)) {
+  if (!isAllNew(node)) {
     const end = text.length > 1 ? idOf(doc, run, text.length - 1) : 0;
     const inverse = doc["_inverseOperations"][0];
     const before = inverse[inverse.length - 1];
@@ -516,7 +506,7 @@ function deleteLetters(state: TextState, index: number, length: number) {
   const taken = cut(state, index, length);
   let deleted = "";
   for (const run of taken) deleted += run.text;
-  if (!isAllNew(state)) {
+  if (!isAllNew(node)) {
     // Reversed with the rest of the inverse when the transaction commits.
     const inserts = insertsOf(state, taken, prev, next);
     for (let i = inserts.length - 1; i >= 0; i--)
@@ -909,8 +899,11 @@ function moveLetters(
     at > 0 ? letterAt(parent, at - 1) : 0,
     at < parent.length ? letterAt(parent, at) : 0,
   ]);
-  const oldParentIsAllNew = isAllNew(oldParent);
-  if (!oldParentIsAllNew || !isAllNew(parent))
+  // New letters that move to a text that was there are as inserted there.
+  if (isAllNew(oldParent.node)) {
+    if (!isAllNew(parent.node))
+      doc["_inverseOperations"][0].push([5, start, length > 1 ? end : 0]);
+  } else
     doc["_inverseOperations"][0].push([
       6,
       textRef(parent),
@@ -922,7 +915,7 @@ function moveLetters(
         ? letterAt(oldParent, index + length)
         : 0,
     ]);
-  if (!oldParentIsAllNew) (doc["_movedInto"] ??= new Set()).add(parent);
+  addMovedInto(parent.node, oldParent.node);
   addUpdated(oldParent.node);
   addUpdated(parent.node);
   let moved = "";

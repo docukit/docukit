@@ -120,6 +120,30 @@ export const onSetState = {
   },
 };
 
+/**
+ * Whether a node, and all that is or was in it, is of this transaction. Its
+ * undo deletes the node, so a change in it needs no inverse. A change in a
+ * new node that something old was moved into does (see `addMovedInto`): what
+ * is old must come back, and what is new must not come back with it.
+ */
+export function isAllNew(node: DocNode) {
+  const { doc } = node;
+  return doc["_diff"].inserted.has(node.id) && !doc["_movedInto"]?.has(node);
+}
+
+/**
+ * Nodes or letters move from `from` to `to`. If they can be old, `to` is not
+ * all new any more (see `isAllNew`), nor the new nodes that it is in.
+ */
+export function addMovedInto(to: DocNode, from: DocNode) {
+  if (isAllNew(from)) return;
+  const { doc } = to;
+  const { inserted } = doc["_diff"];
+  let node: DocNode | undefined = to;
+  for (; node && inserted.has(node.id); node = node.parent)
+    (doc["_movedInto"] ??= new Set()).add(node);
+}
+
 export const onInsertRange = (
   doc: Doc,
   target: DocNode,
@@ -163,7 +187,7 @@ function insertRows(
   next: DocNode | undefined,
 ) {
   // A new parent is deleted as a whole: its children need no undo.
-  const undo = !doc["_diff"].inserted.has(parent.id);
+  const undo = !isAllNew(parent);
   for (let start = 0; start < nodes.length; ) {
     let end = start;
     while (end < nodes.length - 1 && !nodes[end]!.first) end++;
@@ -239,9 +263,8 @@ export const onDeleteRange = (
     jsonNodes.push([node.id, node.type]);
     copyDeletedToDiff(node);
   });
-  // If the parent was inserted in the same transaction, it means that
-  // is deleted in inverseOps, so it is not possible to insert descendants.
-  const shouldAddToInverseOps = !doc["_diff"].inserted.has(parent.id);
+  // A new parent is deleted as a whole: its children need no undo.
+  const shouldAddToInverseOps = !isAllNew(parent);
   if (shouldAddToInverseOps) {
     tempInverseOperations.push([
       0,
@@ -321,6 +344,7 @@ export const onMoveRange = (
     currentPrev?.id ?? 0,
     currentNext?.id ?? 0,
   ]);
+  addMovedInto(newParent, currentParent);
   startNode.to(endNode).forEach((node) => {
     if (!doc["_diff"].inserted.has(node.id)) doc["_diff"].moved.add(node.id);
   });
@@ -550,9 +574,8 @@ const copyDeletedToDiff = (node: DocNode) => {
   // remove from operations.statePatch if its state changed in the same transaction
   // remove from diff if it was inserted in the same transaction
   const insertedInSameTransaction = diff.inserted.delete(node.id);
-  if (insertedInSameTransaction) {
-    diff.moved.delete(node.id);
-  } else {
+  diff.moved.delete(node.id);
+  if (!insertedInSameTransaction) {
     // backup the previous state in inverseOperations.statePatch
     const inversePatch = doc["_inverseOperations"][1];
     const currentState = node["_stateJson"](false);
