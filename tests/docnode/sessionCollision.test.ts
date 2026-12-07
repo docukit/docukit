@@ -127,7 +127,7 @@ describe("two replicas with the same session", () => {
       const writer = replica(new Doc({ ...config, id: ROOT_ID }));
       writer.write("first");
       // The same random characters as the writer, and then others.
-      vi.mocked(crypto.getRandomValues)
+      vi.spyOn(crypto, "getRandomValues")
         .mockImplementationOnce((array) => array)
         .mockImplementationOnce((array) => {
           if (array instanceof Uint32Array) array.fill(1);
