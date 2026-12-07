@@ -65,16 +65,6 @@ p.state.body.moveTo(5, 6, next.state.body, 0);
 
 `targetIndex` counts in the target after the letters leave, as in Loro's `MovableList.move`. Both nodes must be in the document. A move is also smaller to send: Enter in a paragraph of 200 letters is about 50 bytes as a move, and about 150 as a delete and an insert.
 
-What other people do at the same time:
-
-| They…                                                                                     | Your move or delete…                                                           |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| move some of your letters to another text (Enter, a format), or delete your first or last | does nothing (see [the range rule](/docs/operations-and-diff#the-range-rule)). |
-| move all the letters you delete to another text                                           | deletes them there.                                                            |
-| type right after the letters you move, and they were the end of the text                  | takes their letters too (Enter keeps the whole tail).                          |
-| type at the start of a text whose first letters you move, and the server gets them first  | takes their letters too (Backspace keeps the whole paragraph).                 |
-| delete the letters that you move yours next to                                            | goes to the start of the target text.                                          |
-
 ## What changed
 
 In a [normalize or change event](/docs/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docs/operations-and-diff#diff). `changes()` says what changed in the transaction, whether the change was local, remote or an undo. It is a delta, the format of [Quill](https://quilljs.com/docs/delta), which Yjs and Loro also use: from the start of the text, letters kept (`retain`), inserted and deleted.
