@@ -3,6 +3,7 @@ import {
   $getNodeByKey,
   $getRoot,
   $isElementNode,
+  $isRootOrShadowRoot,
   $isTextNode,
   type ElementNode,
   type LexicalNode,
@@ -141,8 +142,8 @@ export function splitNormalized(
  * document: right after the node of the sibling before it, or first. One
  * without a Lexical node gets one. A parent goes before its children, and
  * siblings go from left to right, so what each one goes next to is already
- * in its place. A parent left empty that cannot be (see `$isHidden`) leaves
- * the editor.
+ * in its place. A parent left empty that cannot be (see `$cannotBeEmpty`)
+ * leaves the editor.
  */
 export function $placeNodes(
   docNodes: Iterable<DocNode>,
@@ -175,18 +176,27 @@ export function $placeNodes(
   };
   for (const docNode of [...pending]) if (pending.has(docNode)) $place(docNode);
   for (const parent of oldParents)
-    if (parent.isAttached() && parent.isEmpty() && !parent.canBeEmpty())
+    if (parent.isAttached() && parent.isEmpty() && $cannotBeEmpty(parent))
       parent.remove();
 }
 
 /**
- * Whether the Lexical `node` of a DocNode is not shown, as an empty text: an
- * element that cannot be empty (a list, a link) with nothing shown in it.
- * Lexical removes it with its last child, and its commands expect one.
+ * Whether Lexical removes an element with its last child: a list or a link,
+ * but not a table cell. Its commands expect one to have a child. The same
+ * rule as Lexical's `$removeNode`, so that an editor that loads the document
+ * shows the same as one that gets its changes.
+ */
+const $cannotBeEmpty = (node: ElementNode) =>
+  !node.canBeEmpty() && !$isRootOrShadowRoot(node);
+
+/**
+ * Whether the Lexical `node` of a DocNode is not shown: an empty text, or an
+ * element that cannot be empty (see `$cannotBeEmpty`) with nothing shown in
+ * it.
  */
 export function $isHidden(docNode: DocNode, node: LexicalNode): boolean {
   if ($isTextNode(node)) return node.getTextContentSize() === 0;
-  if (!$isElementNode(node) || node.canBeEmpty()) return false;
+  if (!$isElementNode(node) || !$cannotBeEmpty(node)) return false;
   let child = docNode.first;
   while (
     child &&

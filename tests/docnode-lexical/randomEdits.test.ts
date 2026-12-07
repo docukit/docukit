@@ -122,33 +122,38 @@ function shownIn({ editor }: Peer) {
   return editor.getEditorState().read(() => shown($getRoot()));
 }
 
-test("two editors always show the document they share", () => {
-  for (let seed = 1; seed <= 30; seed++) {
-    const random = randomOf(seed);
-    const [peerA, peerB] = createPeers(
-      () => {
-        for (const text of ["abcdefghijkl", "mnopqrstuvwx"])
-          $getRoot().append(
-            $createParagraphNode().append($createTextNode(text)),
-          );
-      },
-      2,
-      [],
-      { undo: true },
-    );
-    let [first, second] = [peerA!, peerB!];
-    for (let round = 0; round < 3; round++) {
-      for (const peer of [first, second])
-        for (let i = 0; i < 4; i++) edit(peer, random);
-      if (random() < 0.5) [first, second] = [second, first];
-      second = serverOrder(first, second);
-      const message = `seed ${seed}, round ${round}`;
-      for (const peer of [first, second]) {
-        const loaded = createPeer(peer.doc.toJSON());
-        expect(shownIn(peer), message).toStrictEqual(shownIn(loaded));
-        peer.start = peer.doc.toJSON();
+// More time than other tests: it is many sessions.
+test(
+  "two editors always show the document they share",
+  { timeout: 8000 },
+  () => {
+    for (let seed = 1; seed <= 100; seed++) {
+      const random = randomOf(seed);
+      const [peerA, peerB] = createPeers(
+        () => {
+          for (const text of ["abcdefghijkl", "mnopqrstuvwx"])
+            $getRoot().append(
+              $createParagraphNode().append($createTextNode(text)),
+            );
+        },
+        2,
+        [],
+        { undo: true },
+      );
+      let [first, second] = [peerA!, peerB!];
+      for (let round = 0; round < 3; round++) {
+        for (const peer of [first, second])
+          for (let i = 0; i < 4; i++) edit(peer, random);
+        if (random() < 0.5) [first, second] = [second, first];
+        second = serverOrder(first, second);
+        const message = `seed ${seed}, round ${round}`;
+        for (const peer of [first, second]) {
+          const loaded = createPeer(peer.doc.toJSON());
+          expect(shownIn(peer), message).toStrictEqual(shownIn(loaded));
+          peer.start = peer.doc.toJSON();
+        }
+        expect(first.doc.toJSON(), message).toStrictEqual(second.doc.toJSON());
       }
-      expect(first.doc.toJSON(), message).toStrictEqual(second.doc.toJSON());
     }
-  }
-});
+  },
+);
