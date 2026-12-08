@@ -21,6 +21,7 @@ import {
   letterOperationsSent,
   nodeOperationsSent,
   paragraphsOf,
+  replicasInServerOrders,
   serverOrder,
   serverOrders,
   sync,
@@ -230,6 +231,52 @@ describe("text nodes that two people split at the same time", () => {
       ["Revenue ", "grew 4%{1}", " in Q3."],
       ["Revenue gre", "w 4% in {2}", "Q3."],
     ]);
+  });
+
+  describe("a format of the start of a text", () => {
+    const text = "Note: hello big world";
+    const boldNote = formatAt(0, 5);
+
+    test("moves only the letters it formats", () => {
+      const [a] = createTextPeers(text);
+      const node = a!.doc.root.first!.first!;
+      boldNote(a!);
+      expect(docTextsOf(a!)).toStrictEqual([["Note:", " hello big world"]]);
+      expect(a!.doc.root.first!.last).toBe(node);
+      expect(letterOperationsSent(a!)).toStrictEqual(["move"]);
+    });
+
+    test("leaves the rest without it when another person deletes part of both", () => {
+      const remove = (peer: Peer) => deleteAt(peer, 3, 8);
+      expect(serverOrders(text, boldNote, remove)).toStrictEqual([
+        ["Note:{1}", " hello big world"],
+        ["Notllo big world"],
+      ]);
+    });
+
+    test("keeps the format that another person gives the rest", () => {
+      const result = ["Note:{1}", " hello ", "big{2}", " world"];
+      expect(
+        serverOrders(text, boldNote, formatAt(12, 15, "italic")),
+      ).toStrictEqual([result, result]);
+    });
+
+    test("keeps the Enter that another person presses in the rest", () => {
+      const build = () =>
+        $getRoot().append($createParagraphNode().append($createTextNode(text)));
+      const pressEnter = (peer: Peer) => enter(peer, [0, 0], 12);
+      for (const peer of replicasInServerOrders(build, boldNote, pressEnter))
+        expect(paragraphsOf(peer)).toStrictEqual(["Note: hello ", "big world"]);
+    });
+
+    test("moves the start of a text that repeats its letters", () => {
+      const typeX = (peer: Peer) => typeIn(peer, [0, 0], 1, "x");
+      const result = ["AxBC{1}", "ABC"];
+      expect(serverOrders("ABCABC", formatAt(0, 3), typeX)).toStrictEqual([
+        result,
+        result,
+      ]);
+    });
   });
 
   test("a delete of letters that the other person formatted before does nothing", () => {
