@@ -1,13 +1,16 @@
 import type {
   DraftOperations,
-  InsertNodes,
   InsertLetters,
-  MoveLetters,
-  MoveNodes,
+  InsertNodes,
+  NodeRef,
   Operations,
+  OperationsRow,
   OrderedOperation,
+  OrderedRow,
+  PatchRow,
   StatePatch,
   TextRef,
+  TextRefRow,
 } from "./operations.js";
 import type { Json } from "./types.js";
 import { MAX_CLOCK, clockAt, numberToBase64 } from "./idGenerator.js";
@@ -16,14 +19,14 @@ import { ownId, ownKey } from "./utils.js";
 
 // `Operations`, a batch as it travels and is stored, is `[head, ...rows]`,
 // plain JSON read on its own. For example, a bold letter typed in the middle
-// of a text node of a large document:
+// of a text node:
 //
-//   ["P9EkhUALr.vCp",[0,"2l",-157540,-3],"@1,t|j",6,-237,0,[2],3,"format",1]
-//    head             two new nodes       "j" in   the rest of   node 1 is
-//                     after node -3 of    node 1   the text t    bold
-//                     node -157540        (text t) of node -3
-//                                                  from -237
-//                                                  goes to node 2
+//   ["P9EkhUALr.vCp",[0,"2l",-9,-7],"@1,t|j",[6,-4,0,[2]],[3,"format",1]]
+//    head             two new nodes  "j" in   the rest of  node 1 is
+//                     after node -7  node 1   the text t   bold
+//                     of node -9     (text t) of node -7,
+//                                             from -4 on,
+//                                             goes to node 2
 //
 // A row is an operation: its number, then what it carries (see
 // `OrderedOperation`). The names are the same for nodes and for letters: the
@@ -42,45 +45,25 @@ import { ownId, ownKey } from "./utils.js";
 // A row can have shorter forms, which leave out what a reader can work out,
 // and keep its number. Only an insert of letters leaves out its number, which
 // would take two characters (`4,`) for each key typed: it is the only row that
-// is a string. Any row can leave out its trailing zeros and its brackets. The
-// rest of this comment is how each part is written.
+// is a string. Any row can leave out its trailing zeros. The rest of this
+// comment is how each part is written.
 //
 // - `head` is the id of the first node or letter that the batch inserts, or
 //   else of the first node of the form `session.clock` (see `clockAt`) that
-//   it names, or "" if none. Any node of another session is its whole id, a
-//   string, and a node of the head's session is a number. `0` is none: the
-//   root as a parent, or no sibling. Like Yjs, which writes a client once
-//   for its structs and each clock from the first (`writeStructs`), a session
-//   is written once.
-// - A number is first the distance `d` of a node's clock from the head's:
-//   `d + 1` from 0 on and `d` below (`1` is the head's node, `-1` the one
-//   before). A batch that inserts after the node its author inserted before
-//   writes the same rows each time, which the gzip of a stream removes.
-// - A node at least `FAR` clocks below the head starts the steps: from then
-//   on, a negative number is a step from the node of the negative number
-//   before, `-1 - zigzag(step)` (`-1` the same node, `-2` one back, `-3` one
-//   ahead, see `zigzag`), as lib0's `IntDiffOptRleEncoder` and Automerge's
-//   delta columns write ids. In a large document a batch names nodes far
-//   from the head but close to each other (a paragraph, its text node and
-//   its letters): the first takes 7 characters, the next ones 2 to 4. Once
-//   the batch steps, a positive number up to the count of ids the batch
-//   inserted so far (see below) is still one of them, and a larger one is a
-//   node near them, on either side: `count + 1 + zigzag(...)` from the id
-//   after them on, and from the head's down. In a small document every
-//   distance is short, and the steps would only add the zigzag's bit.
-// - The state patch and the starts of runs of letters (`N>`, below) write
-//   their nodes as distances, and do not step.
+//   it names, or "" if none. A node of its session is written as a number:
+//   its clock's distance `d` from the head's, `d + 1` from 0 on and `d` below
+//   (`1` is the head's node, `-1` the one before). Any other node is its whole
+//   id, a string. `0` is none: the root as a parent, or no sibling. Like Yjs,
+//   which writes a client once for its structs and each clock from the first
+//   (`writeStructs`), a session is written once; the distance makes a batch
+//   that inserts after the node its author inserted before write the same
+//   rows each time, which the gzip of a stream of batches removes.
 // - `0`: `nodes` has `[node, type]` for each node, or `[node,
 //   "<count><type>"]` for `count` nodes of a type, each made right after the
 //   one before (like a run of Yjs structs, or of ids in a stored document): a
 //   run is its count and its type in one string, `"2l"`. A count never starts
 //   with `0`, so a type that starts with a digit is written after a `0`, a
 //   node each: `"02l"` is one node of type `2l`.
-// - Moves of one node each, each one after the node of the one before in the
-//   same parent (Enter or Backspace moves the text nodes after the cursor to
-//   another paragraph), are one row: `[2, [node, ...], parent, prev, next]`
-//   moves the first node between `prev` and `next`, and each other node
-//   right after the one before.
 // - The batch counts the ids it inserts, from the head on, as a stored
 //   document counts its letters: nodes and letters take the clocks of one
 //   counter (see `NodeIds`), in the order of the rows. Nodes whose ids are
@@ -107,27 +90,16 @@ import { ownId, ownKey } from "./utils.js";
 //   leaves out a `next` that is the letter made right after `prev`; when that
 //   letter is the row's own first one (typing at the end of a text, which
 //   `next` cannot be), it is `0`, the end.
-// - At the start of a text, where there is no `prev`, it names its parent, so
-//   that a deleted first letter does not take it with it, and the letter that
-//   was first, `next`, which it goes before wherever it is now:
-//   `"next@node,key|text"` for the text of `key` of `node` (`0` for the
-//   root). `next` is left out if there is none (an empty text), and is `+`
-//   if it is the letter made right after `node`, the first one its text got
-//   when it was made. `"next@node|text"` leaves out a key that is the last
-//   one the batch named.
-// - A whole id as `prev` or `next` whose session is the one of the whole
-//   `prev` or `next` before it in the batch is `.clock`: a batch that types
-//   between another session's letters writes that session once, as Loro's
-//   peer table does.
 //   The letters of a row take the next clocks of the count; a row whose
 //   letters start elsewhere (an undo, which puts letters back with their
 //   ids, or batches joined by `mergeOperations` that skip one) says where
 //   first, `"N>prev,next|text"`, and the count goes on after them.
-// - Letters put back by an undo come from runs of many sessions. Runs that go
-//   one after the other, each between the run before and the same `next`,
-//   are one row: `"N:4,M:2,K>prev,next|text"` says where each run starts
-//   and how many letters it has (the last one has the rest). A start left
-//   out is the letter after the run before, as for a row.
+// - At the start of a text, where there is no `prev`, it names its parent, so
+//   that a deleted first letter does not take it with it, and the letter that
+//   was first, `next`, which it goes before wherever it is now:
+//   `"next@node,key|text"` for the text of `key` of `node` (`0` for the
+//   root). `next` is left out if there is none (an empty text), and
+//   `"next@node|text"` leaves out a key that is the last one the batch named.
 // - Deletes (`5`) and moves (`6`) of letters name them as above: the letters
 //   keep their ids, so the row does not write them.
 // - A move names the text that its letters are in and the one they go to,
@@ -136,26 +108,16 @@ import { ownId, ownKey } from "./utils.js";
 //   `[6, start, end, parent, prev, next]`, when its node is the `prev` of
 //   the last insert of nodes before it in the batch, and its key the one of
 //   the second: a split of a text node inserts the new nodes right after it,
-//   then moves its last letters to them. A move next to a letter, with its
-//   `prev` and `next`, is always in brackets.
+//   then moves its last letters to them.
 // - A delete or a move whose letters are not in one text any more does
 //   nothing: THE RANGE RULE (see `onApplyOperations`).
-// - A row that is not a string is written flat, its items one after another
-//   in the batch, without its brackets, when that is not longer: the last
-//   row of the batch (the state patch always) without its trailing zeros,
-//   and a row before another when it has no trailing zeros (each zero would
-//   take two characters, `0,`, as many as the brackets). A reader knows
-//   from the number (and from the kind of its first item) how many items a
-//   row has. Any other row is in brackets, without its trailing zeros; a
-//   reader also reads a row in brackets that could be flat. A delete of the
-//   head's node alone, last, leaves the node out (`[head, 1]`), and a batch
-//   that only deletes the head's letter is `[head]`.
+// - A batch of one row that is not a state patch is written without the
+//   row's brackets: `[head, 2, 1, 0, 0, -1]` moves the head's node. A delete
+//   of the head's node alone is `[head, 1]`, and of the head's letter alone
+//   `[head]`.
 
 /** The number of the state patch row. */
 const PATCH = 3;
-
-/** Whether an operation moves letters. */
-const isLettersMove = (op: OrderedOperation): op is MoveLetters => op[0] === 6;
 
 /** The clock of `id` if it is `session.clock` (see `clockAt`), else -1. */
 const clockOf = (id: string) => clockAt(id, id.lastIndexOf("."));
@@ -172,12 +134,6 @@ function follows(id: string, next: string) {
   );
 }
 
-/** Whether `next` is of the session of `id`. */
-function sameSession(id: string, next: string) {
-  const dot = id.lastIndexOf(".");
-  return next.lastIndexOf(".") === dot && next.startsWith(id.slice(0, dot));
-}
-
 /**
  * The first node or letter that a draft inserts, where the count starts (see
  * the format above), or else the first node id of the form `session.clock`
@@ -191,59 +147,49 @@ function headOf(draft: DraftOperations) {
   for (const op of draft[0]) {
     let first: string | 0;
     if (op[0] === 0) first = op[1][0]![0];
-    else first = isLettersMove(op) ? op[1][0] : op[1];
+    else first = op[0] === 6 ? op[1][0] : op[1];
     if (first !== 0 && clockOf(first) >= 0) return first;
   }
   for (const id of draft[1].keys()) if (clockOf(id) >= 0) return id;
   return "";
 }
 
-// The functions below take the head's parts as arguments and read rows by
+// The functions below take the batch as an argument and read rows by
 // index: a closure per batch, a rest copy or a destructuring (which runs an
 // iterator) would be garbage of every transaction.
 
 /**
  * What a batch has written so far, which the next row reads (see the format
- * above), one for each batch: the head's session with its dot (`prefix`,
- * the dot at `dot`), its clock (`base`, -1 if the batch has no head), the
- * clock of the node of the last step (`last`, -1 until the steps start), the
- * session of the last whole letter id of a letter row (`session`, see
- * `anchorOf`), the last key of a text it named (`key`), how many nodes a
- * reader has inserted (`inserted`, see `countNodes`), the clock after the
- * last id of the count it inserted (`top`, see `raise`), the next id of the
- * count (`next` and `counted`, see `nextId`), and the `prev` of the last
- * insert of nodes (`after`, the text that a move of letters may leave out).
+ * above), one for each batch: the head's session with its dot (`prefix`, the
+ * dot at `dot`), its clock (`base`, -1 if the batch has no head), the next id
+ * of the count (`next` and `counted`, see `nextId`), the last key of a text it
+ * named (`key`), the `prev` of the last insert of nodes (`after`, the text
+ * that a move of letters may leave out), and how many nodes a reader has
+ * inserted (`inserted`, see `countNodes`).
  */
 type Batch = {
   prefix: string;
   dot: number;
   base: number;
-  last: number;
-  session: string;
-  key: string | undefined;
-  inserted: number;
-  top: number;
   next: string;
   counted: string | undefined;
+  key: string | undefined;
   after: string | 0 | undefined;
+  inserted: number;
 };
 
-/** The parts of the head of a batch, before its first node (see `Batch`). */
+/** A batch before its first row (see `Batch`). */
 function batchOf(head: string): Batch {
   const dot = head.lastIndexOf(".");
-  const base = clockAt(head, dot);
   return {
     prefix: head.slice(0, dot + 1),
     dot,
-    base,
-    last: -1,
-    session: "",
-    key: undefined,
-    inserted: 0,
-    top: base,
+    base: clockAt(head, dot),
     next: head,
     counted: undefined,
+    key: undefined,
     after: undefined,
+    inserted: 0,
   };
 }
 
@@ -260,68 +206,15 @@ function nextId(batch: Batch) {
   return batch.next;
 }
 
-/** Counts the nodes of an insert without their ids, the last one `last`. */
-function countTo(batch: Batch, last: string) {
-  batch.counted = last;
-  raise(batch, last, 1);
-}
-
-/** How many characters `number` takes in JSON. */
-function widthOf(number: number) {
-  let width = number < 0 ? 2 : 1;
-  for (let rest = Math.abs(number); rest >= 10; rest = Math.floor(rest / 10))
-    width++;
-  return width;
-}
-
-/**
- * `id` as a batch writes it (see the format above). Only a `chained` node
- * may be a step from the node of the step before.
- */
-function refOf(id: string | 0, batch: Batch, chained = true) {
+/** `id` as a batch writes it (see the format above). */
+function refOf(id: string | 0, batch: Batch): NodeRef {
   const { base } = batch;
   if (id === 0 || base < 0 || !id.startsWith(batch.prefix)) return id;
   // -1 for a clock with a dot or one that would not be written back the same.
   const clock = clockAt(id, batch.dot);
   if (clock < 0) return id;
-  const { last, top } = batch;
-  if (!chained || last < 0) {
-    if (clock >= base) return clock - base + 1;
-    // A node far below the head starts the steps.
-    if (chained && base - clock >= FAR) batch.last = clock;
-    return clock - base;
-  }
-  // A node that the batch inserted is its place in the count, from 1.
-  if (clock >= base && clock < top) return clock - base + 1;
-  const near =
-    top - base + 1 + zigzag(clock >= top ? clock - top : clock - base);
-  const step = -1 - zigzag(clock - last);
-  if (widthOf(near) < widthOf(step)) return near;
-  batch.last = clock;
-  return step;
+  return clock >= base ? clock - base + 1 : clock - base;
 }
-
-/**
- * Counts `id` and the `count - 1` ids after it as inserted by the batch, if
- * they are of its head's session and not below the head (see `Batch`).
- */
-function raise(batch: Batch, id: string, count: number) {
-  if (!id.startsWith(batch.prefix)) return;
-  const clock = clockAt(id, batch.dot);
-  if (clock >= batch.base && clock + count > batch.top)
-    batch.top = clock + count;
-}
-
-/** How far below the head a node starts the steps (see the format above). */
-const FAR = 10000;
-
-/** `difference` as a number from 0 on: 0, -1, 1, -2, 2… are 0, 1, 2, 3, 4… */
-const zigzag = (difference: number) =>
-  difference >= 0 ? 2 * difference : -2 * difference - 1;
-
-/** The difference that `zigzag` writes as `number`. */
-const unzigzag = (number: number) =>
-  number % 2 === 0 ? number / 2 : -(number + 1) / 2;
 
 /** `row` without its trailing zeros: the part after its tag is never 0. */
 function trimmed<Row extends unknown[]>(row: Row): Row {
@@ -333,43 +226,6 @@ function trimmed<Row extends unknown[]>(row: Row): Row {
 function idAfter(id: string, count: number) {
   const dot = id.lastIndexOf(".");
   return id.slice(0, dot + 1) + numberToBase64(clockAt(id, dot) + count);
-}
-
-/**
- * Whether `op` puts letters right after those of `before`, between them and
- * the same letter as `first`, the first insert of a row (or at the end of
- * the text that `first` inserts into): it goes in the row of `first`.
- */
-function continues(
-  first: InsertLetters,
-  before: InsertLetters,
-  op: OrderedOperation | undefined,
-): op is InsertLetters {
-  return (
-    op?.[0] === 4 &&
-    op[5] === first[5] &&
-    op[4] === idAfter(before[1], before[2].length - 1)
-  );
-}
-
-/** Where letters that start at `first` start, in a row that expects `expected`. */
-const startOf = (first: string, expected: string, batch: Batch) =>
-  first === expected ? "" : String(refOf(first, batch, false));
-
-/**
- * `id` as the `prev` or `next` of a letter row. A whole id of the session of
- * the last whole `prev` or `next` of the batch (`session` of `Batch`) is
- * written as `.clock` (see the format above). A letter's id is always
- * `session.clock`.
- */
-function anchorOf(id: string, batch: Batch) {
-  const ref = refOf(id, batch);
-  if (typeof ref === "number") return String(ref);
-  const at = ref.lastIndexOf(".");
-  const session = ref.slice(0, at + 1);
-  if (session === batch.session) return ref.slice(at);
-  batch.session = session;
-  return ref;
 }
 
 /**
@@ -386,30 +242,28 @@ function textNodeOf(node: string | 0, batch: Batch) {
   return quoted ? JSON.stringify(ref) : String(ref);
 }
 
-/**
- * Where an insert of letters puts them, as the row of `op` and of the inserts
- * after it that go in its row writes it (see the format above).
- */
-function placeOf(op: InsertLetters, batch: Batch) {
-  let row = "";
+/** An insert of letters as a row (see the format above). */
+function letterRowOf(op: InsertLetters, batch: Batch) {
+  // Where its letters start, if not where expected.
+  let row = op[1] === nextId(batch) ? "" : `${refOf(op[1], batch)}>`;
   const next = op[5];
   if (op[4] === 0) {
     const [node, key] = op[3];
-    if (next !== 0)
-      row += node !== 0 && follows(node, next) ? "+" : anchorOf(next, batch);
+    if (next !== 0) row += refOf(next, batch);
     row += `@${textNodeOf(node, batch)}`;
     // A key is left out when it is the last one that the batch named.
     if (key !== batch.key) row += `,${(batch.key = key)}`;
   } else {
     const prev = op[4];
-    row += anchorOf(prev, batch);
+    row += refOf(prev, batch);
     // `next` is left out when it is the letter made right after `prev`, and
     // also when it is `0` (the end of the text) and the letter made right
     // after `prev` is the row's own first one: typing at the end.
     if (next === 0 ? !follows(prev, op[1]) : !follows(prev, next))
-      row += `,${next === 0 ? 0 : anchorOf(next, batch)}`;
+      row += `,${refOf(next, batch)}`;
   }
-  return row;
+  batch.next = idAfter(op[1], op[2].length);
+  return `${row}|${op[2]}`;
 }
 
 /**
@@ -421,22 +275,6 @@ function isCounted(list: InsertNodes[1], expected: string) {
   for (let at = 1; at < list.length; at++)
     if (!follows(list[at - 1]![0], list[at]![0])) return false;
   return true;
-}
-
-/**
- * An insert of nodes as a row (see the format above): without their ids if
- * they are `counted`.
- */
-function insertRowOf(op: InsertNodes, counted: boolean, batch: Batch) {
-  const row: Json[] = [
-    0,
-    // The nodes first: a reader reads the nodes of a row in its order.
-    counted ? typesOf(op[1]) : nodesOf(op[1], batch),
-    refOf(op[2], batch),
-    refOf(op[3], batch),
-    refOf(op[4], batch),
-  ];
-  return trimmed(row);
 }
 
 /** The nodes of an insert without their ids, as a row writes them. */
@@ -456,7 +294,7 @@ function typesOf(list: InsertNodes[1]) {
 
 /** The nodes of an insert with their ids, as a row writes them. */
 function nodesOf(list: InsertNodes[1], batch: Batch) {
-  const nodes: (string | number)[][] = [];
+  const nodes: [NodeRef, string][] = [];
   for (let at = 0; at < list.length; ) {
     const id = list[at]![0];
     const type = list[at]![1];
@@ -488,35 +326,77 @@ function startsWithDigit(type: string) {
   return code >= 48 && code <= 57;
 }
 
-/**
- * An operation that inserts nothing, as a row of a batch (see the format
- * above).
- */
+/** An operation as a row of a batch (see the format above). */
 function rowOf(
-  op: Exclude<OrderedOperation, InsertNodes | InsertLetters>,
+  op: Exclude<OrderedOperation, InsertLetters>,
   batch: Batch,
-): Json[] {
+): OrderedRow {
   switch (op[0]) {
+    case 0: {
+      const list = op[1];
+      const counted = isCounted(list, nextId(batch));
+      const nodes = counted ? typesOf(list) : nodesOf(list, batch);
+      const row: [0, typeof nodes, NodeRef?, NodeRef?, NodeRef?] = [
+        0,
+        nodes,
+        refOf(op[2], batch),
+        refOf(op[3], batch),
+        refOf(op[4], batch),
+      ];
+      batch.after = op[3];
+      if (counted) batch.counted = list[list.length - 1]![0];
+      return trimmed(row);
+    }
     case 1:
-    case 5:
-      return trimmed([op[0], refOf(op[1], batch), refOf(op[2], batch)]);
-    case 2:
-      return trimmed([
+    case 5: {
+      const row: [1 | 5, NodeRef, NodeRef?] = [
+        op[0],
+        refOf(op[1], batch),
+        refOf(op[2], batch),
+      ];
+      return trimmed(row);
+    }
+    case 2: {
+      const row: [2, NodeRef, NodeRef?, NodeRef?, NodeRef?, NodeRef?] = [
         2,
         refOf(op[1], batch),
         refOf(op[2], batch),
         refOf(op[3], batch),
         refOf(op[4], batch),
         refOf(op[5], batch),
-      ]);
+      ];
+      return trimmed(row);
+    }
     case 6: {
-      const row: Json[] = [6];
-      // The text left out (see the format above).
-      if (op[1][0] !== batch.after || op[1][1] !== op[4][1])
-        row.push(textRefOf(op[1], batch));
-      row.push(refOf(op[2], batch), refOf(op[3], batch));
-      row.push(textRefOf(op[4], batch));
-      row.push(refOf(op[5], batch), refOf(op[6], batch));
+      // The text that its letters are in is left out (see the format above).
+      if (op[1][0] === batch.after && op[1][1] === op[4][1]) {
+        const row: [6, NodeRef, NodeRef, TextRefRow, NodeRef?, NodeRef?] = [
+          6,
+          refOf(op[2], batch),
+          refOf(op[3], batch),
+          textRefOf(op[4], batch),
+          refOf(op[5], batch),
+          refOf(op[6], batch),
+        ];
+        return trimmed(row);
+      }
+      const row: [
+        6,
+        TextRefRow,
+        NodeRef,
+        NodeRef,
+        TextRefRow,
+        NodeRef?,
+        NodeRef?,
+      ] = [
+        6,
+        textRefOf(op[1], batch),
+        refOf(op[2], batch),
+        refOf(op[3], batch),
+        textRefOf(op[4], batch),
+        refOf(op[5], batch),
+        refOf(op[6], batch),
+      ];
       return trimmed(row);
     }
   }
@@ -526,7 +406,7 @@ function rowOf(
  * A text that a move names: a key that is the last one that the batch named
  * is left out.
  */
-function textRefOf(text: TextRef, batch: Batch) {
+function textRefOf(text: TextRef, batch: Batch): TextRefRow {
   const ref = refOf(text[0], batch);
   return text[1] === batch.key ? [ref] : [ref, (batch.key = text[1])];
 }
@@ -559,18 +439,18 @@ function runLength(
 }
 
 /** The state patch row of a draft (see the format above), if it has one. */
-function patchRowOf(patch: StatePatch, batch: Batch) {
+function patchRowOf(patch: StatePatch, batch: Batch): PatchRow | undefined {
   const ids: string[] = [];
   const states: Record<string, Json>[] = [];
   for (const [id, state] of patch) {
     ids.push(id);
     states.push(state);
   }
-  const row: Json[] = [PATCH];
+  const row: [typeof PATCH, ...Json[]] = [PATCH];
   // A number node as its difference from the one before (see the format).
   let last = 0;
   for (let at = 0; at < ids.length; ) {
-    const node = refOf(ids[at]!, batch, false);
+    const node = refOf(ids[at]!, batch);
     const state = states[at]!;
     const length = runLength(ids, states, at);
     for (const key in state) {
@@ -599,145 +479,43 @@ function valuesOf(
   return values;
 }
 
-/**
- * The nodes of the moves from `first`, at `ordered[at]`, on that are a run:
- * each moves one node, and each one after the first puts its node right
- * after the node of the one before, in the same parent (see the format
- * above).
- */
-function moveRunOf(
-  first: MoveNodes,
-  ordered: readonly OrderedOperation[],
-  at: number,
-) {
-  const nodes = [first[1]];
-  if (first[2] !== 0) return nodes;
-  for (
-    let op = ordered[at + 1];
-    op?.[0] === 2 &&
-    op[2] === 0 &&
-    op[3] === first[3] &&
-    op[4] === nodes[nodes.length - 1] &&
-    op[5] === 0;
-    op = ordered[at + nodes.length]
-  )
-    nodes.push(op[1]);
-  return nodes;
-}
-
-/** A run of moves from `first`, of `nodes`, as a row (see above). */
-function moveRunRowOf(first: MoveNodes, nodes: string[], batch: Batch) {
-  return trimmed([
-    2,
-    nodes.map((node) => refOf(node, batch)),
-    refOf(first[3], batch),
-    refOf(first[4], batch),
-    refOf(first[5], batch),
-  ]);
-}
-
 /** A draft as it travels (see the format above). */
 export function encodeOperations(draft: DraftOperations): Operations {
   const head = headOf(draft);
   const batch = batchOf(head);
   const ordered = draft[0];
   const patch = patchRowOf(draft[1], batch);
-  const rows: Json[] = [];
-  for (let i = 0; i < ordered.length; i++) {
-    const op = ordered[i]!;
-    if (op[0] === 0) {
-      const counted = isCounted(op[1], nextId(batch));
-      rows.push(insertRowOf(op, counted, batch));
-      batch.after = op[3];
-      if (counted) countTo(batch, op[1][op[1].length - 1]![0]);
-      else for (const [id] of op[1]) raise(batch, id, 1);
-      continue;
-    }
-    if (op[0] !== 4) {
-      const moved = op[0] === 2 ? moveRunOf(op, ordered, i) : [];
-      if (op[0] === 2 && moved.length > 1) {
-        rows.push(moveRunRowOf(op, moved, batch));
-        i += moved.length - 1;
-      } else rows.push(rowOf(op, batch));
-      continue;
-    }
-    // Where its letters start, if not where expected, and those of the
-    // inserts after it that go in its row (see the format above).
-    let starts = startOf(op[1], nextId(batch), batch);
-    const place = placeOf(op, batch);
-    let text = op[2];
-    let last: InsertLetters = op;
-    let run = ordered[i + 1];
-    raise(batch, op[1], text.length);
-    while (continues(op, last, run)) {
-      const after = idAfter(last[1], last[2].length);
-      starts += `:${last[2].length},${startOf(run[1], after, batch)}`;
-      raise(batch, run[1], run[2].length);
-      text += run[2];
-      last = run;
-      run = ordered[++i + 1];
-    }
-    rows.push(`${starts === "" ? "" : `${starts}>`}${place}|${text}`);
-    batch.next = idAfter(last[1], last[2].length);
+  const only = ordered.length === 1 && !patch ? ordered[0]! : undefined;
+  // One row without its brackets (see the format).
+  if (only && only[0] !== 4) {
+    const isDelete = only[0] === 1 || only[0] === 5;
+    if (isDelete && only[1] === head && only[2] === 0)
+      return only[0] === 1 ? [head, 1] : [head];
+    return [head, ...rowOf(only, batch)];
   }
+  const rows: [string, ...OperationsRow[]] = [head];
+  for (const op of ordered)
+    rows.push(op[0] === 4 ? letterRowOf(op, batch) : rowOf(op, batch));
   if (patch) rows.push(patch);
-  return flattened(head, rows);
-}
-
-/**
- * How many items a row that is not the state patch has with its trailing
- * zeros (see the format above).
- */
-function lengthOf(row: readonly Json[]) {
-  const tag = row[0];
-  if (tag === 1 || tag === 5) return 3;
-  if (tag === 0) return 5;
-  if (tag === 2) return isList(row[1]) ? 5 : 6;
-  return isList(row[1]) ? 5 : 4;
-}
-
-/**
- * A batch of `rows` after `head` (see the format above): the last row, and
- * each row that has no trailing zeros, without their brackets.
- */
-function flattened(head: string, rows: readonly Json[]): Operations {
-  const items: [string, ...Json[]] = [head];
-  const lastIndex = rows.length - 1;
-  for (let index = 0; index <= lastIndex; index++) {
-    const row = rows[index]!;
-    if (!isList(row)) {
-      items.push(row);
-      continue;
-    }
-    // Flat, a row before another would write its zeros, each of two
-    // characters (`0,`), as many as the brackets take or more.
-    // A row longer than its tag says (a move next to a letter) too.
-    if (row[0] !== PATCH && lengthOf(row) < row.length) items.push(row);
-    else if (index < lastIndex && lengthOf(row) > row.length) items.push(row);
-    else if (
-      index === lastIndex &&
-      (row[0] === 1 || row[0] === 5) &&
-      row.length === 2 &&
-      row[1] === 1
-    ) {
-      // A delete of the head's node alone, last, leaves the node out, and
-      // a batch that only deletes the head's letter is the head alone.
-      if (row[0] === 1 || index > 0) items.push(row[0]);
-    } else items.push(...row);
-  }
-  return items;
+  return rows;
 }
 
 /** The most nodes a batch may insert, so that a broken one cannot hang. */
 const MAX_BATCH_NODES = 1_000_000;
 
-/** Whether the nodes of an insert are written without their ids. */
-const isTypes = (nodes: Json | undefined) =>
-  !isList(nodes) || typeof nodes[0] === "string";
-
 /** Whether a part of a batch is a list. */
 const isList = (part: Json | undefined): part is readonly Json[] =>
   Array.isArray(part);
+
+/** Whether a row of a batch is a list, as a row is. */
+const isRow = (row: string | OperationsRow | undefined): row is OperationsRow =>
+  Array.isArray(row);
+
+/** Whether a batch is one row without its brackets (see the format above). */
+const isFlat = (
+  operations: Operations,
+): operations is Exclude<Operations, readonly [string, ...OperationsRow[]]> =>
+  typeof operations[1] === "number";
 
 /** A batch that does not follow the format above. */
 const invalid = (why: string) => new Error(`Invalid operations: ${why}.`);
@@ -749,26 +527,14 @@ function countNodes(batch: Batch, more: number) {
     throw invalid(`it inserts more than ${MAX_BATCH_NODES} nodes`);
 }
 
-/**
- * The whole id of `ref` (see `refOf`). Only a `chained` node may be a step
- * from the node of the step before.
- */
-function nodeOf(ref: Json | undefined, batch: Batch, chained = true): string {
+/** The whole id of `ref` (see `refOf`). */
+function nodeOf(ref: Json | undefined, batch: Batch): string {
   if (typeof ref === "string") return ownId(ref);
-  const { base, last } = batch;
+  const { base } = batch;
   if (typeof ref === "number" && base >= 0 && Number.isInteger(ref)) {
-    const stepping = chained && last >= 0;
-    // From the head, or, once the batch steps, a zigzag (see `refOf`).
-    let clock = base + ref - (ref > 0 ? 1 : 0);
-    const near = ref - (batch.top - base) - 1;
-    if (stepping && ref < 0) clock = last + unzigzag(-1 - ref);
-    else if (stepping && near >= 0)
-      clock = near % 2 === 0 ? batch.top + near / 2 : base - (near + 1) / 2;
-    if (ref !== 0 && clock >= 0 && clock <= MAX_CLOCK) {
-      // A node far below the head starts the steps.
-      if (ref < 0 && (stepping || (chained && ref <= -FAR))) batch.last = clock;
+    const clock = ref > 0 ? base + ref - 1 : base + ref;
+    if (ref !== 0 && clock >= 0 && clock <= MAX_CLOCK)
       return batch.prefix + numberToBase64(clock);
-    }
   }
   throw invalid(`${JSON.stringify(ref)} is not a node of the head's session`);
 }
@@ -777,24 +543,11 @@ function nodeOf(ref: Json | undefined, batch: Batch, chained = true): string {
  * The whole id of a node or letter of a string row: a whole id has a `.`,
  * anything else is a number (see `nodeOf`).
  */
-function refIn(ref: string, batch: Batch, index: number, chained = true) {
+function refIn(ref: string, batch: Batch, index: number) {
   if (ref.includes(".")) return ownId(ref);
   if (!/^-?\d+$/.test(ref))
     throw invalid(`its row ${index} names '${ref}', which is not a node`);
-  return nodeOf(Number(ref), batch, chained);
-}
-
-/** A `prev` or `next` of a letter row (see `anchorOf`). */
-function anchorIn(ref: string, batch: Batch, index: number) {
-  if (ref.startsWith(".")) {
-    if (batch.session === "")
-      throw invalid(`its row ${index} names '${ref}' before a session`);
-    return ownId(batch.session + ref.slice(1));
-  }
-  const id = refIn(ref, batch, index);
-  // A whole id: the session of the `.clock` after it.
-  if (ref.includes(".")) batch.session = id.slice(0, id.lastIndexOf(".") + 1);
-  return id;
+  return nodeOf(Number(ref), batch);
 }
 
 /**
@@ -820,18 +573,12 @@ function quotedIn(text: string, index: number) {
 }
 
 /**
- * Adds to `ordered` the inserts of letters of the string row `row` (the
- * `index`th of the batch), whose letters are the next ones of the count
- * unless it says where they start (see `placeOf`).
+ * The insert of letters of the string row `row` (the `index`th of the batch),
+ * whose letters are the next ones of the count unless it says where they start
+ * (see `letterRowOf`).
  */
-function readLetters(
-  row: string,
-  index: number,
-  batch: Batch,
-  ordered: OrderedOperation[],
-) {
-  let expected = nextId(batch);
-  // A node named by a JSON string (see `placeOf`) is read first, and
+function readLetters(row: string, index: number, batch: Batch): InsertLetters {
+  // A node named by a JSON string (see `textNodeOf`) is read first, and
   // left as `"` in the row: it can have the characters that split a row.
   // Neither `@` nor `|` is in what comes before it.
   let quoted = "";
@@ -844,102 +591,54 @@ function readLetters(
   const bar = row.indexOf("|");
   if (bar < 0) throw invalid(`its row ${index} is not an operation`);
   const text = row.slice(bar + 1);
-  let anchors = row.slice(0, bar);
-  const start = anchors.indexOf(">");
-  // Where each run starts, with the length of each but the last.
-  const starts = start < 0 ? [""] : anchors.slice(0, start).split(",");
-  anchors = anchors.slice(start + 1);
-  // The first run of a row at the start of a text has no `prev`.
-  let prev = "";
-  let next: string | 0 = 0;
-  // The node and key of the text of a row at its start.
-  let textKey: TextRef | undefined;
-  // The clock of `prev` when the row leaves out `next` (see the loop), else -1.
-  let prevClock = -1;
+  const start = row.slice(0, bar).indexOf(">");
+  const expected = nextId(batch);
+  const first = start < 0 ? expected : refIn(row.slice(0, start), batch, index);
+  const clock = clockOf(first);
+  if (text === "" || clock < 0 || clock + text.length - 1 > MAX_CLOCK)
+    throw invalid(`its row ${index} does not insert letters of a session`);
+  batch.next = idAfter(first, text.length);
+  const anchors = row.slice(start + 1, bar);
   const named = anchors.indexOf("@");
   const comma = anchors.indexOf(",", named);
   if (named >= 0) {
-    // `next` is read before the node, as `placeOf` writes them.
-    const before = anchors.slice(0, named);
-    if (before !== "" && before !== "+") next = anchorIn(before, batch, index);
-    const ref = anchors.slice(named + 1, comma < 0 ? anchors.length : comma);
+    // At the start of a text.
+    const ref = anchors.slice(named + 1, comma < 0 ? undefined : comma);
     let node: string | 0 = 0;
     if (ref === '"') node = quoted;
     else if (ref !== "0") node = refIn(ref, batch, index);
     const key = comma < 0 ? undefined : anchors.slice(comma + 1);
-    textKey = [node, keyIn(key, batch, index)];
-    if (before === "+") {
-      // The letter made right after the node.
-      if (node === 0 || clockOf(node) < 0 || clockOf(node) >= MAX_CLOCK)
-        throw invalid(`its row ${index} has no letter after '${node}'`);
-      next = idAfter(node, 1);
-    }
-  } else if (comma < 0) {
-    // `next` left out: the letter made right after `prev`, or the end of the
-    // text if that is the row's own first letter (see below).
-    prev = anchorIn(anchors, batch, index);
-    prevClock = clockOf(prev);
-    if (prevClock < 0 || prevClock >= MAX_CLOCK)
-      throw invalid(`its row ${index} has no letter after '${prev}'`);
-  } else {
-    const before = anchors.slice(0, comma);
+    const before = anchors.slice(0, named);
+    const next = before === "" ? 0 : refIn(before, batch, index);
+    return [4, first, text, [node, keyIn(key, batch, index)], 0, next];
+  }
+  if (comma >= 0) {
+    const prev = refIn(anchors.slice(0, comma), batch, index);
     const after = anchors.slice(comma + 1);
-    if (before === "")
-      throw invalid(`its row ${index} has no letter before its letters`);
-    prev = anchorIn(before, batch, index);
-    if (after !== "0") next = anchorIn(after, batch, index);
+    const next = after === "0" ? 0 : refIn(after, batch, index);
+    return [4, first, text, 0, prev, next];
   }
-  let at = 0;
-  for (let i = 0; i < starts.length; i++) {
-    let ref = starts[i]!;
-    let length = text.length - at;
-    if (i < starts.length - 1) {
-      const colon = ref.indexOf(":");
-      const count = ref.slice(colon + 1);
-      if (colon < 0 || !/^\d+$/.test(count) || Number(count) >= length)
-        throw invalid(`its row ${index} has a run without its length`);
-      length = Number(count);
-      ref = ref.slice(0, colon);
-    }
-    const first = ref === "" ? expected : refIn(ref, batch, index, false);
-    const clock = clockOf(first);
-    if (length < 1 || clock < 0 || clock + length - 1 > MAX_CLOCK)
-      throw invalid(`its row ${index} does not insert letters of a session`);
-    const letters = text.slice(at, at + length);
-    // A letter is never its own neighbour: a left out `next` that would be
-    // the row's first letter is the end of the text, and stays `0`. The
-    // clocks are compared first, so typing at the end builds no id.
-    if (
-      i === 0 &&
-      prevClock >= 0 &&
-      !(clock === prevClock + 1 && sameSession(prev, first))
-    )
-      next = idAfter(prev, 1);
-    ordered.push(
-      i === 0 && textKey
-        ? [4, first, letters, textKey, 0, next]
-        : [4, first, letters, 0, prev, next],
-    );
-    raise(batch, first, length);
-    // The next run goes right after this one.
-    prev = idAfter(first, length - 1);
-    expected = idAfter(first, length);
-    at += length;
-  }
-  batch.next = expected;
+  // `next` left out: the letter made right after `prev`, or the end of the
+  // text if that is the row's own first letter.
+  const prev = refIn(anchors, batch, index);
+  const prevClock = clockOf(prev);
+  if (prevClock < 0 || prevClock >= MAX_CLOCK)
+    throw invalid(`its row ${index} has no letter after '${prev}'`);
+  const next = follows(prev, first) ? 0 : idAfter(prev, 1);
+  return [4, first, text, 0, prev, next];
 }
 
 /**
  * The key of a text that a row names, or the last one that the batch named
  * if the row leaves it out (see the format above).
  */
-function keyIn(named: Json | undefined, batch: Batch, index: number) {
+function keyIn(named: string | undefined, batch: Batch, index: number) {
   if (named === undefined) {
     if (batch.key === undefined)
       throw invalid(`its row ${index} names a text before a key`);
     return batch.key;
   }
-  return (batch.key = ownKey(named as string));
+  return (batch.key = ownKey(named));
 }
 
 /** Like `nodeOf`, but `0` or a left out node (none) is `0`. */
@@ -1030,149 +729,92 @@ function readTypes(types: Json | undefined, index: number, batch: Batch) {
   return nodes;
 }
 
-/**
- * Adds to `ordered` the insert of nodes of the row that starts at `row[at]`
- * (the `index`th of the batch), and returns where the next row starts.
- */
-function readInsert(
-  row: readonly Json[],
-  at: number,
-  index: number,
-  batch: Batch,
-  ordered: OrderedOperation[],
-) {
-  const list = row[at + 1];
-  const counted = isTypes(list);
-  if (isList(list) && list.length === 0)
-    throw invalid(`its row ${index} is not an operation`);
-  const nodes =
-    isList(list) && !counted
-      ? readNodes(list, index, batch)
-      : readTypes(list, index, batch);
-  const parent = idOf(row[at + 2], batch);
-  const prev = idOf(row[at + 3], batch);
-  const next = idOf(row[at + 4], batch);
-  ordered.push([0, nodes, parent, prev, next]);
-  batch.after = prev;
-  if (counted) countTo(batch, nodes[nodes.length - 1]![0]);
-  else for (const [id] of nodes) raise(batch, id, 1);
-  return at + 5;
-}
-
 /** A text that a move names (see `textRefOf`). */
 function textIn(ref: Json | undefined, batch: Batch, index: number): TextRef {
-  if (
-    !isList(ref) ||
-    ref.length > 2 ||
-    (ref.length === 2 && typeof ref[1] !== "string")
-  )
+  if (!isList(ref) || ref.length > 2)
     throw invalid(`its row ${index} is not an operation`);
-  return [idOf(ref[0], batch), keyIn(ref[1], batch, index)];
+  const key = ref[1];
+  if (key !== undefined && typeof key !== "string")
+    throw invalid(`its row ${index} is not an operation`);
+  return [idOf(ref[0], batch), keyIn(key, batch, index)];
 }
 
 /**
- * Adds to `ordered` the move of letters of the row that starts at `row[at]`
- * (the `index`th of the batch), and returns where the next row starts.
- */
-function readMoveLetters(
-  row: readonly Json[],
-  at: number,
-  index: number,
-  batch: Batch,
-  ordered: OrderedOperation[],
-  bracketed: boolean,
-) {
-  let cursor = at + 1;
-  let oldParent: TextRef | undefined;
-  if (isList(row[cursor])) oldParent = textIn(row[cursor++], batch, index);
-  const start = idOf(row[cursor++], batch);
-  const end = idOf(row[cursor++], batch);
-  const parent = textIn(row[cursor++], batch, index);
-  if (!oldParent) {
-    // The text left out (see the format above).
-    if (batch.after === undefined)
-      throw invalid(`its row ${index} does not name a text`);
-    oldParent = [batch.after, parent[1]];
-  }
-  // Only a row in brackets can have them (see the format above).
-  const prev = bracketed ? idOf(row[cursor++], batch) : 0;
-  const next = bracketed ? idOf(row[cursor++], batch) : 0;
-  ordered.push([6, oldParent, start, end, parent, prev, next]);
-  return cursor;
-}
-
-/**
- * Adds to `ordered` the operation of the row that starts at `row[at]` (the
- * `index`th of the batch), and returns where the next row starts.
+ * The operation of the row that starts at `row[at]` (the `index`th of the
+ * batch) and takes the rest of `row`.
  */
 function readRow(
-  row: readonly Json[],
+  row: readonly (Json | undefined)[],
   at: number,
   index: number,
   batch: Batch,
-  ordered: OrderedOperation[],
-  bracketed: boolean,
-): number {
+): OrderedOperation {
   const tag = row[at];
   const second = row[at + 1];
-  switch (tag) {
-    case 0:
-      return readInsert(row, at, index, batch, ordered);
-    case 1:
-    case 5: {
-      // The head's node is left out when it is alone.
-      const first = row.length === at + 1 ? 1 : second;
-      ordered.push([tag, nodeOf(first, batch), idOf(row[at + 2], batch)]);
-      return at + 3;
-    }
-    case 2: {
-      if (!isList(second)) {
-        ordered.push([
-          2,
-          nodeOf(second, batch),
-          idOf(row[at + 2], batch),
-          idOf(row[at + 3], batch),
-          idOf(row[at + 4], batch),
-          idOf(row[at + 5], batch),
-        ]);
-        return at + 6;
-      }
-      // A run of moves (see the format above).
-      if (second.length < 2)
-        throw invalid(`its row ${index} is not an operation`);
-      const nodes = second.map((ref) => nodeOf(ref, batch));
-      const parent = idOf(row[at + 2], batch);
-      let prev: string | 0 = idOf(row[at + 3], batch);
-      let next: string | 0 = idOf(row[at + 4], batch);
-      for (const node of nodes) {
-        ordered.push([2, node, 0, parent, prev, next]);
-        prev = node;
-        next = 0;
-      }
-      return at + 5;
-    }
-    case 6:
-      return readMoveLetters(row, at, index, batch, ordered, bracketed);
-    default:
+  let op: OrderedOperation;
+  // How many items the row may have.
+  let length: number;
+  if (tag === 0) {
+    if (isList(second) && second.length === 0)
       throw invalid(`its row ${index} is not an operation`);
-  }
+    const isTypes = !isList(second) || typeof second[0] === "string";
+    const nodes = isTypes
+      ? readTypes(second, index, batch)
+      : readNodes(second, index, batch);
+    const prev = idOf(row[at + 3], batch);
+    op = [0, nodes, idOf(row[at + 2], batch), prev, idOf(row[at + 4], batch)];
+    batch.after = prev;
+    if (isTypes) batch.counted = nodes[nodes.length - 1]![0];
+    length = 5;
+  } else if (tag === 1 || tag === 5) {
+    op = [tag, nodeOf(second, batch), idOf(row[at + 2], batch)];
+    length = 3;
+  } else if (tag === 2) {
+    op = [
+      2,
+      nodeOf(second, batch),
+      idOf(row[at + 2], batch),
+      idOf(row[at + 3], batch),
+      idOf(row[at + 4], batch),
+      idOf(row[at + 5], batch),
+    ];
+    length = 6;
+  } else if (tag === 6) {
+    // The text that its letters are in, if not left out (see the format).
+    const oldParent = isList(second)
+      ? textIn(second, batch, index)
+      : batch.after;
+    if (oldParent === undefined)
+      throw invalid(`its row ${index} does not name a text`);
+    const from = isList(second) ? at + 2 : at + 1;
+    const parent = textIn(row[from + 2], batch, index);
+    op = [
+      6,
+      isList(oldParent) ? oldParent : [oldParent, parent[1]],
+      idOf(row[from], batch),
+      idOf(row[from + 1], batch),
+      parent,
+      idOf(row[from + 3], batch),
+      idOf(row[from + 4], batch),
+    ];
+    length = from + 5 - at;
+  } else throw invalid(`its row ${index} is not an operation`);
+  if (row.length > at + length)
+    throw invalid(`its row ${index} has items after its operation`);
+  return op;
 }
 
 /** The state patch of a patch row (see the format above). */
-function readPatch(
-  row: readonly Json[],
-  from: number,
-  batch: Batch,
-): StatePatch {
-  // Without its first node, the head's node (see `patchRowOf`).
-  const headFirst = (row.length - from - 1) % 3 === 2;
-  if (!headFirst && (row.length - from - 1) % 3 !== 0)
+function readPatch(row: readonly Json[], batch: Batch): StatePatch {
+  // Without its first node, the head's (see `patchRowOf`): the tag's place
+  // stands for it.
+  const from = (row.length - 1) % 3 === 2 ? 0 : 1;
+  if ((row.length - from) % 3 !== 0)
     throw invalid("its state patch is not triples of node, key and value");
   const patch: StatePatch = new Map();
   let last = 0;
-  for (let at = headFirst ? from : from + 1; at < row.length; at += 3) {
-    // The tag's place stands for the head's node.
-    let ref = at === from ? 1 : row[at];
+  for (let at = from; at < row.length; at += 3) {
+    let ref = at === 0 ? 1 : row[at];
     const key = row[at + 1];
     const value = row[at + 2]!;
     if (typeof key !== "string")
@@ -1180,7 +822,7 @@ function readPatch(
     ownKey(key);
     if (!isList(ref)) {
       if (typeof ref === "number") last = ref += last;
-      patchOf(patch, nodeOf(ref, batch, false))[key] = value;
+      patchOf(patch, nodeOf(ref, batch))[key] = value;
       continue;
     }
     // A run: a value for each node from the first on, in its session.
@@ -1188,7 +830,7 @@ function readPatch(
       throw invalid("its state patch has a run that is not a node and a count");
     let start = ref[0];
     if (typeof start === "number") last = start += last;
-    const first = nodeOf(start, batch, false);
+    const first = nodeOf(start, batch);
     const firstDot = first.lastIndexOf(".");
     const session = first.slice(0, firstDot + 1);
     const clock = clockAt(first, firstDot);
@@ -1217,31 +859,24 @@ export function decodeOperations(operations: Operations): DraftOperations {
     );
   const batch = batchOf(head);
   const ordered: OrderedOperation[] = [];
-  // The head alone deletes its letter (see the format above).
-  if (operations.length === 1 && head !== "") ordered.push([5, head, 0]);
   let patch: StatePatch = new Map();
-  for (let at = 1, index = 1; at < operations.length; index++) {
-    const tag = operations[at];
-    if (typeof tag === "string") {
-      readLetters(tag, index, batch, ordered);
-      at++;
-      continue;
-    }
-    // The state patch is the last row: the rest of the batch, or in its
-    // brackets, as any row can be (see the format above).
-    if (tag === PATCH || (isList(tag) && tag[0] === PATCH)) {
-      if (tag === PATCH) patch = readPatch(operations, at, batch);
-      else if (at === operations.length - 1 && isList(tag))
-        patch = readPatch(tag, 0, batch);
-      else throw invalid("its state patch is not the last row");
-      break;
-    }
-    if (isList(tag)) {
-      // A row in its brackets (see the format above).
-      if (readRow(tag, 0, index, batch, ordered, true) < tag.length)
-        throw invalid(`its row ${index} has items after its operation`);
-      at++;
-    } else at = readRow(operations, at, index, batch, ordered, false);
+  if (isFlat(operations)) {
+    // One row without its brackets, or `1` alone (see the format above).
+    if (operations.length === 2 && operations[1] === 1)
+      ordered.push([1, nodeOf(1, batch), 0]);
+    else ordered.push(readRow(operations, 1, 1, batch));
+    return [ordered, patch];
+  }
+  // The head alone deletes its letter (see the format above).
+  if (operations.length === 1 && head !== "")
+    ordered.push([5, nodeOf(1, batch), 0]);
+  for (let index = 1; index < operations.length; index++) {
+    const row = operations[index];
+    if (typeof row === "string") ordered.push(readLetters(row, index, batch));
+    else if (!isRow(row)) throw invalid(`its row ${index} is not an operation`);
+    else if (row[0] === PATCH && index === operations.length - 1)
+      patch = readPatch(row, batch);
+    else ordered.push(readRow(row, 0, index, batch));
   }
   return [ordered, patch];
 }

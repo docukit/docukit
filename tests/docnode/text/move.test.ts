@@ -135,13 +135,13 @@ describe("rows of a move", () => {
     // after, with the key of the text it moves to.
     expect(operations.slice(1)).toStrictEqual([
       [0, "p", 0, -11],
-      ...[6, -6, 0, [1, "body"]],
+      [6, -6, 0, [1, "body"]],
     ]);
     // All the new node has goes back after "a", then the node, the head, is
     // deleted.
     expect(inverseOperations.slice(1)).toStrictEqual([
       [6, [1, "body"], 0, 0, [-11], -7],
-      1,
+      [1, 1],
     ]);
   });
 
@@ -152,7 +152,7 @@ describe("rows of a move", () => {
     const { operations } = eventOf(doc, () => backspace(next));
     expect(operations.slice(1)).toStrictEqual([
       [6, [1, "body"], 0, 0, [-11], -7],
-      1,
+      [1, 1],
     ]);
   });
 
@@ -165,17 +165,17 @@ describe("rows of a move", () => {
     // "bc" between "e" and "f"; back between "a" and "d". The head is the
     // paragraph, made right before "a".
     expect(operations.slice(1)).toStrictEqual([
-      [6, [1, "body"], 3, 4, [1], 6, 7],
+      ...[6, [1, "body"], 3, 4, [1], 6, 7],
     ]);
     expect(inverseOperations.slice(1)).toStrictEqual([
-      [6, [1, "body"], 3, 4, [1], 2, 5],
+      ...[6, [1, "body"], 3, 4, [1], 2, 5],
     ]);
     // One letter is the first and the last one.
     const one = batchOf(doc, () => body.moveTo(2, 1, body, 1));
-    expect(one.slice(1)).toStrictEqual([[6, [1, "body"], 6, 6, [1], 2, 5]]);
+    expect(one.slice(1)).toStrictEqual([...[6, [1, "body"], 6, 6, [1], 2, 5]]);
     // The last letter, "f", to the start, before "a".
     const last = batchOf(doc, () => body.moveTo(5, 1, body, 0));
-    expect(last.slice(1)).toStrictEqual([[6, [1, "body"], 7, 0, [1], 0, 2]]);
+    expect(last.slice(1)).toStrictEqual([...[6, [1, "body"], 7, 0, [1], 0, 2]]);
   });
 
   test("after an insert, a split leaves out its text if it is the insert's `prev`, with the key it names", () => {
@@ -195,8 +195,8 @@ describe("rows of a move", () => {
     });
     expect(batch.slice(1)).toStrictEqual([
       [0, "pair", 0, -5],
-      ...[6, -2, 0, [1, "a"]],
-      ...[6, [-5], -3, 0, [1, "b"]],
+      [6, -2, 0, [1, "a"]],
+      [6, [-5], -3, 0, [1, "b"]],
     ]);
     const replica = Doc.fromJSON({ ...config, id: doc.root.id }, before);
     replica.applyOperations(batch);
@@ -211,7 +211,7 @@ describe("rows of a move", () => {
       [0, [["b.5", "p"]], 0, "b.1"],
       [6, 0, 0, ["b.5", "body"]],
       [6, 2, 3, [0], "b.7"],
-      ...[6, 4, 0, ["b.5"]],
+      [6, 4, 0, ["b.5"]],
     ];
     expect(decode(rows)[0]).toStrictEqual([
       [0, [["b.5", "p"]], 0, "b.1", 0],
@@ -226,7 +226,7 @@ describe("rows of a move", () => {
       "a.0",
       [6, [0, "body"], 1, 2, [1], "b.2", "b.3"],
       [6, ["b.1", "other"], 1, 0, ["x,y"], 0, "b.3"],
-      ...[6, [1, "body"], 0, 2, [1, "other"]],
+      [6, [1, "body"], 0, 2, [1, "other"]],
       [6, [1, "body"], 0, 0, [0], 3],
     ];
     const ordered: DraftRows = [
@@ -236,17 +236,8 @@ describe("rows of a move", () => {
       [6, ["a.0", "body"], 0, 0, [0, "body"], "a.2", 0],
     ];
     expect(decode(rows)[0]).toStrictEqual(ordered);
-    // Written again, they are the same operations, flat where they can be.
+    // Written again, they are the same operations.
     expect(decode(mergeOperations(rows))[0]).toStrictEqual(ordered);
-  });
-
-  test("a flat row has no letter next to it: what follows is another row", () => {
-    expect(
-      decode(["a.0", ...[6, [1, "body"], 2, 0, [0]], 1, 1])[0],
-    ).toStrictEqual([
-      [6, ["a.0", "body"], "a.1", 0, [0, "body"], 0, 0],
-      [1, "a.0", 0],
-    ]);
   });
 
   test("a batch that only moves letters of the root has no head", () => {

@@ -684,10 +684,82 @@ export function patchOf(patch: StatePatch, id: string) {
 export type DraftOperations = readonly [OrderedOperation[], StatePatch];
 
 /**
+ * A node in a batch: a number is a node of the head's session, by its
+ * clock's distance from the head's (see `wire.ts`); a string is a whole node
+ * id. `0` is none: the root as a parent, or no sibling.
+ */
+export type NodeRef = string | number;
+
+/**
  * A batch of operations as it travels and is stored: plain JSON, read on its
  * own. See `wire.ts`.
  */
-export type Operations = readonly [head: string, ...items: Json[]];
+export type Operations =
+  | readonly [head: string, ...rows: OperationsRow[]]
+  /** A batch of one row that is not a state patch, without its brackets. */
+  | readonly [head: string, ...row: OrderedRow]
+  /** A batch that only deletes the head's node. */
+  | readonly [head: string, op: 1];
+
+export type OperationsRow = OrderedRow | PatchRow | LetterRow;
+
+/**
+ * An insert of letters (see `wire.ts`): `"prev,next|text"`, `"prev|text"`
+ * or `"@node,key|text"`, after `"N>"` when its letters start elsewhere.
+ */
+export type LetterRow = string;
+
+/** A row that is not an insert of letters or the state patch. */
+export type OrderedRow =
+  | readonly [
+      op: 0,
+      nodes:
+        | string
+        | readonly (string | readonly [node: NodeRef, type: string])[],
+      parent?: NodeRef,
+      prev?: NodeRef,
+      next?: NodeRef,
+    ]
+  | readonly [op: 1, start: NodeRef, end?: NodeRef]
+  | readonly [
+      op: 2,
+      start: NodeRef,
+      end?: NodeRef,
+      parent?: NodeRef,
+      prev?: NodeRef,
+      next?: NodeRef,
+    ]
+  | readonly [op: 5, start: NodeRef, end?: NodeRef]
+  | readonly [
+      op: 6,
+      oldParent: TextRefRow,
+      start: NodeRef,
+      end: NodeRef,
+      parent: TextRefRow,
+      prev?: NodeRef,
+      next?: NodeRef,
+    ]
+  /** A move of letters that leaves out the text they are in. */
+  | readonly [
+      op: 6,
+      start: NodeRef,
+      end: NodeRef,
+      parent: TextRefRow,
+      prev?: NodeRef,
+      next?: NodeRef,
+    ];
+
+/** A text in a row, which can leave out the last key its batch named. */
+export type TextRefRow =
+  | readonly [node: NodeRef]
+  | readonly [node: NodeRef, key: string];
+
+/**
+ * The state patch, always the last row: `[3, node, key, value, ...]`, a
+ * triple per key a node changed, or `[node, count], key, values` for a key
+ * set on a run of nodes. It leaves out a first node that is the head's.
+ */
+export type PatchRow = readonly [op: 3, ...entries: Json[]];
 
 /** Concatenates drafts (see `mergeOperations`). */
 export function mergeDrafts(...drafts: DraftOperations[]): DraftOperations {
