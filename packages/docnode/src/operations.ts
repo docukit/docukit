@@ -186,6 +186,11 @@ function insertRows(
   prev: DocNode | undefined,
   next: DocNode | undefined,
 ) {
+  // A node that this transaction deleted and inserts again is old: it is as
+  // if it moved from a parent that is not new.
+  const { deleted } = doc["_diff"];
+  if (deleted.size > 0 && nodes.some((node) => deleted.has(node["_id"] ?? "")))
+    addMovedInto(parent, doc.root);
   // A new parent is deleted as a whole: its children need no undo.
   const undo = !isAllNew(parent);
   for (let start = 0; start < nodes.length; ) {

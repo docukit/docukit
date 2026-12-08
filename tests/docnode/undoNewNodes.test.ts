@@ -1,5 +1,5 @@
 import { type Doc, type DocNode } from "@docukit/docnode";
-import { describe, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { Box, Paragraph, textDoc } from "./text/utils.js";
 import { checkUndoManager } from "./utils.js";
 
@@ -92,5 +92,26 @@ describe("the undo of a transaction that moves", () => {
       doc.forceCommit();
       change(doc, a, b);
     });
+  });
+
+  // Not with `checkUndoManager`: the change event of a node that is deleted
+  // and inserted again is not the same when its undo is redone.
+  test("a node into a new one, by deleting it and inserting it again", () => {
+    const doc = textDoc({
+      undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
+    });
+    const a = paragraph(doc, "abc");
+    doc.root.append(a, paragraph(doc, "def"));
+    doc.forceCommit();
+    const before = doc.toJSON();
+    const box = newBox(doc.root);
+    a.delete();
+    box.append(a);
+    doc.forceCommit();
+    const after = doc.toJSON();
+    doc.undoManager.undo();
+    expect(doc.toJSON()).toStrictEqual(before);
+    doc.undoManager.redo();
+    expect(doc.toJSON()).toStrictEqual(after);
   });
 });
