@@ -442,7 +442,7 @@ describe("undoManager", () => {
       ...before,
       undoStack: [...before.undoStack, ...before.redoStack],
       // A run of one node, which the format writes as a single entry.
-      redoStack: [{ operations: ["s.0", 0, [[1, "text", 1]]], meta: {} }],
+      redoStack: [{ operations: ["s.0", 0, [[1, "1text"]]], meta: {} }],
     };
     let error: unknown;
     try {

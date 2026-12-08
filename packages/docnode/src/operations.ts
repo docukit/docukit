@@ -697,7 +697,9 @@ export type NodeRef = string | number;
 export type Operations =
   | readonly [head: string, ...rows: OperationsRow[]]
   /** A batch of one row that is not a state patch, without its brackets. */
-  | readonly [head: string, ...row: OrderedRow];
+  | readonly [head: string, ...row: OrderedRow]
+  /** A batch that only deletes the head's node. */
+  | readonly [head: string, op: 1];
 
 export type OperationsRow = OrderedRow | PatchRow | LetterRow;
 
@@ -713,12 +715,7 @@ export type OrderedRow =
       op: 0,
       nodes:
         | string
-        | readonly (
-            | string
-            | readonly [type: string, count: number]
-            | readonly [node: NodeRef, type: string]
-            | readonly [node: NodeRef, type: string, count: number]
-          )[],
+        | readonly (string | readonly [node: NodeRef, type: string])[],
       parent?: NodeRef,
       prev?: NodeRef,
       next?: NodeRef,
@@ -735,18 +732,32 @@ export type OrderedRow =
   | readonly [op: 5, start: NodeRef, end?: NodeRef]
   | readonly [
       op: 6,
-      oldParent: readonly [node: NodeRef, key: string],
+      oldParent: TextRefRow,
       start: NodeRef,
       end: NodeRef,
-      parent: readonly [node: NodeRef, key: string],
+      parent: TextRefRow,
+      prev?: NodeRef,
+      next?: NodeRef,
+    ]
+  /** A move of letters that leaves out the text they are in. */
+  | readonly [
+      op: 6,
+      start: NodeRef,
+      end: NodeRef,
+      parent: TextRefRow,
       prev?: NodeRef,
       next?: NodeRef,
     ];
 
+/** A text in a row, which can leave out the last key its batch named. */
+export type TextRefRow =
+  | readonly [node: NodeRef]
+  | readonly [node: NodeRef, key: string];
+
 /**
  * The state patch, always the last row: `[3, node, key, value, ...]`, a
  * triple per key a node changed, or `[node, count], key, values` for a key
- * set on a run of nodes.
+ * set on a run of nodes. It leaves out a first node that is the head's.
  */
 export type PatchRow = readonly [op: 3, ...entries: Json[]];
 
