@@ -555,14 +555,12 @@ export function humanReadableOperations(doc: Doc, changeEvent: ChangeEvent) {
           break;
         }
         case 4:
-          humanReadableOperations.push(`INSERT LETTERS: ${operation[4]}`);
+          humanReadableOperations.push(`INSERT LETTERS: ${operation[2]}`);
           break;
         case 5:
           humanReadableOperations.push("DELETE LETTERS");
           break;
         case 6:
-        case 7:
-        case 8:
           humanReadableOperations.push("MOVE LETTERS");
           break;
         default:
@@ -773,26 +771,22 @@ export function checkUndoManager(
           expect(start).not.toBe(end);
           break;
         }
-        case 6:
-        case 7:
-        case 8: {
+        case 6: {
           // MOVE LETTERS
-          const [, first, last, prev, next, node] = op;
-          expect(first).toMatch(DOCNODE_ID());
-          if (last !== 0) expect(last).toMatch(DOCNODE_ID());
-          if (prev !== 0) expect(prev).toMatch(DOCNODE_ID());
-          if (next !== 0) expect(next).toMatch(DOCNODE_ID());
-          if (node) expect(node).toMatch(DOCNODE_ID());
-          expect(first).not.toBe(last);
+          const [, oldParent, start, end, parent, prev, next] = op;
+          for (const id of [oldParent[0], start, end, parent[0], prev, next])
+            if (id !== 0) expect(id).toMatch(DOCNODE_ID());
           break;
         }
         case 4: {
           // INSERT LETTERS
-          const [, first, prev, next, letters] = op;
-          expect(first).toMatch(DOCNODE_ID());
-          if (prev !== 0) expect(prev).toMatch(DOCNODE_ID());
-          if (next !== 0) expect(next).toMatch(DOCNODE_ID());
+          const [, start, letters, parent, prev, next] = op;
+          expect(start).toMatch(DOCNODE_ID());
           expect(letters).not.toBe("");
+          // With a letter before them, they do not name their text.
+          expect(parent === 0).toBe(prev !== 0);
+          for (const id of [parent && parent[0], prev, next])
+            if (id !== 0) expect(id).toMatch(DOCNODE_ID());
           break;
         }
         default:

@@ -8,7 +8,11 @@ import {
 } from "lexical";
 
 import { $createLexicalNode, LexicalDocNode } from "./lexicalDocNode.js";
-import { $recordNormalized, type Normalized } from "./normalization.js";
+import {
+  $recordNormalized,
+  $isHidden,
+  type Normalized,
+} from "./normalization.js";
 import type { KeyBinding } from "./types.js";
 
 /**
@@ -56,6 +60,8 @@ export function initializeEditorFromDoc(
           if (!child.is(LexicalDocNode))
             throw new Error("Expected child to be a LexicalDocNode");
           const lexicalNode = $createLexicalNode(child);
+          if ($isElementNode(lexicalNode) && $isHidden(child, lexicalNode))
+            return;
           lexicalKeyToDocNodeId.set(lexicalNode.getKey(), child.id);
           docNodeIdToLexicalKey.set(child.id, lexicalNode.getKey());
 
@@ -71,7 +77,9 @@ export function initializeEditorFromDoc(
 
       processChildren(doc.root, root);
     },
-    { discrete: true, tag: COLLABORATION_TAG },
+    // Without transforms, as remote changes: the document has what those of
+    // its authors' editors did, and the editor shows the document.
+    { discrete: true, skipTransforms: true, tag: COLLABORATION_TAG },
   );
   offNormalized();
 

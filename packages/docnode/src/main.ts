@@ -52,7 +52,7 @@ import {
 import { decodeTime, ulid } from "ulid";
 import { UndoManager } from "./undoManager.js";
 import { decodeOperations } from "./wire.js";
-import type { Letters, Splice } from "./text.js";
+import type { Letters, Splice, TextState } from "./text.js";
 
 /** Where a node keeps its document (see `DocNode.doc`). */
 const DOC: unique symbol = Symbol("doc");
@@ -718,6 +718,8 @@ export class Doc {
   protected _letters: Letters | undefined;
   /** The changes of each text in the transaction (see `text.ts`). */
   protected _textChanges: Map<DocNode, Map<string, Splice[]>> | undefined;
+  /** The texts that got letters of others in the transaction (see `text.ts`). */
+  protected _movedInto: Set<TextState> | undefined;
   /**
    * The ids `session.clock` of this document's session: of its nodes, unless
    * a generator without `extractTime` makes them, and of the letters of its
@@ -886,6 +888,25 @@ export class Doc {
 
   getNodeById(docNodeId: string): DocNode | undefined {
     return this._nodeMap.get(docNodeId);
+  }
+
+  /**
+   * Where the letter of `id` (see `TextMethods.idAt`) is now: the node and
+   * the key of its text, and its index there. It follows the letter when it
+   * moves to another text. `undefined` if the letter is not in the document
+   * (deleted, or never received).
+   *
+   * @example
+   * ```ts
+   * // A cursor after the letter at 4, kept while other people type.
+   * const after = p.state.body.idAt(4);
+   * // ...later
+   * const letter = doc.getLetterById(after);
+   * const cursor = letter && letter.index + 1;
+   * ```
+   */
+  getLetterById(id: string) {
+    return this._textEngine?.letter(this, id);
   }
 
   // TODO: Subdocs. This is not implemented yet
@@ -1160,6 +1181,7 @@ export class Doc {
     this._inverseOperations = [[], new Map()];
     this._transactionFlags = {};
     this._textChanges = undefined;
+    this._movedInto = undefined;
     this._diff = {
       deleted: new Map(),
       inserted: new Set(),
@@ -1464,6 +1486,7 @@ export class Doc {
     const sessions = nodes ? readStoredSessions(nodes[7]) : [];
     // The index in `NodeIds` of each stored session.
     const nodeIds = this._nodeIds;
+    nodeIds?.avoid(sessions);
     const sessionIndexes = sessions.map(
       (session) => nodeIds?.register(session) ?? -1,
     );

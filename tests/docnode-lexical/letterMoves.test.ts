@@ -22,6 +22,7 @@ import {
   nodeOperationsSent,
   paragraphsOf,
   serverOrder,
+  serverOrders,
   sync,
   update,
   type Peer,
@@ -200,6 +201,42 @@ describe("letters that go to another text node keep their ids", () => {
     format(a!, [0, 0], 1, 3, "bold");
     sync([a!, b!]);
     expectBoth([a!, b!], ["a😀b😀c"]);
+  });
+});
+
+describe("text nodes that two people split at the same time", () => {
+  /** Toggles `type` on the letters from `start` to `end` of the text node. */
+  const formatAt =
+    (start: number, end: number, type: TextFormatType = "bold") =>
+    (peer: Peer) =>
+      format(peer, [0, 0], start, end, type);
+
+  // THE RANGE RULE: the letters that the second person moves or deletes must
+  // still be in their text. If the first one moved them, nothing happens: the
+  // second person repeats the edit. The letters never change their order.
+  test("keep the format of the second person if its letters are still in their text", () => {
+    expect(
+      serverOrders("ABCDEF", formatAt(1, 2), formatAt(3, 4, "italic")),
+    ).toStrictEqual([
+      ["A", "B{1}", "CDEF"],
+      ["A", "B{1}", "C", "D{2}", "EF"],
+    ]);
+  });
+
+  test("of letters that both format keep the format of the first person", () => {
+    const bold = formatAt(8, 15);
+    const italic = formatAt(11, 19, "italic");
+    expect(serverOrders("Revenue grew 4% in Q3.", bold, italic)).toStrictEqual([
+      ["Revenue ", "grew 4%{1}", " in Q3."],
+      ["Revenue gre", "w 4% in {2}", "Q3."],
+    ]);
+  });
+
+  test("a delete of letters that the other person formatted before does nothing", () => {
+    const remove = (peer: Peer) => deleteAt(peer, 4, 13);
+    expect(
+      serverOrders("The Peritext editor", remove, formatAt(5, 11)),
+    ).toStrictEqual([["The editor"], ["The P", "eritex{1}", "t editor"]]);
   });
 });
 

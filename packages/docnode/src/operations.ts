@@ -326,6 +326,45 @@ export const onMoveRange = (
   });
 };
 
+/**
+ * The nodes from `startId` to `endId` (`0`: `startId` alone), if the last one
+ * is the first one or a later sibling of it. Else there is no such range, and
+ * the operation does nothing: THE RANGE RULE (see `onApplyOperations`). It is
+ * checked before anything changes: an error would undo the operations before
+ * it too (see `withTransaction`).
+ */
+function nodesBetween(doc: Doc, startId: string, endId: string | 0) {
+  const start = doc.getNodeById(startId);
+  const end = doc.getNodeById(endId || startId);
+  if (!start?.parent) return undefined;
+  const nodes = new Set<DocNode>();
+  for (let node: DocNode | undefined = start; node; node = node.next) {
+    nodes.add(node);
+    if (node === end) return { start, end, nodes };
+  }
+  return undefined;
+}
+
+/**
+ * Applies the operations of a batch, in order.
+ *
+ * THE RANGE RULE: an operation with a range (a delete or a move, of nodes or
+ * of letters) applies to all of it, or does nothing.
+ *
+ * - Nodes (`1`, `2`): `end` is `start`, or a later sibling of it.
+ * - Letters (`5`, `6`): `end` is `start`, or after it in the same parent, which
+ *   is a `text()`. For a move, the one it says (`oldParent`), where a `start`
+ *   of `0` is the start of that text, and an `end` of `0` is its end.
+ *
+ * A range has what is between its ends when the operation is applied.
+ *
+ * Other replicas can break a range before the operation arrives: they move
+ * one end to another parent, or split the text (Enter, a format). The
+ * operation then does nothing, and the rest of the batch applies. A range
+ * never goes over several parents or several texts, not even over those of
+ * sibling nodes: DocNode does not know that they were one, and moving the
+ * pieces left texts in another order.
+ */
 export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
   // Up to the length it has now, like `forEach`: an abort applies the inverse
   // batch, and applying it adds to that same batch.
@@ -360,16 +399,13 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         if (parent) doc["_insertRange"](parent, "append", nodes);
         break;
       case 1:
-        const start = doc.getNodeById(operation[1]);
-        if (!start) break;
-        try {
-          start.to(doc.getNodeById(operation[2] || operation[1])!).delete();
-        } catch {}
+        const deleted = nodesBetween(doc, operation[1], operation[2]);
+        if (deleted) deleted.start.to(deleted.end).delete();
         break;
       case 2:
-        const startNode = doc.getNodeById(operation[1]);
-        const endNode = doc.getNodeById(operation[2] || operation[1]);
-        if (!startNode || !endNode) break;
+        const moved = nodesBetween(doc, operation[1], operation[2]);
+        if (!moved) break;
+        const range = moved.start.to(moved.end);
         // A move is a delete plus an insert. Like an insert, it is dropped
         // when its new parent was deleted by a concurrent change, so the range
         // ends up deleted. Otherwise an anchor deleted concurrently falls back
@@ -383,12 +419,20 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         const nextNode = operation[5]
           ? doc.getNodeById(operation[5])
           : undefined;
-        try {
-          if (!parentNode) startNode.to(endNode).delete();
-          else if (prevNode) startNode.to(endNode).move(prevNode, "after");
-          else if (nextNode) startNode.to(endNode).move(nextNode, "before");
-          else startNode.to(endNode).move(parentNode, "append");
-        } catch {}
+        if (!parentNode) {
+          range.delete();
+          break;
+        }
+        const target = prevNode ?? nextNode ?? parentNode;
+        // Not into itself: another replica moved the target into the range.
+        if (
+          moved.nodes.has(target) ||
+          target.ancestors().find((node) => moved.nodes.has(node))
+        )
+          break;
+        if (prevNode) range.move(prevNode, "after");
+        else if (nextNode) range.move(nextNode, "before");
+        else range.move(parentNode, "append");
         break;
       case 4:
         doc["_textEngine"]?.insert(doc, operation);
@@ -397,8 +441,6 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
         doc["_textEngine"]?.delete(doc, operation[1], operation[2]);
         break;
       case 6:
-      case 7:
-      case 8:
         doc["_textEngine"]?.move(doc, operation);
         break;
     }
@@ -521,7 +563,19 @@ const copyDeletedToDiff = (node: DocNode) => {
   }
 };
 
-export type InsertOperation = [
+// The operations, one type for each, whose first item is its number (see
+// the table in `wire.ts`). `3`, the state patch, is not one of them: it is
+// apart from the ordered operations (see `StatePatch`).
+//
+// A letter or a node is its id. As a node, `0` is the root; as a neighbour
+// (`prev`, `next`), it is none; and as the end of a range, it is the one that
+// starts it, alone.
+
+/**
+ * An insert of nodes into `parent`, right after `prev`, or if it is gone
+ * right before `next`.
+ */
+export type InsertNodes = [
   operation: 0,
   nodes: [id: string, type: string][],
   parent: string | 0,
@@ -529,10 +583,11 @@ export type InsertOperation = [
   next: string | 0,
 ];
 
-type DeleteOperation = [operation: 1, start: string, end: string | 0];
+/** A delete of the nodes from `start` to `end`. */
+type DeleteNodes = [operation: 1, start: string, end: string | 0];
 
-/** A move of nodes from `start` to `end` (`0`: `start` only). */
-type MoveOperation = [
+/** A move of the nodes from `start` to `end`, to a place as `InsertNodes`. */
+export type MoveNodes = [
   operation: 2,
   start: string,
   end: string | 0,
@@ -541,88 +596,68 @@ type MoveOperation = [
   next: string | 0,
 ];
 
-/** A delete of the letters from `first` to `last` (see `text.ts`). */
-type LettersDeleteOperation = [operation: 5, first: string, last: string | 0];
+/** A text, the parent of its letters: its node (`0` is the root) and its key. */
+export type TextRef = [node: string | 0, key: string];
 
 /**
- * A move of the letters from `first` to `last` (`0`: `first` only, see
- * `text.ts`): right after `prev`, or if it is gone right before `next`. With
- * `key`, to the start of the text of that key of `node` (`0` for the root).
- * `7` moves the letters at the end of their text: with the letters after
- * `last` in its text (see `partsOf`). `8` moves a whole text: also with the
- * letters before `first` in its text. Both name that text, the `sourceKey`
- * of `source`, as it was when the move was made.
+ * An insert of `text`, whose letters (see `text.ts`) take the clocks from
+ * `start` on, into `parent`: right after `prev`, or if it is gone right before
+ * `next`, or if it is gone too at the start of `parent`. With a `prev`, which
+ * says the text, `parent` is `0`.
  */
-export type LettersMoveOperation =
-  | [
-      operation: 6,
-      first: string,
-      last: string | 0,
-      prev: string,
-      next: string | 0,
-    ]
-  | [
-      operation: 6,
-      first: string,
-      last: string | 0,
-      prev: 0,
-      next: 0,
-      node: string | 0,
-      key: string,
-    ]
-  | [
-      operation: 7 | 8,
-      first: string,
-      last: string | 0,
-      prev: string,
-      next: string | 0,
-      node: undefined,
-      key: undefined,
-      source: string | 0,
-      sourceKey: string,
-    ]
-  | [
-      operation: 7 | 8,
-      first: string,
-      last: string | 0,
-      prev: 0,
-      next: 0,
-      node: string | 0,
-      key: string,
-      source: string | 0,
-      sourceKey: string,
-    ];
-
-/**
- * An insert of letters (see `text.ts`): `text`, whose letters take the
- * clocks from `first` on, right after `prev`, or if it is gone right before
- * `next` (`0` for none). With `key`, at the start of the text of that key of
- * `node` (`0` for the root): right before `next`, the letter that was first,
- * wherever it is now, or at the start of that text if it is gone or `0`.
- */
-export type TextOperation =
-  | [operation: 4, first: string, prev: string, next: string | 0, text: string]
+export type InsertLetters =
   | [
       operation: 4,
-      first: string,
+      start: string,
+      text: string,
+      parent: 0,
+      prev: string,
+      next: string | 0,
+    ]
+  | [
+      operation: 4,
+      start: string,
+      text: string,
+      parent: TextRef,
       prev: 0,
       next: string | 0,
-      text: string,
-      node: string | 0,
-      key: string,
     ];
 
+/**
+ * A delete of the letters from `start` to `end` (`0` is `start` alone).
+ * Nothing if they are not in one text: THE RANGE RULE (see
+ * `onApplyOperations`).
+ */
+type DeleteLetters = [operation: 5, start: string, end: string | 0];
+
+/**
+ * A move of the letters from `start` to `end` of the text `oldParent` to the
+ * text `parent`: right after `prev`, or if it is gone right before `next`, or
+ * if it is gone too to the start of `parent`. A `start` of `0` is the start of
+ * `oldParent`, and an `end` of `0` is its end. Nothing if they are not both in
+ * `oldParent`: THE RANGE RULE (see `onApplyOperations`).
+ */
+export type MoveLetters = [
+  operation: 6,
+  oldParent: TextRef,
+  start: string | 0,
+  end: string | 0,
+  parent: TextRef,
+  prev: string | 0,
+  next: string | 0,
+];
+
 export type OrderedOperation =
-  | InsertOperation
-  | DeleteOperation
-  | MoveOperation
-  | TextOperation
-  | LettersDeleteOperation
-  | LettersMoveOperation;
+  | InsertNodes
+  | DeleteNodes
+  | MoveNodes
+  | InsertLetters
+  | DeleteLetters
+  | MoveLetters;
 
 // TODO: not implemented yet
-// type ChangeTypeOperation = [
-//   operation: 3,
+// type ChangeType = [
+//   operation: number,
 //   type: string,
 //   start: string,
 //   end: string | 0,
@@ -662,7 +697,9 @@ export type NodeRef = string | number;
 export type Operations =
   | readonly [head: string, ...rows: OperationsRow[]]
   /** A batch of one row that is not a state patch, without its brackets. */
-  | readonly [head: string, ...row: OrderedRow];
+  | readonly [head: string, ...row: OrderedRow]
+  /** A batch that only deletes the head's node. */
+  | readonly [head: string, op: 1];
 
 export type OperationsRow = OrderedRow | PatchRow | LetterRow;
 
@@ -672,37 +709,13 @@ export type OperationsRow = OrderedRow | PatchRow | LetterRow;
  */
 export type LetterRow = string;
 
-/** A row that inserts, deletes or moves nodes, without its trailing zeros. */
+/** A row that is not an insert of letters or the state patch. */
 export type OrderedRow =
   | readonly [
       op: 0,
-      /** A count is a run of nodes made one after the other. */
-      nodes: readonly (
-        | readonly [node: NodeRef, type: string]
-        | readonly [node: NodeRef, type: string, count: number]
-      )[],
-      parent?: NodeRef,
-      prev?: NodeRef,
-      next?: NodeRef,
-    ]
-  /** One node, without the list. */
-  | readonly [
-      op: 0,
-      node: NodeRef,
-      type: string,
-      parent?: NodeRef,
-      prev?: NodeRef,
-      next?: NodeRef,
-    ]
-  /**
-   * New nodes whose ids continue the count of the batch, without them: a
-   * type for each, `[type, count]` for a run of a type, or one type alone.
-   */
-  | readonly [
-      op: 4,
-      types:
+      nodes:
         | string
-        | readonly (string | readonly [type: string, count: number])[],
+        | readonly (string | readonly [node: NodeRef, type: string])[],
       parent?: NodeRef,
       prev?: NodeRef,
       next?: NodeRef,
@@ -716,45 +729,35 @@ export type OrderedRow =
       prev?: NodeRef,
       next?: NodeRef,
     ]
-  | readonly [op: 5, first: NodeRef, last?: NodeRef]
+  | readonly [op: 5, start: NodeRef, end?: NodeRef]
   | readonly [
       op: 6,
-      first: NodeRef,
-      last?: NodeRef,
+      oldParent: TextRefRow,
+      start: NodeRef,
+      end: NodeRef,
+      parent: TextRefRow,
       prev?: NodeRef,
       next?: NodeRef,
     ]
-  /** A move of letters to the start of the text of `key` of `node`. */
+  /** A move of letters that leaves out the text they are in. */
   | readonly [
       op: 6,
-      first: NodeRef,
-      last: NodeRef,
-      text: readonly [node: NodeRef, key: string],
-    ]
-  /**
-   * `7`: letters at the end of their text, `8`: a whole text (see
-   * `LettersMoveOperation`), with that text as `"node,key"` first.
-   */
-  | readonly [
-      op: 7 | 8,
-      source: string,
-      first: NodeRef,
-      last?: NodeRef,
+      start: NodeRef,
+      end: NodeRef,
+      parent: TextRefRow,
       prev?: NodeRef,
       next?: NodeRef,
-    ]
-  | readonly [
-      op: 7 | 8,
-      source: string,
-      first: NodeRef,
-      last: NodeRef,
-      text: readonly [node: NodeRef, key: string],
     ];
+
+/** A text in a row, which can leave out the last key its batch named. */
+export type TextRefRow =
+  | readonly [node: NodeRef]
+  | readonly [node: NodeRef, key: string];
 
 /**
  * The state patch, always the last row: `[3, node, key, value, ...]`, a
  * triple per key a node changed, or `[node, count], key, values` for a key
- * set on a run of nodes.
+ * set on a run of nodes. It leaves out a first node that is the head's.
  */
 export type PatchRow = readonly [op: 3, ...entries: Json[]];
 

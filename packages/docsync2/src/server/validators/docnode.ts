@@ -4,23 +4,26 @@ import * as v from "valibot";
 /** A node: a number (of the batch head's session), a whole id, or `0`. */
 const nodeRefSchema = v.union([v.string(), v.pipe(v.number(), v.integer())]);
 
-const insertedNodesSchema = v.array(
-  v.union([
-    v.tuple([nodeRefSchema, v.string()]),
-    v.tuple([nodeRefSchema, v.string(), v.pipe(v.number(), v.integer())]),
-  ]),
-);
+const integerSchema = v.pipe(v.number(), v.integer());
+
+/** The nodes of an insert: with their ids, or their types alone. */
+const insertedNodesSchema = v.union([
+  v.string(),
+  v.array(
+    v.union([
+      v.string(),
+      v.tuple([v.string(), integerSchema]),
+      v.tuple([nodeRefSchema, v.string()]),
+      v.tuple([nodeRefSchema, v.string(), integerSchema]),
+    ]),
+  ),
+]);
 
 /** A row that inserts, deletes or moves nodes, or inserts letters (see `Operations` in `@docukit/docnode`). */
 const orderedRowSchema = v.union([
   v.pipe(
     v.tupleWithRest([v.literal(0), insertedNodesSchema], nodeRefSchema),
     v.maxLength(5),
-  ),
-  // One node, without the list.
-  v.pipe(
-    v.tupleWithRest([v.literal(0), nodeRefSchema, v.string()], nodeRefSchema),
-    v.maxLength(6),
   ),
   v.pipe(
     v.tupleWithRest([v.literal(1), nodeRefSchema], nodeRefSchema),
@@ -36,34 +39,17 @@ const orderedRowSchema = v.union([
     v.maxLength(3),
   ),
   v.pipe(
-    v.tupleWithRest([v.literal(6), nodeRefSchema], nodeRefSchema),
-    v.maxLength(5),
-  ),
-  // Into the empty text of a key of a node.
-  v.tuple([
-    v.literal(6),
-    nodeRefSchema,
-    nodeRefSchema,
-    v.tuple([nodeRefSchema, v.string()]),
-  ]),
-  // New nodes whose ids the batch counts: their types, or one type.
-  v.pipe(
     v.tupleWithRest(
       [
-        v.literal(4),
-        v.union([
-          v.string(),
-          v.array(
-            v.union([
-              v.string(),
-              v.tuple([v.string(), v.pipe(v.number(), v.integer())]),
-            ]),
-          ),
-        ]),
+        v.literal(6),
+        v.tuple([nodeRefSchema, v.string()]),
+        nodeRefSchema,
+        nodeRefSchema,
+        v.tuple([nodeRefSchema, v.string()]),
       ],
       nodeRefSchema,
     ),
-    v.maxLength(5),
+    v.maxLength(7),
   ),
   // An insert of letters (see `text.ts` in `@docukit/docnode`).
   v.string(),

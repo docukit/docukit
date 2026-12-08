@@ -5,6 +5,7 @@
  * MIT License
  */
 
+import type { Doc } from "@docukit/docnode";
 import {
   BLUR_COMMAND,
   COMMAND_PRIORITY_EDITOR,
@@ -48,6 +49,8 @@ export function updatePresence(
  *
  * @param editor - The Lexical editor instance
  * @param keyBinding - The key mapping from syncLexicalWithDoc for converting between Lexical keys and DocNode IDs
+ * @param doc - The document of the editor: each point of a selection also has
+ *   the letters around it (see `PresenceSelection`), sent and read.
  * @param presenceOptions - Optional presence options. When setPresence is provided, local selection is synced.
  *   When user is provided, outgoing presence is enriched with name and color.
  * @returns Cleanup function to unbind, or undefined if no setPresence is provided
@@ -55,6 +58,7 @@ export function updatePresence(
 export function syncPresence(
   editor: LexicalEditor,
   keyBinding: KeyBinding,
+  doc: Doc,
   presenceOptions?: syncLexicalWithDocPresenceOptions,
 ): (() => void) | undefined {
   const { setPresence: rawSetPresence, user } = presenceOptions ?? {};
@@ -95,6 +99,7 @@ export function syncPresence(
     cursorsContainer,
     cursors: new Map(),
     keyBinding,
+    doc,
   };
 
   const editorHasFocus = (): boolean => {
@@ -122,7 +127,7 @@ export function syncPresence(
       // selection hasn't changed. For example, when pressing enter
       // at the beginning of a non-empty paragraph.
       editorState.read(() => {
-        syncSelectionToPresence(keyBinding, setPresence);
+        syncSelectionToPresence(doc, keyBinding, setPresence);
       });
     },
   );
@@ -131,7 +136,7 @@ export function syncPresence(
     FOCUS_COMMAND,
     () => {
       editor.getEditorState().read(() => {
-        syncSelectionToPresence(keyBinding, setPresence);
+        syncSelectionToPresence(doc, keyBinding, setPresence);
       });
       return false;
     },
@@ -177,11 +182,21 @@ function areSelectionsEqual(
   if (!a || !b) return a === b;
 
   return (
-    a.anchor.key === b.anchor.key &&
-    a.anchor.offset === b.anchor.offset &&
-    a.focus.key === b.focus.key &&
-    a.focus.offset === b.focus.offset &&
+    arePointsEqual(a.anchor, b.anchor) &&
+    arePointsEqual(a.focus, b.focus) &&
     a.name === b.name &&
     a.color === b.color
+  );
+}
+
+function arePointsEqual(
+  a: PresenceSelection["anchor"],
+  b: PresenceSelection["anchor"],
+): boolean {
+  return (
+    a.key === b.key &&
+    a.offset === b.offset &&
+    a.prev === b.prev &&
+    a.next === b.next
   );
 }
