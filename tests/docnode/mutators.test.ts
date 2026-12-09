@@ -13,6 +13,7 @@ import {
   assertError,
 } from "./utils.js";
 import { type DocNode, Doc, defineNode, string } from "@docukit/docnode";
+import { config, paragraph, textDoc } from "./text/utils.js";
 
 // For a node inserted in the call that throws: it has no id before the call.
 const ALREADY_EXISTS =
@@ -78,6 +79,74 @@ describe("mixed operations", () => {
       );
       assertDoc(doc, ["1"]);
     });
+  });
+
+  test("delete, insert and delete again in the same update", () => {
+    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    checkUndoManager(2, doc, () => {
+      const [node1, node2] = text(doc, "1", "2");
+      doc.root.append(node1!, node2!);
+      doc.forceCommit();
+      updateAndListen(
+        doc,
+        () => {
+          node1!.delete();
+          node2!.append(node1!);
+          node2!.delete();
+        },
+        (changeEvent) => {
+          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+            operations: [
+              "DELETE: from 1 to 1",
+              "INSERT: undefined --> 1 <-- undefined | PARENT: 2",
+              "DELETE: from 2 to 2",
+            ],
+            inverseOperations: [
+              "INSERT: undefined --> 2 <-- undefined | PARENT: ROOT",
+              "INSERT: undefined --> 1 <-- undefined | PARENT: 2",
+              "DELETE: from 1 to 1",
+              "INSERT: undefined --> 1 <-- 2 | PARENT: ROOT",
+              'UPDATE: {"1":{"value":"1"},"2":{"value":"2"}}',
+            ],
+            diff: {
+              deleted: {
+                1: ["text", { value: "1" }],
+                2: ["text", { value: "2" }],
+              },
+              inserted: new Set(),
+              moved: new Set(),
+              updated: new Set(),
+            },
+          });
+        },
+      );
+      assertDoc(doc, []);
+    });
+  });
+
+  // Not with `checkUndoManager`: the undo of a replica has one more row,
+  // which deletes letters that the undo deletes anyway.
+  test("delete, insert and delete again a node with a text", () => {
+    const doc = textDoc();
+    const node1 = paragraph(doc, "abc");
+    node1.state.title.set("title");
+    const node2 = paragraph(doc, "def");
+    doc.forceCommit();
+    const replica = Doc.fromJSON({ ...config, id: doc.root.id }, doc.toJSON());
+    replica.forceCommit();
+    const deleted: unknown[] = [];
+    for (const each of [doc, replica])
+      each.onChange(({ diff }) =>
+        deleted.push(diff.deleted.get(node1.id)?.toJSON()[2]),
+      );
+    doc.onChange(({ operations }) => replica.applyOperations(operations));
+    node1.delete();
+    node2.append(node1);
+    node2.delete();
+    doc.forceCommit();
+    replica.forceCommit();
+    const values = { body: "abc", title: "title" };
+    expect(deleted).toStrictEqual([values, values]);
   });
 
   test("delete and insert in the same update node with children", () => {
