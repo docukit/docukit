@@ -89,25 +89,20 @@ describe("a node in a node that is not in the document", () => {
     });
   });
 
-  // Not with `checkUndoManager`: a replica's event has `a1` deleted without
-  // its value, as for any node deleted, inserted and deleted again.
   test("leaves a deleted node, and is deleted with the node it went to", () => {
     const doc = createTextDocWithUndo();
-    const [a1] = text(doc, "a1");
-    const a = parentOf(doc, "a", a1!);
-    const [b] = text(doc, "b");
-    doc.root.append(a, b!);
-    doc.forceCommit();
-    a.delete();
-    b!.append(a1!);
-    b!.delete();
-    doc.root.append(a);
-    doc.forceCommit();
-    assertDoc(doc, ["a"]);
-    doc.undoManager.undo();
-    assertDoc(doc, ["a", "__a1", "b"]);
-    doc.undoManager.redo();
-    assertDoc(doc, ["a"]);
+    checkUndoManager(2, doc, () => {
+      const [a1] = text(doc, "a1");
+      const a = parentOf(doc, "a", a1!);
+      const [b] = text(doc, "b");
+      doc.root.append(a, b!);
+      doc.forceCommit();
+      a.delete();
+      b!.append(a1!);
+      b!.delete();
+      doc.root.append(a);
+      assertDoc(doc, ["a"]);
+    });
   });
 
   test("cannot be inserted inside itself", () => {
