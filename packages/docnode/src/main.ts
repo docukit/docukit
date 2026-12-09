@@ -963,6 +963,23 @@ export class Doc {
       // One pass per node and its descendants: inserting many nodes at once
       // (pasting, importing) costs the same per node as inserting one.
       for (const node of nodes) this._checkInsertable(node);
+      // A node that is not in the document can be inside one of the nodes.
+      if (!target["_isAttached"]())
+        for (let node: DocNode | undefined = target; node; node = node.parent)
+          if (nodes.includes(node))
+            throw new Error("A node cannot be inserted inside itself");
+      // A node in a node that is not in the document (a new or a deleted one)
+      // leaves it, as with the DOM's `appendChild`. A deleted node still
+      // names the parent and siblings it had: it is no longer among them.
+      for (const node of nodes) {
+        const { parent, prev } = node;
+        if (
+          parent &&
+          !parent["_isAttached"]() &&
+          (prev ? prev.next : parent.first) === node
+        )
+          detachRange(node, node);
+      }
       switch (position) {
         case "append": {
           const attached = target["_isAttached"]();
