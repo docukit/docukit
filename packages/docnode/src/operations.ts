@@ -249,13 +249,16 @@ function copyInsertedToDiff(node: DocNode) {
     diff.deleted.delete(node.id);
     (doc["_reinserted"] ??= new Map()).set(node.id, deleted);
     diff.moved.add(node.id);
-    doc["_diff"].updated.add(node.id);
   } else {
     diff.inserted.add(node.id);
   }
   // [#4GOSK]
   const jsonState = node["_stateJson"](false);
-  if (!isObjectEmpty(jsonState)) doc["_operations"][1].set(node.id, jsonState);
+  if (!isObjectEmpty(jsonState)) {
+    doc["_operations"][1].set(node.id, jsonState);
+    // Inserted again, it is updated only if a replica needs its values.
+    if (deleted) diff.updated.add(node.id);
+  }
   const textKeys = doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
   if (textKeys)
     doc["_textEngine"]!.attach(node, textKeys, doc["_operations"][0]);

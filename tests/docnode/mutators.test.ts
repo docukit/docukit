@@ -13,7 +13,7 @@ import {
   assertError,
 } from "./utils.js";
 import { type DocNode, Doc, defineNode, string } from "@docukit/docnode";
-import { config, paragraph, textDoc } from "./text/utils.js";
+import { Box, config, paragraph, textDoc } from "./text/utils.js";
 
 // For a node inserted in the call that throws: it has no id before the call.
 const ALREADY_EXISTS =
@@ -200,6 +200,22 @@ describe("mixed operations", () => {
       );
       assertDoc(doc, []);
     });
+  });
+
+  test("delete and insert again a node without values only moves it", () => {
+    const doc = textDoc();
+    doc.forceCommit();
+    const updated: boolean[] = [];
+    doc.onChange(({ diff }) => updated.push(diff.updated.size > 0));
+    checkUndoManager(2, doc, () => {
+      const box = doc.createNode(Box);
+      doc.root.append(box);
+      paragraph(doc, "ab");
+      doc.forceCommit();
+      box.delete();
+      doc.root.append(box);
+    });
+    expect(updated).toStrictEqual([false, false]);
   });
 
   // Not with `checkUndoManager`: the undo of a replica has one more row,
