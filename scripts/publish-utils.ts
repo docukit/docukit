@@ -24,6 +24,24 @@ export const resolveReleaseTag = (
   return releaseTag;
 };
 
+/** UTC date and time as `YYYYMMDDHHmmss`, so later canaries sort higher. */
+export const canaryStamp = (date: Date) =>
+  date.toISOString().replace(/\D/g, "").slice(0, 14);
+
+/**
+ * A stable version gets the next patch (`0.4.1` -> `0.4.2-canary.<stamp>`).
+ * A prerelease keeps its release (`0.4.1-alpha.4` -> `0.4.1-canary.<stamp>`).
+ * Either way the canary sorts above the current version and below the next
+ * stable one.
+ */
+export const canaryVersion = (version: string, stamp: string) => {
+  const match = /^(\d+)\.(\d+)\.(\d+)(-.+)?$/.exec(version);
+  if (!match) throw new Error(`cannot make a canary from version ${version}`);
+  const [, major, minor, patch, prerelease] = match;
+  const canaryPatch = prerelease ? Number(patch) : Number(patch) + 1;
+  return `${major}.${minor}.${canaryPatch}-canary.${stamp}`;
+};
+
 const expectedVersion = (spec: string) => spec.slice(spec.lastIndexOf("@") + 1);
 
 const defaultWait = (delayMs: number): Promise<void> =>

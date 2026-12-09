@@ -47,3 +47,7 @@ Releases are driven end-to-end by the `/release` skill in Claude Code. From a cl
 ```
 
 The skill walks you through every step: creating the release branch, running `pnpm bump`, sanity-checking the bump, drafting the changelog, reviewing, and opening the PR. Merging the resulting `chore: release v<version>` PR into `main` triggers the GitHub Actions workflow that publishes to npm and creates the GitHub release.
+
+### Canary
+
+To share what is on `main` before a release, run **Actions → Canary → Run workflow**. It publishes every public package as `<version>-canary.<UTC date and time>` under the npm `canary` tag (`npm i @docukit/docnode@canary`) and deploys the docs of that commit to https://canary.docukit.dev, with a banner. Nothing is committed, and `latest` and https://docukit.dev do not change.

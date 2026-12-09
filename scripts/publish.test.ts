@@ -1,5 +1,34 @@
 import { describe, expect, test } from "vitest";
-import { resolveReleaseTag, verifyPublishedSpecs } from "./publish-utils.ts";
+import {
+  canaryStamp,
+  canaryVersion,
+  resolveReleaseTag,
+  verifyPublishedSpecs,
+} from "./publish-utils.ts";
+
+describe("canary versions", () => {
+  const stamp = canaryStamp(new Date("2026-12-08T15:30:45.123Z"));
+
+  test("the stamp is the UTC date and time", () => {
+    expect(stamp).toBe("20261208153045");
+  });
+
+  test("a stable version moves to the next patch", () => {
+    expect(canaryVersion("0.4.1", stamp)).toBe("0.4.2-canary.20261208153045");
+  });
+
+  test("a prerelease keeps its release", () => {
+    expect(canaryVersion("0.4.1-alpha.4", stamp)).toBe(
+      "0.4.1-canary.20261208153045",
+    );
+  });
+
+  test("rejects a version that is not semver", () => {
+    expect(() => canaryVersion("next", stamp)).toThrow(
+      "cannot make a canary from version next",
+    );
+  });
+});
 
 describe("resolveReleaseTag", () => {
   test("reads the tag from a squash-merged release commit", () => {

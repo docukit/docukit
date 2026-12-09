@@ -1,0 +1,57 @@
+name: Canary
+
+# On demand only: Actions → Canary → Run workflow (any branch, usually main).
+on:
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: canary-publish
+      cancel-in-progress: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: "pnpm"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Update npm
+        run: npm install -g npm@latest
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages
+        run: pnpm exec turbo build --filter='!@docukit/docs'
+
+      - name: Publish canary to npm
+        id: publish
+        run: node scripts/publish-canary.ts
+
+      # Skipped when the canary on npm is already this commit.
+      # A Vercel project of its own: canary.docukit.dev is its production
+      # domain, so it is public and stable releases never move it.
+      - name: Deploy canary docs to Vercel
+        if: steps.publish.outputs.published == 'true'
+        env:
+          VERCEL_ORG_ID: team_fCh184rIrqEO1RmklNmEH6dR
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_CANARY_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          NEXT_PUBLIC_DOCS_CANARY: ${{ github.sha }}
+        run: |
+          npx vercel@51 pull --yes --environment=production
+          npx vercel@51 build --prod
+          npx vercel@51 deploy --prebuilt --prod
