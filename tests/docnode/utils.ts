@@ -497,13 +497,22 @@ export function init(
   });
 }
 
-export function humanReadableOperations(doc: Doc, changeEvent: ChangeEvent) {
+/**
+ * `changeEvent`, with each node as its `value`. The document and the event
+ * do not have the nodes that the transaction inserted and deleted: `gone`.
+ */
+export function humanReadableOperations(
+  doc: Doc,
+  changeEvent: ChangeEvent,
+  gone: DocNode[] = [],
+) {
   const { diff } = changeEvent;
   const id = (id: string | 0) => {
     if (!id) return "undefined";
     const ULID = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/;
     if (ULID.test(id)) return "ROOT";
-    const node = doc.getNodeById(id);
+    const node =
+      doc.getNodeById(id) ?? gone.find((goneNode) => goneNode["_id"] === id);
     if (!node) {
       const jsonState = diff.deleted.get(id)?.toJSON()[2];
       if (jsonState) {
