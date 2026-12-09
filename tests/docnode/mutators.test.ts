@@ -89,6 +89,21 @@ describe("a node in a node that is not in the document", () => {
     });
   });
 
+  test("leaves a deleted node, and the node it was in is deleted", () => {
+    const doc = createTextDocWithUndo();
+    checkUndoManager(2, doc, () => {
+      const [a1] = text(doc, "a1");
+      const a = parentOf(doc, "a", a1!);
+      const [b] = text(doc, "b");
+      doc.root.append(a, b!);
+      doc.forceCommit();
+      a1!.delete();
+      b!.insertAfter(a1!);
+      a.delete();
+      assertDoc(doc, ["b", "a1"]);
+    });
+  });
+
   test("leaves a deleted node, and is deleted with the node it went to", () => {
     const doc = createTextDocWithUndo();
     checkUndoManager(2, doc, () => {
