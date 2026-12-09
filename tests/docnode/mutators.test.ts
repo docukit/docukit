@@ -39,6 +39,89 @@ describe("base", () => {
   });
 });
 
+describe("a node in a node that is not in the document", () => {
+  /** A node with `children`, not in the document yet. */
+  const parentOf = (doc: Doc, value: string, ...children: DocNode[]) => {
+    const [node] = text(doc, value);
+    node!.append(...children);
+    return node!;
+  };
+
+  test("leaves a new node when it is inserted in another", () => {
+    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    checkUndoManager(1, doc, () => {
+      const [c1, c2] = text(doc, "c1", "c2");
+      const x = parentOf(doc, "x", c1!, c2!);
+      const y = parentOf(doc, "y", c1!);
+      doc.root.append(x, y);
+      assertDoc(doc, ["x", "__c2", "y", "__c1"]);
+    });
+  });
+
+  test("leaves a deleted node when it is inserted in another", () => {
+    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    checkUndoManager(2, doc, () => {
+      const [a1, a2] = text(doc, "a1", "a2");
+      const a = parentOf(doc, "a", a1!, a2!);
+      const [b] = text(doc, "b");
+      doc.root.append(a, b!);
+      doc.forceCommit();
+      a.delete();
+      b!.append(a1!);
+      doc.root.append(a);
+      assertDoc(doc, ["b", "__a1", "a", "__a2"]);
+    });
+  });
+
+  test("deleted before its parent is no longer in it", () => {
+    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    checkUndoManager(2, doc, () => {
+      const [p1, p2, p3] = text(doc, "p1", "p2", "p3");
+      const p = parentOf(doc, "p", p1!, p2!, p3!);
+      doc.root.append(p);
+      doc.forceCommit();
+      p1!.delete();
+      p3!.delete();
+      p.delete();
+      doc.root.append(p1!, p3!, p);
+      assertDoc(doc, ["p1", "p3", "p", "__p2"]);
+    });
+  });
+
+  // Not with `checkUndoManager`: a replica's event has `a1` deleted without
+  // its value, as for any node deleted, inserted and deleted again.
+  test("leaves a deleted node, and is deleted with the node it went to", () => {
+    const doc = createTextDocWithUndo();
+    const [a1] = text(doc, "a1");
+    const a = parentOf(doc, "a", a1!);
+    const [b] = text(doc, "b");
+    doc.root.append(a, b!);
+    doc.forceCommit();
+    a.delete();
+    b!.append(a1!);
+    b!.delete();
+    doc.root.append(a);
+    doc.forceCommit();
+    assertDoc(doc, ["a"]);
+    doc.undoManager.undo();
+    assertDoc(doc, ["a", "__a1", "b"]);
+    doc.undoManager.redo();
+    assertDoc(doc, ["a"]);
+  });
+
+  test("cannot be inserted inside itself", () => {
+    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const [c1, c2] = text(doc, "c1", "c2");
+    const x = parentOf(doc, "x", c1!);
+    const error = "A node cannot be inserted inside itself";
+    expect(() => c1!.append(x)).toThrowError(error);
+    expect(() => c1!.insertBefore(c1!)).toThrowError(error);
+    expect(() => c2!.insertAfter(c2!)).toThrowError(error);
+    expect(x.first).toBe(c1);
+    expect(c1!.first).toBeUndefined();
+  });
+});
+
 describe("mixed operations", () => {
   test("delete and insert in the same update", () => {
     const doc = new Doc({ type: "root", extensions: [TextExtension] });
