@@ -203,6 +203,13 @@ describe("letters that go to another text node keep their ids", () => {
     sync([a!, b!]);
     expectBoth([a!, b!], ["a😀b😀c"]);
   });
+
+  test("a format of half an emoji does not repeat its letters", () => {
+    const [a, b] = createTextPeers("😀abc");
+    format(a!, [0, 0], 0, 1, "bold");
+    sync([a!, b!]);
+    expectBoth([a!, b!], ["😀abc"]);
+  });
 });
 
 describe("text nodes that two people split at the same time", () => {

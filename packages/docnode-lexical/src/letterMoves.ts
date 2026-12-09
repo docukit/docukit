@@ -106,6 +106,7 @@ function $keepUnformatted({ doc, keyBinding, dirtyLeaves }: Update) {
       !$isTextNode(end) ||
       lexicalKeyToDocNodeId.has(end.getKey()) ||
       start.getTextContent() + end.getTextContent() !== docNode.state.t.get() ||
+      splitsPair(docNode.state.t.get(), start.getTextContentSize()) ||
       $hasTextPropsOf(start, docNode) ||
       !$hasTextPropsOf(end, docNode)
     )
