@@ -1,7 +1,7 @@
 import { type DocNode } from "@docukit/docnode";
 import { $getNodeByKey, $isTextNode, type NodeKey } from "lexical";
 
-import { LexicalDocNode } from "./lexicalDocNode.js";
+import { $hasTextPropsOf, LexicalDocNode } from "./lexicalDocNode.js";
 import type { KeyBinding } from "./types.js";
 
 // When Lexical splits a text node (formatting part of it, Enter in the
@@ -76,9 +76,47 @@ const MAX_MATCHES = 10_000;
  * letters move: then each text is written with the cursor diff.
  */
 export function $planLetterMoves(update: Update): LetterMoves | undefined {
-  const moves = plan($textChanges(update));
+  const ends = $keepUnformatted(update);
+  const moves = plan($textChanges(update), ends);
   if (!moves || !rekey(moves, update.keyBinding)) return moves;
-  return plan($textChanges(update));
+  return plan($textChanges(update), ends);
+}
+
+/**
+ * When Lexical formats the start of a text node, it keeps the start in the
+ * node and puts the end, which does not change, in a new node. The DocNode
+ * goes to the end instead, so that only the letters with a new format move:
+ * what other people do at the same time in the rest of the text still finds
+ * it in its place.
+ *
+ * Returns the keys of the nodes that got the end of their old text.
+ */
+function $keepUnformatted({ doc, keyBinding, dirtyLeaves }: Update) {
+  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+  const ends = new Set<NodeKey>();
+  for (const key of dirtyLeaves) {
+    const id = lexicalKeyToDocNodeId.get(key);
+    const docNode = id === undefined ? undefined : doc.getNodeById(id);
+    const start = $getNodeByKey(key);
+    const end = start?.getNextSibling();
+    if (
+      id === undefined ||
+      !docNode?.is(LexicalDocNode) ||
+      !$isTextNode(start) ||
+      !$isTextNode(end) ||
+      lexicalKeyToDocNodeId.has(end.getKey()) ||
+      start.getTextContent() + end.getTextContent() !== docNode.state.t.get() ||
+      splitsPair(docNode.state.t.get(), start.getTextContentSize()) ||
+      $hasTextPropsOf(start, docNode) ||
+      !$hasTextPropsOf(end, docNode)
+    )
+      continue;
+    lexicalKeyToDocNodeId.delete(key);
+    lexicalKeyToDocNodeId.set(end.getKey(), id);
+    docNodeIdToLexicalKey.set(id, end.getKey());
+    ends.add(end.getKey());
+  }
+  return ends;
 }
 
 /** The dirty text nodes whose length changed, or that left the editor. */
@@ -110,15 +148,19 @@ function $textChanges({ doc, keyBinding, dirtyLeaves }: Update): Change[] {
   return changes;
 }
 
-/** Matches the letters that left texts with the ones that appeared. */
-function plan(changes: Change[]): LetterMoves | undefined {
+/**
+ * Matches the letters that left texts with the ones that appeared. `ends` has
+ * the nodes that keep the end of their text (see `$keepUnformatted`).
+ */
+function plan(changes: Change[], ends: Set<NodeKey>): LetterMoves | undefined {
   const pool: Range[] = [];
   const sources: Source[] = [];
   for (const change of changes) {
     const { old, next = "" } = change;
     if (next.length >= old.length) continue;
     // Lexical keeps the start of a text in the node it splits.
-    const start = change.next === undefined ? 0 : occurrence(old, next);
+    let start = change.next === undefined ? 0 : occurrence(old, next);
+    if (ends.has(change.key)) start = old.length - next.length;
     if (start < 0) continue;
     if (start > 0) pool.push({ change, start: 0, end: start });
     if (start + next.length < old.length)

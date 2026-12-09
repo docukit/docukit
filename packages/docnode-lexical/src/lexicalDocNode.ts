@@ -144,6 +144,12 @@ function setOwn(object: Record<string, unknown>, name: string, value: Json) {
     });
 }
 
+/** Whether a text node has the props of a DocNode, all but its text. */
+export function $hasTextPropsOf(textNode: TextNode, docNode: LexicalDocNode) {
+  const { text: _, ...props } = textNode.exportJSON(true);
+  return equalJson(toJson(props), propsOf(docNode));
+}
+
 /** Whether nodes of `type` are `TextNode`s in the current editor. */
 function $isTextType(type: string) {
   const klass = getRegisteredNode($getEditor(), type)?.klass;
