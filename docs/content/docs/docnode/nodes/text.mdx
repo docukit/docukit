@@ -36,6 +36,7 @@ A text starts empty, and it takes no default value. It is plain text: formatting
 | `set(value)`                                 | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
 | `length`                                     | The length of the text, without building the string.                                                  |
 | `moveTo(index, length, target, targetIndex)` | Moves letters to another text of the document, or inside this one (see below).                        |
+| `idAt(index)`                                | The id of the letter at `index`, to keep a place such as a cursor (see below).                        |
 | `changes()`                                  | What changed in the text in this transaction (see below).                                             |
 | `getPrev()`                                  | `[changed, text]`: the text at the start of the transaction, like `getPrev` of other states.          |
 
@@ -63,11 +64,26 @@ p.insertAfter(next);
 p.state.body.moveTo(5, 6, next.state.body, 0);
 ```
 
-`targetIndex` counts in the target after the letters leave, as in Loro's `MovableList.move`. Both nodes must be in the document. A move is also smaller to send: Enter in a paragraph of 200 letters is about 50 bytes as a move, and about 150 as a delete and an insert.
+`targetIndex` counts in the target after the letters leave. Both nodes must be in the document.
+
+## Keeping a cursor in place
+
+If you save a cursor as an index, it ends up in the wrong place when someone types before it. Save the id of a letter instead, and find the letter again later:
+
+```ts
+// The cursor is after "Hello".
+const id = p.state.body.idAt(4);
+
+// Later, after other people's edits:
+const letter = doc.getLetterById(id);
+if (letter) setCursor(letter.node, letter.index + 1);
+```
+
+This also works if the letter moves to another text. If it was deleted, `getLetterById` returns `undefined`.
 
 ## What changed
 
-In a [normalize or change event](/docs/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docs/operations-and-diff#diff). `changes()` says what changed in the transaction, whether the change was local, remote or an undo. It is a delta, the format of [Quill](https://quilljs.com/docs/delta), which Yjs and Loro also use: from the start of the text, letters kept (`retain`), inserted and deleted.
+In a [normalize or change event](/docs/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docs/operations-and-diff#diff). `changes()` says what changed in the transaction, whether the change was local, remote or an undo. It is a delta, the format of [Quill](https://quilljs.com/docs/delta): from the start of the text, letters kept (`retain`), inserted and deleted.
 
 ```ts
 // "Hello world" became "Oh, Hello!" in one transaction.
@@ -86,11 +102,4 @@ Several edits of one transaction come as one delta: letters typed one after the 
 
 An editor binding can apply these edits instead of comparing the old and the new string, which cannot tell where an edit went when letters repeat.
 
-`getPrev()` gives the text at the start of the transaction, rebuilt from the same changes. Like [`getPrev` of other states](/docs/nodes#node-state), it can only be used with nodes in `diff.updated`.
-
-## Rules
-
-- The text of a node that is not in the document yet is a plain string. Its letters get their ids when the node is inserted.
-- A saved document (`doc.toJSON()`) keeps each text as its string, and the ids of its letters in a compact column. A loaded document has the same ids, so the edits of others still find their letters.
-- A key of a `text()` cannot contain `,`, `|` or `>`.
-- Letters have ids of their own, short and made by DocNode, also when nodes use a custom [`nodeIdGenerator`](/docs/nodes/id).
+`getPrev()` gives the text at the start of the transaction. Like [`getPrev` of other states](/docs/nodes#node-state), it can only be used with nodes in `diff.updated`.

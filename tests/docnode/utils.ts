@@ -564,7 +564,7 @@ export function humanReadableOperations(
           break;
         }
         case 4:
-          humanReadableOperations.push(`INSERT LETTERS: ${operation[4]}`);
+          humanReadableOperations.push(`INSERT LETTERS: ${operation[2]}`);
           break;
         case 5:
           humanReadableOperations.push("DELETE LETTERS");
@@ -789,11 +789,13 @@ export function checkUndoManager(
         }
         case 4: {
           // INSERT LETTERS
-          const [, first, prev, next, letters] = op;
-          expect(first).toMatch(DOCNODE_ID());
-          if (prev !== 0) expect(prev).toMatch(DOCNODE_ID());
-          if (next !== 0) expect(next).toMatch(DOCNODE_ID());
+          const [, start, letters, parent, prev, next] = op;
+          expect(start).toMatch(DOCNODE_ID());
           expect(letters).not.toBe("");
+          // With a letter before them, they do not name their text.
+          expect(parent === 0).toBe(prev !== 0);
+          for (const id of [parent && parent[0], prev, next])
+            if (id !== 0) expect(id).toMatch(DOCNODE_ID());
           break;
         }
         default:

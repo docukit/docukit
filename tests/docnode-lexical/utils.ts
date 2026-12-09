@@ -1,6 +1,7 @@
 import {
   Doc,
   _INTERNAL_decodeOperations as decodeOperations,
+  mergeOperations,
   type DocNode,
   type JsonDoc,
   type JsonDocNode,
@@ -10,6 +11,7 @@ import {
   LexicalDocNode,
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
+  type PresenceSelection,
 } from "@docukit/docnode-lexical";
 import { AutoLinkNode, LinkNode } from "@lexical/link";
 import { ListItemNode, ListNode } from "@lexical/list";
@@ -17,15 +19,23 @@ import { MarkNode } from "@lexical/mark";
 import { HeadingNode, QuoteNode } from "@lexical/rich-text";
 import {
   $createParagraphNode,
+  $createRangeSelection,
   $createTextNode,
   $getRoot,
+  $getSelection,
+  $isElementNode,
   $isParagraphNode,
+  $isRangeSelection,
   $isTextNode,
   $parseSerializedNode,
+  $setSelection,
   createEditor,
+  FOCUS_COMMAND,
   type Klass,
   type LexicalEditor,
   type LexicalNode,
+  type PointType,
+  type RangeSelection,
 } from "lexical";
 import { expect } from "vitest";
 
@@ -52,17 +62,21 @@ export const createLexicalDoc = ({
 
 /**
  * A replica: a document, its editor, the batches its own edits made, and the
- * document it started from.
+ * document it started from. With presence, the selection it sent last.
  */
 export type Peer = {
   doc: Doc;
   editor: LexicalEditor;
   sent: Operations[];
   start: JsonDoc;
+  presence?: PresenceSelection | undefined;
 };
 
-/** What a replica has besides its editor: undo (`doc.undoManager`). */
-type PeerOptions = { undo?: boolean };
+/**
+ * What a replica has besides its editor: undo (`doc.undoManager`), and
+ * presence, whose editor is in the page (a browser test).
+ */
+export type PeerOptions = { undo?: boolean; presence?: boolean };
 
 const peerConfig = {
   ...createLexicalDocNodeConfig({ type: "root" }),
@@ -84,7 +98,7 @@ const CORE_NODES: Klass<LexicalNode>[] = [
 export function createPeer(
   json: JsonDoc,
   nodes: Klass<LexicalNode>[] = [],
-  { undo = false }: PeerOptions = {},
+  { undo = false, presence = false }: PeerOptions = {},
 ): Peer {
   const config = undo
     ? { ...peerConfig, undoManager: { maxUndoSteps: 100, mergeInterval: 0 } }
@@ -98,8 +112,21 @@ export function createPeer(
       throw error;
     },
   });
-  syncLexicalWithDoc(editor, doc);
   const peer: Peer = { doc, editor, sent: [], start: json };
+  if (presence) {
+    // The cursors of other people are drawn next to the editor's root.
+    const parent = document.createElement("div");
+    const root = document.createElement("div");
+    root.contentEditable = "true";
+    parent.append(root);
+    document.body.append(parent);
+    editor.setRootElement(root);
+  }
+  syncLexicalWithDoc(
+    editor,
+    doc,
+    presence ? { setPresence: (selection) => (peer.presence = selection) } : {},
+  );
   doc.onChange(({ operations }) => {
     if (!applying.has(peer)) peer.sent.push(operations);
   });
@@ -114,14 +141,23 @@ export function createTextPeers(text: string, count = 2): Peer[] {
 }
 
 /** `count` replicas of one paragraph per text, each with one text node. */
-export function createParagraphPeers(texts: string[], count = 2): Peer[] {
-  return createPeers(() => {
-    $getRoot().append(
-      ...texts.map((text) =>
-        $createParagraphNode().append($createTextNode(text)),
-      ),
-    );
-  }, count);
+export function createParagraphPeers(
+  texts: string[],
+  count = 2,
+  options: PeerOptions = {},
+): Peer[] {
+  return createPeers(
+    () => {
+      $getRoot().append(
+        ...texts.map((text) =>
+          $createParagraphNode().append($createTextNode(text)),
+        ),
+      );
+    },
+    count,
+    [],
+    options,
+  );
 }
 
 /** `count` replicas of the editor `$build` makes, with `nodes`. */
@@ -282,6 +318,18 @@ export function sync(peers: Peer[]) {
   for (const peer of peers) peer.start = peer.doc.toJSON();
 }
 
+/** Sends the batches of `from` to `to` only, one by one. */
+export function syncTo(from: Peer, to: Peer) {
+  for (const batch of from.sent) apply(to, batch);
+  from.sent.length = 0;
+}
+
+/** Sends the batches of `from` to `to` as one batch, as one change. */
+export function syncAsOne(from: Peer, to: Peer) {
+  apply(to, mergeOperations(...from.sent));
+  from.sent.length = 0;
+}
+
 /**
  * Base mode: the server applies the batches of `first`, then those of
  * `second`, on the document both started from. `first` gets the batches of
@@ -323,10 +371,10 @@ export function replicasInServerOrders(
   });
 }
 
-/** Applies a batch of another replica to `to`. */
+/** Applies a batch of another replica to `to`, which cannot undo it. */
 function apply(to: Peer, batch: Operations) {
   applying.add(to);
-  to.doc.applyOperations(batch);
+  to.doc.applyOperations(batch, { skipUndo: true });
   to.doc.forceCommit();
   applying.delete(to);
 }
@@ -415,4 +463,129 @@ export function storedAt(peer: Peer, ...path: number[]): JsonDocNode[2] {
   }
   if (!node) throw new Error(`No node at ${path.join(", ")}`);
   return node.toJSON()[2];
+}
+
+/**
+ * The selection of a text with marks, one line per paragraph: `|` is a
+ * caret, `[` the anchor and `]` the focus of a range (`]` first in a
+ * backward one). As `markedTextOf` writes it.
+ */
+function marksOf(marked: string) {
+  const marks = new Map<string, [paragraph: number, offset: number]>();
+  marked.split("\n").forEach((line, paragraph) => {
+    let offset = 0;
+    for (const char of line)
+      if ("|[]".includes(char)) marks.set(char, [paragraph, offset]);
+      else offset += char.length;
+  });
+  const caret = marks.get("|");
+  const anchor = caret ?? marks.get("[");
+  const focus = caret ?? marks.get("]");
+  if (!anchor || !focus) throw new Error(`No selection in "${marked}"`);
+  return { anchor, focus };
+}
+
+/** The point at `offset` of the text of the paragraph at `index`. */
+function $pointAt([index, offset]: [number, number]) {
+  const paragraph = $paragraphAt(index);
+  let left = offset;
+  for (const node of paragraph.getAllTextNodes()) {
+    if (left <= node.getTextContentSize())
+      return { key: node.getKey(), offset: left, type: "text" as const };
+    left -= node.getTextContentSize();
+  }
+  return { key: paragraph.getKey(), offset: 0, type: "element" as const };
+}
+
+/** Selects what `marked` marks (see `marksOf`), in an update of the peer. */
+export function select(peer: Peer, marked: string) {
+  update(peer, () => void $select(marked));
+}
+
+/**
+ * Selects what `marked` marks (see `marksOf`) and runs `edit` on that
+ * selection, in one update of the peer, as a person does.
+ */
+export function editAt(
+  peer: Peer,
+  marked: string,
+  edit: (selection: RangeSelection) => void,
+) {
+  update(peer, () => edit($select(marked)));
+}
+
+function $select(marked: string) {
+  const { anchor, focus } = marksOf(marked);
+  const selection = $createRangeSelection();
+  const [a, f] = [$pointAt(anchor), $pointAt(focus)];
+  selection.anchor.set(a.key, a.offset, a.type);
+  selection.focus.set(f.key, f.offset, f.type);
+  $setSelection(selection);
+  return selection;
+}
+
+/**
+ * The text of the peer's editor with its selection marked (see `marksOf`),
+ * one line per paragraph.
+ */
+export function markedTextOf(peer: Peer) {
+  return peer.editor.getEditorState().read(() => {
+    const lines = $getRoot()
+      .getChildren()
+      .map((paragraph) => paragraph.getTextContent());
+    const selection = $getSelection();
+    if (!$isRangeSelection(selection)) return lines.join("\n");
+    const marks: [paragraph: number, offset: number, mark: string][] =
+      selection.isCollapsed()
+        ? [[...$placeOf(selection.anchor), "|"]]
+        : [
+            [...$placeOf(selection.anchor), "["],
+            [...$placeOf(selection.focus), "]"],
+          ];
+    // The last mark first, so that the offsets of the others still hold.
+    marks.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+    for (const [paragraph, offset, mark] of marks) {
+      const line = lines[paragraph]!;
+      lines[paragraph] = line.slice(0, offset) + mark + line.slice(offset);
+    }
+    return lines.join("\n");
+  });
+}
+
+/** The paragraph of a point and its offset in the paragraph's text. */
+function $placeOf(point: PointType): [paragraph: number, offset: number] {
+  const node = point.getNode();
+  const paragraph = node.getTopLevelElementOrThrow();
+  let offset = 0;
+  if ($isTextNode(node)) {
+    for (const text of paragraph.getAllTextNodes()) {
+      if (text.is(node)) break;
+      offset += text.getTextContentSize();
+    }
+    offset += point.offset;
+  } else if ($isElementNode(node))
+    for (const child of node.getChildren().slice(0, point.offset))
+      offset += child.getTextContentSize();
+  return [paragraph.getIndexWithinParent(), offset];
+}
+
+/** The selection the peer sends as presence, read as when its editor gets the focus. */
+export function presenceOf(peer: Peer) {
+  peer.editor.dispatchCommand(FOCUS_COMMAND, new FocusEvent("focus"));
+  return peer.presence;
+}
+
+/**
+ * Where the peer draws the cursor of the person named `name`: the place of
+ * its last highlight (see `cursorRendering.ts`).
+ */
+export function drawnCursorOf(peer: Peer, name: string) {
+  const root = peer.editor.getRootElement();
+  const labels = root?.parentElement?.querySelectorAll("span") ?? [];
+  const label = [...labels].find(
+    (span) => span.childElementCount === 0 && span.textContent === name,
+  );
+  const highlight = label?.parentElement?.parentElement;
+  if (!highlight) throw new Error(`No cursor of ${name}`);
+  return { top: highlight.style.top, left: highlight.style.left };
 }

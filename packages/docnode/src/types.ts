@@ -1,9 +1,9 @@
 import { type Doc, type DocNode } from "./main.js";
 import type {
-  LettersMove,
+  InsertLetters,
+  MoveLetters,
   Operations,
   OrderedOperation,
-  TextOperation,
 } from "./operations.js";
 
 // For convention, we are not goint to uppercase all letters in Json (JSON),
@@ -186,11 +186,16 @@ export type TextEngine = {
    */
   detach(node: DocNode, keys: string[], inverse?: OrderedOperation[]): void;
   /** Applies an insert of letters. */
-  insert(doc: Doc, operation: TextOperation): void;
+  insert(doc: Doc, operation: InsertLetters): void;
   /** Applies a delete of the letters from `start` to `end`. */
   delete(doc: Doc, start: string, end: string | 0): void;
   /** Applies a move of letters. */
-  move(doc: Doc, operation: LettersMove): void;
+  move(doc: Doc, operation: MoveLetters): void;
+  /** Where the letter `id` is (see `Doc.getLetterById`). */
+  letter(
+    doc: Doc,
+    id: string,
+  ): { node: DocNode; key: string; index: number } | undefined;
   /**
    * Writes the `letters` column of a stored document (see `JsonDoc`), one
    * text at a time. `sessionIndex` gives the index in the stored `sessions`
