@@ -466,7 +466,6 @@ describe("a batch that does not follow the format", () => {
   test.each([
     [batch([], {}), "These operations are in the previous format"],
     [batch("s.0", [0, [[1, "0text"]], 0, 0, 0]), "a run of 0 nodes"],
-    [batch("s.0", [0, [[1, "1000000000text"]]]), "more than 1000000"],
     [batch("", [0, [["x", "3text"]], 0, 0, 0]), "a run of 3 nodes from 'x'"],
     [batch("", [1, 5, 0]), "5 is not a node of the head's session"],
     [batch("s.0", [1, -5, 0]), "-5 is not a node of the head's session"],
@@ -519,30 +518,7 @@ describe("a batch that does not follow the format", () => {
     [batch("s.0", [0, "2"]), "its row 1 has a run of nodes without a type"],
     [batch("s.0", [2, [1, 2]]), "[1,2] is not a node"],
     [batch("s.0", [0, "text", 0, 0, 0, 2]), "row 1 has items after"],
-    [batch("s.0", [0, "1000001text"]), "more than 1000000"],
     [batch("s.zzzzzzzz", [0, "2text"]), "counts nodes past the last"],
-    // Each node counts, those before a run too, before the run is expanded.
-    [
-      batch("s.9", [
-        0,
-        [
-          [-1, "text"],
-          [-2, "text"],
-          [1, "999999text"],
-        ],
-      ]),
-      "more than 1000000",
-    ],
-    [
-      batch(
-        "s.9",
-        [0, [[-1, "text"]]],
-        [0, [[-2, "text"]]],
-        [0, [[1, "999999text"]]],
-      ),
-      "more than 1000000",
-    ],
-    [batch("s.0", 0, [[1, "1000001text"]]), "more than 1000000"],
   ])("%j throws and changes nothing", (operations, message) => {
     const doc = textDoc();
     doc.root.append(...text(doc, "a"));

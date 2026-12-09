@@ -1067,7 +1067,7 @@ const engine: TextEngine = {
       const state = stateOf(node, key);
       const runs = state.tree.runs();
       if (letters) for (const run of runs) letters.add(run);
-      ordered.push(...insertsOf(state, runs, 0, 0));
+      for (const insert of insertsOf(state, runs, 0, 0)) ordered.push(insert);
     }
   },
 
@@ -1079,7 +1079,8 @@ const engine: TextEngine = {
       const state = stateOf(node, key);
       const runs = state.tree.runs();
       if (letters) for (const run of runs) letters.remove(run);
-      if (inverse) inverse.push(...insertsOf(state, runs, 0, 0));
+      if (inverse)
+        for (const insert of insertsOf(state, runs, 0, 0)) inverse.push(insert);
     }
   },
 

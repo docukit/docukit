@@ -315,15 +315,15 @@ export const onDeleteRange = (
     });
   });
   /**
-   * All operations are reversed in main.ts. But we reverse the delete operations
-   * again here because they're the only ones that don't need to be reversed
-   * (reversed + reversed = not reversed). This is because descendants are removed
-   * after the ancestors.
-   * TODO: To avoid a reverse and make this more performant, we can use an iterator
-   * other than.descendants().forEach above.
+   * All operations are reversed in main.ts. But we write these from the last
+   * one because they're the only ones that don't need to be reversed (reversed
+   * + reversed = not reversed). This is because descendants are removed after
+   * the ancestors.
+   *
+   * One by one: `push(...list)` throws if the list is very long.
    */
-  tempInverseOperations.push(...textInserts);
-  inverseOperations.push(...tempInverseOperations.reverse());
+  for (const list of [textInserts, tempInverseOperations])
+    for (let i = list.length - 1; i >= 0; i--) inverseOperations.push(list[i]!);
 };
 
 export const onMoveRange = (
@@ -803,7 +803,8 @@ export function mergeDrafts(...drafts: DraftOperations[]): DraftOperations {
   const orderedOperations: OrderedOperation[] = [];
   const statePatch: StatePatch = new Map();
   for (const [ordered, patch] of drafts) {
-    orderedOperations.push(...ordered);
+    // One by one: `push(...list)` throws if the list is very long.
+    for (const operation of ordered) orderedOperations.push(operation);
     for (const [nodeId, state] of patch)
       Object.assign(patchOf(statePatch, nodeId), state);
   }
