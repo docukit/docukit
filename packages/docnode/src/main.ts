@@ -720,6 +720,8 @@ export class Doc {
   protected _textChanges: Map<DocNode, Map<string, Splice[]>> | undefined;
   /** The new nodes that others were moved into (see `addMovedInto`). */
   protected _movedInto: Set<DocNode> | undefined;
+  /** The ids of the nodes that the transaction inserted and deleted. */
+  protected _deletedNew: Set<string> | undefined;
   /**
    * The ids `session.clock` of this document's session: of its nodes, unless
    * a generator without `extractTime` makes them, and of the letters of its
@@ -1163,6 +1165,7 @@ export class Doc {
     this._transactionFlags = {};
     this._textChanges = undefined;
     this._movedInto = undefined;
+    this._deletedNew = undefined;
     this._diff = {
       deleted: new Map(),
       inserted: new Set(),

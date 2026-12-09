@@ -186,10 +186,17 @@ function insertRows(
   prev: DocNode | undefined,
   next: DocNode | undefined,
 ) {
-  // A node that this transaction deleted and inserts again is old: it is as
-  // if it moved from a parent that is not new.
+  // A node that this transaction deleted and inserts again is as if it moved
+  // from a parent that is not new.
   const { deleted } = doc["_diff"];
-  if (deleted.size > 0 && nodes.some((node) => deleted.has(node["_id"] ?? "")))
+  const deletedNew = doc["_deletedNew"];
+  if (
+    (deleted.size > 0 || deletedNew) &&
+    nodes.some((node) => {
+      const id = node["_id"] ?? "";
+      return deleted.has(id) || deletedNew?.has(id);
+    })
+  )
     addMovedInto(parent, doc.root);
   // A new parent is deleted as a whole: its children need no undo.
   const undo = !isAllNew(parent);
@@ -580,7 +587,9 @@ const copyDeletedToDiff = (node: DocNode) => {
   // remove from diff if it was inserted in the same transaction
   const insertedInSameTransaction = diff.inserted.delete(node.id);
   diff.moved.delete(node.id);
-  if (!insertedInSameTransaction) {
+  if (insertedInSameTransaction) {
+    (doc["_deletedNew"] ??= new Set()).add(node.id);
+  } else {
     // backup the previous state in inverseOperations.statePatch
     const inversePatch = doc["_inverseOperations"][1];
     const currentState = node["_stateJson"](false);
