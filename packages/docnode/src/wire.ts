@@ -163,9 +163,8 @@ function headOf(draft: DraftOperations) {
  * above), one for each batch: the head's session with its dot (`prefix`, the
  * dot at `dot`), its clock (`base`, -1 if the batch has no head), the next id
  * of the count (`next` and `counted`, see `nextId`), the last key of a text it
- * named (`key`), the `prev` of the last insert of nodes (`after`, the text
- * that a move of letters may leave out), and how many nodes a reader has
- * inserted (`inserted`, see `countNodes`).
+ * named (`key`), and the `prev` of the last insert of nodes (`after`, the
+ * text that a move of letters may leave out).
  */
 type Batch = {
   prefix: string;
@@ -175,7 +174,6 @@ type Batch = {
   counted: string | undefined;
   key: string | undefined;
   after: string | 0 | undefined;
-  inserted: number;
 };
 
 /** A batch before its first row (see `Batch`). */
@@ -189,7 +187,6 @@ function batchOf(head: string): Batch {
     counted: undefined,
     key: undefined,
     after: undefined,
-    inserted: 0,
   };
 }
 
@@ -500,9 +497,6 @@ export function encodeOperations(draft: DraftOperations): Operations {
   return rows;
 }
 
-/** The most nodes a batch may insert, so that a broken one cannot hang. */
-const MAX_BATCH_NODES = 1_000_000;
-
 /** Whether a part of a batch is a list. */
 const isList = (part: Json | undefined): part is readonly Json[] =>
   Array.isArray(part);
@@ -519,13 +513,6 @@ const isFlat = (
 
 /** A batch that does not follow the format above. */
 const invalid = (why: string) => new Error(`Invalid operations: ${why}.`);
-
-/** Counts `more` nodes that a batch inserts, if it may insert them. */
-function countNodes(batch: Batch, more: number) {
-  batch.inserted += more;
-  if (batch.inserted > MAX_BATCH_NODES)
-    throw invalid(`it inserts more than ${MAX_BATCH_NODES} nodes`);
-}
 
 /** The whole id of `ref` (see `refOf`). */
 function nodeOf(ref: Json | undefined, batch: Batch): string {
@@ -692,16 +679,12 @@ function readNodes(list: readonly Json[], index: number, batch: Batch) {
     const [type, count] = runIn(entry[1], index);
     const first = nodeOf(entry[0], batch);
     nodes.push([first, type]);
-    if (count === 1) {
-      countNodes(batch, 1);
-      continue;
-    }
+    if (count === 1) continue;
     // A run: the nodes after the first, in its session.
     const firstDot = first.lastIndexOf(".");
     const session = first.slice(0, firstDot + 1);
     const clock = clockAt(first, firstDot);
     assertRun(first, clock, count);
-    countNodes(batch, count);
     for (let i = 1; i < count; i++)
       nodes.push([session + numberToBase64(clock + i), type]);
   }
@@ -722,7 +705,6 @@ function readTypes(types: Json | undefined, index: number, batch: Batch) {
     const [type, count] = runIn(isList(types) ? types[e] : types, index);
     if (clock + count - 1 > MAX_CLOCK)
       throw invalid(`its row ${index} counts nodes past the last clock`);
-    countNodes(batch, count);
     for (let i = 0; i < count; i++)
       nodes.push([session + numberToBase64(clock++), type]);
   }
