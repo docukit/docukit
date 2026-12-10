@@ -39,7 +39,7 @@ function initializeHomeEditor(root: RootNode) {
 }
 
 export function HomeSyncedEditorsDemo() {
-  const [docId, setDocId] = useState(createDocId);
+  const [room, setRoom] = useState(() => ({ id: createDocId(), isNew: true }));
 
   return (
     <section className="mx-auto max-w-7xl px-2 py-12 md:py-16">
@@ -63,9 +63,16 @@ export function HomeSyncedEditorsDemo() {
         </p>
       </div>
       <EditorExample
-        docId={docId}
-        initializeEditor={initializeHomeEditor}
-        onDocIdChange={setDocId}
+        docId={room.id}
+        createIfMissing={room.isNew}
+        initializeEditor={room.isNew ? initializeHomeEditor : undefined}
+        docIdControls={{
+          open: (id) =>
+            setRoom((current) =>
+              current.id === id ? current : { id, isNew: false },
+            ),
+          create: () => setRoom({ id: createDocId(), isNew: true }),
+        }}
       />
     </section>
   );
