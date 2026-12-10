@@ -26,30 +26,40 @@ export type LetterPoint = {
   next: string | undefined;
 };
 
-/**
- * A range selection by its letters. An element point (an empty paragraph)
- * has no letters: it is `undefined`, and stays as Lexical has it.
- */
-export type LetterSelection = {
-  anchor: LetterPoint | undefined;
-  focus: LetterPoint | undefined;
+type ElementBookmark = {
+  docNodeId: string;
+  lexicalKey: NodeKey;
+  offset: number;
+};
+
+type PointBookmark = LetterPoint | ElementBookmark;
+
+/** A range by its letters or, for element points, its DocNode IDs. */
+export type SelectionBookmark = {
+  anchor: PointBookmark | undefined;
+  focus: PointBookmark | undefined;
   backward: boolean;
   collapsed: boolean;
 };
 
-/**
- * The current selection by its letters. The document must have the letters
- * of the editor state: call it after the editor's changes are in it.
- */
-export function $letterSelection(
+/** Read the selection after the editor's changes are in the document. */
+export function $selectionBookmark(
   doc: Doc,
   keyBinding: KeyBinding,
-): LetterSelection | undefined {
+): SelectionBookmark | undefined {
   const selection = $getSelection();
   if (!$isRangeSelection(selection)) return undefined;
+
+  const $bookmark = (point: PointType) => {
+    if (point.type === "text") return $lettersAt(point, doc, keyBinding);
+    const docNodeId = keyBinding.lexicalKeyToDocNodeId.get(point.key);
+    if (docNodeId === undefined) return undefined;
+    return { docNodeId, lexicalKey: point.key, offset: point.offset };
+  };
+
   return {
-    anchor: $lettersAt(selection.anchor, doc, keyBinding),
-    focus: $lettersAt(selection.focus, doc, keyBinding),
+    anchor: $bookmark(selection.anchor),
+    focus: $bookmark(selection.focus),
     backward: selection.isBackward(),
     collapsed: selection.isCollapsed(),
   };

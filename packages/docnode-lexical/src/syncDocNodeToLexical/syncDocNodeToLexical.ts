@@ -18,7 +18,7 @@ import {
   type Normalized,
 } from "../normalization.js";
 import type { KeyBinding } from "../types.js";
-import { $letterSelection } from "../letterSelection.js";
+import { $selectionBookmark } from "../letterSelection.js";
 import {
   $transformSelection,
   type KeptSelection,
@@ -30,13 +30,13 @@ export function syncDocNodeToLexical(
   keyBinding: KeyBinding,
   normalized: Normalized,
 ) {
-  // The selection by its letters, read after each update of the editor,
+  // The selection bookmark, read after each update of the editor,
   // once its changes are in the document (this listener comes after the one
   // of `syncLexicalToDocNode`). A remote change puts it back (see
   // `$transformSelection`): the document has changed by then.
   const keepSelection = (state: EditorState): KeptSelection => ({
     state,
-    selection: state.read(() => $letterSelection(doc, keyBinding)),
+    selection: state.read(() => $selectionBookmark(doc, keyBinding)),
   });
   let kept = keepSelection(editor.getEditorState());
   const unregisterSelectionListener = editor.registerUpdateListener(

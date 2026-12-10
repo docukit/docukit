@@ -7,6 +7,7 @@ import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
 import { RichTextPlugin } from "@lexical/react/LexicalRichTextPlugin";
 import {
   $getRoot,
+  $isElementNode,
   $isTextNode,
   CONTROLLED_TEXT_INSERTION_COMMAND,
   type LexicalEditor,
@@ -55,13 +56,16 @@ async function mountEditor(doc: Doc) {
   return {
     textbox,
     replace: (next: Doc) => screen.rerender(view(next)),
-    placeCaret(offset: number) {
+    placeCaret(offset: number, paragraphIndex = 0) {
       instance.getRootElement()?.focus();
       instance.update(
         () => {
-          const text = $getRoot().getFirstDescendant();
-          if (!$isTextNode(text)) throw new Error("Missing text");
-          text.select(offset, offset);
+          const paragraph = $getRoot().getChildAtIndex(paragraphIndex);
+          if (!$isElementNode(paragraph)) throw new Error("Missing paragraph");
+          const point = paragraph.getFirstChild() ?? paragraph;
+          if (!$isTextNode(point) && !$isElementNode(point))
+            throw new Error("Missing caret position");
+          point.select(offset, offset);
         },
         { discrete: true },
       );
@@ -95,5 +99,36 @@ test.each([
     editor.type("!");
 
     await expect.element(editor.textbox).toHaveTextContent(afterTyping);
+  },
+);
+
+test.each([
+  { move: false, expected: ["+first", "!", "last"] },
+  { move: true, expected: ["+first", "last", "!"] },
+])(
+  "typing stays in the same empty paragraph after replacement (moved: $move)",
+  async ({ move, expected }) => {
+    const [original, replacement] = createParagraphPeers(["first", "", "last"]);
+    if (!original || !replacement) throw new Error("Missing replicas");
+    const editor = await mountEditor(original.doc);
+    editor.placeCaret(0, 1);
+
+    editAt(replacement, "|first", (selection) => selection.insertText("+"));
+    if (move) {
+      const empty = replacement.doc.root.first?.next;
+      if (!empty) throw new Error("Missing empty paragraph");
+      empty.move(replacement.doc.root, "append");
+      replacement.doc.forceCommit();
+    }
+    original.doc.dispose();
+    await editor.replace(replacement.doc);
+    editor.type("!");
+
+    expect(
+      Array.from(
+        editor.textbox.element().querySelectorAll("p"),
+        (paragraph) => paragraph.textContent,
+      ),
+    ).toStrictEqual(expected);
   },
 );

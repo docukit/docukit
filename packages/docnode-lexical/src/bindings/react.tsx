@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import type { Doc } from "@docukit/docnode";
 import type { LexicalEditor } from "lexical";
-import { bindLexicalToDoc } from "../bindLexicalToDoc.js";
+import { bindLexicalToDoc } from "../index.js";
 import { updatePresence } from "../presence/index.js";
 import type { PresenceSelection, PresenceUser } from "../types.js";
 import type { Presence } from "../presence/types.js";
