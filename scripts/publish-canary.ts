@@ -20,6 +20,13 @@ import {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+const args = process.argv.slice(2);
+const verifyCurrent = args.length === 1 && args[0] === "--verify-current";
+if (args.length && !verifyCurrent) {
+  console.error("Usage: node scripts/publish-canary.ts [--verify-current]");
+  process.exit(1);
+}
+
 type WorkspacePackage = {
   name: string;
   version?: string;
@@ -65,13 +72,22 @@ const setOutput = (published: boolean) => {
   }
 };
 
-// Each canary records its commit in `gitHead`. If every package's canary is
-// already this commit, there is nothing new to publish.
+// Each canary records its commit in `gitHead`. Check all packages so a partial
+// publication or a newer canary cannot move the docs to the wrong commit.
 const head = captureRequired("git rev-parse HEAD");
-const upToDate = packages.every(
-  ({ name }) => capture(`npm view ${name}@canary gitHead`) === head,
+const mismatch = packages.find(
+  ({ name }) => capture(`npm view ${name}@canary gitHead`) !== head,
 );
-if (upToDate) {
+if (verifyCurrent) {
+  if (mismatch) {
+    console.error(`✖ Cannot verify ${mismatch.name}@canary points to ${head}`);
+    process.exit(1);
+  }
+  console.log(`✓ every canary points to ${head}`);
+  process.exit(0);
+}
+
+if (!mismatch) {
   console.log(`✓ every canary is already at ${head}, nothing to publish`);
   setOutput(false);
   process.exit(0);

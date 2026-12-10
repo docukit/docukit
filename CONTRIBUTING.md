@@ -50,4 +50,6 @@ The skill walks you through every step: creating the release branch, running `pn
 
 ### Canary
 
-To share what is on `main` before a release, run **Actions → Canary → Run workflow**. It publishes every public package as `<version>-canary.<UTC date and time>` under the npm `canary` tag (`npm i @docukit/docnode@canary`) and deploys the docs of that commit to https://canary.docukit.dev, with a banner. Nothing is committed, and `latest` and https://docukit.dev do not change.
+In **Actions → Canary → Run workflow**, choose `main` or a branch you want to test. Either choice updates the shared npm `canary` tag (`npm i @docukit/docnode@canary`) and https://canary.docukit.dev to that branch's commit. Each public package gets a version like `<version>-canary.<UTC date and time>`, and the docs banner links to the commit. Nothing is committed, and the stable `latest` tag and https://docukit.dev do not change.
+
+If npm publishing succeeds but deploying the docs fails, open that run and choose **Re-run failed jobs**. This retries the docs for the original commit without publishing to npm again. The deploy stops if any package's `canary` tag no longer points to that commit. Starting a new run for an already published commit skips both publishing and deploying.

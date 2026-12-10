@@ -4,6 +4,13 @@ name: Canary
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: canary-publish
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -11,9 +18,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    concurrency:
-      group: canary-publish
-      cancel-in-progress: false
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -41,17 +47,47 @@ jobs:
         id: publish
         run: node scripts/publish-canary.ts
 
-      # Skipped when the canary on npm is already this commit.
-      # A Vercel project of its own: canary.docukit.dev is its production
-      # domain, so it is public and stable releases never move it.
-      - name: Deploy canary docs to Vercel
-        if: steps.publish.outputs.published == 'true'
+  # Re-run failed jobs retries only the docs, using the original commit and
+  # publish output. A new run for an already published commit skips the docs.
+  deploy_docs:
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERCEL_ORG_ID: team_fCh184rIrqEO1RmklNmEH6dR
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_CANARY_PROJECT_ID }}
+      NEXT_PUBLIC_DOCS_CANARY: ${{ github.sha }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build docs dependencies
+        run: pnpm exec turbo build --filter='@docukit/docs^...'
+
+      - name: Build canary docs with Vercel
         env:
-          VERCEL_ORG_ID: team_fCh184rIrqEO1RmklNmEH6dR
-          VERCEL_PROJECT_ID: ${{ vars.VERCEL_CANARY_PROJECT_ID }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          NEXT_PUBLIC_DOCS_CANARY: ${{ github.sha }}
         run: |
           npx vercel@51 pull --yes --environment=production
           npx vercel@51 build --prod
-          npx vercel@51 deploy --prebuilt --prod
+
+      - name: Verify npm canary still points to this commit
+        run: node scripts/publish-canary.ts --verify-current
+
+      - name: Deploy canary docs to Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: npx vercel@51 deploy --prebuilt --prod
