@@ -244,16 +244,21 @@ function insertRows(
 function copyInsertedToDiff(node: DocNode) {
   const doc = node.doc;
   const diff = doc["_diff"];
-  const deletedInSameTransaction = diff.deleted.delete(node.id);
-  if (deletedInSameTransaction) {
+  const deleted = diff.deleted.get(node.id);
+  if (deleted) {
+    diff.deleted.delete(node.id);
+    (doc["_reinserted"] ??= new Map()).set(node.id, deleted);
     diff.moved.add(node.id);
-    doc["_diff"].updated.add(node.id);
   } else {
     diff.inserted.add(node.id);
   }
   // [#4GOSK]
   const jsonState = node["_stateJson"](false);
-  if (!isObjectEmpty(jsonState)) doc["_operations"][1].set(node.id, jsonState);
+  if (!isObjectEmpty(jsonState)) {
+    doc["_operations"][1].set(node.id, jsonState);
+    // Inserted again, it is updated only if a replica needs its values.
+    if (deleted) diff.updated.add(node.id);
+  }
   const textKeys = doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
   if (textKeys)
     doc["_textEngine"]!.attach(node, textKeys, doc["_operations"][0]);
@@ -595,6 +600,12 @@ const copyDeletedToDiff = (node: DocNode) => {
     const currentState = node["_stateJson"](false);
     const previousState = { ...currentState, ...inversePatch.get(node.id) };
     inversePatch.set(node.id, previousState);
+    // A replica inserts a node again as a new one, with its letters but not
+    // its other values: the batch leaves them out, as the node ends deleted.
+    // It takes them from the node it deleted before. The author's is the
+    // same node.
+    const before = doc["_reinserted"]?.get(node.id);
+    if (before && before !== node) node["_takeState"](before);
     // add to diff.deleted
     diff.deleted.set(node.id, node);
   }
