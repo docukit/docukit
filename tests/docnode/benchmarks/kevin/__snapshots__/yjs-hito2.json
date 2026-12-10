@@ -1,0 +1,210 @@
+{
+  "B1.1": {
+    "yjs13": {
+      "updates": 6000,
+      "bytes": 163746,
+      "docGzip": 3681,
+      "docRaw": 6031,
+      "bytesPerUpdate": 27.29
+    },
+    "yjs14": {
+      "updates": 6000,
+      "bytes": 181746,
+      "docGzip": 3688,
+      "docRaw": 6034,
+      "bytesPerUpdate": 30.29
+    }
+  },
+  "B1.2": {
+    "yjs13": {
+      "updates": 1,
+      "bytes": 6031,
+      "docGzip": 3681,
+      "docRaw": 6031,
+      "bytesPerUpdate": 6031
+    },
+    "yjs14": {
+      "updates": 1,
+      "bytes": 6034,
+      "docGzip": 3688,
+      "docRaw": 6034,
+      "bytesPerUpdate": 6034
+    }
+  },
+  "B1.3": {
+    "yjs13": {
+      "updates": 6000,
+      "bytes": 163746,
+      "docGzip": 3699,
+      "docRaw": 6041,
+      "bytesPerUpdate": 27.29
+    },
+    "yjs14": {
+      "updates": 6000,
+      "bytes": 181746,
+      "docGzip": 3710,
+      "docRaw": 6044,
+      "bytesPerUpdate": 30.29
+    }
+  },
+  "B1.4": {
+    "yjs13": {
+      "updates": 6000,
+      "bytes": 174145,
+      "docGzip": 26466,
+      "docRaw": 29602,
+      "bytesPerUpdate": 29.02
+    },
+    "yjs14": {
+      "updates": 6000,
+      "bytes": 192145,
+      "docGzip": 26469,
+      "docRaw": 29605,
+      "bytesPerUpdate": 32.02
+    }
+  },
+  "B1.5": {
+    "yjs13": {
+      "updates": 6000,
+      "bytes": 215241,
+      "docGzip": 62746,
+      "docRaw": 87493,
+      "bytesPerUpdate": 35.87
+    },
+    "yjs14": {
+      "updates": 6000,
+      "bytes": 233241,
+      "docGzip": 62748,
+      "docRaw": 87496,
+      "bytesPerUpdate": 38.87
+    }
+  },
+  "B1.6": {
+    "yjs13": {
+      "updates": 2,
+      "bytes": 6053,
+      "docGzip": 59,
+      "docRaw": 38,
+      "bytesPerUpdate": 3026.5
+    },
+    "yjs14": {
+      "updates": 2,
+      "bytes": 6059,
+      "docGzip": 67,
+      "docRaw": 44,
+      "bytesPerUpdate": 3029.5
+    }
+  },
+  "B1.7": {
+    "yjs13": {
+      "updates": 6000,
+      "bytes": 184658,
+      "docGzip": 24204,
+      "docRaw": 32939,
+      "bytesPerUpdate": 30.78
+    },
+    "yjs14": {
+      "updates": 6000,
+      "bytes": 202658,
+      "docGzip": 24210,
+      "docRaw": 32945,
+      "bytesPerUpdate": 33.78
+    }
+  },
+  "B2.1": {
+    "yjs13": {
+      "updates": 3,
+      "bytes": 12188,
+      "docGzip": 7382,
+      "docRaw": 12152,
+      "bytesPerUpdate": 4062.67
+    },
+    "yjs14": {
+      "updates": 3,
+      "bytes": 12200,
+      "docGzip": 7396,
+      "docRaw": 12161,
+      "bytesPerUpdate": 4066.67
+    }
+  },
+  "B2.2": {
+    "yjs13": {
+      "updates": 3,
+      "bytes": 66539,
+      "docGzip": 52647,
+      "docRaw": 66512,
+      "bytesPerUpdate": 22179.67
+    },
+    "yjs14": {
+      "updates": 3,
+      "bytes": 70106,
+      "docGzip": 52689,
+      "docRaw": 70076,
+      "bytesPerUpdate": 23368.67
+    }
+  },
+  "B2.3": {
+    "yjs13": {
+      "updates": 3,
+      "bytes": 178995,
+      "docGzip": 127060,
+      "docRaw": 179140,
+      "bytesPerUpdate": 59665
+    },
+    "yjs14": {
+      "updates": 3,
+      "bytes": 181074,
+      "docGzip": 127086,
+      "docRaw": 181216,
+      "bytesPerUpdate": 60358
+    }
+  },
+  "B2.4": {
+    "yjs13": {
+      "updates": 3,
+      "bytes": 279315,
+      "docGzip": 186948,
+      "docRaw": 279476,
+      "bytesPerUpdate": 93105
+    },
+    "yjs14": {
+      "updates": 3,
+      "bytes": 280575,
+      "docGzip": 186987,
+      "docRaw": 280730,
+      "bytesPerUpdate": 93525
+    }
+  },
+  "B3.5": {
+    "yjs13": {
+      "updates": 1540,
+      "bytes": 48121,
+      "docGzip": 11945,
+      "docRaw": 24306,
+      "bytesPerUpdate": 31.25
+    },
+    "yjs14": {
+      "updates": 1540,
+      "bytes": 52748,
+      "docGzip": 16363,
+      "docRaw": 28928,
+      "bytesPerUpdate": 34.25
+    }
+  },
+  "B4": {
+    "yjs13": {
+      "updates": 259778,
+      "bytes": 7565904,
+      "docGzip": 68754,
+      "docRaw": 159929,
+      "bytesPerUpdate": 29.12
+    },
+    "yjs14": {
+      "updates": 259778,
+      "bytes": 8345238,
+      "docGzip": 68761,
+      "docRaw": 159935,
+      "bytesPerUpdate": 32.12
+    }
+  }
+}

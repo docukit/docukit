@@ -1,0 +1,131 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`hito 2, DocNode > B1.1 1`] = `
+{
+  "bytes": 139842,
+  "bytesPerUpdate": 23.31,
+  "docGzip": 3707,
+  "docRaw": 6067,
+  "updates": 6000,
+}
+`;
+
+exports[`hito 2, DocNode > B1.2 1`] = `
+{
+  "bytes": 6023,
+  "bytesPerUpdate": 6023,
+  "docGzip": 3707,
+  "docRaw": 6067,
+  "updates": 1,
+}
+`;
+
+exports[`hito 2, DocNode > B1.3 1`] = `
+{
+  "bytes": 163838,
+  "bytesPerUpdate": 27.31,
+  "docGzip": 3723,
+  "docRaw": 6080,
+  "updates": 6000,
+}
+`;
+
+exports[`hito 2, DocNode > B1.4 1`] = `
+{
+  "bytes": 186992,
+  "bytesPerUpdate": 31.17,
+  "docGzip": 16509,
+  "docRaw": 23527,
+  "updates": 6000,
+}
+`;
+
+exports[`hito 2, DocNode > B1.5 1`] = `
+{
+  "bytes": 204059,
+  "bytesPerUpdate": 34.01,
+  "docGzip": 51580,
+  "docRaw": 82692,
+  "updates": 6000,
+}
+`;
+
+exports[`hito 2, DocNode > B1.6 1`] = `
+{
+  "bytes": 6047,
+  "bytesPerUpdate": 3023.5,
+  "docGzip": 31,
+  "docRaw": 11,
+  "updates": 2,
+}
+`;
+
+exports[`hito 2, DocNode > B1.7 1`] = `
+{
+  "bytes": 171967,
+  "bytesPerUpdate": 28.66,
+  "docGzip": 6058,
+  "docRaw": 8657,
+  "updates": 6000,
+}
+`;
+
+exports[`hito 2, DocNode > B2.1 1`] = `
+{
+  "bytes": 12186,
+  "bytesPerUpdate": 4062,
+  "docGzip": 7402,
+  "docRaw": 12184,
+  "updates": 3,
+}
+`;
+
+exports[`hito 2, DocNode > B2.2 1`] = `
+{
+  "bytes": 161947,
+  "bytesPerUpdate": 53982.33,
+  "docGzip": 32898,
+  "docRaw": 47917,
+  "updates": 3,
+}
+`;
+
+exports[`hito 2, DocNode > B2.3 1`] = `
+{
+  "bytes": 189668,
+  "bytesPerUpdate": 63222.67,
+  "docGzip": 104029,
+  "docRaw": 164958,
+  "updates": 3,
+}
+`;
+
+exports[`hito 2, DocNode > B2.4 1`] = `
+{
+  "bytes": 402925,
+  "bytesPerUpdate": 134308.33,
+  "docGzip": 105947,
+  "docRaw": 170436,
+  "updates": 3,
+}
+`;
+
+exports[`hito 2, DocNode > B3.5 1`] = `
+{
+  "bytes": 40470,
+  "bytesPerUpdate": 26.28,
+  "docGzip": 8449,
+  "docRaw": 12860,
+  "updates": 1540,
+}
+`;
+
+exports[`hito 2, DocNode > B4, smaller than Yjs 13 and 14 1`] = `
+{
+  "bytes": 6725572,
+  "bytesPerUpdate": 25.89,
+  "docGzip": 43229,
+  "docRaw": 132518,
+  "updates": 259778,
+}
+`;
