@@ -13,11 +13,7 @@ import {
   type TextNode,
 } from "lexical";
 
-import {
-  $pointOf,
-  type LetterPoint,
-  type LetterSelection,
-} from "../letterSelection.js";
+import { $pointOf, type SelectionBookmark } from "../letterSelection.js";
 import type { KeyBinding } from "../types.js";
 
 type TextReplacement = { start: number; oldEnd: number; newEnd: number };
@@ -36,15 +32,15 @@ type TextSnapshot = { text: string; spans: TextSpan[] };
 
 type TextSpan = { node: TextNode; start: number; end: number };
 
-/** The selection by its letters, and the editor state it was read in. */
+/** The selection bookmark and the editor state it was read in. */
 export type KeptSelection = {
   state: EditorState;
-  selection: LetterSelection | undefined;
+  selection: SelectionBookmark | undefined;
 };
 
 /**
- * Puts the selection back after a remote change: each point by its letters
- * (see `LetterSelection`). A point whose letters are both gone, or a
+ * Puts the selection back after a remote change by its letters or its block
+ * if Lexical rebuilt it. A text point whose letters are both gone, or a
  * selection not kept for `prevState` (the editor state before the change),
  * is mapped by a diff of the text of the whole document before and after
  * the change instead (see `$selectionByText`), which costs as much as the
@@ -62,32 +58,43 @@ export function $transformSelection(
     if (byText) setRangeSelection(byText.anchor, byText.focus);
     return;
   }
-  const letters = kept.selection;
-  if (!letters) return;
+  const bookmark = kept.selection;
+  if (!bookmark) return;
 
   let byText: { value: ReturnType<typeof $selectionByText> } | undefined;
   const $point = (
-    point: LetterPoint | undefined,
+    point: SelectionBookmark["anchor"],
     preferNext: boolean,
     which: "anchor" | "focus",
-  ) => {
-    // An element point stays as Lexical has it.
+  ): (SelectionPoint & { type: "text" | "element" }) | undefined => {
     if (!point) return undefined;
-    return (
+    if ("docNodeId" in point) {
+      const key = keyBinding.docNodeIdToLexicalKey.get(point.docNodeId);
+      // If the block survived in Lexical, keep its own selection adjustment.
+      if (key === undefined || key === point.lexicalKey) return undefined;
+      const node = $getNodeByKey(key);
+      if (!$isElementNode(node) || !node.isAttached()) return undefined;
+      return {
+        key,
+        offset: Math.min(point.offset, node.getChildrenSize()),
+        type: "element",
+      };
+    }
+    const text =
       $pointOf(point, preferNext, doc, keyBinding) ??
-      (byText ??= { value: $selectionByText(prevState) }).value?.[which]
-    );
+      (byText ??= { value: $selectionByText(prevState) }).value?.[which];
+    return text && { ...text, type: "text" };
   };
   // A caret and the end of a range prefer the letter before them, the start of
   // a range the letter after it (see `$pointOf`).
   const anchor = $point(
-    letters.anchor,
-    !letters.collapsed && !letters.backward,
+    bookmark.anchor,
+    !bookmark.collapsed && !bookmark.backward,
     "anchor",
   );
-  const focus = letters.collapsed
+  const focus = bookmark.collapsed
     ? anchor
-    : $point(letters.focus, letters.backward, "focus");
+    : $point(bookmark.focus, bookmark.backward, "focus");
 
   const current = $getSelection();
   const selection = $isRangeSelection(current)
@@ -95,8 +102,8 @@ export function $transformSelection(
     : anchor && focus && $createRangeSelection();
   if (!selection) return;
   if (selection !== current) $setSelection(selection);
-  if (anchor) selection.anchor.set(anchor.key, anchor.offset, "text");
-  if (focus) selection.focus.set(focus.key, focus.offset, "text");
+  if (anchor) selection.anchor.set(anchor.key, anchor.offset, anchor.type);
+  if (focus) selection.focus.set(focus.key, focus.offset, focus.type);
 }
 
 /**

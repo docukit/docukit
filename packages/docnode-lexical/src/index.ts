@@ -8,6 +8,7 @@ import { syncPresence } from "./presence/index.js";
 
 import type { Normalized } from "./normalization.js";
 import type { syncLexicalWithDocPresenceOptions } from "./types.js";
+import type { KeptSelection } from "./syncDocNodeToLexical/transformSelection.js";
 
 /**
  * Sync Lexical and DocNode. Returns a cleanup function to unbind.
@@ -17,11 +18,25 @@ export function syncLexicalWithDoc(
   doc: Doc,
   options?: syncLexicalWithDocPresenceOptions,
 ): () => void {
+  return bindLexicalToDoc(editor, doc, options).unbind;
+}
+
+export function bindLexicalToDoc(
+  editor: LexicalEditor,
+  doc: Doc,
+  options?: syncLexicalWithDocPresenceOptions,
+  previousSelection?: KeptSelection,
+) {
   // The text nodes Lexical normalized while applying the document.
   const normalized: Normalized = { keys: new Set(), merges: new Map() };
 
   // 1. Set Lexical content to match DocNode and build key binding
-  const keyBinding = initializeEditorFromDoc(editor, doc, normalized);
+  const keyBinding = initializeEditorFromDoc(
+    editor,
+    doc,
+    normalized,
+    previousSelection,
+  );
 
   // 2. Wire UNDO/REDO + selection capture. Registered FIRST so its update
   //    listener fires before syncLexicalToDocNode's — that way the pre-edit
@@ -37,24 +52,22 @@ export function syncLexicalWithDoc(
   );
 
   // 4. Sync DocNode → Lexical. Every time DocNode changes, Lexical is updated.
-  const offDocListener = syncDocNodeToLexical(
-    doc,
-    editor,
-    keyBinding,
-    normalized,
-  );
+  const docSync = syncDocNodeToLexical(doc, editor, keyBinding, normalized);
 
   // 5. Sync presence (optional). Handles local selection → presence and remote cursors.
   const offSyncPresence = syncPresence(editor, keyBinding, doc, options);
 
-  return () => {
-    offSyncPresence?.();
-    offLexicalListener();
-    offDocListener();
-    offUndoManager();
-    keyBinding.lexicalKeyToDocNodeId.clear();
-    keyBinding.docNodeIdToLexicalKey.clear();
-    normalized.keys.clear();
-    normalized.merges.clear();
+  return {
+    getSelection: docSync.getSelection,
+    unbind: () => {
+      offSyncPresence?.();
+      offLexicalListener();
+      docSync.unsubscribe();
+      offUndoManager();
+      keyBinding.lexicalKeyToDocNodeId.clear();
+      keyBinding.docNodeIdToLexicalKey.clear();
+      normalized.keys.clear();
+      normalized.merges.clear();
+    },
   };
 }

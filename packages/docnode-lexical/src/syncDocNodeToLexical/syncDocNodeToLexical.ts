@@ -1,5 +1,10 @@
 import { type Doc } from "@docukit/docnode";
-import { $getNodeByKey, COLLABORATION_TAG, type LexicalEditor } from "lexical";
+import {
+  $getNodeByKey,
+  COLLABORATION_TAG,
+  type EditorState,
+  type LexicalEditor,
+} from "lexical";
 
 import { $updateLexicalNode, LexicalDocNode } from "../lexicalDocNode.js";
 import {
@@ -13,7 +18,7 @@ import {
   type Normalized,
 } from "../normalization.js";
 import type { KeyBinding } from "../types.js";
-import { $letterSelection } from "../letterSelection.js";
+import { $selectionBookmark } from "../letterSelection.js";
 import {
   $transformSelection,
   type KeptSelection,
@@ -25,17 +30,18 @@ export function syncDocNodeToLexical(
   keyBinding: KeyBinding,
   normalized: Normalized,
 ) {
-  // The selection by its letters, read after each update of the editor,
+  // The selection bookmark, read after each update of the editor,
   // once its changes are in the document (this listener comes after the one
   // of `syncLexicalToDocNode`). A remote change puts it back (see
   // `$transformSelection`): the document has changed by then.
-  let kept: KeptSelection | undefined;
+  const keepSelection = (state: EditorState): KeptSelection => ({
+    state,
+    selection: state.read(() => $selectionBookmark(doc, keyBinding)),
+  });
+  let kept = keepSelection(editor.getEditorState());
   const unregisterSelectionListener = editor.registerUpdateListener(
     ({ editorState }) => {
-      kept = {
-        state: editorState,
-        selection: editorState.read(() => $letterSelection(doc, keyBinding)),
-      };
+      kept = keepSelection(editorState);
     },
   );
 
@@ -71,9 +77,12 @@ export function syncDocNodeToLexical(
     }
   });
 
-  return () => {
-    unregisterDocListener();
-    unregisterSelectionListener();
+  return {
+    getSelection: () => kept,
+    unsubscribe() {
+      unregisterDocListener();
+      unregisterSelectionListener();
+    },
   };
 }
 
