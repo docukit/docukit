@@ -1,5 +1,6 @@
 import { Doc, type DocConfig, type DocNode } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
+import { seedCount, seedTimeout } from "../../utils/seeds.js";
 import { Box, Pair, Paragraph, config, textDoc } from "./utils.js";
 
 // A move writes an end of its letters as `0` (the edge) only if the edge
@@ -115,13 +116,22 @@ function authorAndReplica(random: Random) {
   return { author, expectEqual };
 }
 
-const SEEDS = Array.from({ length: 10 }, (_, seed) => seed * 1000);
+/**
+ * Each test runs 10 groups of seeds: 30 seeds from 0, 1000, … 9000 in CI.
+ * `SEEDS=n` runs n seeds in all, n / 10 per group (see
+ * `tests/utils/seeds.ts`).
+ */
+const PER_GROUP = Math.ceil(seedCount(300) / 10);
+const SEEDS = Array.from(
+  { length: 10 },
+  (_, group) => group * Math.max(1000, PER_GROUP),
+);
 
-describe("random moves of letters", () => {
+describe("random moves of letters", { timeout: seedTimeout(2000) }, () => {
   test.each(SEEDS)(
     "an author and a replica end equal, with undo and redo (from seed %i)",
     (from) => {
-      for (let seed = from; seed < from + 30; seed++) {
+      for (let seed = from; seed < from + PER_GROUP; seed++) {
         const random = randomOf(seed);
         const { author, expectEqual } = authorAndReplica(random);
         for (let step = 0; step < 12; step++) {
@@ -142,7 +152,7 @@ describe("random moves of letters", () => {
   test.each(SEEDS)(
     "an undo of them gives the first texts (from seed %i)",
     (from) => {
-      for (let seed = from; seed < from + 30; seed++) {
+      for (let seed = from; seed < from + PER_GROUP; seed++) {
         const random = randomOf(seed);
         const { author, expectEqual } = authorAndReplica(random);
         const values = () => textsOf(author).map((text) => text.get());
