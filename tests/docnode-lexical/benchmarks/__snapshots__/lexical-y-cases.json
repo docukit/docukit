@@ -1,0 +1,624 @@
+{
+  "races/link-type-inside": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Revenue \" link<https://x>(\"grew by 4%\") \" in Q3.\")",
+      "b>a": "paragraph(\"Revenue \" link<https://x>(\"grew by 4%\") \" in Q3.\")"
+    }
+  },
+  "races/unlink-type": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Revenue grew by 4% in Q3.\")",
+      "b>a": "paragraph(\"Revenue grew by 4% in Q3.\")"
+    }
+  },
+  "races/link-type-after": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Revenue \" link<https://x>(\"grew 4%\") \" in ZZQ3.\")",
+      "b>a": "paragraph(\"Revenue \" link<https://x>(\"grew 4%\") \" in ZZQ3.\")"
+    }
+  },
+  "races/undo-link-after-peer-typed": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Revenue grew by 4% in Q3.\")",
+      "b>a": "paragraph(\"Revenue grew by 4% in Q3.\")"
+    }
+  },
+  "races/bold-italic-overlap": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Revenue \" \"gre\"{1} \"w 4%\"{3} \" in \"{2} \"Q3.\")",
+      "b>a": "paragraph(\"Revenue \" \"gre\"{1} \"w 4%\"{3} \" in \"{2} \"Q3.\")"
+    }
+  },
+  "races/heading-type": {
+    "pass": true,
+    "documents": {
+      "a>b": "heading[h1](\"Revenue grew by 4% in Q3.\")",
+      "b>a": "heading[h1](\"Revenue grew by 4% in Q3.\")"
+    }
+  },
+  "races/quote-type": {
+    "pass": true,
+    "documents": {
+      "a>b": "quote(\"Revenue grew by 4% in Q3.\")",
+      "b>a": "quote(\"Revenue grew by 4% in Q3.\")"
+    }
+  },
+  "races/enter-type-in-tail": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Revenue \") / paragraph(\"grew by 4% in Q3.\")",
+      "b>a": "paragraph(\"Revenue \") / paragraph(\"grew by 4% in Q3.\")"
+    }
+  },
+  "races/backspace-join-type-second-line": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Revenue grew 4% in Q3.Second really line.\")",
+      "b>a": "paragraph(\"Revenue grew 4% in Q3.Second really line.\")"
+    }
+  },
+  "races/list-indent-type": {
+    "pass": true,
+    "documents": {
+      "a>b": "list[bullet](listitem(\"one\") listitem(list[bullet](listitem(\"twoX\"))) listitem(\"three\"))",
+      "b>a": "list[bullet](listitem(\"one\") listitem(list[bullet](listitem(\"twoX\"))) listitem(\"three\"))"
+    }
+  },
+  "races/list-type-type": {
+    "pass": true,
+    "documents": {
+      "a>b": "list[number](listitem(\"one\") listitem(\"twoX\") listitem(\"three\"))",
+      "b>a": "list[number](listitem(\"one\") listitem(\"twoX\") listitem(\"three\"))"
+    }
+  },
+  "races/enter-in-list-item-type": {
+    "pass": true,
+    "documents": {
+      "a>b": "list[bullet](listitem(\"one\") listitem(\"t\") listitem(\"woX\") listitem(\"three\"))",
+      "b>a": "list[bullet](listitem(\"one\") listitem(\"t\") listitem(\"woX\") listitem(\"three\"))"
+    }
+  },
+  "races/move-type": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"by Second.\") / paragraph(\"Revenue grew 4% in Q3.\")",
+      "b>a": "paragraph(\"by Second.\") / paragraph(\"Revenue grew 4% in Q3.\")"
+    }
+  },
+  "races/move-move": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"three\") / paragraph(\"two\") / paragraph(\"one\")",
+      "b>a": "paragraph(\"three\") / paragraph(\"two\") / paragraph(\"one\")"
+    }
+  },
+  "races/rows-inserted-then-typing-in-cells": {
+    "pass": true,
+    "documents": {
+      "a>b": "table[[\"\",\"\",\"\"],[\"\",\"x\",\"\"],[\"\",\"\",\"\"],[\"\",\"\",\"\"],[\"\",\"\",\"y\"]] / paragraph()",
+      "b>a": "table[[\"\",\"\",\"\"],[\"\",\"x\",\"\"],[\"\",\"\",\"\"],[\"\",\"\",\"\"],[\"\",\"\",\"y\"]] / paragraph()"
+    }
+  },
+  "races/typing-in-cells-both": {
+    "pass": true,
+    "documents": {
+      "a>b": "table[[\"a\",\"b\",\"\"],[\"\",\"cd\",\"\"],[\"\",\"\",\"\"]] / paragraph()",
+      "b>a": "table[[\"a\",\"b\",\"\"],[\"\",\"cd\",\"\"],[\"\",\"\",\"\"]] / paragraph()"
+    }
+  },
+  "races/row-insert-column-insert": {
+    "pass": true,
+    "documents": {
+      "a>b": "table[[\"\",\"\",\"\",\"\"],[\"\",\"\",\"\"],[\"\",\"\",\"\",\"\"],[\"\",\"\",\"\",\"\"]] / paragraph()",
+      "b>a": "table[[\"\",\"\",\"\",\"\"],[\"\",\"\",\"\"],[\"\",\"\",\"\",\"\"],[\"\",\"\",\"\",\"\"]] / paragraph()"
+    }
+  },
+  "races/marknode-comment-type": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"Revenue by \" mark<c1>(\"grew 4%\") \" in Q3.\")",
+      "b>a": "paragraph(\"Revenue by \" mark<c1>(\"grew 4%\") \" in Q3.\")"
+    }
+  },
+  "races/type-type-same-paragraph": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Revenue grew by 4% in Q3. Up YoY.\")",
+      "b>a": "paragraph(\"Revenue grew by 4% in Q3. Up YoY.\")"
+    }
+  },
+  "races/agent-rewrites-word-person-types": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Q3 recap: Revenue grew 5% in Q3.\")",
+      "b>a": "paragraph(\"Q3 recap: Revenue grew 5% in Q3.\")"
+    }
+  },
+  "races/bold-word-type-elsewhere": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Revenue\"{1} \" grew 4% in Q3. Up YoY.\")",
+      "b>a": "paragraph(\"Revenue\"{1} \" grew 4% in Q3. Up YoY.\")"
+    }
+  },
+  "races/both-fix-same-typo": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"Hello woorld!\")",
+      "b>a": "paragraph(\"Hello woorld!\")"
+    }
+  },
+  "races/undo-own-typing-after-peer-typed": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Revenue grew 4% in Q3. Up YoY.\")",
+      "b>a": "paragraph(\"Revenue grew 4% in Q3. Up YoY.\")"
+    }
+  },
+  "races/offline-two-sentences-peer-edits": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Sales grew 4% in Q3. Margins held. Costs fell.\")",
+      "b>a": "paragraph(\"Sales grew 4% in Q3. Margins held. Costs fell.\")"
+    }
+  },
+  "races/delete-paragraph-type-in-it": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"Revenue grew 4% in Q3.\") / paragraph(\" line\")",
+      "b>a": "paragraph(\"Revenue grew 4% in Q3.\") / paragraph(\" line\")"
+    }
+  },
+  "races/wrap-in-quote-type": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Revenue grew 4% in Q3.\") / quote(\"Second line.\")",
+      "b>a": "paragraph(\"Revenue grew 4% in Q3.\") / quote(\"Second line.\")"
+    }
+  },
+  "battery/copy-ahead-while-insert-between-words": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"cat dog cat X dog\")",
+      "b>a": "paragraph(\"cat dog cat X dog\")"
+    }
+  },
+  "battery/copy-behind-while-insert-between-words": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"cat X dog cat dog\")",
+      "b>a": "paragraph(\"cat X dog cat dog\")"
+    }
+  },
+  "battery/delete-a-insert-around-it": {
+    "pass": true,
+    "documents": {
+      "a>b>c": "paragraph(\"qpbc\")",
+      "a>c>b": "paragraph(\"qpbc\")",
+      "b>a>c": "paragraph(\"qpbc\")",
+      "b>c>a": "paragraph(\"qpbc\")",
+      "c>a>b": "paragraph(\"qpbc\")",
+      "c>b>a": "paragraph(\"qpbc\")"
+    }
+  },
+  "battery/identical-rows-in-paragraph": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"item; item; item; item!; item; \")",
+      "b>a": "paragraph(\"item; item; item; item!; item; \")"
+    }
+  },
+  "battery/identical-rows-with-line-breaks": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"row\" br \"Yrow\" br \"rowX\" br \"row\")",
+      "b>a": "paragraph(\"row\" br \"Yrow\" br \"rowX\" br \"row\")"
+    }
+  },
+  "battery/identical-rows-as-paragraphs": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"row\") / paragraph(\"row\") / paragraph(\"row\") / paragraph(\"row!\") / paragraph(\"row\")",
+      "b>a": "paragraph(\"row\") / paragraph(\"row\") / paragraph(\"row\") / paragraph(\"row!\") / paragraph(\"row\")"
+    }
+  },
+  "battery/backward-typing-three-replicas": {
+    "pass": true,
+    "documents": {
+      "a>b>c": "paragraph(\"xabcdefghiy\")",
+      "a>c>b": "paragraph(\"xabcdefghiy\")",
+      "b>a>c": "paragraph(\"xabcdefghiy\")",
+      "b>c>a": "paragraph(\"xabcdefghiy\")",
+      "c>a>b": "paragraph(\"xabcdefghiy\")",
+      "c>b>a": "paragraph(\"xabcdefghiy\")"
+    }
+  },
+  "battery/typing-at-existing-link-edges": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"see the \" link<https://x>(\"cat\") \"s now\")",
+      "b>a": "paragraph(\"see the \" link<https://x>(\"cat\") \"s now\")"
+    }
+  },
+  "battery/create-link-while-typing-at-edges": {
+    "pass": false,
+    "documents": {
+      "a>b>c": "paragraph(\"see \" link<https://x>(\"the cat\") \"s now\")",
+      "a>c>b": "paragraph(\"see \" link<https://x>(\"the cat\") \"s now\")",
+      "b>a>c": "paragraph(\"see \" link<https://x>(\"the cat\") \"s now\")",
+      "b>c>a": "paragraph(\"see \" link<https://x>(\"the cat\") \"s now\")",
+      "c>a>b": "paragraph(\"see \" link<https://x>(\"the cat\") \"s now\")",
+      "c>b>a": "paragraph(\"see \" link<https://x>(\"the cat\") \"s now\")"
+    }
+  },
+  "battery/typing-at-link-edge-while-bold-later": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"see \" link<https://x>(\"this\") \"X \" \"now\"{1})",
+      "b>a": "paragraph(\"see \" link<https://x>(\"this\") \"X \" \"now\"{1})"
+    }
+  },
+  "battery/link-keeps-range-when-paragraph-bolded": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"see \"{1} link<https://x>(\"link\"{1}) \" here\"{1})",
+      "b>a": "paragraph(\"see \"{1} link<https://x>(\"link\"{1}) \" here\"{1})"
+    }
+  },
+  "battery/bold-and-unbold-overlap": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"The \"{1} \"fox jumped.\")",
+      "b>a": "paragraph(\"The \"{1} \"fox jumped.\")"
+    }
+  },
+  "battery/unbold-and-italic-overlap": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"abc\" \"de\"{2} \"fgh\"{3})",
+      "b>a": "paragraph(\"abc\" \"de\"{2} \"fgh\"{3})"
+    }
+  },
+  "battery/two-overlapping-bolds": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"The fox jumped.\"{1})",
+      "b>a": "paragraph(\"The fox jumped.\"{1})"
+    }
+  },
+  "battery/emoji-insert-around-and-delete": {
+    "pass": true,
+    "documents": {
+      "a>b>c": "paragraph(\"a🎉Xb\")",
+      "a>c>b": "paragraph(\"a🎉Xb\")",
+      "b>a>c": "paragraph(\"a🎉Xb\")",
+      "b>c>a": "paragraph(\"a🎉Xb\")",
+      "c>a>b": "paragraph(\"a🎉Xb\")",
+      "c>b>a": "paragraph(\"a🎉Xb\")"
+    }
+  },
+  "battery/zwj-emoji-stays-whole": {
+    "pass": true,
+    "documents": {
+      "a>b>c": "paragraph(\"a😎Xb👩‍🚀c\")",
+      "a>c>b": "paragraph(\"a😎Xb👩‍🚀c\")",
+      "b>a>c": "paragraph(\"a😎Xb👩‍🚀c\")",
+      "b>c>a": "paragraph(\"a😎Xb👩‍🚀c\")",
+      "c>a>b": "paragraph(\"a😎Xb👩‍🚀c\")",
+      "c>b>a": "paragraph(\"a😎Xb👩‍🚀c\")"
+    }
+  },
+  "battery/repeated-emoji-delete-one-insert-ahead": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"😀aXb😀😀c\")",
+      "b>a": "paragraph(\"😀aXb😀😀c\")"
+    }
+  },
+  "battery/emoji-next-to-deleted-and-inserted": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"a1😀2bZc\")",
+      "b>a": "paragraph(\"a1😀2bZc\")"
+    }
+  },
+  "battery/two-enters-same-place": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Hello \") / paragraph() / paragraph(\"world\")",
+      "b>a": "paragraph(\"Hello \") / paragraph() / paragraph(\"world\")"
+    }
+  },
+  "battery/enter-while-typing-in-tail": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Hello \") / paragraph(\"woXrld\")",
+      "b>a": "paragraph(\"Hello \") / paragraph(\"woXrld\")"
+    }
+  },
+  "battery/enter-while-typing-in-head": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"HXello \") / paragraph(\"world\")",
+      "b>a": "paragraph(\"HXello \") / paragraph(\"world\")"
+    }
+  },
+  "battery/text-typed-at-the-cut": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"Hello \") / paragraph(\"NEWworld\")",
+      "b>a": "paragraph(\"Hello \") / paragraph(\"NEWworld\")"
+    }
+  },
+  "battery/backspace-join-while-typing-second-line": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Hello Xworld\")",
+      "b>a": "paragraph(\"Hello Xworld\")"
+    }
+  },
+  "battery/enter-then-join-while-typing-tail": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Hello woXrld\")",
+      "b>a": "paragraph(\"Hello woXrld\")"
+    }
+  },
+  "battery/offline-very-long": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"Txxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxe quick brown fox jumps over the very lazy dog.\")",
+      "b>a": "paragraph(\"Txxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxe quick brown fox jumps over the very lazy dog.\")"
+    }
+  },
+  "battery/undo-insert-keeps-peer-typing-around": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"aZb\")",
+      "b>a": "paragraph(\"aZb\")"
+    }
+  },
+  "battery/undo-delete-restores-in-place": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"abcZd\")",
+      "b>a": "paragraph(\"abcZd\")"
+    }
+  },
+  "battery/undo-delete-does-not-revive-peer-delete": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"abcd\")",
+      "b>a": "paragraph(\"abcd\")"
+    }
+  },
+  "battery/undo-redo-only-own": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"aXbYc\")",
+      "b>a": "paragraph(\"aXbYc\")"
+    }
+  },
+  "battery/type-in-neighbour-while-block-moves": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"one-typed\") / paragraph(\"three\") / paragraph(\"two\")",
+      "b>a": "paragraph(\"one-typed\") / paragraph(\"three\") / paragraph(\"two\")"
+    }
+  },
+  "battery/type-inside-moving-block": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"one\") / paragraph(\"three\") / paragraph(\"two\") / paragraph(\"-typed\")",
+      "b>a": "paragraph(\"one\") / paragraph(\"three\") / paragraph(\"two\") / paragraph(\"-typed\")"
+    }
+  },
+  "battery/same-block-moved-to-two-places": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"one\") / paragraph(\"three\") / paragraph(\"two\") / paragraph(\"four\") / paragraph(\"two\")",
+      "b>a": "paragraph(\"one\") / paragraph(\"three\") / paragraph(\"two\") / paragraph(\"four\") / paragraph(\"two\")"
+    }
+  },
+  "battery/type-in-block-moved-into-cell": {
+    "pass": false,
+    "documents": {
+      "a>b": "table[[\"\\n\\noutside\",\"\"],[\"\",\"\"]] / paragraph(\"!!tail\")",
+      "b>a": "table[[\"\\n\\noutside\",\"\"],[\"\",\"\"]] / paragraph(\"!!tail\")"
+    }
+  },
+  "battery/undo-move-out-of-container": {
+    "pass": true,
+    "documents": {
+      "a>b": "table[[\"inside\\n\\nsecond\",\"\"],[\"\",\"\"]] / paragraph(\"outside\")",
+      "b>a": "table[[\"inside\\n\\nsecond\",\"\"],[\"\",\"\"]] / paragraph(\"outside\")"
+    }
+  },
+  "battery/delete-block-while-moved": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"one\") / paragraph(\"three\") / paragraph(\"two\")",
+      "b>a": "paragraph(\"one\") / paragraph(\"three\") / paragraph(\"two\")"
+    }
+  },
+  "battery/two-enters-different-places": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"one \") / paragraph(\"two \") / paragraph(\"three\")",
+      "b>a": "paragraph(\"one \") / paragraph(\"two \") / paragraph(\"three\")"
+    }
+  },
+  "battery/bold-in-paragraph-joined-with-previous": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"one two \" \"three\"{1} \" four\")",
+      "b>a": "paragraph(\"one two \" \"three\"{1} \" four\")"
+    }
+  },
+  "battery/bold-in-tail-while-enter": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"one \") / paragraph(\"two \" \"three\"{1} \" four\")",
+      "b>a": "paragraph(\"one \") / paragraph(\"two \" \"three\"{1} \" four\")"
+    }
+  },
+  "battery/two-words-formatted": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"one \" \"two\"{1} \" three \" \"four\"{2})",
+      "b>a": "paragraph(\"one \" \"two\"{1} \" three \" \"four\"{2})"
+    }
+  },
+  "peritext/handles-concurrent-deletion-and-insertion": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"abracadabra\")",
+      "b>a": "paragraph(\"abracadabra\")"
+    }
+  },
+  "peritext/merges-concurrent-overlapping-bold-and-italic": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"The \"{1} \"Peritext\"{3} \" editor\"{2})",
+      "b>a": "paragraph(\"The \"{1} \"Peritext\"{3} \" editor\"{2})"
+    }
+  },
+  "peritext/merges-insert-at-end-of-doc-and-italic-to-end-of-doc": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"The \"{1} \"Peritext\"{3} \" editor is great!\"{2})",
+      "b>a": "paragraph(\"The \"{1} \"Peritext\"{3} \" editor is great!\"{2})"
+    }
+  },
+  "peritext/merges-concurrent-bold-and-unbold": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"The Peritext\"{1} \" editor\")",
+      "b>a": "paragraph(\"The Peritext\"{1} \" editor\")"
+    }
+  },
+  "peritext/merges-concurrent-bold-and-unbold-where-unbold-is-inside-the-bold": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"The Peritext editor\"{1})",
+      "b>a": "paragraph(\"The Peritext editor\"{1})"
+    }
+  },
+  "peritext/merges-concurrent-bold-and-unbold-where-unbold-is-one-character": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"The Peritext editor\"{1})",
+      "b>a": "paragraph(\"The Peritext editor\"{1})"
+    }
+  },
+  "peritext/span-growing-behavior-with-concurrent-edits-merges-concurrent-bold-and-insertion-at-the-mark-boundary": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"The \" \"*Peritext\"{1} \"* editor\")",
+      "b>a": "paragraph(\"The \" \"*Peritext\"{1} \"* editor\")"
+    }
+  },
+  "peritext/span-growing-behavior-with-concurrent-edits-handles-insertion-where-one-mark-ends-and-another-begins": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"The \" \"Peritext\"{1} \"[1] editor\"{2})",
+      "b>a": "paragraph(\"The \" \"Peritext\"{1} \"[1] editor\"{2})"
+    }
+  },
+  "peritext/span-growing-behavior-with-concurrent-edits-handles-an-insertion-at-a-boundary-between-bold-and-unbolded-spans": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"A\"{1} \"BC\")",
+      "b>a": "paragraph(\"A\"{1} \"BC\")"
+    }
+  },
+  "peritext/span-growing-behavior-with-concurrent-edits-handles-an-insertion-at-boundary-between-unbolded-and-bold-spans": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(\"A\" \"BC\"{1})",
+      "b>a": "paragraph(\"A\" \"BC\"{1})"
+    }
+  },
+  "peritext/span-growing-behavior-with-concurrent-edits-handles-concurrent-adjacent-formatting-ops": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"A\" \"BC\"{1} \"DE\")",
+      "b>a": "paragraph(\"A\" \"BC\"{1} \"DE\")"
+    }
+  },
+  "peritext/handles-an-addmark-boundary-that-is-a-tombstone": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"The \" \"_Peritext_\"{1} \" editor\")",
+      "b>a": "paragraph(\"The \" \"_Peritext_\"{1} \" editor\")"
+    }
+  },
+  "peritext/handles-an-insertion-into-a-deleted-span-with-mark": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"The \" \"ara\"{1} \" editor\")",
+      "b>a": "paragraph(\"The \" \"ara\"{1} \" editor\")"
+    }
+  },
+  "peritext/handles-formatting-on-a-deleted-span": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"The editor\")",
+      "b>a": "paragraph(\"The editor\")"
+    }
+  },
+  "peritext/handles-formatting-on-a-single-deleted-character": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"ABDE\")",
+      "b>a": "paragraph(\"ABDE\")"
+    }
+  },
+  "peritext/handles-adding-a-mark-which-starts-and-ends-after-the-visible-sequence": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"A\" link<A.com>(\"D\"))",
+      "b>a": "paragraph(\"A\" link<A.com>(\"D\"))"
+    }
+  },
+  "peritext/handles-adding-a-mark-which-starts-within-the-visible-sequence-but-ends-after-visible-sequence": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"ABC\" link<A.com>(\"D\"))",
+      "b>a": "paragraph(\"ABC\" link<A.com>(\"D\"))"
+    }
+  },
+  "peritext/comments-overlaps-two-comments-from-different-users": {
+    "pass": false,
+    "documents": {
+      "a>b": "paragraph(mark<abc-123>(\"The Peritext\") mark<def-789>(\"Peritext editor\"))",
+      "b>a": "paragraph(mark<abc-123>(\"The Peritext\") mark<def-789>(\"Peritext editor\"))"
+    }
+  },
+  "peritext/links-arbitrarily-chooses-one-link-as-the-winner-when-fully-overlapping": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"The \" link<https://google.com>(\"Peritext\") \" editor\")",
+      "b>a": "paragraph(\"The \" link<https://google.com>(\"Peritext\") \" editor\")"
+    }
+  },
+  "peritext/links-arbitrarily-chooses-one-link-as-the-winner-when-partially-overlapping": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(link<https://inkandswitch.com>(\"The \") link<https://google.com>(\"Peritext editor\"))",
+      "b>a": "paragraph(link<https://inkandswitch.com>(\"The \") link<https://google.com>(\"Peritext editor\"))"
+    }
+  },
+  "peritext/links-converges-when-two-concurrent-links-end-at-the-same-place": {
+    "pass": true,
+    "documents": {
+      "a>b": "paragraph(\"The \" link<https://google.com>(\"Peritex\") link<https://inkandswitch.com>(\"t\") \" editor\")",
+      "b>a": "paragraph(\"The \" link<https://google.com>(\"Peritex\") link<https://inkandswitch.com>(\"t\") \" editor\")"
+    }
+  }
+}

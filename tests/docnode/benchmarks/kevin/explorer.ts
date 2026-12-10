@@ -1,7 +1,7 @@
 import * as Y14 from "@y/y";
 import { Doc, defineNode, string } from "@docukit/docnode";
 import * as Y13 from "yjs";
-import { clientId13, clientId14 } from "./crdts.js";
+import { clientId13, clientId14 } from "./seeded.js";
 
 /**
  * A file explorer like Fluski's: a tree of 2,000 folders and files with

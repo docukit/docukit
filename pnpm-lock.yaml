@@ -431,6 +431,12 @@ importers:
       '@lexical/rich-text':
         specifier: 0.54.0
         version: 0.54.0(typescript@5.9.3)
+      '@lexical/selection':
+        specifier: 0.54.0
+        version: 0.54.0(typescript@5.9.3)
+      '@lexical/table':
+        specifier: 0.54.0
+        version: 0.54.0(typescript@5.9.3)
       '@lexical/y':
         specifier: 0.54.0
         version: 0.54.0(@y/y@14.0.0-rc.29)(typescript@5.9.3)
@@ -443,6 +449,9 @@ importers:
       '@y/y':
         specifier: 14.0.0-rc.29
         version: 14.0.0-rc.29
+      esbuild:
+        specifier: 0.27.2
+        version: 0.27.2
       lib0:
         specifier: 0.2.117
         version: 0.2.117
