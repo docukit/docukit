@@ -36,6 +36,13 @@ export const env = createEnv({
         (value) => value.startsWith("ws://") || value.startsWith("wss://"),
         "Must be a ws:// or wss:// URL",
       ),
+    NEXT_PUBLIC_DOCS_CANARY: z
+      .string()
+      .regex(/^[0-9a-f]{7,40}$/)
+      .optional()
+      .describe(
+        "Commit of a canary build. Set only by .github/workflows/canary.yml: shows the canary banner and hides the site from search engines.",
+      ),
   },
 
   /**
@@ -45,6 +52,7 @@ export const env = createEnv({
   experimental__runtimeEnv: {
     NEXT_PUBLIC_DOCSYNC_SERVER_URL:
       process.env.NEXT_PUBLIC_DOCSYNC_SERVER_URL ?? localDocSyncServerUrl,
+    NEXT_PUBLIC_DOCS_CANARY: process.env.NEXT_PUBLIC_DOCS_CANARY,
   },
 
   /**
