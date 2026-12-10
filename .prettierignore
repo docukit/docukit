@@ -4,3 +4,6 @@ pnpm-lock.yaml
 tests/docnode/benchmarks/kevin/__snapshots__/*.json
 # Written by tests/docnode-lexical/benchmarks/lexical-y.test.ts
 tests/docnode-lexical/benchmarks/__snapshots__/*.json
+
+# Upstream-style harness files: kept as upstream formats them, so the patches apply.
+benchmarks/kevin-fair/harness

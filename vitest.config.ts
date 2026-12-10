@@ -18,7 +18,13 @@ process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, "--expose-gc"]
   .filter(Boolean)
   .join(" ");
 
-const browserExclude = ["**/.context/**", "**/node_modules/**", "**/dist/**"];
+// benchmarks/: timing scripts that never run as tests, and their work folders (DocuKit checkouts with tests of their own).
+const browserExclude = [
+  "**/.context/**",
+  "**/node_modules/**",
+  "**/dist/**",
+  "benchmarks/**",
+];
 
 const nodeExclude = [
   "**/.context/**",
@@ -27,6 +33,7 @@ const nodeExclude = [
   "**/*.ui.test.ts",
   "**/node_modules",
   "**/dist",
+  "benchmarks/**",
 ];
 
 const project = (

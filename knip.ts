@@ -19,6 +19,20 @@ const config: KnipConfig = {
     "shiki",
   ],
   ignoreBinaries: ["lsof"], // used in the package.json scripts
+  workspaces: {
+    // The benchmarks run as `node <script>.ts` (or are bundled by one), so every command is an entry.
+    benchmarks: {
+      entry: [
+        "kevin-fair/scripts/{build,build-lib,docnodeAdapter}.ts",
+        "kevin-fair/scripts/fair/{all,build-docs,child,compare,docnode-compare,docs,docs-all,docs-compare,docs-entry,docs-yjs,gc-onoff,heap-preload,ic-compare,prototype,quick-compare,quick-table,report,run,seeded-random,summary-table,warm-pilot}.ts",
+        "lexical-fair/run.ts",
+        "lexical-fair/src/child.ts",
+        // `#subject` of child.ts: the bundler picks one adapter per subject.
+        "lexical-fair/src/adapters/{docnode,yjs}.ts",
+      ],
+      project: ["**/*.ts"],
+    },
+  },
   rules: {
     // Optional peer deps (e.g. react in @docukit/docnode-lexical) are
     // legitimately referenced from optional bindings.

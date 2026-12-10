@@ -3,7 +3,8 @@
 The size columns of [crdt-benchmarks](https://github.com/dmonad/crdt-benchmarks/tree/796f70250c8c003dfb3a50369d0b2733a760e54d)
 (Kevin Jahns, MIT, pinned at `796f7025`) for the rows DocNode supports, against Yjs 13 and Yjs 14, plus a
 document shaped like a real one. Sizes do not depend on the machine, so they run in CI with their exact values.
-Time and memory do, so they are not here.
+Time and memory do, so they are in [`benchmarks/kevin-fair`](../../../../benchmarks/kevin-fair/README.md), which
+never runs in CI; its README also lists every change to Kevin's harness.
 
 | Test           | What                                                                                     |
 | -------------- | ---------------------------------------------------------------------------------------- |
@@ -42,7 +43,7 @@ The rows keep upstream's inputs, operations and checks. What changed, and why:
 | 8   | **DocNode in Base mode**: a central server orders the updates. The adapter numbers each update when it is emitted; a replica that receives a foreign update before the server's answer to its own rebases.                                   | DocNode is not a CRDT: it needs that order. Without it, B3 fails its check.                                                                                                  |
 | 9   | B3.5 compares the text of the replicas.                                                                                                                                                                                                      | Upstream compares `toString()` of the replica objects, which is always equal.                                                                                                |
 | 10  | The B4 trace (Martin Kleppmann's edits of a paper, [automerge-perf](https://github.com/automerge/automerge-perf), CC BY 4.0) is stored as gzipped columns (`automerge-paper.json.gz`, 142 KB).                                               | Upstream's JavaScript module is 4.5 MB.                                                                                                                                      |
-| 11  | Yjs 13.6.29 instead of upstream's 13.6.11.                                                                                                                                                                                                   | The version the repo already uses. Sizes differ by a few bytes from `bench/kevin-fair`, which used 13.6.11.                                                                  |
+| 11  | Yjs 13.6.29 instead of upstream's 13.6.11.                                                                                                                                                                                                   | The version the repo already uses. Sizes differ by a few bytes from `benchmarks/kevin-fair`, which uses upstream's 13.6.11.                                                  |
 
 The file explorer (`explorer.ts`) is a tree like Fluski's: 2,000 folders and files with seeded titles, the same
 tree for each library. DocNode stores it as its JSON; Yjs as one `XmlElement` (Yjs 13) or `Node` (Yjs 14) per

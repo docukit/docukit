@@ -1,0 +1,24 @@
+{
+  "extends": "ultimate-tooling/tsc/typechecking/dom",
+  "compilerOptions": {
+    "lib": ["ESNext", "dom", "dom.iterable"],
+    "types": ["node"],
+    "exactOptionalPropertyTypes": true,
+    // The scripts run as `node x.ts` (type stripping), so they import each other with `.ts`.
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    // lexical-fair's child.ts imports its subject's adapter as `#subject`; its bundler picks the adapter of each
+    // subject. The type checker uses the Yjs one (both export the same `Subject`).
+    "paths": { "#subject": ["./lexical-fair/src/adapters/yjs.ts"] }
+  },
+  "include": ["kevin-fair/scripts/**/*.ts", "lexical-fair/**/*.ts"],
+  // Work folders: upstream crdt-benchmarks, DocuKit checkouts, bundles and outputs (see .gitignore).
+  "exclude": [
+    "kevin-fair/cb",
+    "kevin-fair/bundles",
+    "kevin-fair/trees",
+    "kevin-fair/out",
+    "kevin-fair/tmp",
+    "lexical-fair/out"
+  ]
+}

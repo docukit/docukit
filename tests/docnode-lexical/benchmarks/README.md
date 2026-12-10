@@ -1,9 +1,10 @@
 # Lexical benchmark: correctness and sizes
 
-The deterministic part of the Lexical benchmark of `bench/kevin-fair` (`benchmarks/lexical-fair`): DocNode's Lexical
+The deterministic part of the Lexical benchmark of `bench/kevin-fair`: DocNode's Lexical
 binding next to [`@lexical/y`](https://github.com/facebook/lexical/tree/main/packages/lexical-y) (Yjs 14), in Base
 mode: one central server (`server.ts`) orders every batch. The cases, the seeded random sessions and the sizes do not
-depend on the machine, so they run in CI. Times and memory are not here.
+depend on the machine, so they run in CI. The timings are in
+[`benchmarks/lexical-fair`](../../../benchmarks/lexical-fair/README.md), which never runs in CI.
 
 | Test                | What                                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -66,7 +67,7 @@ The cases, their expectations, the documents and the edits are the benchmark's. 
 | 5   | The 10,000-edit session runs in 10 tests of 1,000 edits.                                                                                  | It takes 2.5 s, 6 s with coverage: one test would pass 8 s when the whole suite runs.                                                    |
 | 6   | The March document is an anonymized copy of a real 81-paragraph document: same structure and text lengths, other words (`march.json.gz`). | The real one is private. DocNode's raw bytes are the same as with the real one; gzip is smaller, since the words differ.                 |
 | 7   | The bundle uses the esbuild of the workspace (0.27.2), with Lexical left out but `@lexical/y`, as the benchmark.                          | No other bundler is needed.                                                                                                              |
-| 8   | Left out: every time and memory row, and the "jumbled texts".                                                                             | Times come in a later PR. The code of the jumbled texts no longer exists.                                                                |
+| 8   | Left out: every time and memory row, and the "jumbled texts".                                                                             | Times are in `benchmarks/lexical-fair`, never in CI. The code of the jumbled texts no longer exists.                                     |
 | 9   | In the session, a typed letter takes the format of the text where it is typed (`$alignSelectionFormat`).                                  | Lexical's `select()` keeps the format of the previous selection, so about 4,400 letters typed after a bold edit came out bold.           |
 | 10  | `@lexical/y`'s sizes use a client id drawn as Yjs 14 draws it (53 bits), not `1`.                                                         | A real editor has a random id; id `1` made each update a few bytes smaller (the session: 542.9 KB with `1`, 662.4 KB with a real one).   |
 | 11  | Gerard's sessions: CI runs seeds 1 to 10 of the 75 of each point (240 of the 1,800 sessions). `SEEDS=75` runs all of them.                | All 1,800 take about 7 s, too long for CI when the whole suite runs. 10 seeds still cover every size, mix and server order.              |
