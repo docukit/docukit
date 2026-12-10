@@ -14,6 +14,10 @@ import {
   type Normalized,
 } from "./normalization.js";
 import type { KeyBinding } from "./types.js";
+import {
+  $transformSelection,
+  type KeptSelection,
+} from "./syncDocNodeToLexical/transformSelection.js";
 
 /**
  * Loads the DocNode document into the Lexical editor and returns the key binding
@@ -23,6 +27,7 @@ export function initializeEditorFromDoc(
   editor: LexicalEditor,
   doc: Doc,
   normalized: Normalized,
+  previousSelection?: KeptSelection,
 ): KeyBinding {
   const keyBinding: KeyBinding = {
     lexicalKeyToDocNodeId: new Map<string, string>(),
@@ -47,6 +52,7 @@ export function initializeEditorFromDoc(
       );
     },
   );
+  const previousState = previousSelection && editor.getEditorState();
   editor.update(
     () => {
       const root = $getRoot();
@@ -76,6 +82,9 @@ export function initializeEditorFromDoc(
       };
 
       processChildren(doc.root, root);
+      if (previousState) {
+        $transformSelection(previousSelection, previousState, doc, keyBinding);
+      }
     },
     // Without transforms, as remote changes: the document has what those of
     // its authors' editors did, and the editor shows the document.

@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import type { Doc } from "@docukit/docnode";
-import { syncLexicalWithDoc } from "../index.js";
+import type { LexicalEditor } from "lexical";
+import { bindLexicalToDoc } from "../bindLexicalToDoc.js";
 import { updatePresence } from "../presence/index.js";
 import type { PresenceSelection, PresenceUser } from "../types.js";
 import type { Presence } from "../presence/types.js";
+import type { KeptSelection } from "../syncDocNodeToLexical/transformSelection.js";
 
 export type DocNodePluginProps = {
   doc: Doc;
@@ -50,9 +52,29 @@ export function DocNodePlugin({
   user,
 }: DocNodePluginProps) {
   const [editor] = useLexicalComposerContext();
+  const previous = useRef<
+    | { docId: string; editor: LexicalEditor; selection: KeptSelection }
+    | undefined
+  >(undefined);
 
   useEffect(() => {
-    return syncLexicalWithDoc(editor, doc, { setPresence, user });
+    const docId = doc.root.id;
+    const last = previous.current;
+    previous.current = undefined;
+    const binding = bindLexicalToDoc(
+      editor,
+      doc,
+      { setPresence, user },
+      last?.docId === docId && last.editor === editor
+        ? last.selection
+        : undefined,
+    );
+    return () => {
+      // DocSync can dispose the old document before React runs this cleanup.
+      // The binding already saved the selection while the document was live.
+      previous.current = { docId, editor, selection: binding.getSelection() };
+      binding.unbind();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, doc]);
 

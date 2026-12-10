@@ -26,6 +26,11 @@
       "types": "./dist/src/exports/index.d.ts",
       "default": "./dist/src/exports/index.js"
     },
+    "./react": {
+      "vitest": "./src/exports/react.tsx",
+      "types": "./dist/src/exports/react.d.ts",
+      "default": "./dist/src/exports/react.js"
+    },
     "./*": {
       "vitest": [
         "./src/exports/*.ts",

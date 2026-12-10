@@ -24,6 +24,7 @@
     "@lexical/link": "0.53.0",
     "@lexical/list": "0.53.0",
     "@lexical/mark": "0.53.0",
+    "@lexical/react": "0.53.0",
     "@lexical/rich-text": "0.53.0",
     "@playwright/test": "1.60.0",
     "@types/react": "^19.1.0",
