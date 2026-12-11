@@ -127,14 +127,6 @@ const Footer = ({
                   License
                 </Link>
               </li>
-              <li>
-                <Link
-                  href="/internal"
-                  className="text-fd-muted-foreground hover:text-fd-foreground transition-colors"
-                >
-                  Internal
-                </Link>
-              </li>
             </ul>
           </div>
 
