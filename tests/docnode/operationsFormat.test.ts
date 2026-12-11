@@ -4,8 +4,8 @@ import {
   defineState,
   mergeOperations,
   type Operations,
-  _INTERNAL_decodeOperations as decode,
 } from "@docukit/docnode";
+import { _INTERNAL_decodeOperations as decode } from "@docukit/docnode/internal";
 import { upgradeOperations } from "@docukit/docnode/compat";
 import { describe, expect, test } from "vitest";
 import {
