@@ -4,7 +4,7 @@ import type { ClientProvider, Identity } from "../types.js";
 
 // Bump when stores or indexes change. For migration policies, see
 // https://github.com/docukit/docukit/pull/81
-const SCHEMA = 2;
+const SCHEMA = 3;
 
 interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
   docs: {

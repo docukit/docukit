@@ -707,17 +707,20 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <!-- ============================== MIGRATION ============================== -->
 <div class="page" role="tabpanel" id="p6" aria-labelledby="t6" hidden>
 <section>
-  <h2>Migration (last milestone, before the release)</h2>
-  <p class="note">What is done in each milestone that breaks the format (saved document or operations). The <code>SCHEMA</code>, the local DocSync database and the migration script go in the last milestone, right before the release (decided on Nov 27).</p>
+  <h2>Milestone 5 · Migration (before the release)</h2>
+  <p class="note">What a 0.4.x app does to move to 0.5.0, and what DocuKit gives it. The steps for users go in the release notes (draft on GitHub), not in a public guide.</p>
   <div class="scroll"><table>
     <thead><tr><th>Part</th><th>What is done</th></tr></thead>
     <tbody>
-      <tr><td>Browser (DocSync IndexedDB)</td><td>Bump <code>SCHEMA</code>: the database is called <code>docsync:v${SCHEMA}:user</code> (<code>packages/docsync/src/client/providers/indexeddb.ts:29</code>), so a new database is opened. Local operations that are not synced are dropped. That is acceptable: here local-first covers outages of seconds, not days offline. Impact: the edits of anyone who was offline right at the update are lost.</td></tr>
-      <tr><td>Server</td><td>A one-time migration script, explained in the release notes, that passes everything saved through <code>fromLegacyJson</code> (documents) and <code>upgradeOperations</code> (operations). It runs before deploying, because the DocSync server uses DocNode when compacting: it loads the document and applies the operations to it (<code>packages/docsync/src/server/handlers/sync.ts:219–221</code>). It is not converted on each read: that would cost on every read and it cannot tell an old root-only document from a new one.</td></tr>
+      <tr><td>Status</td><td><b>In progress</b> since Dec 11: <a href="https://github.com/docukit/docukit/pull/226">#226</a> (internal exports), <code>@docukit/compat</code>, <code>SCHEMA</code> 3 and this tab.</td></tr>
+      <tr><td>Decided (Dec 11)</td><td>One package <code>@docukit/compat</code> with two entry points, <code>/docnode</code> and <code>/docnode-lexical</code>: the only place with compat code, only to port what is saved. It uses public APIs, plus <code>_INTERNAL_encodeOperations</code>. Every internal export leaves through a package's <code>/internal</code> entry, is named <code>_INTERNAL_*</code> and has <code>@internal</code> in its JSDoc.</td></tr>
+      <tr><td>Server</td><td>No script: DocuKit gives one function per thing to convert, and each app runs them over its own storage. Before migrating, the app <b>squashes every document with 0.4.x</b> (applies its pending operations and deletes them), because 0.4.x docnode-lexical operations have no equivalent in the new format. The release notes say it in step 1.</td></tr>
+      <tr><td>DocNode documents</td><td><code>fromLegacyJson(config, legacy)</code> builds the document with the public API and keeps every id; the app's config validates the old values. <code>upgradeOperations</code> stays for apps that keep 0.4.x operations outside DocSync.</td></tr>
+      <tr><td>docnode-lexical documents</td><td><code>fromLegacyLexicalJson(legacy, { nodes })</code>: rebuilds the Lexical state from the old <code>j</code> of each node, opens it in a headless editor with the app's nodes, and lets the current binding write it. So each node is stored exactly as the new version stores it (compact JSON, text in <code>t</code>, props by name), custom nodes included.</td></tr>
+      <tr><td>Browser (DocSync IndexedDB)</td><td><code>SCHEMA</code> 3: the database is called <code>docsync:v${SCHEMA}:user</code>, so a new one is opened. Local operations that are not synced are dropped. That is acceptable: here local-first covers outages of seconds, not days offline.</td></tr>
       <tr><td>Clients</td><td>An old client does not understand the new operations: server and clients are updated together.</td></tr>
-      <tr><td>DocSync core</td><td>No changes, except <code>SCHEMA</code> and that <code>deserialize</code> receives the <code>docId</code> (#165).</td></tr>
-      <tr><td>docnode-lexical documents</td><td>The format changes (#166, #181: text in <code>t</code>, properties with their Lexical names). The server migration script converts each saved document (code in <code>/compat</code>, only to port what is saved).</td></tr>
-      <tr><td>Apps that use DocNode without DocSync</td><td>Since #165 the saved document does not carry its id: you have to store it next to it (for example as a key) and pass it in <code>Doc.fromJSON({ ...config, id }, json)</code>. <code>fromLegacyJson</code> already takes it out of the old documents.</td></tr>
+      <tr><td>Demo server of the site</td><td>Not migrated: its documents are demos that expire in 7 days. Its tables carry the format version (<code>documents_v2</code>, <code>operations_v2</code>) and the old ones are dropped at start, whatever file the deploy uses.</td></tr>
+      <tr><td>Apps that use DocNode without DocSync</td><td>Since #165 the saved document does not carry its id: you have to store it next to it (for example as a key) and pass it in <code>Doc.fromJSON({ ...config, id }, json)</code>.</td></tr>
     </tbody>
   </table></div>
 </section>
