@@ -398,7 +398,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
  ["Notes", "Plan", 120, "Ideas"],     <span class="lb">the values, with no key names</span>
  ["4njy"],                            <span class="lb">session table</span>
  [0, 0, 4]]                           <span class="lb">ids in runs [Δsession, Δclock, count]: session 0, from 0, 4 in a row</span></pre>
-  <p class="note">The user's own ids (ULID in Fluski) go as a string in the same id column. Old documents: <code>fromLegacyJson</code> in <code>@docukit/docnode/compat</code>.</p>
+  <p class="note">The user's own ids (ULID in Fluski) go as a string in the same id column. Old documents: <code>fromLegacyJson</code> in <code>@docukit/compat/docnode</code>.</p>
   <h3>Packed columns (#155)</h3>
 
   <p class="note">It copies the column idea from the Yjs format, with nothing from P2P. It is still JSON. Its numbers are in the "after milestone 1" view above. The letters of <code>text()</code> are not packed yet: that is the next PR of milestone 2.</p>
@@ -463,7 +463,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   <summary>Decisions</summary>
   <div class="inner">
   <ul>
-    <li><b>New document format</b> (above), with a converter from today's format in <code>@docukit/docnode/compat</code> (<code>fromLegacyJson</code>).</li>
+    <li><b>New document format</b> (above), with a converter from today's format in <code>@docukit/compat/docnode</code> (<code>fromLegacyJson</code>).</li>
     <li><b>The saved document does not carry its id</b> (#165, Dec 1): Yjs and Loro do not store it either; the app has it next to it and <code>fromJSON</code> asks for it. <b>The root type is saved:</b> the DocSync server picks the config with it and does not know the type of each document; Yjs also stores the names of its roots.</li>
     <li><b><code>Doc.fromJSON</code> still records the load as inserts</b> (normalize and change see what was loaded), as in main. If a Kevin row penalizes us for that, it is mentioned and we look for a way to make it fair.</li>
     <li><b>Rows we already win by a good margin:</b> simplicity before micro-optimizing. The time per op ended at −33 to −73 % against Yjs and it is accepted.</li>
