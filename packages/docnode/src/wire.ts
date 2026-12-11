@@ -476,7 +476,11 @@ function valuesOf(
   return values;
 }
 
-/** A draft as it travels (see the format above). */
+/**
+ * A draft as it travels (see the format above).
+ *
+ * @internal Exported as `_INTERNAL_encodeOperations` for `@docukit/compat`.
+ */
 export function encodeOperations(draft: DraftOperations): Operations {
   const head = headOf(draft);
   const batch = batchOf(head);
@@ -832,6 +836,8 @@ function readPatch(row: readonly Json[], batch: Batch): StatePatch {
  * The draft that a batch (see the format above) stands for. It throws on a
  * batch that does not follow the format, before anything is applied: each
  * check is a comparison in a loop the decoding already makes.
+ *
+ * @internal Exported as `_INTERNAL_decodeOperations` for tests.
  */
 export function decodeOperations(operations: Operations): DraftOperations {
   const head = operations[0];
@@ -862,9 +868,3 @@ export function decodeOperations(operations: Operations): DraftOperations {
   }
   return [ordered, patch];
 }
-
-/**
- * @internal For tests: what a batch stands
- * for, in order and with whole ids.
- */
-export const _INTERNAL_decodeOperations = decodeOperations;

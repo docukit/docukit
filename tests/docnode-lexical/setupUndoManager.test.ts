@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Doc } from "@docukit/docnode";
-import {
-  LexicalDocNode,
-  _INTERNAL_setupUndoManager as setupUndoManager,
-} from "@docukit/docnode-lexical";
+import { LexicalDocNode } from "@docukit/docnode-lexical";
+import { _INTERNAL_setupUndoManager as setupUndoManager } from "@docukit/docnode-lexical/internal";
 import { createLexicalDoc } from "./utils.js";
 import {
   $createParagraphNode,
