@@ -1,9 +1,9 @@
 import { Doc, type DocNode, type Operations } from "@docukit/docnode";
-import { fromLegacyJson } from "@docukit/docnode/compat";
 import { describe, expect, test } from "vitest";
 import {
   assertDoc,
   checkUndoManager,
+  storedTexts,
   text,
   textDoc,
   textDocConfig as config,
@@ -77,12 +77,7 @@ describe("each node keeps its id as numbers", () => {
     const ids = ["s.-0", "s.é", "s.123456789", ".0", "x."];
     const loaded = Doc.fromJSON(
       { ...config, id: "01kc52hq510g6y44jhq0wqrjb3" },
-      fromLegacyJson([
-        "01kc52hq510g6y44jhq0wqrjb3",
-        "root",
-        {},
-        ids.map((id) => [id, "text", {}]),
-      ]),
+      storedTexts("01kc52hq510g6y44jhq0wqrjb3", ids),
     );
     expect(loaded.root["_session"]).toBe(-1);
     loaded.root.children().forEach((node) => {

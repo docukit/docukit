@@ -9,6 +9,9 @@ import {
   TestExtension,
   TestNode,
   checkUndoManager,
+  packed,
+  readable,
+  storedTexts,
 } from "./utils.js";
 import {
   Doc,
@@ -17,9 +20,24 @@ import {
   string,
   defineState,
 } from "@docukit/docnode";
-import { fromLegacyJson } from "@docukit/docnode/compat";
 import { test, expect, describe } from "vitest";
 import * as v from "valibot";
+
+const ROOT_ID = "01kdjkhm2wkfkcw7xkjdjrd1cc";
+
+/** A stored document of one text node "1", readable. */
+const storedText = () => {
+  const stored = readable(storedTexts(ROOT_ID, ["1"], ["1"]));
+  if (stored.length === 2) throw new Error("The document has a node");
+  return stored;
+};
+
+/** `storedText()`, with its node of `type` instead. */
+const storedWithType = (type: [name: string, ...keys: string[]]) => {
+  const stored = storedText();
+  stored[2] = [type];
+  return packed(stored);
+};
 
 describe.todo("toJSON", () => {});
 describe.todo("fromJSON", () => {});
@@ -126,51 +144,25 @@ describe("json serialization", () => {
   });
 
   test("fromJSON", () => {
+    const stored = new Doc({ type: "root", extensions: [TextExtension] });
+    const [one, two, three, four] = text(stored, "1", "2", "3", "4");
+    two!.append(...text(stored, "2.1", "2.2"));
+    stored.root.append(one!, two!, three!, four!);
+    stored.forceCommit();
     const doc = Doc.fromJSON(
-      {
-        id: "01kdjkhm2wkfkcw7xkjdjrd1cc",
-        type: "root",
-        extensions: [TextExtension],
-      },
-      fromLegacyJson([
-        "01kdjkhm2wkfkcw7xkjdjrd1cc",
-        "root",
-        {},
-        [
-          ["1", "text", { value: '"1"' }],
-          [
-            "2",
-            "text",
-            { value: '"2"' },
-            [
-              ["2.1", "text", { value: '"2.1"' }],
-              ["2.2", "text", { value: '"2.2"' }],
-            ],
-          ],
-          ["3", "text", { value: '"3"' }],
-          ["4", "text", { value: '"4"' }],
-        ],
-      ]),
+      { id: stored.root.id, type: "root", extensions: [TextExtension] },
+      stored.toJSON(),
     );
     assertDoc(doc, ["1", "2", "__2.1", "__2.2", "3", "4"]);
   });
 
   test("fromJSON with invalid state should not be imported", () => {
+    const stored = storedText();
+    // value is a number here, but it should be a string
+    stored[6] = [1];
     const doc = Doc.fromJSON(
-      {
-        id: "01kdjkhm2wkfkcw7xkjdjrd1cc",
-        type: "root",
-        extensions: [TextExtension],
-      },
-      fromLegacyJson([
-        "01kdjkhm2wkfkcw7xkjdjrd1cc",
-        "root",
-        {},
-        [
-          // value is a number here, but it should be a string
-          ["1", "text", { value: "1" }],
-        ],
-      ]),
+      { id: ROOT_ID, type: "root", extensions: [TextExtension] },
+      packed(stored),
     );
     const node = doc.root.first as DocNode<typeof Text>;
     expect(node.state.value.get()).toStrictEqual("");
@@ -213,17 +205,8 @@ describe("json serialization", () => {
   test("fromJSON contains a node that is not registered should throw", () => {
     expect(() =>
       Doc.fromJSON(
-        {
-          id: "01kdjkhm2wkfkcw7xkjdjrd1cc",
-          type: "root",
-          extensions: [TextExtension],
-        },
-        fromLegacyJson([
-          "01kdjkhm2wkfkcw7xkjdjrd1cc",
-          "root",
-          {},
-          [["1", "node-not-registered", { value: '"1"' }]],
-        ]),
+        { id: ROOT_ID, type: "root", extensions: [TextExtension] },
+        storedWithType(["node-not-registered", "value"]),
       ),
     ).toThrowError(
       "Attempted to create a node of type 'node-not-registered' that was not registered.",
@@ -233,17 +216,8 @@ describe("json serialization", () => {
   test("fromJSON contains a state that is not registered should throw", () => {
     expect(() =>
       Doc.fromJSON(
-        {
-          id: "01kdjkhm2wkfkcw7xkjdjrd1cc",
-          type: "root",
-          extensions: [TextExtension],
-        },
-        fromLegacyJson([
-          "01kdjkhm2wkfkcw7xkjdjrd1cc",
-          "root",
-          {},
-          [["1", "text", { notRegistered: '"1"' }]],
-        ]),
+        { id: ROOT_ID, type: "root", extensions: [TextExtension] },
+        storedWithType(["text", "notRegistered"]),
       ),
     ).toThrowError(
       "Attempted to create a node of type 'text' with a state that is not registered: notRegistered",
@@ -274,15 +248,7 @@ describe("json serialization", () => {
           extractTime: (id) => parseInt(id.split("-")[1]!, 10),
         },
       },
-      fromLegacyJson([
-        `ts-${baseTime}`,
-        "root",
-        {},
-        [
-          ["compact-1", "text", { value: '"1"' }],
-          ["compact-2", "text", { value: '"2"' }],
-        ],
-      ]),
+      storedTexts(`ts-${baseTime}`, ["compact-1", "compact-2"], ["1", "2"]),
     );
     expect(doc.root.id).toBe(`ts-${baseTime}`);
     assertDoc(doc, ["1", "2"]);
@@ -318,15 +284,7 @@ describe("json serialization", () => {
           validate: (id) => id.startsWith("ok-"),
         },
       },
-      fromLegacyJson([
-        "ok-root",
-        "root",
-        {},
-        [
-          ["ok-1", "text", { value: '"1"' }],
-          ["ok-2", "text", { value: '"2"' }],
-        ],
-      ]),
+      storedTexts("ok-root", ["ok-1", "ok-2"], ["1", "2"]),
     );
     expect(doc.root.id).toBe("ok-root");
     assertDoc(doc, ["1", "2"]);
@@ -344,12 +302,7 @@ describe("json serialization", () => {
             validate: (id) => id.startsWith("ok-"),
           },
         },
-        fromLegacyJson([
-          "ok-root",
-          "root",
-          {},
-          [["bad-child", "text", { value: '"1"' }]],
-        ]),
+        storedTexts("ok-root", ["bad-child"], ["1"]),
       ),
     ).toThrowError("Invalid node id: bad-child.");
   });
