@@ -15,6 +15,8 @@ const withMDX = createMDX({
   },
 });
 
+const NOINDEX = { key: "X-Robots-Tag", value: "noindex, nofollow" };
+
 /** @type {import('next').NextConfig} */
 const config = {
   reactStrictMode: true,
@@ -32,6 +34,14 @@ const config = {
         permanent: true,
       },
       { source: "/docs", destination: "/docnode", permanent: true },
+    ];
+  },
+  // The internal reports are for the maintainers, not for search engines.
+  headers() {
+    return [
+      { source: "/internal", headers: [NOINDEX] },
+      { source: "/internal/:path*", headers: [NOINDEX] },
+      { source: "/internal-reports/:path*", headers: [NOINDEX] },
     ];
   },
   rewrites() {

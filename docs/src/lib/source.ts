@@ -1,4 +1,4 @@
-import { docs, blogPosts } from "../../.source/server";
+import { docs, blogPosts, internal } from "../../.source/server";
 import { type InferPageType, loader } from "fumadocs-core/source";
 import { lucideIconsPlugin } from "fumadocs-core/source/lucide-icons";
 import { toFumadocsSource } from "fumadocs-mdx/runtime/server";
@@ -20,6 +20,13 @@ export const source = loader({
     if (name === "DocGrid") return createElement(DocGridLogo);
   },
   plugins: [lucideIconsPlugin()],
+});
+
+// Internal reports for the maintainers (see app/internal). Not in `source`,
+// so search, llms.txt and the OG images never see them.
+export const internalSource = loader({
+  baseUrl: "/internal",
+  source: internal.toFumadocsSource(),
 });
 
 // Blog loader - blogPosts is an array of docs, convert it with toFumadocsSource
