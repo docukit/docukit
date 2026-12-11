@@ -1,2 +1,4 @@
 pnpm-lock.yaml
 .context
+# Written by tests/docnode/benchmarks/kevin/yjs.test.ts
+tests/docnode/benchmarks/kevin/__snapshots__/*.json

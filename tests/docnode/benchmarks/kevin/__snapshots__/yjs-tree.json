@@ -1,0 +1,172 @@
+{
+  "B1.8": {
+    "yjs13": {
+      "updates": 6000,
+      "bytes": 193353,
+      "docGzip": 29713,
+      "docRaw": 35636,
+      "bytesPerUpdate": 32.23
+    },
+    "yjs14": {
+      "updates": 6000,
+      "bytes": 211353,
+      "docGzip": 29717,
+      "docRaw": 35639,
+      "bytesPerUpdate": 35.23
+    }
+  },
+  "B1.9": {
+    "yjs13": {
+      "updates": 1,
+      "bytes": 35636,
+      "docGzip": 29713,
+      "docRaw": 35636,
+      "bytesPerUpdate": 35636
+    },
+    "yjs14": {
+      "updates": 1,
+      "bytes": 35639,
+      "docGzip": 29717,
+      "docRaw": 35639,
+      "bytesPerUpdate": 35639
+    }
+  },
+  "B1.10": {
+    "yjs13": {
+      "updates": 6000,
+      "bytes": 193353,
+      "docGzip": 29727,
+      "docRaw": 35646,
+      "bytesPerUpdate": 32.23
+    },
+    "yjs14": {
+      "updates": 6000,
+      "bytes": 211353,
+      "docGzip": 29733,
+      "docRaw": 35649,
+      "bytesPerUpdate": 35.23
+    }
+  },
+  "B1.11": {
+    "yjs13": {
+      "updates": 6000,
+      "bytes": 203772,
+      "docGzip": 51911,
+      "docRaw": 59213,
+      "bytesPerUpdate": 33.96
+    },
+    "yjs14": {
+      "updates": 6000,
+      "bytes": 221772,
+      "docGzip": 51913,
+      "docRaw": 59216,
+      "bytesPerUpdate": 36.96
+    }
+  },
+  "B3.1": {
+    "yjs13": {
+      "updates": 1540,
+      "bytes": 49167,
+      "docGzip": 14099,
+      "docRaw": 32216,
+      "bytesPerUpdate": 31.93
+    },
+    "yjs14": {
+      "updates": 1540,
+      "bytes": 53794,
+      "docGzip": 22645,
+      "docRaw": 41467,
+      "bytesPerUpdate": 34.93
+    }
+  },
+  "B3.2": {
+    "yjs13": {
+      "updates": 1540,
+      "bytes": 85081,
+      "docGzip": 14135,
+      "docRaw": 32239,
+      "bytesPerUpdate": 55.25
+    },
+    "yjs14": {
+      "updates": 1540,
+      "bytes": 89708,
+      "docGzip": 22681,
+      "docRaw": 41490,
+      "bytesPerUpdate": 58.25
+    }
+  },
+  "B3.3": {
+    "yjs13": {
+      "updates": 1540,
+      "bytes": 7826231,
+      "docGzip": 14138,
+      "docRaw": 36836,
+      "bytesPerUpdate": 5081.97
+    },
+    "yjs14": {
+      "updates": 1540,
+      "bytes": 7830858,
+      "docGzip": 22679,
+      "docRaw": 46087,
+      "bytesPerUpdate": 5084.97
+    }
+  },
+  "B3.4": {
+    "yjs13": {
+      "updates": 1540,
+      "bytes": 52741,
+      "docGzip": 11608,
+      "docRaw": 26586,
+      "bytesPerUpdate": 34.25
+    },
+    "yjs14": {
+      "updates": 1540,
+      "bytes": 57368,
+      "docGzip": 16019,
+      "docRaw": 31213,
+      "bytesPerUpdate": 37.25
+    }
+  },
+  "G1.8": {
+    "yjs13xml": {
+      "updates": 6000,
+      "bytes": 255483,
+      "docGzip": 30002,
+      "docRaw": 83654,
+      "bytesPerUpdate": 42.58
+    },
+    "yjs14node": {
+      "updates": 6000,
+      "bytes": 273483,
+      "docGzip": 30005,
+      "docRaw": 83657,
+      "bytesPerUpdate": 45.58
+    }
+  },
+  "G1.9": {
+    "yjs13xml": {
+      "updates": 1,
+      "bytes": 83654,
+      "docGzip": 30002,
+      "docRaw": 83654,
+      "bytesPerUpdate": 83654
+    },
+    "yjs14node": {
+      "updates": 1,
+      "bytes": 83657,
+      "docGzip": 30005,
+      "docRaw": 83657,
+      "bytesPerUpdate": 83657
+    }
+  },
+  "explorer": {
+    "yjs13": {
+      "docGzip": 12135,
+      "docRaw": 60479
+    },
+    "yjs14": {
+      "docGzip": 12140,
+      "docRaw": 60482
+    }
+  }
+}
