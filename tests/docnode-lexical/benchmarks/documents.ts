@@ -1,3 +1,8 @@
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import type { SerializedPartialNode } from "lexical";
+import * as v from "valibot";
+
 /**
  * The seeded documents and edits of the sizes, the same for every subject.
  * They come from the research harness (`fair-comparison/documents.ts`).
@@ -70,3 +75,15 @@ export function makeSession(edits: number, seed: number) {
     return { kind: "backspace", p };
   });
 }
+
+const SerializedNode: v.GenericSchema<SerializedPartialNode> = v.looseObject({
+  type: v.string(),
+  children: v.exactOptional(v.array(v.lazy(() => SerializedNode))),
+});
+
+/** The March document (see README): a gzipped Lexical editor state. */
+export const readMarch = (file: string | URL) =>
+  v.parse(
+    v.object({ root: v.object({ children: v.array(SerializedNode) }) }),
+    JSON.parse(gunzipSync(readFileSync(file)).toString()),
+  );

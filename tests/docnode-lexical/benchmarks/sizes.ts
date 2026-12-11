@@ -1,21 +1,16 @@
 import { readFileSync } from "node:fs";
-import { gunzipSync, gzipSync } from "node:zlib";
-import {
-  $getRoot,
-  $isElementNode,
-  $parseSerializedNode,
-  type SerializedPartialNode,
-} from "lexical";
+import { gzipSync } from "node:zlib";
+import { $getRoot, $parseSerializedNode } from "lexical";
 import * as v from "valibot";
 import { withSeededIds } from "../../docnode/benchmarks/kevin/seeded.js";
 import {
-  type SessionEdit,
   makeDocument,
   makeRandom,
   makeSession,
+  readMarch,
   textOfLength,
 } from "./documents.js";
-import { $alignSelectionFormat, $locateIn } from "./editing.js";
+import { $applySessionEdit, $locateIn, $nthBlock } from "./editing.js";
 import type { Replica, Subject } from "./subject.js";
 
 /**
@@ -36,12 +31,6 @@ const sum = (batches: Uint8Array[]) =>
   batches.reduce((total, batch) => total + batch.length, 0);
 const median = (values: number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
-
-function $nthBlock(index: number) {
-  const node = $getRoot().getChildAtIndex(index);
-  if (!$isElementNode(node)) throw new Error(`no block ${index}`);
-  return node;
-}
 
 /** Runs `edit` once per sample: the median bytes of a sample, and the gzip of all the batches as one stream, per sample. */
 function perEdit(replica: Replica, edits: (() => void)[]) {
@@ -98,43 +87,6 @@ export const stored10000 = (subject: Subject) =>
     replica.dispose();
     return sizes;
   });
-
-function $applySessionEdit(edit: SessionEdit) {
-  const count = $getRoot().getChildrenSize();
-  if (count === 0) return;
-  const index = Math.floor(edit.p * count);
-  const block = $nthBlock(index);
-  const size = block.getTextContentSize();
-  if (edit.kind === "backspace") {
-    if (index > 0) block.selectStart().deleteCharacter(true);
-    return;
-  }
-  // Typing goes through `$alignSelectionFormat`, as in a browser: Lexical's
-  // `select()` keeps the format of the previous selection, so without it a
-  // letter typed after a bold edit came out bold (about 4,400 of them).
-  if (size === 0) {
-    if (edit.kind === "type")
-      $alignSelectionFormat(block.selectStart()).insertText(edit.letter);
-    return;
-  }
-  const located = $locateIn(
-    block,
-    Math.min(size - 1, Math.floor(edit.at * size)),
-  );
-  if (!located) return;
-  const [text, at] = located;
-  if (edit.kind === "type")
-    $alignSelectionFormat(text.select(at, at)).insertText(edit.letter);
-  else if (edit.kind === "delete") text.select(at, at + 1).removeText();
-  else if (edit.kind === "enter") text.select(at, at).insertParagraph();
-  else {
-    const end = Math.min(
-      text.getTextContentSize(),
-      at + 1 + Math.floor(edit.len * 8),
-    );
-    $alignSelectionFormat(text.select(at, end)).formatText("bold");
-  }
-}
 
 /** The 300 seeded keystrokes of the timing rows (here only edits, not timed). */
 function keystrokes(replica: Replica, paragraphs: number) {
@@ -205,18 +157,7 @@ export function session(subject: Subject) {
 
 // ---------------------------------------------------------------- the March document
 
-const SerializedNode: v.GenericSchema<SerializedPartialNode> = v.looseObject({
-  type: v.string(),
-  children: v.exactOptional(v.array(v.lazy(() => SerializedNode))),
-});
-const MARCH = v.parse(
-  v.object({ root: v.object({ children: v.array(SerializedNode) }) }),
-  JSON.parse(
-    gunzipSync(
-      readFileSync(new URL("march.json.gz", import.meta.url)),
-    ).toString(),
-  ),
-);
+const MARCH = readMarch(new URL("march.json.gz", import.meta.url));
 
 /**
  * The March document (see README), pasted into an empty editor; then the

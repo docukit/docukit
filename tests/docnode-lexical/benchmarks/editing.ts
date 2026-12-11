@@ -31,6 +31,7 @@ import {
   type RangeSelection,
   type TextNode,
 } from "lexical";
+import type { SessionEdit } from "./documents.js";
 
 /**
  * Editor commands and document views of every case. Each peer runs its own
@@ -130,6 +131,52 @@ export function $alignSelectionFormat(selection: RangeSelection) {
       common = (common ?? node.getFormat()) & node.getFormat();
   selection.setFormat(common ?? 0);
   return selection;
+}
+
+export function $nthBlock(index: number) {
+  const node = $getRoot().getChildAtIndex(index);
+  if (!$isElementNode(node)) throw new Error(`no block ${index}`);
+  return node;
+}
+
+/**
+ * One edit of the seeded session (`makeSession`). Typing goes through
+ * `$alignSelectionFormat`, as in a browser: Lexical's `select()` keeps the
+ * format of the previous selection, so without it a letter typed after a
+ * bold edit came out bold (about 4,400 of them).
+ */
+export function $applySessionEdit(edit: SessionEdit) {
+  const count = $getRoot().getChildrenSize();
+  if (count === 0) return;
+  const index = Math.floor(edit.p * count);
+  const block = $nthBlock(index);
+  const size = block.getTextContentSize();
+  if (edit.kind === "backspace") {
+    if (index > 0) block.selectStart().deleteCharacter(true);
+    return;
+  }
+  if (size === 0) {
+    if (edit.kind === "type")
+      $alignSelectionFormat(block.selectStart()).insertText(edit.letter);
+    return;
+  }
+  const located = $locateIn(
+    block,
+    Math.min(size - 1, Math.floor(edit.at * size)),
+  );
+  if (!located) return;
+  const [text, at] = located;
+  if (edit.kind === "type")
+    $alignSelectionFormat(text.select(at, at)).insertText(edit.letter);
+  else if (edit.kind === "delete") text.select(at, at + 1).removeText();
+  else if (edit.kind === "enter") text.select(at, at).insertParagraph();
+  else {
+    const end = Math.min(
+      text.getTextContentSize(),
+      at + 1 + Math.floor(edit.len * 8),
+    );
+    $alignSelectionFormat(text.select(at, end)).formatText("bold");
+  }
 }
 
 // ---------------------------------------------------------------- notation
