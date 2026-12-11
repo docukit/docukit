@@ -843,7 +843,7 @@ export function decodeOperations(operations: Operations): DraftOperations {
   const head = operations[0];
   if (typeof head !== "string")
     throw new Error(
-      "These operations are in the previous format: convert them with `upgradeOperations` from `@docukit/docnode/compat`.",
+      "These operations are in the previous format: convert them with `upgradeOperations` from `@docukit/compat/docnode`.",
     );
   const batch = batchOf(head);
   const ordered: OrderedOperation[] = [];

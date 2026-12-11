@@ -12,7 +12,6 @@ import {
   type Extension,
   type JsonDoc,
 } from "@docukit/docnode";
-import { fromLegacyJson } from "@docukit/docnode/compat";
 import { describe, expect, test } from "vitest";
 import {
   TestExtension,
@@ -468,16 +467,19 @@ describe("integers are stored as bytes in one column", () => {
   });
 
   test("a 0 is a 0 in a document without the column", () => {
-    const json = fromLegacyJson([
-      ROOT_ID,
+    // Integers in values, as a document without the column has them.
+    const json = packed([
       "root",
       {},
-      [
-        ["a.0", "test", { number: "0" }],
-        ["a.1", "test", { number: "7" }],
-      ],
+      [["test", "number"]],
+      [0, 0],
+      [2, 0, 0],
+      [1, 1],
+      [0, 7],
+      [],
+      ["a.0", "a.1"],
     ]);
-    expect(json[6]).toStrictEqual([0, 7]);
+    expect(intColumnOf(json)).toBe("");
     expect(load(json)).toStrictEqual([0, 7]);
   });
 
@@ -1507,83 +1509,6 @@ describe("the load is recorded only if someone will use it", () => {
     doc.abort();
     doc.forceCommit();
     assertDoc(doc, []);
-  });
-});
-
-describe("fromLegacyJson", () => {
-  test("converts a document of the previous format", () => {
-    const legacy = fromLegacyJson([
-      ROOT_ID,
-      "root",
-      { title: '"Doc"' },
-      [
-        ["a.-", "text", { value: '"1"' }],
-        ["a.0", "item", { b: "2", a: '"x"' }, []],
-        ["a.1", "item", { a: '"y"' }, [["a.2", "text", {}]]],
-      ],
-    ]);
-    expect(readable(legacy)).toStrictEqual([
-      "root",
-      { title: "Doc" },
-      [
-        ["text", "value"],
-        ["item", "b", "a"],
-      ],
-      [0, 1, 1, 0],
-      [3, 0, 0, 1, 0],
-      [1, 3, 2, 0],
-      ["1", 2, "x", "y"],
-      [],
-      ["a.-", "a.0", "a.1", "a.2"],
-    ]);
-    expect(fromLegacyJson([ROOT_ID, "root", {}, []])).toStrictEqual([
-      "root",
-      {},
-    ]);
-  });
-
-  test("a type with more than 30 state keys takes one mask per 30 keys", () => {
-    const state: Record<string, string> = {};
-    for (let k = 0; k < 54; k++) state[`k${k}`] = String(k);
-    const json = fromLegacyJson([
-      ROOT_ID,
-      "root",
-      {},
-      [
-        ["a.0", "wide", { k0: "0" }],
-        ["a.1", "wide", state],
-      ],
-    ]);
-    const doc = readable(json);
-    if (doc.length === 2) throw new Error("The document has nodes");
-    const [, , types, , , masks, values] = doc;
-    expect(types[0]!.length).toBe(55);
-    expect(masks).toStrictEqual([1, 0, 2 ** 30 - 1, 2 ** 24 - 1]);
-    expect(values).toStrictEqual([
-      0,
-      ...Array.from({ length: 54 }, (_, k) => k),
-    ]);
-  });
-
-  test("a converted document loads, and stores its ids as runs again", () => {
-    const doc = textDoc();
-    doc.root.append(...text(doc, "1", "2"));
-    doc.forceCommit();
-    const [first, second] = [doc.root.first!, doc.root.last!];
-    const loaded = Doc.fromJSON(
-      withId(config, doc.root.id),
-      fromLegacyJson([
-        doc.root.id,
-        "root",
-        {},
-        [
-          [first.id, "text", { value: '"1"' }],
-          [second.id, "text", { value: '"2"' }],
-        ],
-      ]),
-    );
-    loaded.forceCommit();
-    expect(loaded.toJSON()).toStrictEqual(doc.toJSON());
   });
 });
 

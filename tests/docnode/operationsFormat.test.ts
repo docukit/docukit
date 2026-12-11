@@ -6,7 +6,6 @@ import {
   type Operations,
 } from "@docukit/docnode";
 import { _INTERNAL_decodeOperations as decode } from "@docukit/docnode/internal";
-import { upgradeOperations } from "@docukit/docnode/compat";
 import { describe, expect, test } from "vitest";
 import {
   TestExtension,
@@ -15,7 +14,6 @@ import {
   assertDoc,
   checkUndoManager,
   loadAndSave,
-  nextNodeId,
   text,
   textDoc,
   textDocConfig as config,
@@ -580,18 +578,6 @@ describe("a batch that does not follow the format", () => {
         Doc.fromJSON({ ...config, id: doc.root.id }, packed(json));
       },
     ],
-    [
-      "an old batch's id",
-      () => upgradeOperations([[], Object.fromEntries([["__proto__", {}]])]),
-    ],
-    [
-      "an old batch's state key",
-      () =>
-        upgradeOperations([
-          [],
-          { a: Object.fromEntries([["__proto__", "1"]]) },
-        ]),
-    ],
   ])("a key that every object has, from %s, throws", (_, load) => {
     expect(load).toThrowError("is a key that every object has");
     expect(Object.prototype).not.toHaveProperty("value");
@@ -669,25 +655,5 @@ describe("applying operations", () => {
     receiver.applyOperations(second!);
     receiver.forceCommit();
     expect(receiver.toJSON()).toStrictEqual(sender.toJSON());
-  });
-});
-
-describe("upgradeOperations", () => {
-  test("a batch of the previous format applies as it did", () => {
-    const doc = textDoc();
-    const id = nextNodeId(doc);
-    const upgraded = upgradeOperations([
-      [[0, [[id, "text"]], 0, 0, 0]],
-      { [id]: { value: '"old"' } },
-    ]);
-    expect(upgraded).toStrictEqual([id, [0, "text"], [3, "value", "old"]]);
-    doc.applyOperations(upgraded);
-    doc.forceCommit();
-    assertDoc(doc, ["old"]);
-  });
-
-  test("a batch of the current format is returned as it is", () => {
-    const batch: Operations = ["", 1, "a"];
-    expect(upgradeOperations(batch)).toBe(batch);
   });
 });

@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import type { Plugin } from "vite";
 import { defineConfig, type TestProjectConfiguration } from "vitest/config";
 import type { BrowserConfigOptions } from "vitest/node";
 import { playwright } from "@vitest/browser-playwright";
@@ -12,6 +15,28 @@ declare global {
 // In CI: use dist files to test what actually gets published
 // see https://nx.dev/docs/technologies/test-tools/vitest/guides/testing-without-building-dependencies
 const resolveConfig = !process.env.CI ? { conditions: ["vitest"] } : {};
+
+/**
+ * The packages from npm that tests/compat converts from (the `-v041`
+ * aliases) load their published files: their `vitest` condition points to
+ * source files that npm does not have. Vitest runs them itself
+ * (`server.deps.inline`), so that this also resolves the DocuKit packages
+ * they import.
+ */
+const PUBLISHED = "/node_modules/.pnpm/@docukit+";
+const publishedDocukit: Plugin = {
+  name: "published-docukit",
+  enforce: "pre",
+  resolveId(source, importer) {
+    if (!importer || !source.startsWith("@docukit/")) return null;
+    const published = source.endsWith("-v041") || importer.includes(PUBLISHED);
+    return published ? createRequire(importer).resolve(source) : null;
+  },
+  // Without their source maps, which point to the same missing files.
+  load(id) {
+    return id.includes(PUBLISHED) ? readFileSync(id, "utf8") : null;
+  },
+};
 
 // Expose globalThis.gc() in node test workers.
 process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, "--expose-gc"]
@@ -84,10 +109,12 @@ const project = (
 });
 
 export default defineConfig({
+  plugins: [publishedDocukit],
   resolve: resolveConfig,
   // SSR mode is used by Vitest for Node environment tests
   ssr: { resolve: resolveConfig },
   test: {
+    server: { deps: { inline: [/\/node_modules\/\.pnpm\/@docukit\+/] } },
     // Global timeouts - prevent tests from hanging indefinitely
     // Node tests should be fast (2s max)
     testTimeout: 2000, // 2 seconds max per test

@@ -1,0 +1,99 @@
+import { Doc, type JsonDoc } from "@docukit/docnode";
+import {
+  createLexicalDocNodeConfig,
+  syncLexicalWithDoc,
+} from "@docukit/docnode-lexical";
+import { createHeadlessEditor } from "@lexical/headless";
+import {
+  $getRoot,
+  $parseSerializedNode,
+  getRegisteredNode,
+  type CreateEditorArgs,
+  type LexicalEditor,
+  type SerializedPartialNode,
+} from "lexical";
+import type { LegacyJsonDoc } from "../docnode/legacyJson.js";
+
+/**
+ * Converts a document saved by `@docukit/docnode-lexical` 0.4 (its
+ * `doc.toJSON()`) to the current format, ready for `Doc.fromJSON` with
+ * `createLexicalDocNodeConfig`. The document keeps its id (the first item of
+ * the legacy document, which the new format does not have), but its other
+ * nodes take new ids.
+ *
+ * It opens the document in a headless Lexical editor bound to an empty
+ * document, so `options.nodes` must have the class of each Lexical node the
+ * document uses, as the app's editor registers them (`HeadingNode`,
+ * `ListNode`, custom nodes...).
+ *
+ * Operations of the old version are not converted: apply every pending
+ * operation to the stored document before converting it.
+ *
+ * @throws if the document has a Lexical node whose class is not in
+ * `options.nodes`.
+ *
+ * @example
+ * ```ts
+ * const json = fromLegacyLexicalJson(stored, { nodes: [HeadingNode] });
+ * const doc = Doc.fromJSON(
+ *   { ...createLexicalDocNodeConfig(), id: stored[0] },
+ *   json,
+ * );
+ * ```
+ */
+export function fromLegacyLexicalJson(
+  legacy: LegacyJsonDoc,
+  options: { nodes: NonNullable<CreateEditorArgs["nodes"]> },
+): JsonDoc {
+  const [id, type, , children = []] = legacy;
+  const editor = createHeadlessEditor({
+    nodes: options.nodes,
+    // Thrown, not logged: a node that does not load would be lost.
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const nodes = children.map((child) => serializedNode(editor, child));
+  const doc = new Doc(createLexicalDocNodeConfig({ id, type }));
+  // Bound first: the binding makes the editor match the document, which is
+  // empty. The nodes then go into the document as the editor writes them.
+  const unbind = syncLexicalWithDoc(editor, doc);
+  editor.update(
+    () => {
+      $getRoot().append(...nodes.map((node) => $parseSerializedNode(node)));
+    },
+    { discrete: true },
+  );
+  unbind();
+  doc.forceCommit();
+  return doc.toJSON();
+}
+
+/**
+ * The serialized Lexical node of a legacy node: its JSON (`j`), which has
+ * `children: []`, with the nodes of its DocNode children.
+ */
+function serializedNode(
+  editor: LexicalEditor,
+  [id, type, state, children = []]: LegacyJsonDoc,
+): SerializedPartialNode {
+  const json: unknown = state.j === undefined ? {} : parseJson(state.j);
+  if (type !== "l" || !isRecord(json) || typeof json.type !== "string")
+    throw new Error(`The node '${id}' is not a node of a Lexical document.`);
+  if (!getRegisteredNode(editor, json.type))
+    throw new Error(
+      `The Lexical node type '${json.type}' is not registered: add its class to options.nodes.`,
+    );
+  if (!("children" in json)) return { ...json, type: json.type };
+  return {
+    ...json,
+    type: json.type,
+    children: children.map((child) => serializedNode(editor, child)),
+  };
+}
+
+const parseJson: (text: string) => unknown = JSON.parse;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
