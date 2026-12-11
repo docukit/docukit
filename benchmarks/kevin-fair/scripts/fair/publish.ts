@@ -3,31 +3,31 @@
 // compare.ts, ic-compare.ts, quick-compare.ts, quick-table.ts and summary-table.ts, so they all follow the same rules.
 
 export type Rel = "hi" | "mid" | "lo";
-/** Row -> short Spanish description for the artifact's tables, and its relevance. */
+/** Row -> short description for the artifact's tables, and its relevance. */
 export const ROW_TEXT: Record<string, [string, Rel]> = {
-  "[B4]": ["editar un paper real (260.000 ediciones)", "hi"],
-  "[B1.1]": ["tipear al final", "mid"],
-  "[B1.2]": ["pegar un texto", "mid"],
-  "[B1.3]": ["tipear al revés", "lo"],
-  "[B1.4]": ["letras al azar", "mid"],
-  "[B1.5]": ["palabras al azar", "mid"],
-  "[B1.6]": ["pegar y borrar todo", "mid"],
-  "[B1.7]": ["insertar y borrar al azar", "mid"],
-  "[B2.1]": ["dos escriben a la vez al principio", "lo"],
-  "[B2.2]": ["dos escriben letras al azar", "mid"],
-  "[B2.3]": ["dos escriben palabras al azar", "mid"],
-  "[B2.4]": ["dos insertan y borran", "mid"],
-  "[B3.5]": ["465 escriben texto a la vez", "mid"],
-  "[B1.8]": ["agregar números al final", "lo"],
-  "[B1.9]": ["pegar una lista", "lo"],
-  "[B1.10]": ["agregar números al principio", "lo"],
-  "[B1.11]": ["números al azar", "lo"],
-  "[B3.1]": ["465 escriben un número", "lo"],
-  "[B3.2]": ["465 escriben un objeto", "lo"],
-  "[B3.3]": ["465 escriben un string", "lo"],
-  "[B3.4]": ["465 insertan en lista", "lo"],
-  "[G1.8]": ["agregar números al final, justo", "lo"],
-  "[G1.9]": ["pegar una lista, justo", "lo"],
+  "[B4]": ["edit a real paper (260,000 edits)", "hi"],
+  "[B1.1]": ["type at the end", "mid"],
+  "[B1.2]": ["paste a text", "mid"],
+  "[B1.3]": ["type backwards", "lo"],
+  "[B1.4]": ["random letters", "mid"],
+  "[B1.5]": ["random words", "mid"],
+  "[B1.6]": ["paste and delete everything", "mid"],
+  "[B1.7]": ["random inserts and deletes", "mid"],
+  "[B2.1]": ["two type at the start at once", "lo"],
+  "[B2.2]": ["two type random letters", "mid"],
+  "[B2.3]": ["two type random words", "mid"],
+  "[B2.4]": ["two insert and delete", "mid"],
+  "[B3.5]": ["465 type text at once", "mid"],
+  "[B1.8]": ["append numbers", "lo"],
+  "[B1.9]": ["paste a list", "lo"],
+  "[B1.10]": ["prepend numbers", "lo"],
+  "[B1.11]": ["random numbers", "lo"],
+  "[B3.1]": ["465 write a number", "lo"],
+  "[B3.2]": ["465 write an object", "lo"],
+  "[B3.3]": ["465 write a string", "lo"],
+  "[B3.4]": ["465 insert into a list", "lo"],
+  "[G1.8]": ["append numbers, fair", "lo"],
+  "[G1.9]": ["paste a list, fair", "lo"],
 };
 /** Column key (any of the names the scripts use) -> relevance. */
 const COL_REL: Record<string, Rel> = {
@@ -84,63 +84,35 @@ export function bimodal(values: number[]) {
 export const FLAG_BIMODAL = "bimodal samples (alert)";
 
 export const NO_VERDICT_UNPAIRED = "no verdict: unpaired reference";
-export const CLEAN = { es: "Medición limpia", en: "Clean measurement" };
+export const CLEAN = "Clean measurement";
 
 /**
  * The short warning of a cell, or undefined when noise does not change its reading. It names a cause only when the
  * benchmark has evidence for it (the GC pass, the replacement cap, the pairing check).
  */
-export function warningOf(
-  c: {
-    outcome: string;
-    ci?: [number, number] | undefined;
-    flags?: string[] | undefined;
-    qualifier?: string | undefined;
-  },
-  lang: "es" | "en" = "es",
-) {
-  const es = lang === "es";
+export function warningOf(c: {
+  outcome: string;
+  ci?: [number, number] | undefined;
+  flags?: string[] | undefined;
+  qualifier?: string | undefined;
+}) {
   const parts: string[] = [];
   const m = c.ci ? Math.ceil(marginOf(c.ci)) : undefined;
   if (c.outcome === "inconclusive")
-    parts.push(
-      es
-        ? `⚠ Sin veredicto · margen ±${m} puntos`
-        : `⚠ No verdict · margin ±${m} points`,
-    );
+    parts.push(`⚠ No verdict · margin ±${m} points`);
   else if (c.outcome === "no verdict: A/B drift")
-    parts.push(
-      es
-        ? "⚠ Sin veredicto · las tandas A y B no coinciden"
-        : "⚠ No verdict · runs A and B disagree",
-    );
+    parts.push("⚠ No verdict · runs A and B disagree");
   else if (c.outcome === "no verdict: busy machine")
-    parts.push(
-      es
-        ? "⚠ Sin veredicto · máquina ocupada (tope de reemplazos)"
-        : "⚠ No verdict · busy machine (replacement cap reached)",
-    );
+    parts.push("⚠ No verdict · busy machine (replacement cap reached)");
   else if (c.outcome === NO_VERDICT_UNPAIRED)
-    parts.push(
-      es
-        ? "⚠ Sin veredicto · la referencia no se midió en la misma corrida"
-        : "⚠ No verdict · the reference was not measured in the same run",
-    );
+    parts.push("⚠ No verdict · the reference was not measured in the same run");
   else if (c.qualifier && (c.outcome === "better" || c.outcome === "worse"))
     parts.push(
       c.outcome === "better"
-        ? es
-          ? "⚠ Gana en esta secuencia · la ventaja depende de dónde cae el GC"
-          : "⚠ Better in this sequence · the gap depends on where the GC lands"
-        : es
-          ? "⚠ Pierde en esta secuencia · la diferencia depende de dónde cae el GC"
-          : "⚠ Worse in this sequence · the gap depends on where the GC lands",
+        ? "⚠ Better in this sequence · the gap depends on where the GC lands"
+        : "⚠ Worse in this sequence · the gap depends on where the GC lands",
     );
   if (c.flags?.includes(FLAG_BIMODAL))
-    parts.push(
-      es
-        ? "⚠ Muestras en dos grupos (alerta, sin causa confirmada)"
-        : "⚠ Samples in two groups (alert, no confirmed cause)",
-    );
+    parts.push("⚠ Samples in two groups (alert, no confirmed cause)");
   return parts.length ? parts.join(" · ") : undefined;
 }

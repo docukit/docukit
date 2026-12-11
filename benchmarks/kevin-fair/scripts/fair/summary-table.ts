@@ -7,8 +7,8 @@
 //
 // It refuses (exits with an error, writes nothing) when a timing cell of the bundle has no pairing record, or its
 // reference was not measured in the same runs (README rule 16): a table never mixes runs or days in a timing cell.
-// A tie ("empate") and no verdict ("⚠ Sin veredicto · margen ±N puntos") never look the same; a table with no warning
-// says "Medición limpia" in one line.
+// A tie and no verdict ("⚠ No verdict · margin ±N points") never look the same; a table with no warning says
+// "Clean measurement" in one line.
 import { writeFileSync } from "node:fs";
 
 import { Summary, runsOf } from "./files.ts";
@@ -30,47 +30,47 @@ const YJS_NAME: Record<string, string> = {
 const ORDER = Object.keys(ROW_TEXT).filter((r) => !r.startsWith("[G"));
 /** Column of the table, its key in the summary, its title and relevance. Memory = memFairWarm (the second load). */
 const COLUMNS: [string, string, Rel][] = [
-  ["bytes", "bytes por update<br><small>sin comprimir</small>", "hi"],
-  ["doc", "documento<br><small>gzip</small>", "hi"],
-  ["docRaw", "documento<br><small>sin comprimir</small>", "hi"],
-  ["load", "cargar<br><small>media de hasta 50 repeticiones</small>", "hi"],
-  ["mem", "memoria", "mid"],
-  ["time", "tiempo", "mid"],
-  ["save", "guardar<br><small>media de hasta 50 repeticiones</small>", "lo"],
+  ["bytes", "bytes per update<br><small>uncompressed</small>", "hi"],
+  ["doc", "document<br><small>gzip</small>", "hi"],
+  ["docRaw", "document<br><small>uncompressed</small>", "hi"],
+  ["load", "load<br><small>mean of up to 50 repeats</small>", "hi"],
+  ["mem", "memory", "mid"],
+  ["time", "time", "mid"],
+  ["save", "save<br><small>mean of up to 50 repeats</small>", "lo"],
 ];
 /** Shown only, in the tooltip of the deciding cell: the single window of each process (README rule 18). */
 const ONCE: Record<string, [string, string]> = {
-  load: ["loadNoGc", "cargar una vez"],
-  save: ["saveOnce", "guardar una vez"],
+  load: ["loadNoGc", "load once"],
+  save: ["saveOnce", "save once"],
 };
 const EXACT = new Set(["bytes", "doc", "docRaw"]);
 const TIMING = new Set(["load", "time", "save"]);
-const PILL = { hi: "alta", mid: "media", lo: "baja" };
-const es = (n: number, d: number) =>
-  n.toLocaleString("es-AR", {
+const PILL = { hi: "high", mid: "medium", lo: "low" };
+const num = (n: number, d: number) =>
+  n.toLocaleString("en-US", {
     minimumFractionDigits: d,
     maximumFractionDigits: d,
   });
 const sgnPct = (p: number) =>
-  `${p > 0.05 ? "+" : p < -0.05 ? "−" : ""}${es(Math.abs(p), Math.abs(p) < 10 ? 1 : 0)} %`;
+  `${p > 0.05 ? "+" : p < -0.05 ? "−" : ""}${num(Math.abs(p), Math.abs(p) < 10 ? 1 : 0)} %`;
 const unit = (col: string, v: number) => {
-  if (col === "bytes") return `${es(v, 1)} B`;
+  if (col === "bytes") return `${num(v, 1)} B`;
   if (col === "doc" || col === "docRaw")
-    return v >= 1000 ? `${es(v / 1000, 1)} KB` : `${es(v, 0)} B`;
+    return v >= 1000 ? `${num(v / 1000, 1)} KB` : `${num(v, 0)} B`;
   if (col === "mem")
-    return v >= 1e6 ? `${es(v / 1e6, 2)} MB` : `${es(v / 1e3, 1)} kB`;
-  return `${es(v, 2)} ms`;
+    return v >= 1e6 ? `${num(v / 1e6, 2)} MB` : `${num(v / 1e3, 1)} kB`;
+  return `${num(v, 2)} ms`;
 };
 const WORD: Record<string, string> = {
-  better: "gana",
-  worse: "pierde",
-  equivalent: "empate",
-  "equal (small)": "igual (chico)",
-  inconclusive: "sin veredicto",
-  "no verdict: A/B drift": "sin veredicto: las tandas A y B no coinciden",
-  "no verdict: busy machine": "sin veredicto: máquina ocupada",
+  better: "better",
+  worse: "worse",
+  equivalent: "tie",
+  "equal (small)": "equal (small)",
+  inconclusive: "no verdict",
+  "no verdict: A/B drift": "no verdict: runs A and B disagree",
+  "no verdict: busy machine": "no verdict: busy machine",
   "no verdict: unpaired reference":
-    "sin veredicto: la referencia no se midió en la misma corrida",
+    "no verdict: the reference was not measured in the same run",
 };
 const CLASS: Record<string, string> = {
   better: "good",
@@ -79,8 +79,8 @@ const CLASS: Record<string, string> = {
   "equal (small)": "eq",
 };
 const FLAG: Record<string, string> = {
-  "low precision": "poca precisión",
-  fragile: "frágil (una ronda mueve el resultado)",
+  "low precision": "low precision",
+  fragile: "fragile (one round moves the result)",
 };
 
 const full = Object.keys(S.cells);
@@ -126,33 +126,33 @@ const runs = runsOf(S.meta.runs).filter((r) => (r.rounds ?? 0) >= 30);
 const started = runs.flatMap((r) => (r.started ? [r.started] : [])).sort()[0];
 const loads = runs.map((r) => r.loadSummary?.median ?? Number.NaN);
 const maxLoad = Math.max(...runs.map((r) => r.loadSummary?.max ?? Number.NaN));
-const day = new Date(started ?? Number.NaN).toLocaleString("es-AR", {
+const day = new Date(started ?? Number.NaN).toLocaleString("en-US", {
   day: "numeric",
   month: "short",
   hour: "2-digit",
   minute: "2-digit",
 });
-const head = `<tr><th>Fila</th>${COLUMNS.map(([, title, rel]) => `<th>${title}<br><span class="pill ${rel}">${PILL[rel]}</span></th>`).join("")}</tr>`;
+const head = `<tr><th>Row</th>${COLUMNS.map(([, title, rel]) => `<th>${title}<br><span class="pill ${rel}">${PILL[rel]}</span></th>`).join("")}</tr>`;
 const body = wanted
   .map((row) => {
     const name = full.find((f) => f.startsWith(row));
     const fallback: [string, Rel] = [row, "lo"];
     const [text, rowRel] = ROW_TEXT[row] ?? fallback;
-    const ageTip = `Medido el ${day} · método completo · ${LABEL} contra ${row.startsWith("[G") ? "Yjs 13 XmlElement y Yjs 14 Node" : "Yjs 13 y Yjs 14"} · 30 + 30 rondas, 2 pasadas de calentamiento, sin GC forzado, pasada de GC aparte · memoria en procesos aparte · carga mediana ${es(Math.min(...loads), 1)} a ${es(Math.max(...loads), 1)} (máx. ${es(maxLoad, 1)}) · bytes y tamaño: exactos, ids con semilla`;
+    const ageTip = `Measured ${day} · full method · ${LABEL} against ${row.startsWith("[G") ? "Yjs 13 XmlElement and Yjs 14 Node" : "Yjs 13 and Yjs 14"} · 30 + 30 rounds, 2 warm-up passes, no forced GC, separate GC pass · memory in separate processes · median load ${num(Math.min(...loads), 1)} to ${num(Math.max(...loads), 1)} (max ${num(maxLoad, 1)}) · bytes and size: exact, seeded ids`;
     const first = `<td><b>${row.slice(1, -1)}</b> <span class="sub">${text}</span> <span class="pill ${rowRel}">${PILL[rowRel]}</span> <span class="age" data-date="${started}" data-tip="${ageTip}" tabindex="0"></span></td>`;
     const tds = COLUMNS.map(([col]) => {
       const c = name ? S.cells[name]?.[col] : undefined;
       const x = c?.[LIB];
-      if (!x) return `<td class="na" data-tip="Sin dato" tabindex="0">—</td>`;
+      if (!x) return `<td class="na" data-tip="No data" tabindex="0">—</td>`;
       const mean = x.mean ?? Number.NaN;
       if (x.pct == null)
-        return `<td class="na" data-tip="DocNode ${unit(col, mean)} · sin veredicto: las dos medias bajo 0,1 ms" tabindex="0">—</td>`;
+        return `<td class="na" data-tip="DocNode ${unit(col, mean)} · no verdict: both means under 0.1 ms" tabindex="0">—</td>`;
       const dim = relevance(row, col) === "lo" ? " dim" : "";
       const ref = x.ref === undefined ? undefined : c[x.ref];
       const exact = EXACT.has(col);
       const outcome = x.outcome;
       let word = WORD[outcome] ?? x.text ?? outcome;
-      if (exact) word = x.pct < -2 ? "gana" : x.pct > 2 ? "pierde" : "empate";
+      if (exact) word = x.pct < -2 ? "better" : x.pct > 2 ? "worse" : "tie";
       // No verdict gets its own class and a visible warning, so it never reads as a tie.
       const cls = exact
         ? x.pct < -2
@@ -176,16 +176,16 @@ const body = wanted
         const a = x.gc.pauseRounds / x.gc.n,
           b = ref.gc.pauseRounds / ref.gc.n;
         if (Math.abs(a - b) > 0.2)
-          dagger = ` · † el tamaño depende de dónde cae el GC (pausa adentro en ${x.gc.pauseRounds}/${x.gc.n} rondas; referencia ${ref.gc.pauseRounds}/${ref.gc.n}); sin la pausa: ${unit(col, x.gc.noPauseMean ?? Number.NaN)}`;
+          dagger = ` · † the size depends on where the GC lands (pause inside in ${x.gc.pauseRounds}/${x.gc.n} rounds; reference ${ref.gc.pauseRounds}/${ref.gc.n}); without the pause: ${unit(col, x.gc.noPauseMean ?? Number.NaN)}`;
       }
       const flags = (x.flags ?? [])
         .map((f) => FLAG[f] ?? f)
         .map((f) => ` · ${f}`)
         .join("");
       const margin = exact
-        ? " · exacto"
+        ? " · exact"
         : x.ci
-          ? ` · margen [${sgnPct(x.ci[0])}, ${sgnPct(x.ci[1])}]`
+          ? ` · margin [${sgnPct(x.ci[0])}, ${sgnPct(x.ci[1])}]`
           : "";
       const yjs = Object.keys(c)
         .filter((k) => k in YJS_NAME)
@@ -196,7 +196,7 @@ const body = wanted
         once && name ? S.cells[name]?.[once[0]]?.[LIB] : undefined;
       const onceText =
         once && onceCell?.pct != null
-          ? ` · ${once[1]} (solo se muestra): ${sgnPct(onceCell.pct)}`
+          ? ` · ${once[1]} (shown only): ${sgnPct(onceCell.pct)}`
           : "";
       // Warnings go in the tooltip; the cell itself only shows ⚠ for no verdict, so the table stays readable.
       const tip = `DocNode ${unit(col, mean)} · ${yjs} · ${word}${margin}${flags}${dagger}${onceText}${warning ? ` · ${warning}` : ""}`;
@@ -208,6 +208,6 @@ const body = wanted
   .join("\n");
 writeFileSync(
   OUT ?? `${DIR}/table.html`,
-  `<div class="scroll"><table class="pct"><thead>${head}</thead><tbody>\n${body}\n</tbody></table></div>\n<p class="note">${warned ? `⚠ ${warned} celda${warned > 1 ? "s" : ""} con aviso` : CLEAN.es}</p>\n`,
+  `<div class="scroll"><table class="pct"><thead>${head}</thead><tbody>\n${body}\n</tbody></table></div>\n<p class="note">${warned ? `⚠ ${warned} cell${warned > 1 ? "s" : ""} with a warning` : CLEAN}</p>\n`,
 );
 console.log(`wrote ${OUT ?? `${DIR}/table.html`} (${wanted.length} rows)`);

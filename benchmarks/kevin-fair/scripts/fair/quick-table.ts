@@ -19,7 +19,7 @@
 //    and gives the timing cells their verdicts.
 //
 // usage: node scripts/fair/quick-table.ts <name>=<ref> [<name>=<ref> ...] [--rows "[B4],[B1.1]"] [--fresh-yjs]
-//   example: node scripts/fair/quick-table.ts antes=origin/main despues=docnode/m2-4-text-move
+//   example: node scripts/fair/quick-table.ts before=origin/main after=docnode/m2-4-text-move
 // Writes OUT_DIR (default out/quick-table/<date>)/summary.json and table.html (the artifact's table, one per version,
 // with an "updated" note per row), and adds every cell to out/measured.json.
 import { createHash } from "node:crypto";
@@ -115,8 +115,8 @@ const TIMED = [
 ] as const;
 /** Shown only (outcome "shown only"), in the tooltip of the deciding column: the single window of each process. */
 const ONCE = [
-  ["loadOnce", "loadNoGc exact", "load", "cargar una vez"],
-  ["saveOnce", "encodeTime exact", "save", "guardar una vez"],
+  ["loadOnce", "loadNoGc exact", "load", "load once"],
+  ["saveOnce", "encodeTime exact", "save", "save once"],
 ] as const;
 /** Memory: its own pass (MODE=memory), the second load. */
 const MEM_KEY = "memFairWarm";
@@ -424,39 +424,39 @@ writeFileSync(ledgerFile, JSON.stringify(ledger, null, 2));
 
 // ------------------------------------------------------------------ the artifact's table
 const COLUMNS: [string, string, Rel][] = [
-  ["bytes", "bytes por update<br><small>sin comprimir</small>", "hi"],
-  ["docGzip", "documento<br><small>gzip</small>", "hi"],
-  ["docRaw", "documento<br><small>sin comprimir</small>", "hi"],
-  ["load", "cargar<br><small>media de hasta 50 repeticiones</small>", "hi"],
-  ["mem", "memoria", "mid"],
-  ["time", "tiempo", "mid"],
-  ["save", "guardar<br><small>media de hasta 50 repeticiones</small>", "lo"],
+  ["bytes", "bytes per update<br><small>uncompressed</small>", "hi"],
+  ["docGzip", "document<br><small>gzip</small>", "hi"],
+  ["docRaw", "document<br><small>uncompressed</small>", "hi"],
+  ["load", "load<br><small>mean of up to 50 repeats</small>", "hi"],
+  ["mem", "memory", "mid"],
+  ["time", "time", "mid"],
+  ["save", "save<br><small>mean of up to 50 repeats</small>", "lo"],
 ];
-const PILL = { hi: "alta", mid: "media", lo: "baja" };
-const es = (n: number, d: number) =>
-  n.toLocaleString("es-AR", {
+const PILL = { hi: "high", mid: "medium", lo: "low" };
+const num = (n: number, d: number) =>
+  n.toLocaleString("en-US", {
     minimumFractionDigits: d,
     maximumFractionDigits: d,
   });
 const sgnPct = (p: number) =>
-  `${p > 0.05 ? "+" : p < -0.05 ? "−" : ""}${es(Math.abs(p), Math.abs(p) < 10 ? 1 : 0)} %`;
+  `${p > 0.05 ? "+" : p < -0.05 ? "−" : ""}${num(Math.abs(p), Math.abs(p) < 10 ? 1 : 0)} %`;
 const unit = (col: string, v: number) => {
-  if (col === "bytes") return `${es(v, 1)} B`;
+  if (col === "bytes") return `${num(v, 1)} B`;
   if (col === "docGzip" || col === "docRaw")
-    return v >= 1000 ? `${es(v / 1000, 1)} KB` : `${es(v, 0)} B`;
+    return v >= 1000 ? `${num(v / 1000, 1)} KB` : `${num(v, 0)} B`;
   if (col === "mem")
-    return v >= 1e6 ? `${es(v / 1e6, 2)} MB` : `${es(v / 1e3, 1)} kB`;
-  return `${es(v, 2)} ms`;
+    return v >= 1e6 ? `${num(v / 1e6, 2)} MB` : `${num(v / 1e3, 1)} kB`;
+  return `${num(v, 2)} ms`;
 };
-// A tie ("empate", class eq) and no verdict (class nv, with its visible warning) are never shown the same way.
+// A tie (class eq) and no verdict (class nv, with its visible warning) are never shown the same way.
 const WORD: Record<string, string> = {
-  better: "gana",
-  worse: "pierde",
-  same: "empate",
-  inconclusive: "sin veredicto",
-  tiny: "sin veredicto (las dos medias bajo 0,1 ms)",
-  [NO_VERDICT_UNPAIRED]: "sin veredicto (Yjs no se midió en la misma corrida)",
-  "no verdict: busy machine": "sin veredicto (máquina ocupada)",
+  better: "better",
+  worse: "worse",
+  same: "tie",
+  inconclusive: "no verdict",
+  tiny: "no verdict (both means under 0.1 ms)",
+  [NO_VERDICT_UNPAIRED]: "no verdict (Yjs was not measured in the same run)",
+  "no verdict: busy machine": "no verdict (busy machine)",
 };
 const CLASS: Record<string, string> = {
   better: "good",
@@ -465,14 +465,14 @@ const CLASS: Record<string, string> = {
 };
 let warned = 0;
 
-const day = new Date(date).toLocaleString("es-AR", {
+const day = new Date(date).toLocaleString("en-US", {
   day: "numeric",
   month: "short",
   hour: "2-digit",
   minute: "2-digit",
 });
 const tables = versions.map((v) => {
-  const head = `<tr><th>Fila</th>${COLUMNS.map(([, title, rel]) => `<th>${title}<br><span class="pill ${rel}">${PILL[rel]}</span></th>`).join("")}</tr>`;
+  const head = `<tr><th>Row</th>${COLUMNS.map(([, title, rel]) => `<th>${title}<br><span class="pill ${rel}">${PILL[rel]}</span></th>`).join("")}</tr>`;
   const body = [...TEXT_ROWS, ...TREE_ROWS]
     .filter(want)
     .map((row) => {
@@ -483,23 +483,23 @@ const tables = versions.map((v) => {
         ...TIMED.map(([col]) => cells[row]?.[col]?.[v.name]?.rounds ?? 0),
       );
       const yjsNote = usedCache.length
-        ? `Yjs del caché del ${usedCache.map((c) => new Date(c.date).toLocaleString("es-AR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })).join(" y ")} (carga ${usedCache.map((c) => es(c.loadMedian, 1)).join(" y ")}; no en pares)`
-        : "Yjs en la misma corrida, en pares";
-      const ageTip = `Medido el ${day} · modo rápido · ${v.name} = ${v.tree.label} (${commitOf(v.name)}) contra Yjs 13 y Yjs 14 · ${rounds ? `${rounds} rondas, 2 pasadas de calentamiento, sin GC forzado` : "sin rondas"} · memoria en procesos aparte, ${MEM_ROUNDS} rondas · ${yjsNote} · carga mediana ${es(loadMedian, 1)} (máx. ${es(maxLoad, 1)}) · bytes y tamaño: exactos, ids con semilla`;
+        ? `Yjs from the cache of ${usedCache.map((c) => new Date(c.date).toLocaleString("en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })).join(" and ")} (load ${usedCache.map((c) => num(c.loadMedian, 1)).join(" and ")}; not paired)`
+        : "Yjs in the same run, paired";
+      const ageTip = `Measured ${day} · quick mode · ${v.name} = ${v.tree.label} (${commitOf(v.name)}) against Yjs 13 and Yjs 14 · ${rounds ? `${rounds} rounds, 2 warm-up passes, no forced GC` : "no rounds"} · memory in separate processes, ${MEM_ROUNDS} rounds · ${yjsNote} · median load ${num(loadMedian, 1)} (max ${num(maxLoad, 1)}) · bytes and size: exact, seeded ids`;
       const first = `<td><b>${row.slice(1, -1)}</b> <span class="sub">${text}</span> <span class="pill ${rowRel}">${PILL[rowRel]}</span> <span class="age" data-date="${date}" data-tip="${ageTip}" tabindex="0"></span></td>`;
       const tds = COLUMNS.map(([col]) => {
         const c = cells[row]?.[col]?.[v.name];
         if (!c) {
           const why =
             TEXT_ROWS.includes(row) && !hasText(v.tree)
-              ? "Esta versión no tiene text()"
-              : "Sin dato";
+              ? "This version has no text()"
+              : "No data";
           return `<td class="na" data-tip="${why}" tabindex="0">—</td>`;
         }
         const dim = relevance(row, col) === "lo" ? " dim" : "";
         const margin = c.ci
-          ? ` · margen [${sgnPct(c.ci[0])}, ${sgnPct(c.ci[1])}] · ${c.rounds} rondas`
-          : " · exacto";
+          ? ` · margin [${sgnPct(c.ci[0])}, ${sgnPct(c.ci[1])}] · ${c.rounds} rounds`
+          : " · exact";
         const warning = c.ci
           ? warningOf({
               outcome: c.outcome === "tiny" ? "tiny" : c.outcome,
@@ -512,7 +512,7 @@ const tables = versions.map((v) => {
         const onceCell = once ? cells[row]?.[once[0]]?.[v.name] : undefined;
         const onceText =
           once && onceCell && onceCell.outcome !== "tiny"
-            ? ` · ${once[3]} (solo se muestra): ${sgnPct(onceCell.pct)}`
+            ? ` · ${once[3]} (shown only): ${sgnPct(onceCell.pct)}`
             : "";
         const tip = `DocNode ${unit(col, c.values.docnode)} · Yjs 13 ${unit(col, c.values.yjs13)} · Yjs 14 ${unit(col, c.values.yjs14)} · ${WORD[c.outcome] ?? c.outcome}${margin}${onceText}`;
         return `<td class="pc ${CLASS[c.outcome] ?? "nv"}${dim}" data-tip="${tip}" tabindex="0">${sgnPct(c.pct)}${warning ? `<br><small class="warn">${warning}</small>` : ""}</td>`;
@@ -522,8 +522,8 @@ const tables = versions.map((v) => {
     .join("\n");
   return `<div class="scroll cmp-t" data-s="${v.name}"${v === versions[0] ? "" : " hidden"}><table class="pct"><thead>${head}</thead><tbody>\n${body}\n</tbody></table></div>`;
 });
-const buttons = `<div class="subjects" role="group" aria-label="Versión de DocNode">${versions.map((v, i) => `<button type="button" data-s="${v.name}" aria-pressed="${i === 0}">${v.name}</button>`).join("")}</div>`;
-const footer = `<p class="note">${warned ? `⚠ ${warned} celda${warned > 1 ? "s" : ""} con aviso` : CLEAN.es}</p>`;
+const buttons = `<div class="subjects" role="group" aria-label="DocNode version">${versions.map((v, i) => `<button type="button" data-s="${v.name}" aria-pressed="${i === 0}">${v.name}</button>`).join("")}</div>`;
+const footer = `<p class="note">${warned ? `⚠ ${warned} cell${warned > 1 ? "s" : ""} with a warning` : CLEAN}</p>`;
 writeFileSync(
   `${DIR}/table.html`,
   `${buttons}\n${tables.join("\n")}\n${footer}\n`,

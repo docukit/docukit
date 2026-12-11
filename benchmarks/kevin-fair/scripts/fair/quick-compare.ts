@@ -429,7 +429,7 @@ for (const row of rows)
       continue;
     }
     const verdict = verdictOf(c, ins);
-    const w = warningOf({ outcome: verdict, ci: c.ci, flags: c.flags }, "en");
+    const w = warningOf({ outcome: verdict, ci: c.ci, flags: c.flags });
     if (w) warnings.push(`${row} ${col}: ${w}`);
     console.log(
       `| ${row} | ${col} | ${verdict} | ${reading(c)} | [${pct(c.ci[0])}, ${pct(c.ci[1])}] ${Math.round(c.level * 100)} % | ${reading(ins)} | ${c.rounds} + ${ins?.rounds ?? 0} |`,
@@ -462,4 +462,4 @@ if (Object.keys(repetitions).length)
       )
       .join(" · ")}`,
   );
-console.log(warnings.length ? `\n${warnings.join("\n")}` : `\n${CLEAN.en}`);
+console.log(warnings.length ? `\n${warnings.join("\n")}` : `\n${CLEAN}`);
