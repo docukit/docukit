@@ -53,3 +53,13 @@ export function withSeededIds<T>(measure: () => T, seed = 1): T {
     Date.now = now;
   }
 }
+
+// Yjs client ids, drawn like lib0's `random.uint32()` (Yjs 13) and
+// `random.uint53()` (Yjs 14), but from the global `crypto` at each call: lib0
+// keeps its own reference to `getRandomValues` from when it loads, so
+// `withSeededIds` could not make its ids the same in every run.
+export const clientId13 = () => crypto.getRandomValues(new Uint32Array(1))[0]!;
+export const clientId14 = () => {
+  const [high, low] = crypto.getRandomValues(new Uint32Array(8));
+  return (high! & 0x1fffff) * 2 ** 32 + (low! >>> 0);
+};

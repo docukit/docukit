@@ -8,6 +8,7 @@ import {
   text,
 } from "@docukit/docnode";
 import * as Y13 from "yjs";
+import { clientId13, clientId14 } from "./seeded.js";
 
 /**
  * The part of crdt-benchmarks' `AbstractCrdt` that the rows here use. One
@@ -30,16 +31,6 @@ export type CrdtFactory = {
   name: string;
   create(onUpdate: (update: Uint8Array) => void): Crdt;
   load(onUpdate: (update: Uint8Array) => void, stored: Uint8Array): Crdt;
-};
-
-// Yjs client ids, drawn like lib0's `random.uint32()` (Yjs 13) and
-// `random.uint53()` (Yjs 14), but from the global `crypto` at each call: lib0
-// keeps its own reference to `getRandomValues` from when it loads, so
-// `withSeededIds` could not make its ids the same in every run.
-export const clientId13 = () => crypto.getRandomValues(new Uint32Array(1))[0]!;
-export const clientId14 = () => {
-  const [high, low] = crypto.getRandomValues(new Uint32Array(8));
-  return (high! & 0x1fffff) * 2 ** 32 + (low! >>> 0);
 };
 
 // ----------------------------------------------------------------- Yjs 13

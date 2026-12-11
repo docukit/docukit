@@ -1,0 +1,43 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`races, DocNode > races/bold-italic-overlap, fails today 1`] = `
+{
+  "a>b": "paragraph("Revenue " "grew 4%"{1} " in Q3.")",
+  "b>a": "paragraph("Revenue gre" "w 4% in "{2} "Q3.")",
+}
+`;
+
+exports[`races, DocNode > races/both-fix-same-typo 1`] = `
+{
+  "a>b": "paragraph("Hello woorld!")",
+  "b>a": "paragraph("Hello woorld!")",
+}
+`;
+
+exports[`races, DocNode > races/delete-paragraph-type-in-it 1`] = `
+{
+  "a>b": "paragraph("Revenue grew 4% in Q3.")",
+  "b>a": "paragraph("Revenue grew 4% in Q3.")",
+}
+`;
+
+exports[`races, DocNode > races/row-insert-column-insert 1`] = `
+{
+  "a>b": "table[["","","",""],["","",""],["","","",""],["","","",""]] / paragraph()",
+  "b>a": "table[["","","",""],["","",""],["","","",""],["","","",""]] / paragraph()",
+}
+`;
+
+exports[`races, DocNode > races/undo-link-after-peer-typed 1`] = `
+{
+  "a>b": "paragraph("Revenue grew by 4% in Q3.")",
+  "b>a": "paragraph("Revenue grew by 4% in Q3.")",
+}
+`;
+
+exports[`races, DocNode > races/undo-own-typing-after-peer-typed 1`] = `
+{
+  "a>b": "paragraph("Revenue grew 4% in Q3. Up YoY.")",
+  "b>a": "paragraph("Revenue grew 4% in Q3. Up YoY.")",
+}
+`;
