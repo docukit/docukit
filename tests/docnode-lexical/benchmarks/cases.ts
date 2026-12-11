@@ -98,7 +98,7 @@ const permutations = <T>(items: T[]): T[][] =>
         ),
       );
 
-const peerOf = (session: Session, name: PeerName): PeerHandle => {
+export const peerOf = (session: Session, name: PeerName): PeerHandle => {
   const peer = session.peers[name];
   if (!peer) throw new Error(`missing peer ${name}`);
   return peer;

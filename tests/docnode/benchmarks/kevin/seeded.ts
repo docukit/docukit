@@ -1,5 +1,5 @@
 /** Random numbers from 0 to 1, the same ones for a `seed` (mulberry32). */
-function randomOf(seed0: number) {
+export function randomOf(seed0: number) {
   let seed = seed0 | 0;
   return () => {
     seed = (seed + 0x6d2b79f5) | 0;

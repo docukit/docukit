@@ -2,8 +2,8 @@
 
 The deterministic part of the Lexical benchmark of `bench/kevin-fair` (`benchmarks/lexical-fair`): DocNode's Lexical
 binding next to [`@lexical/y`](https://github.com/facebook/lexical/tree/main/packages/lexical-y) (Yjs 14), in Base
-mode: one central server (`server.ts`) orders every batch. The cases and the sizes do not depend on the machine, so
-they run in CI. Times, memory and the seeded random sessions are not here.
+mode: one central server (`server.ts`) orders every batch. The cases, the seeded random sessions and the sizes do not
+depend on the machine, so they run in CI. Times and memory are not here.
 
 | Test                | What                                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -11,7 +11,9 @@ they run in CI. Times, memory and the seeded random sessions are not here.
 | `battery.test.ts`   | The 39 cases of the research battery, in every server order (6 orders for the 3-peer cases)             |
 | `peritext.test.ts`  | 21 concurrent-formatting cases of the Peritext suite, in both orders. Reference only: they never decide |
 | `sizes.test.ts`     | Bytes per keystroke and per move, stored documents, the 10,000-edit session, the March document, bundle |
-| `lexical-y.test.ts` | `@lexical/y` in every case and row. Only with `BENCH_YJS=1`, never in CI                                |
+| `sessions.test.ts`  | Gerard's random sessions: 240 of the page's 1,800 in CI, all of them with `SEEDS=75`                    |
+| `histories.test.ts` | Our 40 random histories, all in CI; `SEEDS=n` runs 1 to n                                               |
+| `lexical-y.test.ts` | `@lexical/y` in every case and row, and the CI seeds. Only with `BENCH_YJS=1`, never in CI              |
 
 **Cases.** An objective case (the only reasonable result is the expected one) must give it in every server order,
 with every peer on the same document and no error. The others are a snapshot of peer A's document in each order,
@@ -19,6 +21,17 @@ with no target, so that a change shows in review: the Peritext cases, and the ca
 races and 10 battery cases: undo against a peer's edit, a convention, an accepted DocNode case, and the 4 rare
 conflicts added on 2026-12-06). The objective cases DocNode fails today (`FAILS_TODAY`: two people format
 overlapping text at the same time) are snapshots too, and their test fails when DocNode passes one.
+
+**Gerard's sessions** (`sessions.ts`) are the "Randomized sessions" of Gerard's comparison page: two people make 6
+seeded edits each offline, then both sync once. Documents of 1 to 50 paragraphs, two mixes of edits (typing only;
+typing, Enter and bold), 75 seeds per point, both server orders: 1,800 sessions. Every session must converge and
+keep every typed word exactly once. CI runs seeds 1 to 10 of each point (240 sessions, every size, mix and order).
+
+**Random histories** (`histories.ts`) are ours, not on the page: 3 peers, 5 rounds. In a round every peer goes
+offline and runs 1 to 3 seeded commands (type a unique word, delete, bold, Enter, Backspace, move a paragraph,
+undo), then all sync in a seeded order. Every history must converge. The intention is a snapshot with no target:
+"ok" when every typed word that was not undone is there exactly once and every undone word is gone, else the words
+lost, duplicated or undone but still there.
 
 **Sizes.** DocNode's sizes are snapshots. `@lexical/y`'s are saved in `__snapshots__/lexical-y-sizes.json` (its
 cases in `lexical-y-cases.json`). The rows that decide check that DocNode is smaller in each column where it is today:
@@ -29,7 +42,13 @@ is smaller.
 pnpm vitest --project node tests/docnode-lexical/benchmarks         # check
 pnpm vitest --project node tests/docnode-lexical/benchmarks -u      # a result changed on purpose: update the snapshots
 BENCH_YJS=1 pnpm vitest --project node tests/docnode-lexical/benchmarks -u   # measure @lexical/y again
+SEEDS=75 pnpm vitest --project node tests/docnode-lexical/benchmarks/sessions.test.ts    # all 1,800 sessions
+SEEDS=400 pnpm vitest --project node tests/docnode-lexical/benchmarks/histories.test.ts  # histories 1 to 400
 ```
+
+`SEEDS` (`tests/utils/seeds.ts`) works the same in every random test of the repo: it sets how many seeds run, and
+lifts the timeout. The histories after 40 only check that the peers converge, so the snapshot does not grow.
+`@lexical/y` always runs the CI seeds, saved in `lexical-y-sessions.json` and `lexical-y-histories.json`.
 
 `@lexical/y` takes about 7 s for the sizes, so it runs only on demand: measure it again when Lexical or Yjs changes.
 Vitest writes the files at the end of the run, so when they are new, run it twice.
@@ -47,9 +66,12 @@ The cases, their expectations, the documents and the edits are the benchmark's. 
 | 5   | The 10,000-edit session runs in 10 tests of 1,000 edits.                                                                                  | It takes 2.5 s, 6 s with coverage: one test would pass 8 s when the whole suite runs.                                                    |
 | 6   | The March document is an anonymized copy of a real 81-paragraph document: same structure and text lengths, other words (`march.json.gz`). | The real one is private. DocNode's raw bytes are the same as with the real one; gzip is smaller, since the words differ.                 |
 | 7   | The bundle uses the esbuild of the workspace (0.27.2), with Lexical left out but `@lexical/y`, as the benchmark.                          | No other bundler is needed.                                                                                                              |
-| 8   | Left out: Gerard's 1,800 random sessions, the 40 random histories, every time and memory row.                                             | Random sessions and times come in later PRs.                                                                                             |
+| 8   | Left out: every time and memory row, and the "jumbled texts".                                                                             | Times come in a later PR. The code of the jumbled texts no longer exists.                                                                |
 | 9   | In the session, a typed letter takes the format of the text where it is typed (`$alignSelectionFormat`).                                  | Lexical's `select()` keeps the format of the previous selection, so about 4,400 letters typed after a bold edit came out bold.           |
 | 10  | `@lexical/y`'s sizes use a client id drawn as Yjs 14 draws it (53 bits), not `1`.                                                         | A real editor has a random id; id `1` made each update a few bytes smaller (the session: 542.9 KB with `1`, 662.4 KB with a real one).   |
+| 11  | Gerard's sessions: CI runs seeds 1 to 10 of the 75 of each point (240 of the 1,800 sessions). `SEEDS=75` runs all of them.                | All 1,800 take about 7 s, too long for CI when the whole suite runs. 10 seeds still cover every size, mix and server order.              |
+| 12  | Random histories: the intention of each seed is a snapshot of its words, not a count.                                                     | It does not decide, and a change shows which words it touches.                                                                           |
+| 13  | `@lexical/y` runs the sessions and histories that CI runs for DocNode, and only with `BENCH_YJS=1`.                                       | The same sessions for both. It is slower and never decides.                                                                              |
 
 With Lexical 0.54.0, `@lexical/y` passes one more battery case and one more Peritext case than with the nightly,
 stores the March document 3 bytes smaller and grows more on each paste-and-replace (17,904 bytes after 5, instead of

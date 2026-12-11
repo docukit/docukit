@@ -12,6 +12,7 @@ import {
   type PointType,
 } from "lexical";
 import { expect, test } from "vitest";
+import { seedCount, seedTimeout } from "../utils/seeds.js";
 import {
   createPeer,
   createPeers,
@@ -122,12 +123,18 @@ function shownIn({ editor }: Peer) {
   return editor.getEditorState().read(() => shown($getRoot()));
 }
 
-// More time than other tests: it is many sessions.
+// A seed is one session of 3 rounds; CI runs seeds 1 to 100, `SEEDS=n`
+// runs 1 to n (see `tests/utils/seeds.ts`). More time than other tests: it
+// is many sessions.
 test(
   "two editors always show the document they share",
-  { timeout: 8000 },
-  () => {
-    for (let seed = 1; seed <= 100; seed++) {
+  { timeout: seedTimeout(8000) },
+  async () => {
+    for (let seed = 1; seed <= seedCount(100); seed++) {
+      // Pending microtasks (DocNode and the binding queue some) keep each
+      // seed's documents until they run: without a pause between seeds,
+      // 5,000 seeds need over 2 GB.
+      await new Promise((resolve) => setImmediate(resolve));
       const random = randomOf(seed);
       const [peerA, peerB] = createPeers(
         () => {

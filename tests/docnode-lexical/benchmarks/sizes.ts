@@ -258,8 +258,9 @@ const SavedSizes = v.object({
 });
 
 /** `@lexical/y` is measured only on demand (`lexical-y.test.ts`), and saved in this file. */
-export const lexicalYFile = (name: "cases" | "sizes") =>
-  new URL(`__snapshots__/lexical-y-${name}.json`, import.meta.url).pathname;
+export const lexicalYFile = (
+  name: "cases" | "sizes" | "sessions" | "histories",
+) => new URL(`__snapshots__/lexical-y-${name}.json`, import.meta.url).pathname;
 export const savedLexicalY = () =>
   v.parse(SavedSizes, JSON.parse(readFileSync(lexicalYFile("sizes"), "utf8")));
 
