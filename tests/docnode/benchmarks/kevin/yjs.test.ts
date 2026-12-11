@@ -34,7 +34,7 @@ const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const YJS = { yjs13: YJS13, yjs14: YJS14 };
 
 describe.skipIf(!process.env.BENCH_YJS)("Yjs sizes", () => {
-  test("hito 1", { timeout: 120_000 }, async () => {
+  test("tree rows", { timeout: 120_000 }, async () => {
     const g = sizesOf(G_ROWS, { yjs13xml: YJS13_XML, yjs14node: YJS14_NODE });
     const sizes = {
       ...sizesOf(TREE_ROWS, YJS),
@@ -45,11 +45,11 @@ describe.skipIf(!process.env.BENCH_YJS)("Yjs sizes", () => {
         yjs14: withSeededIds(() => storedSizes(yjs14Explorer())),
       },
     };
-    await expect(json(sizes)).toMatchFileSnapshot(yjsFile("hito1"));
+    await expect(json(sizes)).toMatchFileSnapshot(yjsFile("tree"));
   });
 
-  test("hito 2", { timeout: 300_000 }, async () => {
+  test("text rows", { timeout: 300_000 }, async () => {
     const sizes = sizesOf([...TEXT_ROWS, B4], YJS);
-    await expect(json(sizes)).toMatchFileSnapshot(yjsFile("hito2"));
+    await expect(json(sizes)).toMatchFileSnapshot(yjsFile("text"));
   });
 });

@@ -99,9 +99,9 @@ const SavedSizes = v.record(
     }),
   ),
 );
-export const yjsFile = (hito: string) =>
-  new URL(`__snapshots__/yjs-${hito}.json`, import.meta.url).pathname;
-export const savedYjs = (hito: string) => {
-  const json: unknown = JSON.parse(readFileSync(yjsFile(hito), "utf8"));
+export const yjsFile = (rows: string) =>
+  new URL(`__snapshots__/yjs-${rows}.json`, import.meta.url).pathname;
+export const savedYjs = (rows: string) => {
+  const json: unknown = JSON.parse(readFileSync(yjsFile(rows), "utf8"));
   return v.parse(SavedSizes, json);
 };

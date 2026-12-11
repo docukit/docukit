@@ -493,7 +493,7 @@ const B4: Row = {
 const byId = new Map([...B1, ...B2, ...B3, B4].map((row) => [row.id, row]));
 const row = (id: string) => byId.get(id)!;
 
-/** Hito 1: lists and trees. G1.8 and G1.9 are B1.8 and B1.9 with Yjs storing one element per number. */
+/** Lists and trees. G1.8 and G1.9 are B1.8 and B1.9 with Yjs storing one element per number. */
 export const TREE_ROWS = [
   "B1.8",
   "B1.9",
@@ -505,7 +505,7 @@ export const TREE_ROWS = [
   "B3.4",
 ].map(row);
 export const G_ROWS = ["B1.8", "B1.9"].map(row);
-/** Hito 2: text. */
+/** Text. */
 export const TEXT_ROWS = [
   ...["B1.1", "B1.2", "B1.3", "B1.4", "B1.5", "B1.6", "B1.7"],
   ...["B2.1", "B2.2", "B2.3", "B2.4", "B3.5"],

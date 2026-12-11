@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`hito 1, DocNode > B1.8 1`] = `
+exports[`tree rows, DocNode > B1.8 1`] = `
 {
   "bytes": 286736,
   "bytesPerUpdate": 47.79,
@@ -10,7 +10,7 @@ exports[`hito 1, DocNode > B1.8 1`] = `
 }
 `;
 
-exports[`hito 1, DocNode > B1.9 1`] = `
+exports[`tree rows, DocNode > B1.9 1`] = `
 {
   "bytes": 62947,
   "bytesPerUpdate": 62947,
@@ -20,7 +20,7 @@ exports[`hito 1, DocNode > B1.9 1`] = `
 }
 `;
 
-exports[`hito 1, DocNode > B1.10 1`] = `
+exports[`tree rows, DocNode > B1.10 1`] = `
 {
   "bytes": 298734,
   "bytesPerUpdate": 49.79,
@@ -30,7 +30,7 @@ exports[`hito 1, DocNode > B1.10 1`] = `
 }
 `;
 
-exports[`hito 1, DocNode > B1.11 1`] = `
+exports[`tree rows, DocNode > B1.11 1`] = `
 {
   "bytes": 333982,
   "bytesPerUpdate": 55.66,
@@ -40,7 +40,7 @@ exports[`hito 1, DocNode > B1.11 1`] = `
 }
 `;
 
-exports[`hito 1, DocNode > B3.1 1`] = `
+exports[`tree rows, DocNode > B3.1 1`] = `
 {
   "bytes": 69730,
   "bytesPerUpdate": 45.28,
@@ -50,7 +50,7 @@ exports[`hito 1, DocNode > B3.1 1`] = `
 }
 `;
 
-exports[`hito 1, DocNode > B3.2 1`] = `
+exports[`tree rows, DocNode > B3.2 1`] = `
 {
   "bytes": 112850,
   "bytesPerUpdate": 73.28,
@@ -60,7 +60,7 @@ exports[`hito 1, DocNode > B3.2 1`] = `
 }
 `;
 
-exports[`hito 1, DocNode > B3.3 1`] = `
+exports[`tree rows, DocNode > B3.3 1`] = `
 {
   "bytes": 7844760,
   "bytesPerUpdate": 5094,
@@ -70,7 +70,7 @@ exports[`hito 1, DocNode > B3.3 1`] = `
 }
 `;
 
-exports[`hito 1, DocNode > B3.4 1`] = `
+exports[`tree rows, DocNode > B3.4 1`] = `
 {
   "bytes": 57410,
   "bytesPerUpdate": 37.28,
@@ -80,7 +80,7 @@ exports[`hito 1, DocNode > B3.4 1`] = `
 }
 `;
 
-exports[`hito 1, DocNode > file explorer like Fluski's, 2,000 nodes 1`] = `
+exports[`tree rows, DocNode > file explorer like Fluski's, 2,000 nodes 1`] = `
 {
   "docGzip": 7721,
   "docRaw": 39621,

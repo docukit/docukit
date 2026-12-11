@@ -7,13 +7,13 @@ Time and memory do, so they are not here.
 
 | Test           | What                                                                                     |
 | -------------- | ---------------------------------------------------------------------------------------- |
-| `tree.test.ts` | Hito 1, DocNode: B1.8–B1.11, B3.1–B3.4 and a file explorer of 2,000 nodes                |
-| `text.test.ts` | Hito 2, DocNode: B1.1–B1.7, B2.1–B2.4, B3.5 and B4                                       |
+| `tree.test.ts` | DocNode, tree rows: B1.8–B1.11, B3.1–B3.4 and a file explorer of 2,000 nodes             |
+| `text.test.ts` | DocNode, text rows: B1.1–B1.7, B2.1–B2.4, B3.5 and B4                                    |
 | `yjs.test.ts`  | Yjs 13 and 14 in the same rows, plus G1.8 and G1.9. Only with `BENCH_YJS=1`, never in CI |
 
 Each row keeps the bytes of the update stream and their number (bytes per update, uncompressed), and the stored
 document with gzip and uncompressed. DocNode's sizes are snapshots. Yjs's are saved in
-`__snapshots__/yjs-hito1.json` and `yjs-hito2.json`. Only B4 has high relevance, so only B4 also checks that
+`__snapshots__/yjs-tree.json` and `yjs-text.json`. Only B4 has high relevance, so only B4 also checks that
 DocNode is smaller than the better Yjs in each of its three columns.
 
 ```sh
