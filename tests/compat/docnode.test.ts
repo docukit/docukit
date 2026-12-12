@@ -261,24 +261,24 @@ describe("fromLegacyJson", () => {
     expect(treeOf(doc.root)).toStrictEqual(legacyTreeOf(legacy));
   });
 
-  test("the config's normalize listeners see the converted nodes", () => {
-    // A set: in strict mode, the listeners run twice.
-    const inserted = new Set<string>();
-    const listening: DocConfig = {
+  test("the register of the config's extensions does not run", () => {
+    // It adds a note to an empty document, as a new document is.
+    const normalizing: DocConfig = {
       ...config,
       extensions: [
         ...config.extensions,
         {
           register: (doc) =>
-            doc.onNormalize(({ diff }) =>
-              diff.inserted.forEach((id) => inserted.add(id)),
-            ),
+            doc.onNormalize(() => {
+              if (!doc.root.first) doc.root.append(doc.createNode(Note));
+            }),
         },
       ],
     };
     const legacy: LegacyJsonDoc = [ROOT_ID, "root", {}, [["a.0", "note", {}]]];
-    fromLegacyJson(listening, legacy);
-    expect([...inserted]).toStrictEqual(["a.0"]);
+    const json = fromLegacyJson(normalizing, legacy);
+    const doc = Doc.fromJSON({ ...config, id: ROOT_ID }, json);
+    expect(treeOf(doc.root)).toStrictEqual(legacyTreeOf(legacy));
   });
 
   test("an id twice throws", () => {

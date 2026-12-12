@@ -23,7 +23,9 @@ export type LegacyJsonDoc = [
  * not have the document id: it is the first item of the legacy document.
  *
  * `config` is the app's config: each state value is read with the
- * `fromJSON` of its definition, as `Doc.fromJSON` reads it.
+ * `fromJSON` of its definition, as `Doc.fromJSON` reads it. The `register`
+ * of each extension does not run: the document is the legacy one, without
+ * the nodes or changes that the app's extensions make when it loads.
  *
  * @throws if the document has a node type or a state key that `config`
  * does not define.
@@ -82,7 +84,13 @@ export function fromLegacyJson(
     for (const child of children) walk(child, false);
   };
   walk(legacy, true);
-  const doc = new Doc({ ...config, id });
+  // Without the `register` of each extension: it could add nodes to the
+  // converted document, as it does to a new one.
+  const doc = new Doc({
+    ...config,
+    id,
+    extensions: config.extensions.map(({ nodes = [] }) => ({ nodes })),
+  });
   if (ordered.length === 0 && !patch[id]) return doc.toJSON();
   // A batch that throws is not applied, and its error is not thrown.
   let applied = false;
