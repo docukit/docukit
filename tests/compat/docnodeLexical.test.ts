@@ -132,6 +132,15 @@ function $content() {
 
 type OldConfig = Omit<Partial<DocConfig>, "extensions">;
 
+/** A node id generator whose ids are `custom-` and a counter. */
+function customIds() {
+  let count = 0;
+  return {
+    generate: () => `custom-${count++}`,
+    validate: (id: string) => id.startsWith("custom-"),
+  };
+}
+
 /** Two numbered lists next to each other: from 1, and from 10. */
 function $twoLists() {
   $getRoot().append(
@@ -200,6 +209,30 @@ describe("fromLegacyLexicalJson", () => {
     const loaded = loadedState(json, legacy[0]);
     expect(state.root.children).toHaveLength(2);
     expect(loaded.state).toStrictEqual(state);
+  });
+
+  test("a custom nodeIdGenerator checks the document id and makes the new ids", () => {
+    const generator = customIds();
+    const { legacy, state } = oldDocument($content, {
+      nodeIdGenerator: generator,
+    });
+    expect(legacy[0]).toBe("custom-0");
+    expect(() => fromLegacyLexicalJson(legacy, { nodes: NODES })).toThrowError(
+      "Invalid document id: custom-0.",
+    );
+    const json = fromLegacyLexicalJson(legacy, {
+      nodes: NODES,
+      nodeIdGenerator: generator,
+    });
+    const loaded = loadedState(
+      json,
+      legacy[0],
+      createLexicalDocNodeConfig({ nodeIdGenerator: generator }),
+    );
+    expect(loaded.state).toStrictEqual(state);
+    loaded.doc.root.descendants().forEach((node) => {
+      expect(node.id).toMatch(/^custom-/);
+    });
   });
 
   test("a node whose class is not in options.nodes throws", () => {

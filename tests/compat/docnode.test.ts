@@ -23,6 +23,7 @@ import {
 import {
   Item,
   Note,
+  PrefixGenerator,
   config,
   legacyTreeOf,
   loaded,
@@ -227,21 +228,24 @@ describe("fromLegacyJson", () => {
     expect(() => fromLegacyJson(config, legacy)).toThrowError(message);
   });
 
-  test("an id that the config's generator does not take throws", () => {
-    const okConfig: DocConfig = {
+  test("a generator whose methods read this checks each id", () => {
+    const prefixed: DocConfig = {
       ...config,
-      nodeIdGenerator: {
-        generate: () => "ok-1",
-        validate: (id) => id.startsWith("ok-"),
-      },
+      nodeIdGenerator: new PrefixGenerator("ok-"),
     };
     const legacy: LegacyJsonDoc = [
       "ok-root",
       "root",
       {},
-      [["bad", "note", {}]],
+      [["ok-1", "note", {}]],
     ];
-    expect(() => fromLegacyJson(okConfig, legacy)).toThrowError(
+    const doc = Doc.fromJSON(
+      { ...prefixed, id: "ok-root" },
+      fromLegacyJson(prefixed, legacy),
+    );
+    expect(treeOf(doc.root)).toStrictEqual(legacyTreeOf(legacy));
+    const bad: LegacyJsonDoc = ["ok-root", "root", {}, [["bad", "note", {}]]];
+    expect(() => fromLegacyJson(prefixed, bad)).toThrowError(
       "Invalid node id: bad.",
     );
   });
