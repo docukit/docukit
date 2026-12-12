@@ -24,7 +24,6 @@ import {
   Item,
   Note,
   PrefixGenerator,
-  TextNote,
   config,
   legacyTreeOf,
   loaded,
@@ -82,18 +81,12 @@ describe("fromLegacyJson", () => {
     expect(treeOf(doc.root)).toStrictEqual(legacyTreeOf(stored(old.toJSON())));
   });
 
-  test("a string() that the config now declares as text() keeps its text", () => {
+  test("a string() that the config now declares as text() throws", () => {
     const { doc: old } = oldDocument();
     const legacy = stored(old.toJSON());
-    const doc = Doc.fromJSON(
-      { ...textNoteConfig, id: legacy[0] },
-      fromLegacyJson(textNoteConfig, legacy),
+    expect(() => fromLegacyJson(textNoteConfig, legacy)).toThrow(
+      "the legacy format had no text()",
     );
-    expect(treeOf(doc.root)).toStrictEqual(legacyTreeOf(legacy));
-    const last = doc.root.last!;
-    if (!last.is(TextNote)) throw new Error("A note");
-    last.state.body.insert(4, "!");
-    expect(last.state.body.get()).toBe("last!");
   });
 
   test("a converted document loads, and stores its ids as runs again", () => {
