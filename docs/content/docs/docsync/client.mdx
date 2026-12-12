@@ -351,3 +351,13 @@ client.on("change", ({ docId, origin, operation }) => {
 - `"local"`: a change made by this client in this document instance.
 - `"network"`: a change received from the DocSync server, usually from another device.
 - `"local-broadcast"`: a change received through local broadcast from another tab or window on this device.
+
+## Version Mismatch
+
+The server rejects a client that runs another DocSync version, for example a
+tab left open across a deploy. That client stops connecting, keeps working
+offline, and emits `versionMismatch`. Reload the page to get the new version:
+
+```ts
+client.on("versionMismatch", () => location.reload());
+```
