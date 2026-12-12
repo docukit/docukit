@@ -34,6 +34,7 @@ import {
   withField,
   type CreateEditorArgs,
 } from "lexical";
+import type { DocConfig } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { stored } from "./utils.js";
 
@@ -129,31 +130,76 @@ function $content() {
   );
 }
 
-/** A document saved by docnode-lexical 0.4.1, and its editor's state. */
-function oldDocument() {
-  const doc = new OldDoc(oldLexicalDocNodeConfig());
+type OldConfig = Omit<Partial<DocConfig>, "extensions">;
+
+/** Two numbered lists next to each other: from 1, and from 10. */
+function $twoLists() {
+  $getRoot().append(
+    $createListNode("number", 1).append(
+      $createListItemNode().append($createTextNode("one")),
+    ),
+    $createListNode("number", 10).append(
+      $createListItemNode().append($createTextNode("ten")),
+    ),
+  );
+}
+
+/**
+ * A document saved by docnode-lexical 0.4.1 with `$write`'s content (by
+ * default, `$content`'s), and its editor's state. With `skipTransforms`,
+ * the nodes stay as `$write` makes them, as when they come from other
+ * replicas.
+ */
+function oldDocument(
+  $write = $content,
+  {
+    skipTransforms = false,
+    ...config
+  }: OldConfig & { skipTransforms?: boolean } = {},
+) {
+  const doc = new OldDoc(oldLexicalDocNodeConfig(config));
   const editor = editorOf(NODES);
   const unbind = oldSyncLexicalWithDoc(editor, doc);
-  editor.update($content, { discrete: true });
+  editor.update($write, {
+    discrete: true,
+    ...(skipTransforms ? { skipTransforms } : {}),
+  });
   doc.forceCommit();
   unbind();
   const legacy = stored(doc.toJSON());
   return { legacy, state: editor.getEditorState().toJSON() };
 }
 
+/** The converted document, and the state of an editor bound to it. */
+function loadedState(
+  json: ReturnType<typeof fromLegacyLexicalJson>,
+  id: string,
+  config = createLexicalDocNodeConfig(),
+) {
+  const doc = Doc.fromJSON({ ...config, id }, json);
+  const editor = editorOf(NODES);
+  syncLexicalWithDoc(editor, doc);
+  return { doc, state: editor.getEditorState().toJSON() };
+}
+
 describe("fromLegacyLexicalJson", () => {
   test("a document of docnode-lexical 0.4.1 loads in the editor as it was", () => {
     const { legacy, state } = oldDocument();
     const json = fromLegacyLexicalJson(legacy, { nodes: NODES });
-    const doc = Doc.fromJSON(
-      { ...createLexicalDocNodeConfig(), id: legacy[0] },
-      json,
-    );
-    const editor = editorOf(NODES);
-    syncLexicalWithDoc(editor, doc);
-    expect(doc.root.id).toBe(legacy[0]);
+    const loaded = loadedState(json, legacy[0]);
+    expect(loaded.doc.root.id).toBe(legacy[0]);
     expect(state.root.children).toHaveLength(8);
-    expect(editor.getEditorState().toJSON()).toStrictEqual(state);
+    expect(loaded.state).toStrictEqual(state);
+  });
+
+  test("two lists next to each other stay two lists", () => {
+    // 0.4.1 merges them as the editor makes them, but not as they come
+    // from two replicas.
+    const { legacy, state } = oldDocument($twoLists, { skipTransforms: true });
+    const json = fromLegacyLexicalJson(legacy, { nodes: NODES });
+    const loaded = loadedState(json, legacy[0]);
+    expect(state.root.children).toHaveLength(2);
+    expect(loaded.state).toStrictEqual(state);
   });
 
   test("a node whose class is not in options.nodes throws", () => {

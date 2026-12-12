@@ -26,6 +26,9 @@ import type { LegacyJsonDoc } from "../docnode/legacyJson.js";
  * document uses, as the app's editor registers them (`HeadingNode`,
  * `ListNode`, custom nodes...).
  *
+ * The nodes go in as they were saved: Lexical's transforms (which merge two
+ * lists next to each other, for example) do not run.
+ *
  * Operations of the old version are not converted: apply every pending
  * operation to the stored document before converting it.
  *
@@ -62,7 +65,7 @@ export function fromLegacyLexicalJson(
     () => {
       $getRoot().append(...nodes.map((node) => $parseSerializedNode(node)));
     },
-    { discrete: true },
+    { discrete: true, skipTransforms: true },
   );
   unbind();
   doc.forceCommit();
