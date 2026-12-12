@@ -73,6 +73,26 @@ export const text = (doc: Doc, ...values: string[]) =>
     return node;
   });
 
+/**
+ * A stored document of text nodes with `values`, whose root has `rootId`
+ * and whose nodes have `ids`: a generator that takes any id makes them.
+ */
+export function storedTexts(
+  rootId: string,
+  ids: string[],
+  values = ids.map(() => ""),
+) {
+  const left = [...ids];
+  const doc = new Doc({
+    ...textDocConfig,
+    id: rootId,
+    nodeIdGenerator: { generate: () => left.shift()!, validate: () => true },
+  });
+  doc.root.append(...text(doc, ...values));
+  doc.forceCommit();
+  return doc.toJSON();
+}
+
 export function createTextDocWithUndo(
   maxUndoSteps = 10,
   mergeInterval = 0,
