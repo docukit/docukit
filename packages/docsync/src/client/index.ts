@@ -42,6 +42,7 @@ import { pauseQueries } from "./utils/pauseQueries.js";
 import { setupLocalPromise } from "./utils/setupLocalPromise.js";
 import { clearSyncRetry, type SyncRetryState } from "./utils/syncRetry.js";
 import { DocSyncError } from "./utils/DocSyncError.js";
+import { VERSION } from "../shared/version.js";
 
 // TODO: review this type!
 type LocalResolved<S extends object, O extends object> = {
@@ -97,6 +98,8 @@ export class DocSyncClient<
   protected _localPromise: Promise<LocalResolved<S, O>>;
   /** Client-generated id for presence (works offline; sent in auth so server uses same key) */
   protected _clientId: string;
+  /** Sent at login and part of the BroadcastChannel name. See `VERSION`. */
+  protected _version = VERSION;
   protected _bcHelper?: BCHelper<D, S, O>;
   protected _socket: ClientSocket<S, O>;
   protected _connectionError: Error | undefined;
@@ -156,6 +159,7 @@ export class DocSyncClient<
               deviceId,
               clientId: this._clientId,
               claimedUserId: identity?.userId ?? null,
+              version: this._version,
             };
             if (auth.mode === "request") {
               cb(authPayload);

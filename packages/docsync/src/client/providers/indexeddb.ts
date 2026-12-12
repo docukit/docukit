@@ -1,10 +1,7 @@
 import { openDB, type DBSchema } from "idb";
 import type { SerializedDocPayload } from "../../shared/types.js";
+import { VERSION } from "../../shared/version.js";
 import type { ClientProvider, Identity } from "../types.js";
-
-// Bump when stores or indexes change. For migration policies, see
-// https://github.com/docukit/docukit/pull/81
-const SCHEMA = 2;
 
 interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
   docs: {
@@ -26,7 +23,7 @@ export function indexedDBProvider<S extends object, O extends object>(
   identity: Identity,
 ): ClientProvider<S, O> {
   // Each user gets their own database for isolation and performance.
-  const dbName = `docsync:v${SCHEMA}:${identity.userId}`;
+  const dbName = `docsync:v${VERSION}:${identity.userId}`;
   const dbPromise = openDB<DocNodeIDB<S, O>>(dbName, 1, {
     upgrade(db) {
       const docs = db.createObjectStore("docs", { keyPath: "docId" });
