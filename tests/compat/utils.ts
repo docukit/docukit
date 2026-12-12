@@ -54,7 +54,7 @@ export const config: DocConfig = {
 };
 
 /** The app's config after `Note`'s body became a `text()`. */
-export const TextNote = defineNode({ type: "note", state: { body: text() } });
+const TextNote = defineNode({ type: "note", state: { body: text() } });
 
 export const textNoteConfig: DocConfig = {
   type: "root",

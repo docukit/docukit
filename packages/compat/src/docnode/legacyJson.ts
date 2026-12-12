@@ -4,7 +4,6 @@ import {
   type Json,
   type JsonDoc,
   type StateDefinition,
-  type TextMethods,
 } from "@docukit/docnode";
 import {
   own,
@@ -30,13 +29,15 @@ export type LegacyJsonDoc = [
  * not have the document id: it is the first item of the legacy document.
  *
  * `config` is the app's config: each state value is read with the
- * `fromJSON` of its definition, as `Doc.fromJSON` reads it. A key that
- * `config` declares with `text()` takes the string it had. The `register`
+ * `fromJSON` of its definition, as `Doc.fromJSON` reads it. The legacy
+ * format had no `text()`, so a key that `config` declares with `text()`
+ * throws: convert it with `string()`, then change it in the app. The `register`
  * of each extension does not run: the document is the legacy one, without
  * the nodes or changes that the app's extensions make when it loads.
  *
  * @throws if the document has a node type or a state key that `config`
- * does not define, or a value that its definition does not read.
+ * does not define, a value that its definition does not read, or a key
+ * that `config` declares with `text()`.
  *
  * @example
  * ```ts
@@ -103,7 +104,7 @@ export function fromLegacyJson(
   doc.applyOperations(upgradeOperations([ordered, patch]));
   doc.forceCommit();
   // A batch that throws is not applied, and its error is not thrown. A
-  // batch also leaves out the values of texts: they are written here.
+  // batch also leaves out the values of texts. So each value is checked.
   for (const nodeId in patch) {
     const node = doc.getNodeById(nodeId);
     if (!node)
@@ -111,7 +112,6 @@ export function fromLegacyJson(
         "The legacy document could not be loaded with this config: the fromJSON of one of its states may have thrown.",
       );
     const definition = types.get(node.type)!;
-    const methods: Record<string, unknown> = node.state;
     const state: Record<string, Json | undefined> = node.toJSON()[2];
     for (const key in patch[nodeId]) {
       const stateDefinition =
@@ -121,17 +121,12 @@ export function fromLegacyJson(
         key in state
           ? JSON.stringify(state[key])
           : jsonOf(stateDefinition, undefined);
-      if (stored === value) continue;
-      const text = methods[key];
-      const decoded = parseJson(value);
-      if (typeof decoded !== "string" || !isText(text))
+      if (stored !== value)
         throw new Error(
-          `The value of the state key '${key}' of the node '${nodeId}' is not the one its definition reads.`,
+          `The value of the state key '${key}' of the node '${nodeId}' is not the one its definition reads. If the config declares it with text(), convert it with string(): the legacy format had no text().`,
         );
-      text.insert(0, decoded);
     }
   }
-  doc.forceCommit();
   return doc.toJSON();
 }
 
@@ -140,10 +135,6 @@ function jsonOf(definition: StateDefinition, json: unknown) {
   const value = definition.fromJSON(json);
   return JSON.stringify(definition.toJSON ? definition.toJSON(value) : value);
 }
-
-/** Whether `methods` are those of a `text()`: only a text has `moveTo`. */
-const isText = (methods: unknown): methods is TextMethods =>
-  typeof methods === "object" && methods !== null && "moveTo" in methods;
 
 /** Whether `value` is a state definition: it has a `fromJSON`. */
 const isStateDefinition = (value: unknown): value is StateDefinition =>
