@@ -5,6 +5,7 @@ import {
   defineState,
   number,
   string,
+  text,
   type DocConfig,
   type DocNode,
   type Json,
@@ -50,6 +51,14 @@ export const Note = defineNode({ type: "note", state: { body: string("") } });
 export const config: DocConfig = {
   type: "root",
   extensions: [{ nodes: [Item, Note] }],
+};
+
+/** The app's config after `Note`'s body became a `text()`. */
+export const TextNote = defineNode({ type: "note", state: { body: text() } });
+
+export const textNoteConfig: DocConfig = {
+  type: "root",
+  extensions: [{ nodes: [Item, TextNote] }],
 };
 
 /**
