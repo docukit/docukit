@@ -1,4 +1,4 @@
-import { Doc, type JsonDoc } from "@docukit/docnode";
+import { Doc, type JsonDoc, type NodeIdGenerator } from "@docukit/docnode";
 import {
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
@@ -27,7 +27,9 @@ import type { LegacyJsonDoc } from "../docnode/legacyJson.js";
  * `ListNode`, custom nodes...).
  *
  * The nodes go in as they were saved: Lexical's transforms (which merge two
- * lists next to each other, for example) do not run.
+ * lists next to each other, for example) do not run. With a custom
+ * `nodeIdGenerator`, pass it in `options`, as in the app's config: it checks
+ * the document id and makes the ids of the other nodes.
  *
  * Operations of the old version are not converted: apply every pending
  * operation to the stored document before converting it.
@@ -46,18 +48,22 @@ import type { LegacyJsonDoc } from "../docnode/legacyJson.js";
  */
 export function fromLegacyLexicalJson(
   legacy: LegacyJsonDoc,
-  options: { nodes: NonNullable<CreateEditorArgs["nodes"]> },
+  options: {
+    nodes: NonNullable<CreateEditorArgs["nodes"]>;
+    nodeIdGenerator?: NodeIdGenerator;
+  },
 ): JsonDoc {
   const [id, type, , children = []] = legacy;
+  const { nodes: classes, ...config } = options;
   const editor = createHeadlessEditor({
-    nodes: options.nodes,
+    nodes: classes,
     // Thrown, not logged: a node that does not load would be lost.
     onError: (error) => {
       throw error;
     },
   });
   const nodes = children.map((child) => serializedNode(editor, child));
-  const doc = new Doc(createLexicalDocNodeConfig({ id, type }));
+  const doc = new Doc(createLexicalDocNodeConfig({ ...config, id, type }));
   // Bound first: the binding makes the editor match the document, which is
   // empty. The nodes then go into the document as the editor writes them.
   const unbind = syncLexicalWithDoc(editor, doc);

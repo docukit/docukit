@@ -49,7 +49,7 @@ export function fromLegacyJson(
   // A document checks the ids it receives only with a generator without
   // `extractTime`, as `Doc.fromJSON` does.
   const generator = config.nodeIdGenerator;
-  const validate = generator?.extractTime ? undefined : generator?.validate;
+  const checksIds = generator !== undefined && !generator.extractTime;
   const ids = new Set<string>();
   // The document as the legacy operations that insert it: an insert of the
   // children of each node, and the state of each one in the patch.
@@ -60,7 +60,7 @@ export function fromLegacyJson(
     if (ids.has(own(nodeId, "node id")))
       throw new Error(`The node id '${nodeId}' is twice in the document.`);
     ids.add(nodeId);
-    if (!isRoot && validate && !validate(nodeId))
+    if (!isRoot && checksIds && !generator.validate(nodeId))
       throw new Error(`Invalid node id: ${nodeId}.`);
     const definition = types.get(nodeType);
     if (!definition)

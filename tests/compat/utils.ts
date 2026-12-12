@@ -52,6 +52,27 @@ export const config: DocConfig = {
   extensions: [{ nodes: [Item, Note] }],
 };
 
+/**
+ * A node id generator as a class: its methods read `this`. Its ids are the
+ * prefix and a counter.
+ */
+export class PrefixGenerator {
+  readonly prefix: string;
+  private _count = 0;
+
+  constructor(prefix: string) {
+    this.prefix = prefix;
+  }
+
+  generate() {
+    return `${this.prefix}${this._count++}`;
+  }
+
+  validate(id: string) {
+    return id.startsWith(this.prefix);
+  }
+}
+
 /** `Item` and `Note`, as the app defined them with DocNode 0.4.1. */
 const OldItem = oldDefineNode({
   type: "item",
