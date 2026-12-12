@@ -2,6 +2,7 @@ import type { DocSyncClient } from "../../index.js";
 import { DocSyncError } from "../../utils/DocSyncError.js";
 import { pauseQueries } from "../../utils/pauseQueries.js";
 import { clearAllSyncRetries } from "../../utils/syncRetry.js";
+import { VERSION_MISMATCH } from "../../../shared/version.js";
 
 /** Tells the other tabs this client is gone from every document it had open. */
 function broadcastPresenceLeft<
@@ -65,6 +66,10 @@ export function handleDisconnect<
       pauseQueries(client, connectionError);
     } finally {
       client["_events"].emit("disconnect", { reason: err.message });
+      // A rejection from the server's middleware is final, so Socket.IO does
+      // not retry it: the client stays offline until the app reloads.
+      if (err.message === VERSION_MISMATCH)
+        client["_events"].emit("versionMismatch");
     }
   });
 }

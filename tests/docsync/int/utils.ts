@@ -92,7 +92,7 @@ declare global {
  * Get the test server URL with the dynamically assigned port.
  * The port is set by globalSetup.ts and stored in globalThis.
  */
-const getTestServerUrl = (): string => {
+export const getTestServerUrl = (): string => {
   const injectedPort: number | undefined = inject("testServerPort");
   const port = injectedPort ?? globalThis.__TEST_SERVER_PORT__ ?? 8082;
   return `ws://localhost:${port}`;
@@ -210,6 +210,14 @@ type ClientsSetup = {
   otherDevice: ClientUtils;
   /** A device that has never opened the document: its own user and IndexedDB. */
   addNewDevice: () => Promise<ClientUtils>;
+  /**
+   * Another tab of the reference user that runs another DocSync version, like
+   * a tab left open across a deploy. The server rejects it, so it works
+   * offline.
+   */
+  addTabOfVersion: (
+    version: number,
+  ) => Promise<{ tab: ClientUtils; versionMismatches: () => number }>;
 };
 
 // ============================================================================
@@ -230,9 +238,29 @@ export const testWrapper = async (
     newDevices.push(device);
     return device;
   };
+  const addTabOfVersion = async (version: number) => {
+    const { userId } = (await clients.reference.client["_localPromise"])
+      .identity;
+    let versionMismatches = 0;
+    const client = await createClientWithConfig({
+      userId,
+      deviceId: crypto.randomUUID(),
+      token: createTestToken(userId),
+      docBinding: createDocBinding(),
+      version,
+      beforeConnect: (client) => {
+        client.on("versionMismatch", () => versionMismatches++);
+      },
+    });
+    const tab = await createClientUtils(client, clients.docId, userId, {
+      online: false,
+    });
+    newDevices.push(tab);
+    return { tab, versionMismatches: () => versionMismatches };
+  };
 
   try {
-    await callback({ ...clients, addNewDevice });
+    await callback({ ...clients, addNewDevice, addTabOfVersion });
   } finally {
     const allDevices = [
       clients.reference,
@@ -278,8 +306,13 @@ const createClientWithConfig = async (config: {
   deviceId: string;
   token: string;
   docBinding: ReturnType<typeof createDocBinding>;
+  /** Runs this client as another DocSync version. */
+  version?: number;
+  /** Runs right after the constructor, before the client can connect. */
+  beforeConnect?: (client: DocSyncClient<Doc, JsonDoc, Operations>) => void;
 }) => {
   await seedMetadata(config.userId, config.deviceId);
+  const { version } = config;
 
   const clientConfig: ClientConfig<Doc, JsonDoc, Operations> = {
     server: {
@@ -288,13 +321,23 @@ const createClientWithConfig = async (config: {
     },
     timing: { collabMaxDebounce: 50, singleClientMaxDebounce: 50 },
     docBinding: config.docBinding,
-    local: { provider: indexedDBProvider },
+    local: {
+      // Each version has its own IndexedDB database, so another version must
+      // not open this version's one.
+      provider:
+        version === undefined
+          ? indexedDBProvider
+          : (identity) =>
+              indexedDBProvider({ userId: `${identity.userId}:v${version}` }),
+    },
   };
 
   const currentBroadcastChannel = globalThis.BroadcastChannel;
   globalThis.BroadcastChannel = testBroadcastChannel;
   try {
     const client = new DocSyncClient(clientConfig);
+    if (version !== undefined) client["_version"] = version;
+    config.beforeConnect?.(client);
     await client["_localPromise"];
     return client;
   } finally {
@@ -320,7 +363,9 @@ const createDevice = async (
   return createClientUtils(client, docId, userId);
 };
 
-const setupClients = async (): Promise<Omit<ClientsSetup, "addNewDevice">> => {
+const setupClients = async (): Promise<
+  Omit<ClientsSetup, "addNewDevice" | "addTabOfVersion">
+> => {
   const docId = generateDocId();
   const docBinding = createDocBinding();
 
@@ -361,6 +406,8 @@ const createClientUtils = async (
   client: DocSyncClient<Doc, JsonDoc, Operations>,
   docId: string,
   userId: string,
+  /** `online: false` for a client the server rejects: it works offline. */
+  { online } = { online: true },
 ): Promise<ClientUtils> => {
   let cleanup: (() => void) | undefined;
   let cachedDoc: Doc | undefined;
@@ -378,7 +425,7 @@ const createClientUtils = async (
       connected: client["_socket"].connected,
       userId: (await client["_localPromise"]).identity.userId,
     }))
-    .toStrictEqual({ connected: true, userId });
+    .toStrictEqual({ connected: online, userId });
   const local = await client["_localPromise"];
 
   return {
@@ -400,11 +447,14 @@ const createClientUtils = async (
         });
         const handleResult = () => {
           const result = observer.getSnapshot();
-          if (result.status === "success" && result.data) {
+          // An offline client keeps its connection error and still gets its
+          // local document.
+          if ((!online || result.status === "success") && result.data) {
             cachedDoc = result.data.doc;
             resolve();
+            return;
           }
-          if (result.status === "error") reject(result.error);
+          if (online && result.status === "error") reject(result.error);
         };
         cleanup = observer.subscribe(handleResult);
         handleResult();
