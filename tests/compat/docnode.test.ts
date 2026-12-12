@@ -24,11 +24,13 @@ import {
   Item,
   Note,
   PrefixGenerator,
+  TextNote,
   config,
   legacyTreeOf,
   loaded,
   oldDocument,
   stored,
+  textNoteConfig,
   treeOf,
   type OldOperations,
 } from "./utils.js";
@@ -78,6 +80,20 @@ describe("fromLegacyJson", () => {
       doc.applyOperations(upgradeOperations(operations));
     doc.forceCommit();
     expect(treeOf(doc.root)).toStrictEqual(legacyTreeOf(stored(old.toJSON())));
+  });
+
+  test("a string() that the config now declares as text() keeps its text", () => {
+    const { doc: old } = oldDocument();
+    const legacy = stored(old.toJSON());
+    const doc = Doc.fromJSON(
+      { ...textNoteConfig, id: legacy[0] },
+      fromLegacyJson(textNoteConfig, legacy),
+    );
+    expect(treeOf(doc.root)).toStrictEqual(legacyTreeOf(legacy));
+    const last = doc.root.last!;
+    if (!last.is(TextNote)) throw new Error("A note");
+    last.state.body.insert(4, "!");
+    expect(last.state.body.get()).toBe("last!");
   });
 
   test("a converted document loads, and stores its ids as runs again", () => {
@@ -322,6 +338,32 @@ describe("fromLegacyJson", () => {
     ];
     expect(() => fromLegacyJson(strictConfig, legacy)).toThrowError(
       "The legacy document could not be loaded with this config",
+    );
+  });
+
+  test("a value that does not end up in the document as its definition reads it throws", () => {
+    // Its fromJSON does not give the same value twice for the same JSON.
+    let reads = 0;
+    const Counted = defineNode({
+      type: "counted",
+      state: {
+        value: defineState({
+          fromJSON: (json) => `${String(json)}#${reads++}`,
+        }),
+      },
+    });
+    const countedConfig: DocConfig = {
+      type: "root",
+      extensions: [{ nodes: [Counted] }],
+    };
+    const legacy: LegacyJsonDoc = [
+      ROOT_ID,
+      "root",
+      {},
+      [["a.0", "counted", { value: '"a"' }]],
+    ];
+    expect(() => fromLegacyJson(countedConfig, legacy)).toThrowError(
+      "The value of the state key 'value' of the node 'a.0' is not the one its definition reads.",
     );
   });
 });

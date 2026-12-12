@@ -1,4 +1,11 @@
-import { Doc, type DocConfig, type JsonDoc } from "@docukit/docnode";
+import {
+  Doc,
+  type DocConfig,
+  type Json,
+  type JsonDoc,
+  type StateDefinition,
+  type TextMethods,
+} from "@docukit/docnode";
 import {
   own,
   upgradeOperations,
@@ -23,12 +30,13 @@ export type LegacyJsonDoc = [
  * not have the document id: it is the first item of the legacy document.
  *
  * `config` is the app's config: each state value is read with the
- * `fromJSON` of its definition, as `Doc.fromJSON` reads it. The `register`
+ * `fromJSON` of its definition, as `Doc.fromJSON` reads it. A key that
+ * `config` declares with `text()` takes the string it had. The `register`
  * of each extension does not run: the document is the legacy one, without
  * the nodes or changes that the app's extensions make when it loads.
  *
  * @throws if the document has a node type or a state key that `config`
- * does not define.
+ * does not define, or a value that its definition does not read.
  *
  * @example
  * ```ts
@@ -68,7 +76,7 @@ export function fromLegacyJson(
         `The node '${nodeId}' is of type '${nodeType}', which the config does not define.`,
       );
     for (const key in state)
-      if (!definition.keys.has(key) && !definition.additional)
+      if (!definition.states.has(key) && !definition.additional)
         throw new Error(
           `The node '${nodeId}' of type '${nodeType}' has the state key '${key}', which the config does not define.`,
         );
@@ -92,25 +100,76 @@ export function fromLegacyJson(
     extensions: config.extensions.map(({ nodes = [] }) => ({ nodes })),
   });
   if (ordered.length === 0 && !patch[id]) return doc.toJSON();
-  // A batch that throws is not applied, and its error is not thrown.
-  let applied = false;
-  doc.onChange(() => (applied = true));
   doc.applyOperations(upgradeOperations([ordered, patch]));
   doc.forceCommit();
-  if (!applied)
-    throw new Error(
-      "The legacy document could not be loaded with this config: the fromJSON of one of its states may have thrown.",
-    );
+  // A batch that throws is not applied, and its error is not thrown. A
+  // batch also leaves out the values of texts: they are written here.
+  for (const nodeId in patch) {
+    const node = doc.getNodeById(nodeId);
+    if (!node)
+      throw new Error(
+        "The legacy document could not be loaded with this config: the fromJSON of one of its states may have thrown.",
+      );
+    const definition = types.get(node.type)!;
+    const methods: Record<string, unknown> = node.state;
+    const state: Record<string, Json | undefined> = node.toJSON()[2];
+    for (const key in patch[nodeId]) {
+      const stateDefinition =
+        definition.states.get(key) ?? definition.additional!;
+      const value = jsonOf(stateDefinition, parseJson(patch[nodeId][key]!));
+      const stored =
+        key in state
+          ? JSON.stringify(state[key])
+          : jsonOf(stateDefinition, undefined);
+      if (stored === value) continue;
+      const text = methods[key];
+      const decoded = parseJson(value);
+      if (typeof decoded !== "string" || !isText(text))
+        throw new Error(
+          `The value of the state key '${key}' of the node '${nodeId}' is not the one its definition reads.`,
+        );
+      text.insert(0, decoded);
+    }
+  }
+  doc.forceCommit();
   return doc.toJSON();
 }
 
+/** The JSON of `json` as `definition` reads it, as a string. */
+function jsonOf(definition: StateDefinition, json: unknown) {
+  const value = definition.fromJSON(json);
+  return JSON.stringify(definition.toJSON ? definition.toJSON(value) : value);
+}
+
+/** Whether `methods` are those of a `text()`: only a text has `moveTo`. */
+const isText = (methods: unknown): methods is TextMethods =>
+  typeof methods === "object" && methods !== null && "moveTo" in methods;
+
+/** Whether `value` is a state definition: it has a `fromJSON`. */
+const isStateDefinition = (value: unknown): value is StateDefinition =>
+  typeof value === "object" &&
+  value !== null &&
+  "fromJSON" in value &&
+  typeof value.fromJSON === "function";
+
+/** Whether the value of a `[key, value]` of a node's `state` is a definition. */
+const isStateEntry = (
+  entry: [string, unknown],
+): entry is [string, StateDefinition] => isStateDefinition(entry[1]);
+
+const parseJson: (text: string) => unknown = JSON.parse;
+
 /**
- * The state keys of each node type of `config`, and whether the type has
- * an `additionalState`, which takes any other key.
+ * The state definitions of each node type of `config` by key, and its
+ * `additionalState`, which takes any other key.
  */
 function typesOf(config: DocConfig) {
-  const types = new Map([
-    [config.type, { keys: new Set<string>(), additional: false }],
+  type Type = {
+    states: Map<string, StateDefinition>;
+    additional: StateDefinition | undefined;
+  };
+  const types = new Map<string, Type>([
+    [config.type, { states: new Map(), additional: undefined }],
   ]);
   for (const extension of config.extensions)
     for (const definition of extension.nodes ?? []) {
@@ -118,11 +177,17 @@ function typesOf(config: DocConfig) {
       if (!type)
         types.set(
           definition.type,
-          (type = { keys: new Set(), additional: false }),
+          (type = { states: new Map(), additional: undefined }),
         );
-      for (const key of Object.keys(definition.state)) type.keys.add(key);
-      if ("additionalState" in definition && definition.additionalState)
-        type.additional = true;
+      for (const [key, state] of Object.entries(definition.state).filter(
+        isStateEntry,
+      ))
+        type.states.set(key, state);
+      if (
+        "additionalState" in definition &&
+        isStateDefinition(definition.additionalState)
+      )
+        type.additional = definition.additionalState;
     }
   return types;
 }
