@@ -370,7 +370,7 @@ new DocSyncClient({
 });
 ```
 
-Each user gets an isolated IndexedDB database named `docsync:v${schema}:${userId}`.
+Each user gets an isolated IndexedDB database named `docsync:v${version}:${userId}`.
 The built-in provider stores plaintext local docs and operations. Its `listClocks`
 method reads an index without loading document contents. Omit `docIds` to list
 all stored documents, or provide IDs to filter the result. Missing documents are

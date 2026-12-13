@@ -1,0 +1,67 @@
+{
+  "name": "@docukit/compat",
+  "version": "0.4.1",
+  "type": "module",
+  "license": "MIT",
+  "description": "Converts documents saved by older versions of DocuKit to the current format.",
+  "homepage": "https://docukit.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/docukit/docukit.git",
+    "directory": "packages/compat"
+  },
+  "files": [
+    "dist",
+    "LICENSE.md",
+    "README.md"
+  ],
+  "scripts": {
+    "dev": "tsc -p tsconfig.build.json --watch",
+    "build": "tsc -p tsconfig.build.json",
+    "clean": "rm -rf node_modules .turbo dist tsconfig.build.tsbuildinfo || rmdir /s /q node_modules .turbo dist tsconfig.build.tsbuildinfo",
+    "typecheck": "tsc --noEmit"
+  },
+  "exports": {
+    "./docnode": {
+      "vitest": "./src/exports/docnode.ts",
+      "types": "./dist/src/exports/docnode.d.ts",
+      "default": "./dist/src/exports/docnode.js"
+    },
+    "./docnode-lexical": {
+      "vitest": "./src/exports/docnode-lexical.ts",
+      "types": "./dist/src/exports/docnode-lexical.d.ts",
+      "default": "./dist/src/exports/docnode-lexical.js"
+    }
+  },
+  "dependencies": {
+    "@docukit/docnode": "workspace:*"
+  },
+  "peerDependencies": {
+    "@docukit/docnode-lexical": "workspace:*",
+    "@lexical/headless": ">=0.51.0",
+    "lexical": ">=0.51.0"
+  },
+  "peerDependenciesMeta": {
+    "@docukit/docnode-lexical": {
+      "optional": true
+    },
+    "@lexical/headless": {
+      "optional": true
+    },
+    "lexical": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@docukit/docnode-lexical": "workspace:*",
+    "@lexical/headless": "0.54.0",
+    "lexical": "0.54.0"
+  },
+  "keywords": [
+    "docnode",
+    "lexical",
+    "migration",
+    "compat",
+    "local-first"
+  ]
+}
