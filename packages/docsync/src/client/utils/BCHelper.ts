@@ -23,7 +23,10 @@ export class BCHelper<
   private _closed = false;
 
   constructor(client: DocSyncClient<D, S, O>, userId: string) {
-    const channelName = `docsync:${userId}`;
+    // Tabs of another DocSync version use another channel, so they never
+    // exchange operations of another format. Not `docsync:`: 0.4 named its
+    // channels `docsync:${userId}`, and a user id can start with `v3:`.
+    const channelName = `docsync/v${client["_version"]}:${userId}`;
     this._channel = new BroadcastChannel(channelName);
     this._channel.onmessage = (ev: MessageEvent<BroadcastMessage<O>>) => {
       const msg = ev.data;

@@ -22,6 +22,7 @@ import { handlePresence } from "./handlers/presence.js";
 import { handleSync } from "./handlers/sync.js";
 import { handleUnsubscribeDoc } from "./handlers/unsubscribe.js";
 import { startupLog } from "./utils/startupLog.js";
+import { VERSION, VERSION_MISMATCH } from "../shared/version.js";
 
 // TODO: valibot schema
 type HandshakeAuth = {
@@ -29,6 +30,7 @@ type HandshakeAuth = {
   deviceId?: unknown;
   clientId?: unknown;
   claimedUserId?: unknown;
+  version?: unknown;
 };
 const isHandshakeAuth = (value: unknown): value is HandshakeAuth =>
   typeof value === "object" && value !== null;
@@ -92,7 +94,15 @@ export class DocSyncServer<
         return;
       }
 
-      const { token, deviceId, clientId, claimedUserId } = handshakeAuth;
+      const { token, deviceId, clientId, claimedUserId, version } =
+        handshakeAuth;
+      // Before authentication: a client of another version (0.4.x sends none)
+      // would store data of another format, which breaks the doc for everyone.
+      if (version !== VERSION) {
+        next(new Error(VERSION_MISMATCH));
+        return;
+      }
+
       if (token !== undefined && typeof token !== "string") {
         next(new Error("Authentication failed: invalid token"));
         return;

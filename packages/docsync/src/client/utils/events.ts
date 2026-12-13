@@ -37,6 +37,13 @@ export type ClientEventMap<O = unknown, S = unknown> = {
   sync: SyncEvent<O, S>;
   docLoad: DocLoadEvent;
   docUnload: DocUnloadEvent;
+  /**
+   * The server runs another DocSync version and rejected this client. The
+   * client stops trying to connect and keeps working offline. Ask the user
+   * to reload the page to get the new version: a reload of its own would
+   * loop until the new client is deployed.
+   */
+  versionMismatch: undefined;
 };
 
 export type ClientEventName = keyof ClientEventMap;
@@ -68,6 +75,7 @@ export function createClientEventEmitter<
     sync: new Set(),
     docLoad: new Set(),
     docUnload: new Set(),
+    versionMismatch: new Set(),
   };
 
   function on<K extends ClientEventName>(
