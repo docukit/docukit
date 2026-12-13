@@ -147,8 +147,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <button role="tab" id="t2" aria-controls="p2">2 · Text</button>
     <button role="tab" id="t3" aria-controls="p3">3 · Lexical</button>
     <button role="tab" id="t4" aria-controls="p4">4 · Measurement</button>
-    <button role="tab" id="t6" aria-controls="p6">Migration</button>
-    <button role="tab" id="t5" aria-controls="p5">5 · Later</button>
+    <button role="tab" id="t6" aria-controls="p6">5 · Migration</button>
+    <button role="tab" id="t5" aria-controls="p5">6 · Ids that are not sent? (TBD)</button>
   </nav>
 </header>
 
@@ -697,7 +697,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
       <tr><td>Rule</td><td><b>Deterministic</b> (sizes, bundle, fixed races, battery, March): CI. The goal rows, with the exact value in a snapshot (<code>toMatchFileSnapshot</code>) plus "beats Yjs"; the ones that do not decide (Peritext, mixed texts), only the snapshot, with no target.<br><b>Random with a seed</b> (Gerard's sessions, 40 histories, random tests): in CI few seeds, fast; many with <code>SEEDS=…</code>. Each failure found becomes a fixed and readable test.<br><b>Time and memory</b>: typed scripts in the repo, on request and when closing a milestone. Never in CI.</td></tr>
       <tr><td>Where</td><td><code>tests/docnode/benchmarks/</code> (milestones 1 and 2: Kevin and Fluski) and <code>tests/docnode-lexical/benchmarks/</code> (milestone 3: Gerard and ours). The rivals go as <code>devDependencies</code> of <code>tests/</code>. Everything typed, no <code>any</code>.</td></tr>
       <tr><td>Kevin's harness</td><td>Each change to the original harness, documented in the repo: the 3 patches of <code>bench/kevin-fair/harness/</code> and the README rules.</td></tr>
-      <tr><td>Presentation</td><td>An <code>internal</code> section of the site, like <code>blog</code>: a sidebar of reports, each one a page with tabs. First <b>v0.5.0</b> (this page, with the before/after toggles). Kept out of Google, of the search and of <code>llms-full.txt</code>. During milestone 4 the source is still this artifact; when v0.5.0 closes it moves to the site.</td></tr>
+      <tr><td>Presentation</td><td>An <code>internal</code> section of the site, like <code>blog</code>: a sidebar of reports, each one a page with tabs. First <b>v0.5.0</b> (this page, with the before/after toggles). Kept out of Google, of the search and of <code>llms-full.txt</code>. The source is this page in the repo (<code>docs/public/internal-reports/v0.5.0.html</code>).</td></tr>
       <tr><td>PR stack</td><td>1. Size snapshots of milestones 1 and 2. 2. Lexical deterministic tests. 3. Random tests. 4. Time and memory scripts. 5. <code>internal</code> section and v0.5.0.</td></tr>
       <tr><td>After</td><td>The migration (its tab) and the release.</td></tr>
     </tbody>
