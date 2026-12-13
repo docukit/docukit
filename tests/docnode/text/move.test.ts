@@ -4,8 +4,8 @@ import {
   type DocNode,
   type Operations,
   mergeOperations,
-  _INTERNAL_decodeOperations as decode,
 } from "@docukit/docnode";
+import { _INTERNAL_decodeOperations as decode } from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import { checkUndoManager } from "../utils.js";
 import {

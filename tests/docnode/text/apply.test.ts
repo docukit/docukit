@@ -1,8 +1,5 @@
-import {
-  Doc,
-  type Operations,
-  _INTERNAL_decodeOperations as decode,
-} from "@docukit/docnode";
+import { Doc, type Operations } from "@docukit/docnode";
+import { _INTERNAL_decodeOperations as decode } from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import {
   Paragraph,

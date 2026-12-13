@@ -1,8 +1,5 @@
-import {
-  _INTERNAL_createQueryResultReducer as createQueryResultReducer,
-  type FetchStatus,
-  type QueryResult,
-} from "@docukit/docsync/client";
+import { _INTERNAL_createQueryResultReducer as createQueryResultReducer } from "@docukit/docsync/internal";
+import { type FetchStatus, type QueryResult } from "@docukit/docsync/client";
 
 type Data = string | undefined;
 type State = QueryResult<Data>;

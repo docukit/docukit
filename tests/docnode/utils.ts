@@ -14,8 +14,8 @@ import {
   type JsonDoc,
   type DocConfig,
   mergeOperations,
-  _INTERNAL_decodeOperations as decode,
 } from "@docukit/docnode";
+import { _INTERNAL_decodeOperations as decode } from "@docukit/docnode/internal";
 import { ULID_REGEX } from "valibot";
 import { expect, vi } from "vitest";
 

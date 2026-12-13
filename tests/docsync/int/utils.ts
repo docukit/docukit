@@ -12,8 +12,8 @@ import {
   type JsonDoc,
   type Operations,
   type DocNode,
-  _INTERNAL_decodeOperations as decodeOperations,
 } from "@docukit/docnode";
+import { _INTERNAL_decodeOperations as decodeOperations } from "@docukit/docnode/internal";
 import { ulid } from "ulid";
 import { expect, inject, vi, type Mock } from "vitest";
 
