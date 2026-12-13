@@ -1,6 +1,6 @@
 {
   "name": "@docukit/compat",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "type": "module",
   "license": "MIT",
   "description": "Converts documents saved by older versions of DocuKit to the current format.",
