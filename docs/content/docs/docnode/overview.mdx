@@ -11,7 +11,7 @@ The entire DocNode API is included in the following snippet.
 {/* TODO: Hover over the functions to view the tsdocs with more details. */}
 
 ```ts
-import { Doc, string, defineNode } from "@docukit/docnode";
+import { Doc, string, number, text, defineNode } from "@docukit/docnode";
 
 /*===============================================
             CONSTRUCTORS AND BUILDERS
@@ -21,7 +21,9 @@ const MyNodeDef = defineNode({
   type: "myNode",
   state: {
     foo: string(""), // "" is the default value
+    body: text(), // A text that several people can edit at once, see /docs/nodes/text
   },
+  additionalState: number(0), // For keys that `state` does not declare, see /docs/nodes/custom-state
 });
 
 // New doc that accepts MyNodeDef
@@ -48,9 +50,12 @@ docnode.doc; // Get the doc of the node
 
 doc.root; // Get the root node of the doc
 doc.getNodeById(id); // Get the node with the given id
+doc.getLetterById(id); // Where a letter of a text() is now. Its id comes from `docnode.state.body.idAt(index)`
 
 docnode.state.foo.get(); // Get the current value of the state property foo
 docnode.state.foo.getPrev(); // Get [fooChanged, fooPrev]. I.e., If foo changed and its previous value
+docnode.additionalState.get("width"); // Get the value of a key that `state` does not declare
+docnode.additionalState.keys(); // Get the keys of additionalState whose value is not the default
 
 docnode.is(MyNodeDef); // Check if the node satisfies the given node definition
 
@@ -75,6 +80,7 @@ doc.onNormalize(callback); // Before the change event. Allows mutating the doc
 // These methods cannot be used in a change event.
 
 docnode.state.foo.set(value); // Set the value of the state property foo
+docnode.additionalState.set("width", 10); // Set the value of a key that `state` does not declare
 
 docnode.append(...nodes); // Insert nodes as children at the end
 docnode.prepend(...nodes); // Insert nodes as children at the beginning

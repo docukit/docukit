@@ -169,7 +169,7 @@ export function BundleSizeFeature() {
             bundle. Smaller bundles mean faster page loads and better
             performance on mobile devices. Links for{" "}
             <a
-              href="https://bundlejs.com/?q=docnode"
+              href="https://bundlejs.com/?q=@docukit/docnode"
               className="text-blue-600 hover:underline"
             >
               DocNode
