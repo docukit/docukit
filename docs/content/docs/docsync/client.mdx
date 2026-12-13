@@ -356,8 +356,15 @@ client.on("change", ({ docId, origin, operation }) => {
 
 The server rejects a client that runs another DocSync version, for example a
 tab left open across a deploy. That client stops connecting, keeps working
-offline, and emits `versionMismatch`. Reload the page to get the new version:
+offline, and emits `versionMismatch`. Ask the user to reload the page to get
+the new version:
 
 ```ts
-client.on("versionMismatch", () => location.reload());
+client.on("versionMismatch", () => {
+  // For example, a message with a button that calls location.reload().
+  showReloadMessage();
+});
 ```
+
+Do not reload on your own: until the new client is deployed, the page loads
+the same version again, and the server rejects it again.
