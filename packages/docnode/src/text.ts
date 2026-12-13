@@ -65,6 +65,14 @@ export function text(): StateDefinition<string, string, TextMethods> {
   return definition;
 }
 
+/**
+ * Whether `text()` made `definition`.
+ *
+ * @internal Exported as `_INTERNAL_isText` for `@docukit/compat`.
+ */
+export const isText = (definition: StateDefinition) =>
+  textEngines.has(definition);
+
 /** Letters of one session with consecutive clocks, the first at `c`. */
 class Run {
   /** The index of its session in the document's `NodeIds`. */

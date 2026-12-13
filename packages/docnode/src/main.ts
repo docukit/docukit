@@ -1650,7 +1650,7 @@ export class Doc {
           );
         const length = runLengths[run]!;
         if (length === 0) {
-          // An id of a custom generator, or one `fromLegacyJson` kept.
+          // An id written as it is (see `IdsWriter`).
           if (customAt === custom.length)
             throw new Error(
               "Invalid stored document: it has fewer ids than nodes.",
