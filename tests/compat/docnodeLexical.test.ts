@@ -180,9 +180,16 @@ function oldDocument(
   return { legacy, state: editor.getEditorState().toJSON() };
 }
 
+/** `legacy` as DocNode 0.4.1 reads it. */
+const readOld: (text: string) => Parameters<typeof OldDoc.fromJSON>[1] =
+  JSON.parse;
+
 /** The state of an editor bound to `legacy` with docnode-lexical 0.4.1. */
 function oldLoadedState(legacy: LegacyJsonDoc) {
-  const doc = OldDoc.fromJSON(oldLexicalDocNodeConfig(), legacy);
+  const doc = OldDoc.fromJSON(
+    { ...oldLexicalDocNodeConfig(), id: legacy[0] },
+    readOld(JSON.stringify(legacy)),
+  );
   const editor = editorOf(NODES);
   oldSyncLexicalWithDoc(editor, doc);
   return editor.getEditorState().toJSON();
@@ -199,11 +206,15 @@ function mapNodes(
     : [id, type, state];
 }
 
+const parseJson: (text: string) => unknown = JSON.parse;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 /** The type of the Lexical node of a legacy node. */
 function lexicalType([, , { j }]: LegacyJsonDoc) {
-  if (j === undefined) return undefined;
-  const json: { type?: unknown } = JSON.parse(j);
-  return json.type;
+  const json = j === undefined ? undefined : parseJson(j);
+  return isRecord(json) ? json.type : undefined;
 }
 
 /** The converted document, and the state of an editor bound to it. */
@@ -277,9 +288,10 @@ describe("fromLegacyLexicalJson", () => {
     const { legacy, state } = oldDocument();
     const withoutChildren = mapNodes(legacy, (node) => {
       const [id, type, { j }, children] = node;
-      if (j === undefined || lexicalType(node) !== "card") return node;
-      const { children: _, ...json }: Record<string, unknown> = JSON.parse(j);
-      return [id, type, { j: JSON.stringify(json) }, children];
+      const json = j === undefined ? undefined : parseJson(j);
+      if (!isRecord(json) || json.type !== "card") return node;
+      const { children: _, ...withoutKey } = json;
+      return [id, type, { j: JSON.stringify(withoutKey) }, children];
     });
     expect(oldLoadedState(withoutChildren)).toStrictEqual(state);
     const json = fromLegacyLexicalJson(withoutChildren, { nodes: NODES });
