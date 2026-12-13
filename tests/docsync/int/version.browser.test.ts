@@ -117,9 +117,7 @@ describe("version check", () => {
 
       // What a tab of another version sends...
       const sent: unknown[] = [];
-      const tabChannel = openTestChannel(
-        tab.client["_bcHelper"]?.["_channel"].name ?? "",
-      );
+      const tabChannel = openTestChannel(`docsync/v2:${userId}`);
       tabChannel.onmessage = (event) => sent.push(event.data);
       commitEdits(tab, ["from version 2"]);
       await waitForLocalBroadcast();
