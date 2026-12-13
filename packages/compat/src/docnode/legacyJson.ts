@@ -5,6 +5,7 @@ import {
   type JsonDoc,
   type StateDefinition,
 } from "@docukit/docnode";
+import { _INTERNAL_isText as isText } from "@docukit/docnode/internal";
 import {
   own,
   upgradeOperations,
@@ -76,11 +77,18 @@ export function fromLegacyJson(
       throw new Error(
         `The node '${nodeId}' is of type '${nodeType}', which the config does not define.`,
       );
-    for (const key in state)
-      if (!definition.states.has(key) && !definition.additional)
+    for (const key in state) {
+      const stateDefinition =
+        definition.states.get(key) ?? definition.additional;
+      if (!stateDefinition)
         throw new Error(
           `The node '${nodeId}' of type '${nodeType}' has the state key '${key}', which the config does not define.`,
         );
+      if (isText(stateDefinition))
+        throw new Error(
+          `The state key '${key}' of the node type '${nodeType}' is a text(), but the legacy format had no text(): convert it with string(), then change it in the app.`,
+        );
+    }
     if (Object.keys(state).length > 0) patch[nodeId] = state;
     if (!children?.length) return;
     ordered.push([
@@ -103,8 +111,8 @@ export function fromLegacyJson(
   if (ordered.length === 0 && !patch[id]) return doc.toJSON();
   doc.applyOperations(upgradeOperations([ordered, patch]));
   doc.forceCommit();
-  // A batch that throws is not applied, and its error is not thrown. A
-  // batch also leaves out the values of texts. So each value is checked.
+  // A batch that throws is not applied, and its error is not thrown. So
+  // each value is checked.
   for (const nodeId in patch) {
     const node = doc.getNodeById(nodeId);
     if (!node)
@@ -123,7 +131,7 @@ export function fromLegacyJson(
           : jsonOf(stateDefinition, undefined);
       if (stored !== value)
         throw new Error(
-          `The value of the state key '${key}' of the node '${nodeId}' is not the one its definition reads. If the config declares it with text(), convert it with string(): the legacy format had no text().`,
+          `The value of the state key '${key}' of the node '${nodeId}' is not the one its definition reads.`,
         );
     }
   }

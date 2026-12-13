@@ -89,6 +89,18 @@ describe("fromLegacyJson", () => {
     );
   });
 
+  test("it throws for a text() whatever its value, an empty string too", () => {
+    const legacy: LegacyJsonDoc = [
+      ROOT_ID,
+      "root",
+      {},
+      [["a.0", "note", { body: '""' }]],
+    ];
+    expect(() => fromLegacyJson(textNoteConfig, legacy)).toThrowError(
+      "The state key 'body' of the node type 'note' is a text()",
+    );
+  });
+
   test("a converted document loads, and stores its ids as runs again", () => {
     const doc = textDoc();
     doc.root.append(...text(doc, "1", "2"));
