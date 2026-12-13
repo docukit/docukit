@@ -5,8 +5,9 @@ Converts documents saved by older versions of DocuKit to the current format:
 
 ```bash
 npm install @docukit/compat
-# To convert Lexical documents, also:
-npm install @lexical/headless
+# To convert Lexical documents, also @lexical/headless,
+# at the exact version of your lexical (here, 0.54.0):
+npm install @lexical/headless@0.54.0
 ```
 
 Visit [our website](https://docukit.dev) for documentation and more.
