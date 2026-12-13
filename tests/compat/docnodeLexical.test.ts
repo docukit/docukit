@@ -235,6 +235,17 @@ describe("fromLegacyLexicalJson", () => {
     });
   });
 
+  test("a nodeIdGenerator that gives an id again throws", () => {
+    // Started again: its first id is the document id.
+    const { legacy } = oldDocument($content, { nodeIdGenerator: customIds() });
+    expect(() =>
+      fromLegacyLexicalJson(legacy, {
+        nodes: NODES,
+        nodeIdGenerator: customIds(),
+      }),
+    ).toThrowError("The nodeIdGenerator gave the id 'custom-0' to two nodes");
+  });
+
   test("a node whose class is not in options.nodes throws", () => {
     const { legacy } = oldDocument();
     const nodes = NODES.filter((node) => node !== CardNode);

@@ -35,7 +35,7 @@ import type { LegacyJsonDoc } from "../docnode/legacyJson.js";
  * operation to the stored document before converting it.
  *
  * @throws if the document has a Lexical node whose class is not in
- * `options.nodes`.
+ * `options.nodes`, or if `options.nodeIdGenerator` gives an id again.
  *
  * @example
  * ```ts
@@ -75,6 +75,17 @@ export function fromLegacyLexicalJson(
   );
   unbind();
   doc.forceCommit();
+  // A generator that gives an id again (one that starts over, for example)
+  // makes a document that `Doc.fromJSON` cannot load: it throws here, before
+  // the app saves it.
+  const ids = new Set([doc.root.id]);
+  doc.root.descendants().forEach(({ id: nodeId }) => {
+    if (ids.has(nodeId))
+      throw new Error(
+        `The nodeIdGenerator gave the id '${nodeId}' to two nodes: it must not give an id again, nor the document id.`,
+      );
+    ids.add(nodeId);
+  });
   return doc.toJSON();
 }
 
