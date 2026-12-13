@@ -5,8 +5,10 @@ import {
   ChildNode,
   commitEdits,
   getTestServerUrl,
+  openTestChannel,
   testDocConfig,
   testWrapper,
+  waitForLocalBroadcast,
 } from "./utils.js";
 
 /** The operations of one edit, made outside any DocSync client. */
@@ -102,6 +104,35 @@ describe("version check", () => {
       commitEdits(reference, ["from version 3"]);
       await otherTab.assertMemoryDoc(["from version 3"]);
       await tab.assertMemoryDoc(["from version 2"]);
+    });
+  });
+
+  test("a 0.4.x tab never shares the channel, whatever its user id", async () => {
+    await testWrapper(async ({ reference, otherTab, addTabOfVersion }) => {
+      const { userId } = (await reference.client["_localPromise"]).identity;
+      const { tab } = await addTabOfVersion(2);
+      await tab.loadDoc();
+      await reference.loadDoc();
+      await otherTab.loadDoc();
+
+      // What a tab of another version sends...
+      const sent: unknown[] = [];
+      const tabChannel = openTestChannel(
+        tab.client["_bcHelper"]?.["_channel"].name ?? "",
+      );
+      tabChannel.onmessage = (event) => sent.push(event.data);
+      commitEdits(tab, ["from version 2"]);
+      await waitForLocalBroadcast();
+      expect(sent).toHaveLength(1);
+      // ...on the channel of a 0.4.x tab whose user id is `v3:` and this
+      // user's id: 0.4.x named it `docsync:${userId}`.
+      const oldTab = openTestChannel(`docsync:v3:${userId}`);
+      oldTab.postMessage(sent[0]);
+
+      commitEdits(reference, ["from version 3"]);
+      await otherTab.assertMemoryDoc(["from version 3"]);
+      tabChannel.close();
+      oldTab.close();
     });
   });
 });

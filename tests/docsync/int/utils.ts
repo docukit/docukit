@@ -74,6 +74,10 @@ class TestBroadcastChannel extends EventTarget implements BroadcastChannel {
 
 const testBroadcastChannel: typeof BroadcastChannel = TestBroadcastChannel;
 
+/** A channel of the tabs that the test clients make, as another tab opens it. */
+export const openTestChannel = (name: string): BroadcastChannel =>
+  new TestBroadcastChannel(name);
+
 export const waitForLocalBroadcast = async (): Promise<void> => {
   await animationFrame();
   await animationFrame();
