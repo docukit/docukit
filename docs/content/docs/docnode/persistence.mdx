@@ -78,11 +78,9 @@ export function saveDocOnChange(doc: Doc) {
         const res = await fetch("/save", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ docId: doc.id, operations: batch }),
+          body: JSON.stringify({ docId: doc.root.id, operations: batch }),
         });
         if (!res.ok) throw new Error(`Save failed: ${res.status}`);
-        const jsonDoc = await res.json();
-        doc.fromJSON(jsonDoc);
       } catch {
         pending = [...batch, ...pending];
         await new Promise((r) => setTimeout(r, retryDelayMs));
