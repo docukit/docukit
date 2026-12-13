@@ -6,10 +6,12 @@ import {
 import { createHeadlessEditor } from "@lexical/headless";
 import {
   $getRoot,
+  $isElementNode,
   $parseSerializedNode,
   getRegisteredNode,
   type CreateEditorArgs,
   type LexicalEditor,
+  type LexicalNode,
   type SerializedPartialNode,
 } from "lexical";
 import type { LegacyJsonDoc } from "../docnode/legacyJson.js";
@@ -62,14 +64,14 @@ export function fromLegacyLexicalJson(
       throw error;
     },
   });
-  const nodes = children.map((child) => serializedNode(editor, child));
+  const nodes = children.map((child) => legacyNode(editor, child));
   const doc = new Doc(createLexicalDocNodeConfig({ ...config, id, type }));
   // Bound first: the binding makes the editor match the document, which is
   // empty. The nodes then go into the document as the editor writes them.
   const unbind = syncLexicalWithDoc(editor, doc);
   editor.update(
     () => {
-      $getRoot().append(...nodes.map((node) => $parseSerializedNode(node)));
+      $getRoot().append(...nodes.map($lexicalNode));
     },
     { discrete: true, skipTransforms: true },
   );
@@ -89,14 +91,21 @@ export function fromLegacyLexicalJson(
   return doc.toJSON();
 }
 
+/** A node of the legacy document: its Lexical JSON, and its children. */
+type LegacyNode = {
+  id: string;
+  json: SerializedPartialNode;
+  children: LegacyNode[];
+};
+
 /**
- * The serialized Lexical node of a legacy node: its JSON (`j`), which has
- * `children: []`, with the nodes of its DocNode children.
+ * The legacy node of `[id, type, state, children]`: its JSON (`j`) without
+ * the children, which are the DocNode children, as 0.4 loaded them.
  */
-function serializedNode(
+function legacyNode(
   editor: LexicalEditor,
   [id, type, state, children = []]: LegacyJsonDoc,
-): SerializedPartialNode {
+): LegacyNode {
   const json: unknown = state.j === undefined ? {} : parseJson(state.j);
   if (type !== "l" || !isRecord(json) || typeof json.type !== "string")
     throw new Error(`The node '${id}' is not a node of a Lexical document.`);
@@ -104,12 +113,28 @@ function serializedNode(
     throw new Error(
       `The Lexical node type '${json.type}' is not registered: add its class to options.nodes.`,
     );
-  if (!("children" in json)) return { ...json, type: json.type };
   return {
-    ...json,
-    type: json.type,
-    children: children.map((child) => serializedNode(editor, child)),
+    id,
+    json:
+      "children" in json
+        ? { ...json, type: json.type, children: [] }
+        : { ...json, type: json.type },
+    children: children.map((child) => legacyNode(editor, child)),
   };
+}
+
+/**
+ * The Lexical node of `node`, with its children appended, as 0.4 loaded it:
+ * even when its JSON has no `children`.
+ */
+function $lexicalNode({ id, json, children }: LegacyNode): LexicalNode {
+  const node = $parseSerializedNode(json);
+  if (children.length === 0) return node;
+  if (!$isElementNode(node))
+    throw new Error(
+      `The node '${id}' has children, but its Lexical node '${json.type}' is not an element.`,
+    );
+  return node.append(...children.map($lexicalNode));
 }
 
 const parseJson: (text: string) => unknown = JSON.parse;

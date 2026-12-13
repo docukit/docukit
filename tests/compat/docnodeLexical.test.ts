@@ -5,6 +5,7 @@ import {
 } from "@docukit/docnode-lexical";
 import { fromLegacyLexicalJson } from "@docukit/compat/docnode-lexical";
 import { Doc as OldDoc } from "@docukit/docnode-v041";
+import type { LegacyJsonDoc } from "@docukit/compat/docnode";
 import {
   createLexicalDocNodeConfig as oldLexicalDocNodeConfig,
   syncLexicalWithDoc as oldSyncLexicalWithDoc,
@@ -179,6 +180,32 @@ function oldDocument(
   return { legacy, state: editor.getEditorState().toJSON() };
 }
 
+/** The state of an editor bound to `legacy` with docnode-lexical 0.4.1. */
+function oldLoadedState(legacy: LegacyJsonDoc) {
+  const doc = OldDoc.fromJSON(oldLexicalDocNodeConfig(), legacy);
+  const editor = editorOf(NODES);
+  oldSyncLexicalWithDoc(editor, doc);
+  return editor.getEditorState().toJSON();
+}
+
+/** `legacy` with `change` applied to each of its nodes. */
+function mapNodes(
+  legacy: LegacyJsonDoc,
+  change: (node: LegacyJsonDoc) => LegacyJsonDoc,
+): LegacyJsonDoc {
+  const [id, type, state, children] = change(legacy);
+  return children
+    ? [id, type, state, children.map((child) => mapNodes(child, change))]
+    : [id, type, state];
+}
+
+/** The type of the Lexical node of a legacy node. */
+function lexicalType([, , { j }]: LegacyJsonDoc) {
+  if (j === undefined) return undefined;
+  const json: { type?: unknown } = JSON.parse(j);
+  return json.type;
+}
+
 /** The converted document, and the state of an editor bound to it. */
 function loadedState(
   json: ReturnType<typeof fromLegacyLexicalJson>,
@@ -244,6 +271,33 @@ describe("fromLegacyLexicalJson", () => {
         nodeIdGenerator: customIds(),
       }),
     ).toThrowError("The nodeIdGenerator gave the id 'custom-0' to two nodes");
+  });
+
+  test("a node whose JSON has no children keeps them, as 0.4.1 loads it", () => {
+    const { legacy, state } = oldDocument();
+    const withoutChildren = mapNodes(legacy, (node) => {
+      const [id, type, { j }, children] = node;
+      if (j === undefined || lexicalType(node) !== "card") return node;
+      const { children: _, ...json }: Record<string, unknown> = JSON.parse(j);
+      return [id, type, { j: JSON.stringify(json) }, children];
+    });
+    expect(oldLoadedState(withoutChildren)).toStrictEqual(state);
+    const json = fromLegacyLexicalJson(withoutChildren, { nodes: NODES });
+    expect(loadedState(json, legacy[0]).state).toStrictEqual(state);
+  });
+
+  test("a node with children whose Lexical node is not an element throws", () => {
+    const { legacy } = oldDocument();
+    const textWithChild = mapNodes(legacy, (node) =>
+      lexicalType(node) === "text" && node[0] !== "child"
+        ? [node[0], node[1], node[2], [["child", "l", node[2]]]]
+        : node,
+    );
+    expect(() =>
+      fromLegacyLexicalJson(textWithChild, { nodes: NODES }),
+    ).toThrowError(
+      "has children, but its Lexical node 'text' is not an element.",
+    );
   });
 
   test("a node whose class is not in options.nodes throws", () => {
