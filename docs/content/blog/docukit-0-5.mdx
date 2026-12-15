@@ -1,13 +1,17 @@
 ---
-title: "DocuKit 0.5: A Better Way to Make Lexical Collaborative"
-description: We rebuilt DocNode and its Lexical binding, and ran them through the same tests as Lexical's two Yjs bindings. Here are the numbers.
+title: "DocuKit 0.5: Better Collaborative Rich Text, Starting With Lexical"
+description: I rewrote most of DocNode so that rich text merges properly and documents stay small. Lexical is the first editor to get it, and here's how it compares with Lexical's own Yjs bindings.
 author: German Jablonski
 date: 2026-12-13
 ---
 
-If you want a collaborative editor with [Lexical](https://lexical.dev), you have two packages from the Lexical team, both on top of Yjs: `@lexical/yjs`, the one almost everybody uses, and `@lexical/y`, a new experimental one for Yjs 14.
+DocuKit 0.5 is out. It took longer than any release so far, mostly because I ended up rewriting a big part of DocNode.
 
-DocuKit 0.5 is out today, and I think it's now the best option if your app has a server. That's a big claim, so this post is mostly tables.
+The goal was easy to say and hard to do: if you build a collaborative rich text editor on DocNode, it should be at least as good as building it on Yjs. I used Lexical to check, because it has two Yjs bindings made by the Lexical team to compare with: `@lexical/yjs`, the one almost everybody uses, and `@lexical/y`, a newer experimental one for Yjs 14.
+
+Most of the work isn't in the Lexical binding, though. It's in DocNode itself: text that merges letter by letter, letters that can move from one node to another, and a much smaller format. Any editor binding gets that, and I'd like Tiptap to be the next one.
+
+This is where we ended up:
 
 |                                                        | DocuKit 0.5 | `@lexical/yjs` | `@lexical/y` |
 | ------------------------------------------------------ | ----------- | -------------- | ------------ |
@@ -17,9 +21,11 @@ DocuKit 0.5 is out today, and I think it's now the best option if your app has a
 | The document after those 10,000 edits                  | **360 KB**  | 643 KB         | 379 KB       |
 | What the binding adds to your bundle, without its core | **10 KB**   | 13 KB          | 124 KB       |
 
+If your app has a server, I think this is now the best way to make Lexical collaborative. Here are the details.
+
 ## Two people in the same paragraph
 
-This is where you notice the difference. Two people edit offline, then reconnect. Does each one find what they did?
+This is the part I cared about most. Two people edit offline, then reconnect. Does each one find what they did?
 
 | One person types in a paragraph while the other… | DocuKit 0.5 | `@lexical/yjs`               | `@lexical/y`                  |
 | ------------------------------------------------ | ----------- | ---------------------------- | ----------------------------- |
@@ -36,11 +42,11 @@ This is where you notice the difference. Two people edit offline, then reconnect
 | one moves a paragraph and the other deletes it        | ✅                       | ❌ it comes back                  | ❌ it comes back    |
 | one bolds and the other italicizes words that overlap | ❌ only one format stays | ❌ part of the text appears twice | ✅                  |
 
-That last row is the one that still bothers me. When two people format overlapping words at the same time, `@lexical/y` does it better than us.
+That last row still bugs me. When two people format overlapping words at the same time, `@lexical/y` handles it better than we do. It's on my list.
 
-## One letter should cost one letter
+## Typing a letter used to send the whole paragraph
 
-Until 0.4, a piece of text in DocNode was a single value. If you typed one letter in a long paragraph, we sent **the whole paragraph**. On every keystroke, even if you were alone in the document.
+Until 0.4, a piece of text in DocNode was a single value. So if you typed one letter in a long paragraph, we sent the whole paragraph. On every keystroke, even if you were alone in the document. Not great.
 
 Now we send the letter:
 
@@ -52,7 +58,7 @@ Now we send the letter:
 
 Over the 10,000 edits of the first table, that took us from 9.5 MB to 359 KB.
 
-It comes from a new kind of state, `text()`, and you can use it without Lexical too:
+This comes from `text()`, a new kind of state. It isn't tied to Lexical, so you can use it in any node:
 
 ```ts
 import { defineNode, text } from "@docukit/docnode";
@@ -60,15 +66,32 @@ import { defineNode, text } from "@docukit/docnode";
 const Note = defineNode({ type: "note", state: { body: text() } });
 ```
 
-I should say that a year ago I wrote [an article](/blog/text-conflicts) arguing against merging text letter by letter. I've added a note there about what changed.
+Funny thing: a year ago I wrote [an article](/blog/text-conflicts) arguing against merging text letter by letter. I changed my mind, and I added a note there explaining why.
+
+## DocNode got better on its own too
+
+You don't need an editor to notice the rewrite. Take a file explorer with 2,000 folders and files, where you rename, move and paste things:
+
+|                               | DocNode 0.4.1 | DocNode 0.5 |
+| ----------------------------- | ------------- | ----------- |
+| The saved document            | 115 KB        | **40 KB**   |
+| The same, with gzip           | 13.4 KB       | **7.7 KB**  |
+| Opening it                    | 2.7 ms        | **1.0 ms**  |
+| Saving it                     | 0.4 ms        | **0.2 ms**  |
+| Renaming a file, what is sent | 60 B          | **48 B**    |
+| Moving a file                 | 59 B          | **27 B**    |
+| Adding a file                 | 104 B         | **54 B**    |
+| Pasting 100 files             | 6.6 KB        | **1.3 KB**  |
+
+There's also a long list of fixes, mostly rare cases where two people could end up seeing different documents. The [release notes](https://github.com/docukit/docukit/releases/tag/v0.5.0) have all of them.
 
 ## One Lexical node is one DocNode node
 
-`@lexical/y` keeps paragraphs as one flat line of letters, with a mark where each one ends, and translates that to Lexical's tree and back. DocNode stores the same tree you see in the editor.
+`@lexical/y` keeps paragraphs as one flat line of letters, with a mark where each one ends, and translates that to Lexical's tree and back. DocNode just stores the same tree you see in the editor.
 
-The hard part of doing it this way is Enter. It splits a node in two, so half of the letters have to change node while somebody may be typing among them. DocNode can **move letters** from one node to another, so they just go, together with whatever the other person is typing.
+The tricky part of doing it this way is Enter. It splits a node in two, so half of the letters have to change node, maybe while somebody else is typing among them. DocNode can move letters from one node to another, so they simply go, together with whatever the other person typed.
 
-That's a big part of why the binding is 10 KB and not 124 KB. It's also why you can open a saved document, which is plain JSON, and recognize your editor in it.
+That's a big part of why the binding is 10 KB and not 124 KB. It's also why you can open a saved document, which is plain JSON, and recognize your editor in it. And since ProseMirror documents are trees too, the same idea will carry over to Tiptap.
 
 ## Opening, typing and saving
 
@@ -79,11 +102,11 @@ That's a big part of why the binding is 10 KB and not 124 KB. It's also why you 
 | Typing a letter, in 10,000 paragraphs   | 0.7 ms      | 0.8 ms       |
 | Saving a document after 10,000 edits    | **2 ms**    | 25 ms        |
 
-Typing in 10,000 paragraphs is a tie: the difference is smaller than the noise.
+Typing in 10,000 paragraphs is a tie: the difference is smaller than the noise of the measurement.
 
 ## What you give up
 
-DocNode needs a server to put the changes in order, so there is no peer-to-peer. If you need that, use Yjs, it's very good at it. In exchange, what you delete is really gone and [documents don't grow forever](/docnode#how-does-it-compare-to-yjs).
+DocNode needs a server to put the changes in order, so there's no peer-to-peer. If you need that, use Yjs, it's really good at it. In exchange, what you delete is really gone and [documents don't grow forever](/docnode#how-does-it-compare-to-yjs).
 
 ## Try it
 
@@ -93,7 +116,7 @@ npm install @docukit/docnode @docukit/docnode-lexical
 
 The [Lexical guide](/docnode/lexical) has the rest. If you come from 0.4, documents have to be converted once, and the [release notes](https://github.com/docukit/docukit/releases/tag/v0.5.0) explain how.
 
-And if you find a case where we lose somebody's words, please [tell me](/contact). I'd like to add it to the tests.
+And if you find a case where somebody's words get lost, please [tell me](/contact). I'd love to add it to the tests.
 
 <details>
 <summary>How we measured</summary>
@@ -103,6 +126,7 @@ And if you find a case where we lose somebody's words, please [tell me](/contact
 - **Sizes** are uncompressed. Yjs has two formats, and each number here is from the smaller one. DocNode uses JSON.
 - **The 10,000 edits** are typing, deleting, bold, Enter and Backspace in random places of a document of 1,000 paragraphs.
 - **Bundle:** minified and gzipped, without Lexical, React, Yjs and DocNode. With the core included it is 33 KB for DocuKit, 38 KB for `@lexical/yjs` and 163 KB for `@lexical/y`.
+- **DocNode on its own:** the file explorer from [our benchmarks](https://github.com/docukit/docukit/blob/main/tests/docnode/benchmarks/kevin/explorer.ts), built the same way in 0.4.1 and 0.5. Opening includes `JSON.parse`. Times are medians of 40 rounds in one process and changed a little between runs: opening was 2.5 to 3.4 times faster, and saving 2 to 3 times.
 - **Times:** Node.js 26 on one MacBook, mean of 8 rounds, each in a new process. Use them to compare, not as absolute numbers. We didn't time `@lexical/yjs`.
 - The cases and sizes are in [the repository](https://github.com/docukit/docukit/tree/main/tests/docnode-lexical/benchmarks), and so are the [timings](https://github.com/docukit/docukit/tree/main/benchmarks/lexical-fair).
 
