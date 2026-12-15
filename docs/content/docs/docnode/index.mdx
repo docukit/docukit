@@ -151,7 +151,7 @@ DocNode uses the server to decide the order of the changes, so what you delete i
 
 DocNode grows a little at first. It keeps a short tag for each piece of text written in a different change, so that changes made offline still land in the right place. Once the text is cut into small pieces, it stops growing.
 
-You can see it in real documents too. Writing [an academic paper](https://github.com/automerge/automerge-perf) of 105 KB took 260,000 edits. At the end, the saved file is 133 KB with DocNode and 206 KB with Yjs. If you then delete all the text, the DocNode file drops to 68 bytes, while the Yjs file stays at 61 KB.
+You can see it in real documents too. Writing [an academic paper](https://github.com/automerge/automerge-perf) of 105 KB took 260,000 edits. At the end, the saved file is 133 KB with DocNode and 206 KB with Yjs. If you then delete all the text, the DocNode file drops to 11 bytes, while the Yjs file stays at 61 KB.
 
 If you need P2P, that is a price worth paying, and Yjs is a great choice.
 

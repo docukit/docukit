@@ -7,13 +7,14 @@ import { useState } from "react";
  * letter: each session opens the saved document and replaces 200 words in one
  * area of 500 letters. Bytes of `JSON.stringify(doc.toJSON())` (DocNode 0.5.0)
  * and of `Y.encodeStateAsUpdateV2` (Yjs 13.6.29, its smallest format, with
- * `gc` on and no undo manager).
+ * `gc` on and no undo manager). Measured by
+ * `tests/docnode/benchmarks/kevin/growth.test.ts`.
  */
 const POINTS = [
-  { words: 0, docnode: 10_084, yjs: 10_029 },
-  { words: 10_000, docnode: 21_626, yjs: 164_956 },
-  { words: 20_000, docnode: 22_607, yjs: 304_555 },
-  { words: 30_000, docnode: 22_801, yjs: 441_148 },
+  { words: 0, docnode: 10_067, yjs: 10_032 },
+  { words: 10_000, docnode: 21_609, yjs: 164_959 },
+  { words: 20_000, docnode: 22_590, yjs: 304_558 },
+  { words: 30_000, docnode: 22_784, yjs: 441_152 },
 ];
 const LAST = POINTS[POINTS.length - 1];
 

@@ -64,7 +64,7 @@ const ExampleNode = defineNode({
   type: "example",
   state: { value: string("") },
 });
-const doc = new Doc({ extensions: [{ nodes: [ExampleNode] }] });
+const doc = new Doc({ type: "root", extensions: [{ nodes: [ExampleNode] }] });
 
 doc.onChange(() => {
   console.log("changed"); // HOW MANY TIMES WILL THIS BE CALLED?

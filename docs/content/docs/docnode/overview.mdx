@@ -28,6 +28,7 @@ const MyNodeDef = defineNode({
 
 // New doc that accepts MyNodeDef
 const doc = new Doc({
+  type: "myDoc", // The type of the document, and of its root node
   extensions: [{ nodes: [MyNodeDef] }],
   undoManager: { maxUndoSteps: 100 },
 });
