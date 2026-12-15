@@ -205,6 +205,16 @@ export const lexicalYFile = (
 export const savedLexicalY = () =>
   v.parse(SavedSizes, JSON.parse(readFileSync(lexicalYFile("sizes"), "utf8")));
 
+/** The same for `@lexical/yjs` (`lexical-yjs.test.ts`). */
+export const lexicalYjsFile = (name: "cases" | "bindings") =>
+  new URL(`__snapshots__/lexical-yjs-${name}.json`, import.meta.url).pathname;
+const SavedBindings = v.object({ "@lexical/yjs": Sizes, "@lexical/y": Sizes });
+export const savedBindings = () =>
+  v.parse(
+    SavedBindings,
+    JSON.parse(readFileSync(lexicalYjsFile("bindings"), "utf8")),
+  );
+
 /** What a snapshot keeps: bytes per edit with 2 decimals, to read it like the tables. */
 export const rounded = ({ raw, gzip }: { raw: number; gzip: number }) => ({
   raw,

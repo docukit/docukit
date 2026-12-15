@@ -29,6 +29,7 @@ const config: KnipConfig = {
         "lexical-fair/src/child.ts",
         // `#subject` of child.ts: the bundler picks one adapter per subject.
         "lexical-fair/src/adapters/{docnode,yjs}.ts",
+        "speed/{run,child}.ts",
       ],
       project: ["**/*.ts"],
     },

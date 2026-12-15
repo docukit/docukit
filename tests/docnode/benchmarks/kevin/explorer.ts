@@ -65,11 +65,11 @@ function explorerTree(): TreeNode[] {
 
 const Active = defineNode({ type: "active", state: {} });
 const Trash = defineNode({ type: "trash", state: {} });
-const Folder = defineNode({
+export const Folder = defineNode({
   type: "folder",
   state: { title: string("Untitled folder") },
 });
-const File = defineNode({ type: "file", state: { title: string("") } });
+export const File = defineNode({ type: "file", state: { title: string("") } });
 const DEFINITIONS = {
   active: Active,
   trash: Trash,
@@ -77,12 +77,14 @@ const DEFINITIONS = {
   file: File,
 };
 
+export const explorerConfig = {
+  type: "explorer",
+  extensions: [{ nodes: [Active, Trash, Folder, File] }],
+};
+
 /** The stored DocNode document, with DocNode's default ids. */
 export function docNodeExplorer() {
-  const doc = new Doc({
-    type: "explorer",
-    extensions: [{ nodes: [Active, Trash, Folder, File] }],
-  });
+  const doc = new Doc(explorerConfig);
   // Nodes are created in the same order as in `bench/kevin-fair`, so they
   // get the same ids: the two top-level nodes first, then the rest depth
   // first.

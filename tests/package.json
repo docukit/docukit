@@ -33,6 +33,7 @@
     "@lexical/selection": "0.54.0",
     "@lexical/table": "0.54.0",
     "@lexical/y": "0.54.0",
+    "@lexical/yjs": "0.54.0",
     "@playwright/test": "1.60.0",
     "@types/react": "^19.1.0",
     "@y/y": "14.0.0-rc.29",

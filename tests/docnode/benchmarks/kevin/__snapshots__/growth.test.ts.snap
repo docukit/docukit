@@ -1,0 +1,29 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`documents that live long, DocNode > a text whose words are replaced 1`] = `
+[
+  {
+    "bytes": 10067,
+    "words": 0,
+  },
+  {
+    "bytes": 21609,
+    "words": 10000,
+  },
+  {
+    "bytes": 22590,
+    "words": 20000,
+  },
+  {
+    "bytes": 22784,
+    "words": 30000,
+  },
+]
+`;
+
+exports[`documents that live long, DocNode > the paper of B4 in many sessions 1`] = `
+{
+  "bytes": 132948,
+  "emptied": 11,
+}
+`;
