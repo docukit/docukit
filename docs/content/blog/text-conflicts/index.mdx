@@ -5,6 +5,12 @@ author: German Jablonski
 date: 2025-11-26
 ---
 
+<Callout type="warn" title="Outdated since DocuKit 0.5 (December 2026)">
+
+This article explains why DocNode did not merge text letter by letter. **Now it does**, with the new [`text()`](/docnode/nodes/text) state. It also misses a cost of the approach it defends: with one value per text, **every keystroke sends the whole text again**. The article is kept as it was written. [What changed](#what-changed-in-docukit-05) is at the end.
+
+</Callout>
+
 ## Introduction
 
 Every collaborative document must decide at what level of granularity it wants to resolve conflicts arising from concurrency.
@@ -121,3 +127,41 @@ DocNode currently has no ergonomic API for character level conflict resolution. 
    A text node becomes a log of edits. Compress them by session (which is part of the node ID), sort them deterministically, and you have a compact state that remains consistent across peers.
 
 I’m open to implementing any of these approaches in DocNode if there’s demand and funding. In any case, it would be a new [state definition](/docs/nodes#node-state), and therefore opt-in. Reach out if you're interested!
+
+## What changed in DocuKit 0.5
+
+_Added in December 2026._
+
+DocNode now resolves text conflicts at the character level, with the [`text()`](/docnode/nodes/text) state.
+
+### What this article missed
+
+I only looked at what happens when two people write at the same time. But treating a text as a single value has a cost that you pay **all the time, even when nobody else is in the document**: to change one letter, you have to send the whole text.
+
+| Typing one letter in a text of… | `string()` sends | `text()` sends |
+| ------------------------------- | ---------------- | -------------- |
+| 100 letters                     | 122 B            | 19 B           |
+| 1,000 letters                   | 1,022 B          | 20 B           |
+| 10,000 letters                  | 10,022 B         | 22 B           |
+
+In a short paragraph you don't notice. In a long one, writing a sentence sends the paragraph dozens of times.
+
+### The three problems, one year later
+
+1. **The cost.** This one has an answer. Most of the cost of character-level merging comes from what it keeps about deleted text. DocNode really deletes, so it only stores who wrote the letters that are still there. A text of 10,000 letters written in one go takes 84 more bytes than its letters, and a text that is edited for years has a ceiling. [The numbers are here](/docnode#how-does-it-compare-to-yjs).
+2. **It is rare.** It still is. But the cost above is not: you pay it on every keystroke. And once the letters are sent one by one, keeping the words of both people is almost free.
+3. **The output is not always better.** Still true: two people who fix the same typo at once get `Hello woorld!`. For a short value that should be replaced as a whole, such as a title or a URL, use `string()`: the last change wins, as this article describes.
+
+So both are available, and you choose for each field:
+
+```ts
+import { defineNode, string, text } from "@docukit/docnode";
+
+const Article = defineNode({
+  type: "article",
+  state: {
+    slug: string(""), // the last change wins
+    body: text(), // everyone's letters are merged
+  },
+});
+```
