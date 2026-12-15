@@ -8,6 +8,7 @@ import {
   LicenseFeature,
   TypesOfNodesFeature,
   BundleSizeFeature,
+  LexicalBundleSizeFeature,
   TypeSafeSchemasFeature,
   MoveOperationFeature,
   HardDeletesFeature,
@@ -17,6 +18,7 @@ import {
   NodeIDsPublicFeature,
   NoInsertsMetadataFeature,
 } from "@/components/ComparisonFeatures";
+import { GrowthChart } from "@/components/GrowthChart";
 
 ## What is DocNode
 
@@ -71,6 +73,13 @@ For the story behind DocNode and acknowledgements, see [About](/about).
         </td>
         <td>23.3 kb</td>
         <td>28.8 kb</td>
+      </tr>
+      <tr>
+        <td>
+          <LexicalBundleSizeFeature />
+        </td>
+        <td>10 kb</td>
+        <td>13 kb (@lexical/yjs), 124 kb (@lexical/y)</td>
       </tr>
       <tr>
         <td>
@@ -131,6 +140,22 @@ For the story behind DocNode and acknowledgements, see [About](/about).
     </tbody>
   </table>
 </div>
+
+<Callout type="warn" title="CRDTs like Yjs grow forever">
+
+CRDTs are made so that devices can sync with no server in between. With nobody in charge, a device can never be sure that all the others have heard about a deletion. So the document keeps a mark of what was deleted, called a _tombstone_, forever. You pay for this even if your app has a server.
+
+DocNode uses the server to decide the order of the changes, so what you delete is really gone. **The size of a document depends on what it says today, not on everything that was ever written in it.**
+
+<GrowthChart />
+
+DocNode grows a little at first. It keeps a short tag for each piece of text written in a different change, so that changes made offline still land in the right place. Once the text is cut into small pieces, it stops growing.
+
+You can see it in real documents too. Writing [an academic paper](https://github.com/automerge/automerge-perf) of 105 KB took 260,000 edits. At the end, the saved file is 133 KB with DocNode and 206 KB with Yjs. If you then delete all the text, the DocNode file drops to 68 bytes, while the Yjs file stays at 61 KB.
+
+If you need P2P, that is a price worth paying, and Yjs is a great choice.
+
+</Callout>
 
 ## Why another CRDT / OT library?
 
