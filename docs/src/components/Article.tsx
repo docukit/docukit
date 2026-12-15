@@ -17,7 +17,7 @@ export default function Article({
   return (
     <article
       className={[
-        "mx-auto my-24 max-w-[65ch] px-4 pb-40",
+        "mx-auto my-24 w-full max-w-[65ch] px-4 pb-40",
         "prose lg:text-xl",
         // dark:prose-invert sm:prose-lg md:prose-xl",
         "prose-blockquote:font-normal prose-blockquote:not-italic prose-blockquote:text-default-muted",
@@ -33,8 +33,9 @@ export default function Article({
               {author}
             </a>
           </address>
-          <time dateTime={date.toLocaleDateString()}>
+          <time dateTime={date.toISOString().slice(0, 10)}>
             {date.toLocaleDateString("en-US", {
+              timeZone: "UTC",
               day: "numeric",
               month: "long",
               year: "numeric",

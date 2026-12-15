@@ -2,7 +2,9 @@ import Link from "next/link";
 import { blog } from "@/lib/source";
 
 export default function BlogIndexPage() {
-  const posts = blog.getPages();
+  const posts = blog
+    .getPages()
+    .sort((a, b) => b.data.date.getTime() - a.data.date.getTime());
 
   return (
     <main className="container mx-auto grow px-4 py-8">
