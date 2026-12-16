@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import { blog } from "@/lib/source";
 
@@ -14,12 +15,21 @@ export default function BlogIndexPage() {
           <Link
             key={post.url}
             href={post.url}
-            className="bg-fd-secondary block overflow-hidden rounded-lg p-6 shadow-md transition-transform hover:scale-105"
+            className="bg-fd-secondary block overflow-hidden rounded-lg shadow-md transition-transform hover:scale-105"
           >
-            <h2 className="mb-2 text-xl font-semibold">{post.data.title}</h2>
-            <p className="text-fd-muted-foreground mb-4">
-              {post.data.description}
-            </p>
+            <Image
+              src={post.data.image}
+              alt={post.data.imageAlt}
+              width={1200}
+              height={630}
+              sizes="(min-width: 1024px) 33vw, (min-width: 768px) 50vw, 100vw"
+            />
+            <div className="p-6">
+              <h2 className="mb-2 text-xl font-semibold">{post.data.title}</h2>
+              <p className="text-fd-muted-foreground">
+                {post.data.description}
+              </p>
+            </div>
           </Link>
         ))}
       </div>

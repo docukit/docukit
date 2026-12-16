@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import {
   defineConfig,
   defineDocs,
@@ -32,6 +33,12 @@ export const blogPosts = defineCollections({
   schema: frontmatterSchema.extend({
     author: z.string(),
     date: z.coerce.date(),
+    /** 1200x630, in `public`. For the blog list, the post and social networks. */
+    image: z
+      .string()
+      .startsWith("/")
+      .refine((path) => existsSync(`public${path}`), "No such file in public"),
+    imageAlt: z.string(),
   }),
 });
 

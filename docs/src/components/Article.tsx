@@ -1,3 +1,5 @@
+import Image from "next/image";
+
 // I could use FrontMatter, but I just prefer to use a component in mdx. Seems simpler to me.
 // See: https://www.josephrex.me/frontmatter-with-nextjs-and-mdx/
 
@@ -7,12 +9,16 @@ export default function Article({
   author,
   authorLink,
   date,
+  image,
+  imageAlt,
 }: {
   children: React.ReactNode;
   title: string;
   author: string;
   authorLink: string;
   date: Date;
+  image: string;
+  imageAlt: string;
 }) {
   return (
     <article
@@ -42,6 +48,15 @@ export default function Article({
             })}
           </time>
         </div>
+        <Image
+          src={image}
+          alt={imageAlt}
+          width={1200}
+          height={630}
+          sizes="(min-width: 800px) 780px, 100vw"
+          priority
+          className="rounded-lg"
+        />
       </header>
       {children}
     </article>
