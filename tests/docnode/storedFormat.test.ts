@@ -1510,6 +1510,29 @@ describe("the load is recorded only if someone will use it", () => {
     doc.forceCommit();
     assertDoc(doc, []);
   });
+
+  test("a normalize listener that rejects the load does not empty the document", () => {
+    const { doc } = load({
+      ...config,
+      extensions: [
+        ...config.extensions,
+        {
+          register: (doc) =>
+            doc.onNormalize(() => {
+              if (doc.root.first) throw new Error("not valid");
+            }),
+        },
+      ],
+    });
+    const saved = doc.toJSON({ unsafe: true });
+    expect(() => doc.forceCommit()).toThrowError("not valid");
+    expect(doc.toJSON({ unsafe: true })).toStrictEqual(saved);
+    // It cannot be saved by mistake until it is valid.
+    expect(() => doc.toJSON()).toThrowError("active transaction");
+    doc.root.deleteChildren();
+    doc.forceCommit();
+    assertDoc(doc, []);
+  });
 });
 
 describe("state values are frozen in development and tests", () => {
