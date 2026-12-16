@@ -22,6 +22,7 @@ import {
  * coverage.
  */
 const lexicalY = savedLexicalY();
+const bindings = savedBindings();
 
 describe("sizes, DocNode", { timeout: 8000 }, () => {
   test.each([20, 200, 2000])("bytes per keystroke, %i letters", (length) => {
@@ -91,15 +92,17 @@ describe("sizes, DocNode", { timeout: 8000 }, () => {
   });
 
   // Not a snapshot: any change to DocNode's code changes it.
-  test("bundle, smaller than @lexical/y's", async () => {
+  test("bundle with the library, smaller than the Yjs ones", async () => {
     const sizes = await docNodeBundle();
-    expect(sizes.raw).toBeLessThan(lexicalY.bundle.raw);
-    expect(sizes.gzip).toBeLessThan(lexicalY.bundle.gzip);
+    for (const yjs of [lexicalY.bundle, bindings["@lexical/yjs with yjs"]]) {
+      expect(sizes.raw).toBeLessThan(yjs.raw);
+      expect(sizes.gzip).toBeLessThan(yjs.gzip);
+    }
   });
 
   test("only the binding, smaller than the Yjs ones", async () => {
     const { gzip } = await docNodeBinding();
-    for (const yjs of Object.values(savedBindings()))
+    for (const yjs of [bindings["@lexical/yjs"], bindings["@lexical/y"]])
       expect(gzip).toBeLessThan(yjs.gzip);
   });
 });

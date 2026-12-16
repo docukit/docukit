@@ -44,7 +44,12 @@ async function bundleSize(contents: string, without = [LEXICAL]) {
 
 export const docNodeBundle = () =>
   bundleSize(
-    'export { createLexicalDocNodeConfig, syncLexicalWithDoc } from "@docukit/docnode-lexical"; export { Doc } from "@docukit/docnode";',
+    'export { createLexicalDocNodeConfig } from "@docukit/docnode-lexical"; export { DocNodePlugin } from "@docukit/docnode-lexical/react"; export { Doc } from "@docukit/docnode";',
+  );
+
+export const lexicalYjsBundle = () =>
+  bundleSize(
+    'export { CollaborationPlugin } from "@lexical/react/LexicalCollaborationPlugin"; export { Doc, applyUpdate, encodeStateAsUpdate } from "yjs";',
   );
 
 export const lexicalYBundle = () =>

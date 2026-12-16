@@ -6,5 +6,9 @@
   "@lexical/y": {
     "raw": 370637,
     "gzip": 123827
+  },
+  "@lexical/yjs with yjs": {
+    "raw": 119876,
+    "gzip": 38010
   }
 }

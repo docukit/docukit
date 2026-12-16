@@ -118,7 +118,9 @@ function openYDoc(stored: Uint8Array) {
 const yjs: Library = {
   createEditor: (send) => {
     const doc = new Y.Doc();
-    doc.on("updateV2", (update) => send(update));
+    // V1, the format that Yjs's providers send. V2 is smaller for a whole
+    // document, but for one edit it is bigger and twice as slow.
+    doc.on("update", (update) => send(update));
     const body = doc.getText("body");
     return {
       insert: (index, letters) => body.insert(index, letters),
