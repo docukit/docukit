@@ -14,7 +14,7 @@ import { Doc, defineNode, text } from "@docukit/docnode";
 
 const Paragraph = defineNode({ type: "paragraph", state: { body: text() } });
 
-const doc = new Doc({ extensions: [{ nodes: [Paragraph] }] });
+const doc = new Doc({ type: "root", extensions: [{ nodes: [Paragraph] }] });
 const p = doc.createNode(Paragraph);
 doc.root.append(p);
 

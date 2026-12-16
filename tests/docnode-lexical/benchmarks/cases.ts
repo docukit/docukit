@@ -26,6 +26,17 @@ export type CaseDefinition = {
 };
 
 /**
+ * Rare conflicts that DocNode fails today. They do not decide in CI, but they
+ * have only one reasonable result, so `oneResult` has them.
+ */
+const RARE = [
+  "battery/two-enters-different-places",
+  "battery/bold-in-paragraph-joined-with-previous",
+  "battery/bold-in-tail-while-enter",
+  "battery/two-words-formatted",
+];
+
+/**
  * The cases that do not decide: more than one result is reasonable, so
  * their result is a snapshot with no target. Every other race and battery
  * case is objective: DocNode must give the expected result in every server
@@ -54,11 +65,9 @@ const SHOWN_ONLY: Record<string, string> = {
     "Undo against a peer's edit: undo-vs-peer intent never decides.",
   "battery/undo-redo-only-own":
     "Undo against a peer's edit: undo-vs-peer intent never decides.",
-  "battery/two-enters-different-places": "A rare conflict: shown, not counted.",
-  "battery/bold-in-paragraph-joined-with-previous":
-    "A rare conflict: shown, not counted.",
-  "battery/bold-in-tail-while-enter": "A rare conflict: shown, not counted.",
-  "battery/two-words-formatted": "A rare conflict: shown, not counted.",
+  ...Object.fromEntries(
+    RARE.map((id) => [id, "A rare conflict: shown, not counted."]),
+  ),
 };
 
 /** The race page's rule: the exact notation, an "x" or "y" alternative, or each paragraph once. */
@@ -217,6 +226,9 @@ export const objective = (cases: CaseDefinition[]) =>
 /** See `FAILS_TODAY`. */
 export const failsToday = (cases: CaseDefinition[]) =>
   named(cases.filter((definition) => kindOf(definition) === "fails today"));
+/** Every case with only one reasonable result, also the rare ones. */
+export const oneResult = (cases: CaseDefinition[]) =>
+  cases.filter(({ id }) => !(id in SHOWN_ONLY) || RARE.includes(id));
 /** The cases with no target: their result is a snapshot. */
 export const shownOnly = (cases: CaseDefinition[]) =>
   named(cases.filter((definition) => kindOf(definition) === "shown only"));

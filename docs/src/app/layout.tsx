@@ -9,6 +9,8 @@ import PostHogPageView from "./PostHogPageView";
 const canaryCommit = env.NEXT_PUBLIC_DOCS_CANARY;
 
 export const metadata: Metadata = {
+  // Social networks need the full address of an image.
+  metadataBase: new URL("https://docukit.dev"),
   icons: { icon: "/favicon.svg" },
   // The canary site repeats the stable docs: keep it out of search results.
   ...(canaryCommit ? { robots: { index: false, follow: false } } : {}),

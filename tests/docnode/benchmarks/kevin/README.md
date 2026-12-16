@@ -6,11 +6,12 @@ document shaped like a real one. Sizes do not depend on the machine, so they run
 Time and memory do, so they are in [`benchmarks/kevin-fair`](../../../../benchmarks/kevin-fair/README.md), which
 never runs in CI; its README also lists every change to Kevin's harness.
 
-| Test           | What                                                                                     |
-| -------------- | ---------------------------------------------------------------------------------------- |
-| `tree.test.ts` | DocNode, tree rows: B1.8–B1.11, B3.1–B3.4 and a file explorer of 2,000 nodes             |
-| `text.test.ts` | DocNode, text rows: B1.1–B1.7, B2.1–B2.4, B3.5 and B4                                    |
-| `yjs.test.ts`  | Yjs 13 and 14 in the same rows, plus G1.8 and G1.9. Only with `BENCH_YJS=1`, never in CI |
+| Test             | What                                                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tree.test.ts`   | DocNode, tree rows: B1.8–B1.11, B3.1–B3.4 and a file explorer of 2,000 nodes                                                                                        |
+| `text.test.ts`   | DocNode, text rows: B1.1–B1.7, B2.1–B2.4, B3.5 and B4                                                                                                               |
+| `growth.test.ts` | Documents that live long, closed and opened many times: a text whose words are replaced (the chart of the docs) and the paper of B4. Yjs 13 only with `BENCH_YJS=1` |
+| `yjs.test.ts`    | Yjs 13 and 14 in the same rows, plus G1.8 and G1.9. Only with `BENCH_YJS=1`, never in CI                                                                            |
 
 Each row keeps the bytes of the update stream and their number (bytes per update, uncompressed), and the stored
 document with gzip and uncompressed. DocNode's sizes are snapshots. Yjs's are saved in

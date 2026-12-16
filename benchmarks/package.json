@@ -15,6 +15,7 @@
     "docnode-tests": "workspace:*",
     "esbuild": "0.27.2",
     "lexical": "0.54.0",
-    "valibot": "^1.0.0"
+    "valibot": "^1.0.0",
+    "yjs": "13.6.29"
   }
 }

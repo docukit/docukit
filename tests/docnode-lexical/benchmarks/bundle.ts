@@ -1,11 +1,18 @@
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 
+/** The packages of the bindings. Every other `@lexical/*` is Lexical. */
+const BINDING =
+  /^@docukit\/docnode-lexical(?:\/|$)|^@lexical\/yjs$|^@lexical\/y(?:\/|$)|^@lexical\/react\/LexicalCollaborationPlugin$/;
+const LEXICAL = /^(?:lexical|react|react-dom)(?:\/|$)|^@lexical\//;
+const LIBRARY = /^(?:@docukit\/docnode|ulid|yjs|lib0|@y\/y)(?:\/|$)/;
+
 /**
- * The bundle of a binding and its library, minified and gzip 9, without
- * Lexical (every app has it), as the benchmark measures it.
+ * A bundle, minified and gzip 9, without the packages of `without`: Lexical
+ * and React (every app has them), and also the library of the binding when
+ * only the binding counts.
  */
-async function bundleSize(contents: string) {
+async function bundleSize(contents: string, without = [LEXICAL]) {
   const result = await build({
     stdin: { contents, resolveDir: import.meta.dirname, loader: "ts" },
     write: false,
@@ -20,12 +27,12 @@ async function bundleSize(contents: string) {
     define: { "process.env.NODE_ENV": '"production"' },
     plugins: [
       {
-        name: "without-lexical",
+        name: "without",
         setup(context) {
-          context.onResolve({ filter: /^lexical$|^@lexical\// }, (args) =>
-            /^@lexical\/y(?:\/|$)/.test(args.path)
-              ? undefined
-              : { path: args.path, external: true },
+          context.onResolve({ filter: /^[^./]/ }, ({ path }) =>
+            !BINDING.test(path) && without.some((names) => names.test(path))
+              ? { path, external: true }
+              : undefined,
           );
         },
       },
@@ -44,3 +51,24 @@ export const lexicalYBundle = () =>
   bundleSize(
     'export { YBinding, createYDoc } from "@lexical/y"; export { Doc, applyUpdate, encodeStateAsUpdate } from "@y/y";',
   );
+
+/**
+ * Only the binding, as an app imports it: what it adds on top of its library
+ * (DocNode or Yjs), Lexical and React. For
+ * `@lexical/y`, the least it needs: with its extension it is 2 KB bigger.
+ */
+const bindingSize = (contents: string) =>
+  bundleSize(contents, [LEXICAL, LIBRARY]);
+
+export const docNodeBinding = () =>
+  bindingSize(
+    'export { createLexicalDocNodeConfig } from "@docukit/docnode-lexical"; export { DocNodePlugin } from "@docukit/docnode-lexical/react";',
+  );
+
+export const lexicalYjsBinding = () =>
+  bindingSize(
+    'export { CollaborationPlugin } from "@lexical/react/LexicalCollaborationPlugin";',
+  );
+
+export const lexicalYBinding = () =>
+  bindingSize('export { YBinding, createYDoc } from "@lexical/y";');

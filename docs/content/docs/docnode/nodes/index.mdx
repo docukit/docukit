@@ -22,7 +22,7 @@ const Paragraph = defineNode({
   state: { text: string(""), rating: number(0), visible: boolean(true) },
 });
 
-const doc = new Doc({ extensions: [{ nodes: [Paragraph] }] });
+const doc = new Doc({ type: "root", extensions: [{ nodes: [Paragraph] }] });
 // paragraph with lowercase is the node (DocNode<typeof Paragraph>)
 const paragraph = doc.createNode(Paragraph);
 doc.root.append(paragraph);
@@ -39,15 +39,16 @@ The root node's ID is considered the document ID, and its type is considered the
 ```ts
 import { Doc } from "@docukit/docnode";
 
-// 1. Default type and id
-const doc = new Doc();
+// 1. Default id
+const doc = new Doc({ type: "root", extensions: [] });
 const root = doc.root;
 console.log(root.id); // random ulid, e.g. '01kdfwt92h5jqa8a0tc7w3jfc8'
-console.log(root.type); // 'root' (default value)
+console.log(root.type); // 'root'
 
-// 2. Custom type and id
+// 2. Custom id
 const doc2 = new Doc({
   type: "richtext-editor",
+  extensions: [],
   id: "01kdfwy0qdzrq2ysfcpf8jgw0m", // must pass nodeIdGenerator.validate() - see /docs/nodes/id
 });
 const root2 = doc2.root;
@@ -78,7 +79,7 @@ const TestNode = defineNode({
   },
 });
 
-const doc = new Doc({ extensions: [{ nodes: [TestNode] }] });
+const doc = new Doc({ type: "root", extensions: [{ nodes: [TestNode] }] });
 const node = doc.createNode(TestNode);
 doc.root.append(node);
 doc.forceCommit();
@@ -163,7 +164,10 @@ const ColoredTextNode = defineNode({
 });
 const ColoredExtension: Extension = { nodes: [ColoredTextNode] };
 
-const doc = new Doc({ extensions: [BaseExtension, ColoredExtension] });
+const doc = new Doc({
+  type: "root",
+  extensions: [BaseExtension, ColoredExtension],
+});
 
 // If you are going to access the `text` and `color` states in a unknown node,
 // you will probably want to pass both NodeDefinitions to the `is` method.

@@ -11,7 +11,11 @@
     // subject. The type checker uses the Yjs one (both export the same `Subject`).
     "paths": { "#subject": ["./lexical-fair/src/adapters/yjs.ts"] }
   },
-  "include": ["kevin-fair/scripts/**/*.ts", "lexical-fair/**/*.ts"],
+  "include": [
+    "kevin-fair/scripts/**/*.ts",
+    "lexical-fair/**/*.ts",
+    "speed/**/*.ts"
+  ],
   // Work folders: upstream crdt-benchmarks, DocuKit checkouts, bundles and outputs (see .gitignore).
   "exclude": [
     "kevin-fair/cb",

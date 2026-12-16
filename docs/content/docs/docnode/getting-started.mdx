@@ -16,7 +16,7 @@ npm i @docukit/docnode
 // nodes.ts
 import { defineNode, number, text, boolean } from "@docukit/docnode";
 
-const TextNode = defineNode({
+export const TextNode = defineNode({
   type: "text",
   state: {
     text: text(),
@@ -26,12 +26,12 @@ const TextNode = defineNode({
   },
 });
 
-const ParagraphNode = defineNode({
+export const ParagraphNode = defineNode({
   type: "paragraph",
   state: { indent: number(0) },
 });
 
-const HeadingNode = defineNode({
+export const HeadingNode = defineNode({
   type: "heading",
   state: { indent: number(0), level: number(1) },
 });
@@ -43,12 +43,15 @@ import { defineNode, string } from "@docukit/docnode";
 // We are going to see later how to define custom state definitions.
 import { date } from "./your-custom-state-definitions";
 
-const FileNode = defineNode({
+export const FileNode = defineNode({
   type: "file",
   state: { name: string(""), extension: string(""), updatedAt: date() },
 });
 
-const FolderNode = defineNode({ type: "folder", state: { name: string("") } });
+export const FolderNode = defineNode({
+  type: "folder",
+  state: { name: string("") },
+});
 ```
 
 ```ts tab="Todo List"
@@ -57,7 +60,7 @@ import { defineNode, string, boolean } from "@docukit/docnode";
 // We are going to see later how to define custom state definitions.
 import { date } from "./your-custom-state-definitions";
 
-const TodoItemNode = defineNode({
+export const TodoItemNode = defineNode({
   type: "todo-item",
   state: {
     title: string(""),
@@ -67,7 +70,7 @@ const TodoItemNode = defineNode({
   },
 });
 
-const TodoListNode = defineNode({
+export const TodoListNode = defineNode({
   type: "todo-list",
   state: { name: string(""), color: string("#f0f0f0") },
 });
@@ -78,10 +81,10 @@ const TodoListNode = defineNode({
 ```ts tab="Text Editor"
 // extensions.ts
 import type { Extension } from "@docukit/docnode";
-import { ParagraphNode, HeadingNode } from "./nodes";
+import { TextNode, ParagraphNode, HeadingNode } from "./nodes";
 
-const RichTextBaseExtension: Extension = {
-  nodes: [ParagraphNode, HeadingNode],
+export const RichTextBaseExtension: Extension = {
+  nodes: [TextNode, ParagraphNode, HeadingNode],
   // Let's suppose that you want to ensure that your
   // document always starts with a heading node.
   register: (doc) => {
@@ -99,19 +102,27 @@ const RichTextBaseExtension: Extension = {
 import type { Extension } from "@docukit/docnode";
 import { FileNode, FolderNode } from "./nodes";
 
-const FileExplorerBaseExtension: Extension = {
+export const FileExplorerBaseExtension: Extension = {
   nodes: [FileNode, FolderNode],
-  // Ensure that files don't have children
+  // Ensure that files don't have children: if something
+  // is put inside a file, it goes next to it.
   register: (doc) => {
-    doc.onNormalize(({ diff }) => {
-    // TODO: work in progress
+    doc.onNormalize(() => {
+      doc.root.descendants().forEach((node) => {
+        if (!node.is(FileNode) || !node.first || !node.last) return;
+        node.first.to(node.last).move(node, "after");
+      });
+    });
   },
 };
 ```
 
 ```ts tab="Todo List"
 // extensions.ts
-const TodoListBaseExtension: Extension = {
+import type { Extension } from "@docukit/docnode";
+import { TodoItemNode, TodoListNode } from "./nodes";
+
+export const TodoListBaseExtension: Extension = {
   nodes: [TodoItemNode, TodoListNode],
 };
 ```
@@ -122,21 +133,24 @@ const TodoListBaseExtension: Extension = {
 import { Doc } from "@docukit/docnode";
 import { RichTextBaseExtension } from "./extensions";
 
-const doc = new Doc({ extensions: [RichTextBaseExtension] });
+const doc = new Doc({ type: "article", extensions: [RichTextBaseExtension] });
 ```
 
 ```ts tab="Todo List"
 import { Doc } from "@docukit/docnode";
 import { TodoListBaseExtension } from "./extensions";
 
-const doc = new Doc({ extensions: [TodoListBaseExtension] });
+const doc = new Doc({ type: "todos", extensions: [TodoListBaseExtension] });
 ```
 
 ```ts tab="File Explorer"
 import { Doc } from "@docukit/docnode";
 import { FileExplorerBaseExtension } from "./extensions";
 
-const doc = new Doc({ extensions: [FileExplorerBaseExtension] });
+const doc = new Doc({
+  type: "explorer",
+  extensions: [FileExplorerBaseExtension],
+});
 ```
 
 ## 4. Render you document

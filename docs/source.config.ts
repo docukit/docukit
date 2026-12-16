@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import {
   defineConfig,
   defineDocs,
@@ -32,6 +33,19 @@ export const blogPosts = defineCollections({
   schema: frontmatterSchema.extend({
     author: z.string(),
     date: z.coerce.date(),
+    /**
+     * 1200x630, in `public`. For the blog list, the post and social networks.
+     * WhatsApp documents a limit of 600 KB, but many people see it fail from
+     * 300 KB.
+     */
+    image: z
+      .string()
+      .startsWith("/")
+      .refine((path) => {
+        const file = statSync(`public${path}`, { throwIfNoEntry: false });
+        return file !== undefined && file.size <= 300_000;
+      }, "It must be a file of `public`, of 300 KB or less"),
+    imageAlt: z.string(),
   }),
 });
 

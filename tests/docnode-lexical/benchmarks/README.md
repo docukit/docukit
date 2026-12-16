@@ -6,15 +6,16 @@ mode: one central server (`server.ts`) orders every batch. The cases, the seeded
 depend on the machine, so they run in CI. The timings are in
 [`benchmarks/lexical-fair`](../../../benchmarks/lexical-fair/README.md), which never runs in CI.
 
-| Test                | What                                                                                                    |
-| ------------------- | ------------------------------------------------------------------------------------------------------- |
-| `races.test.ts`     | The 26 races of the comparison page, in both server orders                                              |
-| `battery.test.ts`   | The 39 cases of the research battery, in every server order (6 orders for the 3-peer cases)             |
-| `peritext.test.ts`  | 21 concurrent-formatting cases of the Peritext suite, in both orders. Reference only: they never decide |
-| `sizes.test.ts`     | Bytes per keystroke and per move, stored documents, the 10,000-edit session, the March document, bundle |
-| `sessions.test.ts`  | Gerard's random sessions: 240 of the page's 1,800 in CI, all of them with `SEEDS=75`                    |
-| `histories.test.ts` | Our 40 random histories, all in CI; `SEEDS=n` runs 1 to n                                               |
-| `lexical-y.test.ts` | `@lexical/y` in every case and row, and the CI seeds. Only with `BENCH_YJS=1`, never in CI              |
+| Test                  | What                                                                                                                                                                                                                                                                                                                                |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `races.test.ts`       | The 26 races of the comparison page, in both server orders                                                                                                                                                                                                                                                                          |
+| `battery.test.ts`     | The 39 cases of the research battery, in every server order (6 orders for the 3-peer cases)                                                                                                                                                                                                                                         |
+| `peritext.test.ts`    | 21 concurrent-formatting cases of the Peritext suite, in both orders. Reference only: they never decide                                                                                                                                                                                                                             |
+| `sizes.test.ts`       | Bytes per keystroke and per move, stored documents, the 10,000-edit session, the March document, bundle                                                                                                                                                                                                                             |
+| `sessions.test.ts`    | Gerard's random sessions: 240 of the page's 1,800 in CI, all of them with `SEEDS=75`                                                                                                                                                                                                                                                |
+| `histories.test.ts`   | Our 40 random histories, all in CI; `SEEDS=n` runs 1 to n                                                                                                                                                                                                                                                                           |
+| `lexical-y.test.ts`   | `@lexical/y` in every case and row, and the CI seeds. Only with `BENCH_YJS=1`, never in CI                                                                                                                                                                                                                                          |
+| `lexical-yjs.test.ts` | `@lexical/yjs` (Yjs 13) in the races and the battery, the size of each binding, and how many cases each one passes: of the 54 with only one reasonable result (the 50 that decide and the 4 rare ones), DocNode 45, `@lexical/yjs` 21 and `@lexical/y` 48; of the 21 of Peritext, 9, 6 and 16. Only with `BENCH_YJS=1`, never in CI |
 
 **Cases.** An objective case (the only reasonable result is the expected one) must give it in every server order,
 with every peer on the same document and no error. The others are a snapshot of peer A's document in each order,
@@ -37,7 +38,7 @@ lost, duplicated or undone but still there.
 **Sizes.** DocNode's sizes are snapshots. `@lexical/y`'s are saved in `__snapshots__/lexical-y-sizes.json` (its
 cases in `lexical-y-cases.json`). The rows that decide check that DocNode is smaller in each column where it is today:
 every row except the stored document of 1,000 paragraphs (it does not decide). The bundle is not a snapshot, since any change to DocNode's code changes it: it only checks that DocNode's
-is smaller.
+is smaller, with its library and alone (`lexical-yjs-bindings.json`).
 
 ```sh
 pnpm vitest --project node tests/docnode-lexical/benchmarks         # check

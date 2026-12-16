@@ -1,9 +1,7 @@
-import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 import * as prng from "lib0/prng";
-import * as v from "valibot";
 import { expect } from "vitest";
 import type { Crdt, CrdtFactory } from "./crdts.js";
+import { editingTrace } from "./trace.js";
 
 /**
  * The rows of crdt-benchmarks (`js-lib/b1.js` to `b4.js`, pinned at
@@ -452,26 +450,6 @@ const B3: Row[] = [
 ];
 
 // ------------------------------------------------------------------ B4
-
-/**
- * Martin Kleppmann's editing trace of the LaTeX source of a paper
- * (automerge-perf, CC BY 4.0), as three columns (the position of each edit
- * relative to the previous one, how many letters it deletes and what it
- * inserts) and the final text.
- */
-const Trace = v.object({
-  positions: v.array(v.number()),
-  deletes: v.array(v.number()),
-  inserts: v.array(v.string()),
-  finalText: v.string(),
-});
-
-let trace: v.InferOutput<typeof Trace> | undefined;
-function editingTrace() {
-  const file = new URL("automerge-paper.json.gz", import.meta.url);
-  const json: unknown = JSON.parse(gunzipSync(readFileSync(file)).toString());
-  return (trace ??= v.parse(Trace, json));
-}
 
 const B4: Row = {
   id: "B4",

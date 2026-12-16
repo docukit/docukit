@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { docNodeBundle } from "./bundle.js";
+import { docNodeBinding, docNodeBundle } from "./bundle.js";
 import { docNode } from "./docnode.js";
 import {
   keystroke,
   march,
   move,
   rounded,
+  savedBindings,
   savedLexicalY,
   sessionInSteps,
   stored10000,
@@ -94,5 +95,11 @@ describe("sizes, DocNode", { timeout: 8000 }, () => {
     const sizes = await docNodeBundle();
     expect(sizes.raw).toBeLessThan(lexicalY.bundle.raw);
     expect(sizes.gzip).toBeLessThan(lexicalY.bundle.gzip);
+  });
+
+  test("only the binding, smaller than the Yjs ones", async () => {
+    const { gzip } = await docNodeBinding();
+    for (const yjs of Object.values(savedBindings()))
+      expect(gzip).toBeLessThan(yjs.gzip);
   });
 });

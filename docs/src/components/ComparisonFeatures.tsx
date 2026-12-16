@@ -191,6 +191,33 @@ export function BundleSizeFeature() {
   );
 }
 
+export function LexicalBundleSizeFeature() {
+  return (
+    <ClickableHoverCard
+      content={
+        <div className="prose prose-sm prose-a:text-inherit space-y-2">
+          <h4 className="text-sm font-semibold">Only the Binding</h4>
+          <p className="text-sm">
+            What the{" "}
+            <a
+              href="/docnode/lexical"
+              className="text-blue-600 hover:underline"
+            >
+              Lexical binding
+            </a>{" "}
+            adds on top of the library in the row above. Lexical and React are
+            not counted. <code>@lexical/yjs</code> is the stable binding, for
+            Yjs 13. <code>@lexical/y</code> is the new experimental one, for Yjs
+            14. Measured with Lexical 0.54.
+          </p>
+        </div>
+      }
+    >
+      Lexical binding size (gzip)
+    </ClickableHoverCard>
+  );
+}
+
 export function TypeSafeSchemasFeature() {
   return (
     <ClickableHoverCard

@@ -1,0 +1,24 @@
+{
+  "replacedWords": [
+    {
+      "words": 0,
+      "bytes": 10032
+    },
+    {
+      "words": 10000,
+      "bytes": 164959
+    },
+    {
+      "words": 20000,
+      "bytes": 304558
+    },
+    {
+      "words": 30000,
+      "bytes": 441152
+    }
+  ],
+  "paper": {
+    "bytes": 206486,
+    "emptied": 61424
+  }
+}
