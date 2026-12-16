@@ -33,12 +33,11 @@ test.describe("main", () => {
   test("reference and otherDevice add nodes concurrently", async ({ page }) => {
     const dn = await DocNodeHelper.create({ page });
     await dn.reference.disconnect();
-    await dn.otherTab.disconnect();
     await dn.otherDevice.disconnect();
     await dn.reference.createChild({ parent: "root", panel: "main" });
     await dn.otherDevice.createChild({ parent: "2", panel: "main" });
     await dn.otherDevice.connect();
-    await dn.reference.connect();
+    await dn.otherTab.connect();
     // eslint-disable-next-line playwright/no-wait-for-timeout
     await page.waitForTimeout(10);
     // prettier-ignore
