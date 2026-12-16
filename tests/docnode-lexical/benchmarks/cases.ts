@@ -27,7 +27,7 @@ export type CaseDefinition = {
 
 /**
  * Rare conflicts that DocNode fails today. They do not decide in CI, but they
- * have only one reasonable result, so the 0.5 blog post counts them.
+ * have only one reasonable result, so `oneResult` has them.
  */
 const RARE = [
   "battery/two-enters-different-places",

@@ -208,11 +208,7 @@ export const savedLexicalY = () =>
 /** The same for `@lexical/yjs` (`lexical-yjs.test.ts`). */
 export const lexicalYjsFile = (name: "cases" | "bindings") =>
   new URL(`__snapshots__/lexical-yjs-${name}.json`, import.meta.url).pathname;
-const SavedBindings = v.object({
-  "@lexical/yjs": Sizes,
-  "@lexical/y": Sizes,
-  "@lexical/yjs with yjs": Sizes,
-});
+const SavedBindings = v.object({ "@lexical/yjs": Sizes, "@lexical/y": Sizes });
 export const savedBindings = () =>
   v.parse(
     SavedBindings,

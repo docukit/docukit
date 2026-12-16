@@ -1,10 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { BATTERY } from "./battery.js";
-import {
-  lexicalYBinding,
-  lexicalYjsBinding,
-  lexicalYjsBundle,
-} from "./bundle.js";
+import { lexicalYBinding, lexicalYjsBinding } from "./bundle.js";
 import {
   type CaseDefinition,
   failing,
@@ -24,7 +20,7 @@ import type { Subject } from "./subject.js";
 /**
  * `@lexical/yjs` (Yjs 13), the binding most Lexical apps use, in the races
  * and the battery, and how many cases each binding passes: the ones with only
- * one reasonable result, and Peritext's. The numbers of the 0.5 blog post. Only with `BENCH_YJS=1`, and saved in
+ * one reasonable result, and Peritext's. The 0.5 blog post is based on them. Only with `BENCH_YJS=1`, and saved in
  * files. Measure again when Lexical or Yjs changes.
  */
 const CASES = [...RACE_CASES, ...BATTERY];
@@ -76,11 +72,10 @@ describe.skipIf(!process.env.BENCH_YJS)("@lexical/yjs", () => {
     },
   );
 
-  test("size of the bindings, and of @lexical/yjs with Yjs", async () => {
+  test("only the binding", async () => {
     const sizes = {
       "@lexical/yjs": await lexicalYjsBinding(),
       "@lexical/y": await lexicalYBinding(),
-      "@lexical/yjs with yjs": await lexicalYjsBundle(),
     };
     await expect(json(sizes)).toMatchFileSnapshot(lexicalYjsFile("bindings"));
   });

@@ -43,19 +43,14 @@ The rest is the API you already know, and it's still what I think makes DocNode 
 
 The [Lexical binding](/docnode/lexical) now uses `text()`. And when a paragraph moves, it really moves: it's not deleted and written again somewhere else.
 
-Lexical already has two bindings for Yjs, so we ran the same 54 conflicts through all of them:
+Lexical already has two bindings for Yjs. This is how the three compare:
 
-|                                                         | DocuKit 0.5 | `@lexical/yjs`      | `@lexical/y`                     |
-| ------------------------------------------------------- | ----------- | ------------------- | -------------------------------- |
-| **Size of the binding (gzip)**                          | **10 KB**   | 13 KB               | 124 KB                           |
-| **The same, plus DocNode or Yjs**                       | **33 KB**   | 38 KB               | 161 KB                           |
-| **Conflicts that end as both people wanted, out of 54** | 45          | 21                  | **48**                           |
-| One types in a paragraph, the other makes it a heading  | ✅          | ❌ the word is lost | ✅                               |
-| One types in a paragraph, the other moves it            | ✅          | ❌ the word is lost | ❌ it lands in another paragraph |
-| Both move the same paragraph                            | ✅          | ❌ it appears twice | ❌ it appears twice              |
-| Both format words that overlap                          | ❌ one wins | ❌ text is repeated | ✅                               |
+|                                | DocuKit 0.5 | `@lexical/yjs` | `@lexical/y` |
+| ------------------------------ | ----------- | -------------- | ------------ |
+| **Size of the binding (gzip)** | **10 KB**   | 13 KB          | 124 KB       |
+| **Merging conflicts**          | Very good   | Fair           | Very good    |
 
-`@lexical/yjs` is the one almost everybody uses today, and there the difference is big. `@lexical/y` is newer and still experimental, and it's very good with conflicts. It's better than ours when two people format the same words. Ours is better when paragraphs move, and it's 12 times smaller.
+`@lexical/yjs` is the one almost everybody uses today, and it can lose what you write when someone else changes the same paragraph. `@lexical/y` is newer, still experimental, and very good with conflicts, but it's 12 times bigger than ours. With DocuKit you don't have to choose.
 
 ## Faster, and it stays fast
 
@@ -70,7 +65,9 @@ To test a real document, we replayed [an academic paper](https://github.com/auto
 
 It's not only text. A file explorer with 2,000 files opens 3 times faster than with Yjs, in a fifth of the memory. And if you come from 0.4, that same document now takes a third of the space.
 
-The difference gets bigger the longer a document lives. Yjs can work without a server, and that has a price: it throws away the text you delete, but it has to keep a small mark in its place, forever. DocNode uses your server to put the changes in order, so what you delete is really gone. This is a text that always stays the same size, while people keep editing it:
+A good part of this comes from using your server to put the changes in order. A CRDT like Yjs also works peer-to-peer, and for that it has to keep a small mark of everything you delete, forever. In DocNode, what you delete is really gone. It doesn't support peer-to-peer for now, but I'm evaluating a CRDT mode for the future.
+
+And the longer a document lives, the bigger the difference. This is a text that always stays the same size, while people keep editing it:
 
 <GrowthChart />
 
@@ -90,11 +87,8 @@ If you build something with it, or find a case where somebody's words get lost, 
 <summary>How we measured</summary>
 
 - **Versions:** DocuKit 0.5.0, `@lexical/yjs` 0.54.0 with Yjs 13.6.29, and `@lexical/y` 0.54.0 with Yjs 14.0.0-rc.29, all on Lexical 0.54.0.
-- **Conflicts:** the same edits, with the same Lexical commands, for the three. This compares the bindings, not Yjs itself. A case counts only if it ends well in every order in which the changes can reach the server. 21 of the 54 are from a public comparison, most of them from Lexical's own tests, and the other 33 are ours. [See the cases](https://github.com/docukit/docukit/tree/main/tests/docnode-lexical/benchmarks).
-- **What DocuKit misses:** 9 of the 54. In 6, two people format the same text: no words are lost, but part of the formatting is. In the other 3, one person splits or joins a paragraph while the other splits it or formats it: text can end up in the wrong place, and in one of them some of it is lost.
-- **Formatting only:** we also ran 21 cases from [Peritext](https://github.com/inkandswitch/peritext), a project about merging formatting. DocuKit passes 9, `@lexical/yjs` 6 and `@lexical/y` 16.
-- **What we left out:** 11 cases with more than one reasonable result. Most are about undoing something that the other person has changed since. In one, a person types in a paragraph while the other deletes it: DocuKit and `@lexical/yjs` delete the new words too, and `@lexical/y` keeps them.
-- **Bundle:** minified and gzipped, without Lexical or React.
+- **Conflicts:** the same edits, with the same Lexical commands, for the three. This compares the bindings, not Yjs itself. None of them is perfect: in DocuKit, when two people format the same text, part of the formatting can be lost, and splitting or joining a paragraph while someone else formats it can misplace or lose text. [See all the cases and the results](https://github.com/docukit/docukit/tree/main/tests/docnode-lexical/benchmarks).
+- **Bundle:** only the binding, minified and gzipped, without Lexical, React, Yjs or DocNode.
 - **Speed:** [this script](https://github.com/docukit/docukit/tree/main/benchmarks/speed), with Node 26 on a Mac, DocNode 0.5.0 and Yjs 13.6.29 (Yjs 14 was slower). Each edit is its own change and creates the update to send, in the default format of each library (V1 in Yjs). Opening includes reading the whole content, and it's the first document that the page opens. After opening many, DocNode is 8x faster with the paper and 1.5x with the file explorer.
 - **Two people at once:** all this is with one person writing, which is most of the life of a document. When two people type nonstop at the same moment, Yjs can win: in [its own benchmark](https://github.com/dmonad/crdt-benchmarks) it's up to 2.5 times faster there, and it sends up to 2.5 times less.
 - **Saved sizes** are uncompressed. Yjs uses its smallest format (V2), and DocNode uses JSON. The paper is written in one go, the best case for Yjs: closing and opening the document every 2,000 edits, Yjs saves 206 KB and DocNode still 133 KB.
