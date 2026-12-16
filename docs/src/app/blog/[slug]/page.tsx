@@ -47,6 +47,7 @@ export async function generateMetadata(props: {
     openGraph: {
       type: "article",
       siteName: "DocuKit",
+      locale: "en_US",
       title,
       description,
       url: page.url,
@@ -54,6 +55,10 @@ export async function generateMetadata(props: {
       authors: [author],
       images: [{ url: image, width: 1200, height: 630, alt: imageAlt }],
     },
-    twitter: { card: "summary_large_image" },
+    twitter: {
+      card: "summary_large_image",
+      site: "@docnode",
+      creator: "@GermanJablo",
+    },
   };
 }

@@ -1,12 +1,44 @@
+import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { blog } from "@/lib/source";
 
-export default function BlogIndexPage() {
-  const posts = blog
-    .getPages()
-    .sort((a, b) => b.data.date.getTime() - a.data.date.getTime());
+const posts = blog
+  .getPages()
+  .sort((a, b) => b.data.date.getTime() - a.data.date.getTime());
 
+const title = "DocuKit Blog";
+const description = "News and ideas about collaborative documents.";
+
+export function generateMetadata(): Metadata {
+  const latest = posts[0];
+  return {
+    title,
+    description,
+    alternates: { canonical: "/blog" },
+    openGraph: {
+      type: "website",
+      siteName: "DocuKit",
+      locale: "en_US",
+      title,
+      description,
+      url: "/blog",
+      ...(latest && {
+        images: [
+          {
+            url: latest.data.image,
+            width: 1200,
+            height: 630,
+            alt: latest.data.imageAlt,
+          },
+        ],
+      }),
+    },
+    twitter: { card: "summary_large_image", site: "@docnode" },
+  };
+}
+
+export default function BlogIndexPage() {
   return (
     <main className="container mx-auto grow px-4 py-8">
       <h1 className="mb-8 text-4xl font-bold">Latest Blog Posts</h1>
