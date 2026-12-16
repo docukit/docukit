@@ -43,7 +43,7 @@ export default function BlogIndexPage() {
     <main className="container mx-auto grow px-4 py-8">
       <h1 className="mb-8 text-4xl font-bold">Latest Blog Posts</h1>
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-        {posts.map((post) => (
+        {posts.map((post, index) => (
           <Link
             key={post.url}
             href={post.url}
@@ -55,6 +55,8 @@ export default function BlogIndexPage() {
               width={1200}
               height={630}
               sizes="(min-width: 1024px) 33vw, (min-width: 768px) 50vw, 100vw"
+              // It is the biggest thing on the screen: load it first.
+              priority={index === 0}
             />
             <div className="p-6">
               <h2 className="mb-2 text-xl font-semibold">{post.data.title}</h2>
