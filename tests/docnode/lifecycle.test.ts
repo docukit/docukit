@@ -8,6 +8,7 @@ import {
   updateAndListen,
   humanReadableOperations,
   nextNodeId,
+  text,
 } from "./utils.js";
 import { Doc, defineNode, type Extension } from "@docukit/docnode";
 
@@ -649,6 +650,48 @@ describe("onNormalize edge cases", () => {
       });
     }).toThrow("Normalize error");
   });
+
+  test.each([
+    { name: "throws", strictMode: false, pass: 1 },
+    { name: "throws, in strict mode", strictMode: true, pass: 1 },
+    { name: "throws on the second pass", strictMode: true, pass: 2 },
+  ])(
+    "a normalize listener that $name rolls back the whole transaction",
+    ({ strictMode, pass }) => {
+      let passes = 0;
+      const doc = new Doc({
+        type: "root",
+        strictMode,
+        extensions: [
+          {
+            nodes: [Text],
+            register: (doc) =>
+              doc.onNormalize(() => {
+                const { last } = doc.root;
+                if (!last?.is(Text) || last.state.value.get() !== "invalid")
+                  return;
+                if (++passes === pass) throw new Error("not valid");
+              }),
+          },
+        ],
+      });
+      // Two changes: the rejected one has no event and cannot be undone.
+      checkUndoManager(2, doc, () => {
+        doc.root.append(...text(doc, "1", "2"));
+        doc.forceCommit();
+        const saved = doc.toJSON();
+
+        doc.root.first!.delete();
+        doc.root.append(...text(doc, "invalid"));
+        expect(() => doc.forceCommit()).toThrowError("not valid");
+        assertDoc(doc, ["1", "2"]);
+        expect(doc.toJSON()).toStrictEqual(saved);
+
+        doc.root.append(...text(doc, "3"));
+      });
+      assertDoc(doc, ["1", "2", "3"]);
+    },
+  );
 
   test("extension without register still works", () => {
     const TestExtension: Extension = {

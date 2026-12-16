@@ -565,11 +565,19 @@ const changeEvent = (doc: Doc): ChangeEvent => {
 /** We trigger listeners at the end of each update if there were operations (i.e. something changed) */
 export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
   if (!ignoreEmptyDiff && !hasChanges(doc)) return;
-  doc["_lifeCycleStage"] = "normalize";
-  normalize(doc);
-  if (doc["_strictMode"]) {
-    doc["_lifeCycleStage"] = "normalize2";
+  try {
+    doc["_lifeCycleStage"] = "normalize";
     normalize(doc);
+    if (doc["_strictMode"]) {
+      doc["_lifeCycleStage"] = "normalize2";
+      normalize(doc);
+    }
+  } catch (error) {
+    // Back from the second pass, where nothing can change the document.
+    doc["_lifeCycleStage"] = "normalize";
+    // Without its load the document is empty, and the app could save it so.
+    if (!doc["_recordedLoad"]) doc.abort();
+    throw error;
   }
   if (!hasChanges(doc)) return;
   // Inverses are recorded in order, normalize listeners included, and undo

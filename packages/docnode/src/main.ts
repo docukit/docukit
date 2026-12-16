@@ -715,6 +715,8 @@ export class Doc {
   };
   /** Whether `fromJSON` loaded nodes that `_recordLoad` did not record yet. */
   protected _unrecordedLoad = false;
+  /** Whether this transaction is the one of a load, as `_recordLoad` recorded it. */
+  protected _recordedLoad = false;
   protected _diff: Diff = {
     deleted: new Map(),
     inserted: new Set(),
@@ -1120,6 +1122,10 @@ export class Doc {
    * @throws
    * - If strict mode is enabled and the callback mutates the document on the second pass.
    * - If onNormalize is invoked outside the register of an Extension.
+   *
+   * An error in the callback rolls back the transaction, as `abort` does, and
+   * is thrown again. Only the transaction of `fromJSON` is not rolled back: the
+   * document keeps what was stored, and `toJSON` throws until it is valid.
    */
   onNormalize(callback: (ev: { diff: Diff }) => void) {
     if (this._lifeCycleStage !== "init")
@@ -1218,6 +1224,7 @@ export class Doc {
     this._movedInto = undefined;
     this._deletedNew = undefined;
     this._reinserted = undefined;
+    this._recordedLoad = false;
     this._diff = {
       deleted: new Map(),
       inserted: new Set(),
@@ -1823,6 +1830,7 @@ export class Doc {
    */
   protected _recordLoad() {
     this._unrecordedLoad = false;
+    this._recordedLoad = true;
     const root = this.root;
     const inserts = this._operations[0];
     const patch = this._operations[1];
