@@ -159,7 +159,7 @@ If you need P2P, that is a price worth paying, and Yjs is a great choice.
 
 ## Why another CRDT / OT library?
 
-- **Operational Transformation (OT)**: DocNode is the only actively maintained OT framework. Since it relies on a server, documents avoid soft-deletes and tombstones like CRDTs, keeping them compact. A CRDT mode is planned for scenarios requiring P2P collaboration.
+- **Operational Transformation (OT)**: DocNode is the only actively maintained OT framework. Since it relies on a server, documents avoid soft-deletes and tombstones like CRDTs, keeping them compact. A CRDT mode is being evaluated for scenarios requiring P2P collaboration.
 - **Type-safety**: TypeScript is a first-class citizen. You define the shape of your nodes, and DocNode ensures correct parsing and validation.
 - **Performance**: DocNode is incredibly fast. Updates are batched automatically, there's no double-buffering/virtual DOM, the event system is designed for fine-grained updates, and serialization is extremely small.
 - **Simplicity**: You don't need to worry about which data type to use, since there's only one (DocNode). This makes modeling your document a near-obvious task.

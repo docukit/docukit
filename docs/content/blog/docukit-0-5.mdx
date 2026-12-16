@@ -81,17 +81,17 @@ npm install @docukit/docnode @docukit/docnode-lexical
 
 If you're new, start with the [DocNode guide](/docnode/getting-started) or the [Lexical guide](/docnode/lexical).
 
-If you come from 0.4, documents are saved in a new format and have to be converted once. The new `@docukit/compat` package does it for you, and the [release notes](https://github.com/docukit/docukit/releases/tag/v0.5.0) have the steps and the full list of changes.
+If you come from 0.4, documents are saved in a new format and have to be converted once. The new `@docukit/compat` package does it for you: use 0.5.1 or newer and follow [these steps](https://github.com/docukit/docukit/blob/main/changelog/v0.5.0.md#upgrading-from-04x). The full list of changes is on the same page.
 
 If you build something with it, or find a case where somebody's words get lost, please [tell me](/contact).
 
 <details>
 <summary>How we measured</summary>
 
-- **Versions:** DocuKit 0.5.0, `@lexical/yjs` 0.54.0 with Yjs 13.6.29, and `@lexical/y` 0.54.0 with Yjs 14.0.0-rc.29, all on Lexical 0.54.0.
+- **Versions:** DocuKit 0.5.1, `@lexical/yjs` 0.54.0 with Yjs 13.6.29, and `@lexical/y` 0.54.0 with Yjs 14.0.0-rc.29, all on Lexical 0.54.0.
 - **Conflicts:** the same edits, with the same Lexical commands, for the three. This compares the bindings, not Yjs itself. None of them is perfect: in DocuKit, when two people format the same text, part of the formatting can be lost, and splitting or joining a paragraph while someone else formats it can misplace or lose text. [See all the cases and the results](https://github.com/docukit/docukit/tree/main/tests/docnode-lexical/benchmarks).
 - **Bundle:** only the binding, minified and gzipped, without Lexical, React, Yjs or DocNode.
-- **Speed:** [this script](https://github.com/docukit/docukit/tree/main/benchmarks/speed), with Node 26 on a Mac, DocNode 0.5.0 and Yjs 13.6.29 (Yjs 14 was slower). Each edit is its own change and creates the update to send, in the default format of each library (V1 in Yjs). Opening includes reading the whole content, and it's the first document that the page opens. After opening many, DocNode is 8x faster with the paper and 1.5x with the file explorer.
+- **Speed:** [this script](https://github.com/docukit/docukit/tree/main/benchmarks/speed), with Node 26 on a Mac, DocNode 0.5.1 and Yjs 13.6.29 (Yjs 14 was slower). Each edit is its own change and creates the update to send, in the default format of each library (V1 in Yjs). Opening includes reading the whole content, and it's the first document that the page opens. After opening many, DocNode is 8x faster with the paper and 1.5x with the file explorer.
 - **Two people at once:** all this is with one person writing, which is most of the life of a document. When two people type nonstop at the same moment, Yjs can win: in [its own benchmark](https://github.com/dmonad/crdt-benchmarks) it's up to 2.5 times faster there, and it sends up to 2.5 times less.
 - **Saved sizes** are uncompressed. Yjs uses its smallest format (V2), and DocNode uses JSON. The paper is written in one go, the best case for Yjs: closing and opening the document every 2,000 edits, Yjs saves 206 KB and DocNode still 133 KB.
 - **The chart:** [this test](https://github.com/docukit/docukit/blob/main/tests/docnode/benchmarks/kevin/growth.test.ts).

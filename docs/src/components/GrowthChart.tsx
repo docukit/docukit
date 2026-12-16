@@ -5,7 +5,7 @@ import { useState } from "react";
 /**
  * Saved size of a 10,000-letter text while its words are replaced, letter by
  * letter: each session opens the saved document and replaces 200 words in one
- * area of 500 letters. Bytes of `JSON.stringify(doc.toJSON())` (DocNode 0.5.0)
+ * area of 500 letters. Bytes of `JSON.stringify(doc.toJSON())` (DocNode 0.5.1)
  * and of `Y.encodeStateAsUpdateV2` (Yjs 13.6.29, its smallest format, with
  * `gc` on and no undo manager). Measured by
  * `tests/docnode/benchmarks/kevin/growth.test.ts`.
@@ -217,7 +217,7 @@ export function GrowthChart() {
             </tbody>
           </table>
           <p className="mt-3">
-            DocNode 0.5.0 and Yjs 13.6.29, uncompressed. Yjs uses its smallest
+            DocNode 0.5.1 and Yjs 13.6.29, uncompressed. Yjs uses its smallest
             format (V2), with garbage collection on and no undo manager. In each
             session someone opens the document and replaces 200 words in one
             area of the text. Both libraries get the same edits. The academic
