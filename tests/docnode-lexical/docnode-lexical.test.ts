@@ -1,15 +1,62 @@
 import { test, expect, describe } from "vitest";
 import { Doc } from "@docukit/docnode";
-import { syncLexicalWithDoc, LexicalDocNode } from "@docukit/docnode-lexical";
+import {
+  createLexicalDocNodeConfig,
+  syncLexicalWithDoc,
+  LexicalDocNode,
+} from "@docukit/docnode-lexical";
 import { assertJson } from "../docnode/utils.js";
 import { createLexicalDoc, setLexicalJson } from "./utils.js";
 import {
+  $createParagraphNode,
+  $createTextNode,
+  $getRoot,
   createEditor,
   type SerializedParagraphNode,
   type SerializedTextNode,
 } from "lexical";
 
 describe("docnode to lexical", () => {
+  test("an incomplete config fails before the binding touches the editor", () => {
+    const editor = createEditor();
+    editor.update(
+      () => {
+        $getRoot().append(
+          $createParagraphNode().append($createTextNode("Draft")),
+        );
+      },
+      { discrete: true },
+    );
+    const before = editor.getEditorState();
+    const manual = new Doc({
+      type: "note",
+      extensions: [{ nodes: [LexicalDocNode] }],
+    });
+    expect(() => syncLexicalWithDoc(editor, manual)).toThrow(
+      /createLexicalDocNodeConfig/,
+    );
+    expect(editor.getEditorState()).toBe(before);
+
+    const doc = new Doc(createLexicalDocNodeConfig({ type: "note" }));
+    const unbind = syncLexicalWithDoc(editor, doc);
+    editor.update(
+      () => {
+        $getRoot().setDirection("rtl");
+      },
+      { discrete: true },
+    );
+    doc.forceCommit();
+    expect(doc.toJSON()[1]).toStrictEqual({ direction: "rtl" });
+    unbind();
+  });
+
+  test("the document type must be passed to the factory", () => {
+    const doc = new Doc({ ...createLexicalDocNodeConfig(), type: "note" });
+    expect(() => syncLexicalWithDoc(createEditor(), doc)).toThrow(
+      /createLexicalDocNodeConfig/,
+    );
+  });
+
   test.todo("no doc provided", () => {
     const editor = createEditor({
       namespace: "MyEditor",

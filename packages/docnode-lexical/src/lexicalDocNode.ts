@@ -3,12 +3,14 @@ import {
   defineState,
   string,
   text,
+  type Doc,
   type DocConfig,
   type DocNode,
   type Json,
 } from "@docukit/docnode";
 import {
   $getEditor,
+  $getRoot,
   $parseSerializedNode,
   getRegisteredNode,
   TextNode,
@@ -106,7 +108,7 @@ export function $updateLexicalNode(
  * Lexical write the node twice.
  */
 function $serializedOf(docNode: LexicalDocNode): SerializedPartialNode {
-  const json = propsOf(docNode);
+  const json = propsOf(docNode.additionalState, docNode.state.k.get());
   if ($isTextType(json.type)) json.text = docNode.state.t.get();
   else json.children = [];
   return json;
@@ -116,9 +118,11 @@ function $serializedOf(docNode: LexicalDocNode): SerializedPartialNode {
  * The JSON of a DocNode, without its text or children. Each value is a copy
  * (see `toJson`): Lexical can keep it, and change it.
  */
-function propsOf(docNode: LexicalDocNode): SerializedPartialNode {
-  const props = docNode.additionalState;
-  const json: SerializedPartialNode = { type: docNode.state.k.get() };
+function propsOf(
+  props: LexicalDocNode["additionalState"],
+  type: string,
+): SerializedPartialNode {
+  const json: SerializedPartialNode = { type };
   let nodeState: Record<string, Json> | undefined;
   for (const key of props.keys()) {
     const [inState, name] = placeOf(key);
@@ -127,6 +131,13 @@ function propsOf(docNode: LexicalDocNode): SerializedPartialNode {
   }
   if (nodeState) json.$ = nodeState;
   return json;
+}
+
+/** Lexical owns the root. Update it in place without replacing its children. */
+export function $updateLexicalRoot(root: DocNode) {
+  $getRoot()
+    .getWritable()
+    .updateFromJSON(propsOf(root.additionalState, "root"));
 }
 
 /**
@@ -147,7 +158,10 @@ function setOwn(object: Record<string, unknown>, name: string, value: Json) {
 /** Whether a text node has the props of a DocNode, all but its text. */
 export function $hasTextPropsOf(textNode: TextNode, docNode: LexicalDocNode) {
   const { text: _, ...props } = textNode.exportJSON(true);
-  return equalJson(toJson(props), propsOf(docNode));
+  return equalJson(
+    toJson(props),
+    propsOf(docNode.additionalState, docNode.state.k.get()),
+  );
 }
 
 /** Whether nodes of `type` are `TextNode`s in the current editor. */
@@ -174,6 +188,14 @@ export function writeLexicalJson(
 ) {
   const { state } = docNode;
   if (state.k.get() !== json.type) state.k.set(json.type);
+  writeProps(docNode.additionalState, json, isText);
+}
+
+export function writeProps(
+  additional: LexicalDocNode["additionalState"],
+  json: SerializedPartialNode,
+  isText: boolean,
+) {
   const props = new Map<string, Json>();
   for (const [name, value] of Object.entries(json)) {
     if (name === "type" || name === "children" || name === "$slots") continue;
@@ -189,7 +211,6 @@ export function writeLexicalJson(
     const stored = toJson(value);
     if (stored !== undefined) props.set(keyOfProp(name), storedValue(stored));
   }
-  const additional = docNode.additionalState;
   for (const [key, value] of props)
     if (!equalJson(additional.get(key), value)) additional.set(key, value);
   for (const key of additional.keys())
@@ -241,12 +262,38 @@ function equalJson(left: unknown, right: unknown): boolean {
   );
 }
 
+// Check the factory's registration before Lexical clears the editor. A
+// document can be bound more than once, including after a React remount.
+const lexicalDocs = new WeakSet<Doc>();
+
+export function assertLexicalConfig(doc: Doc) {
+  if (!lexicalDocs.has(doc))
+    throw new Error(
+      "Missing Lexical root configuration. Use createLexicalDocNodeConfig() and pass the document type to it.",
+    );
+}
+
+/** Configure both the root and its children for syncLexicalWithDoc and DocNodePlugin. */
 export function createLexicalDocNodeConfig(
   config?: Omit<Partial<DocConfig>, "extensions">,
 ): DocConfig {
+  // DocNode reserves the document type for the root. Lexical already knows
+  // its type and it cannot hold text, so only its props need storage.
+  const type = config?.type ?? "docnode-lexical";
+  const root = defineNode({
+    type,
+    additionalState: LexicalDocNode.additionalState,
+  });
   return {
-    type: "docnode-lexical",
     ...config,
-    extensions: [{ nodes: [LexicalDocNode] }],
+    type,
+    extensions: [
+      {
+        nodes: [LexicalDocNode, root],
+        register(doc) {
+          if (doc.root.type === type) lexicalDocs.add(doc);
+        },
+      },
+    ],
   };
 }

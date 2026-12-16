@@ -14,7 +14,11 @@ import {
   type NodeMap,
 } from "lexical";
 
-import { LexicalDocNode, writeLexicalJson } from "./lexicalDocNode.js";
+import {
+  LexicalDocNode,
+  writeLexicalJson,
+  writeProps,
+} from "./lexicalDocNode.js";
 import {
   $planLetterMoves,
   moveLetters,
@@ -109,7 +113,14 @@ export function syncLexicalToDocNode(
             // Structure first, letters next (both DocNodes of a move must
             // be in the document), deletes last.
             sync.letterMoves = $planLetterMoves(sync);
-            $syncChildren(doc.root, $getRoot(), sync);
+            const root = $getRoot();
+            if (sync.prevNodeMap.get("root") !== root)
+              writeProps(
+                doc.root.additionalState,
+                root.exportJSON(true),
+                false,
+              );
+            $syncChildren(doc.root, root, sync);
             if (sync.letterMoves)
               moveLetters(sync.letterMoves, (key) => docNodeOf(key, sync));
             $deleteRemoved(sync);

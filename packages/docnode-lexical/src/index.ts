@@ -1,6 +1,7 @@
 import { type Doc } from "@docukit/docnode";
 import { type LexicalEditor } from "lexical";
 import { initializeEditorFromDoc } from "./initializeEditorFromDoc.js";
+import { assertLexicalConfig } from "./lexicalDocNode.js";
 import { setupUndoManager } from "./setupUndoManager.js";
 import { syncDocNodeToLexical } from "./syncDocNodeToLexical/syncDocNodeToLexical.js";
 import { syncLexicalToDocNode } from "./syncLexicalToDocNode.js";
@@ -12,6 +13,7 @@ import type { KeptSelection } from "./syncDocNodeToLexical/transformSelection.js
 
 /**
  * Sync Lexical and DocNode. Returns a cleanup function to unbind.
+ * Create or load the document with `createLexicalDocNodeConfig()`.
  */
 export function syncLexicalWithDoc(
   editor: LexicalEditor,
@@ -27,6 +29,8 @@ export function bindLexicalToDoc(
   options?: syncLexicalWithDocPresenceOptions,
   previousSelection?: KeptSelection,
 ) {
+  assertLexicalConfig(doc);
+
   // The text nodes Lexical normalized while applying the document.
   const normalized: Normalized = { keys: new Set(), merges: new Map() };
 

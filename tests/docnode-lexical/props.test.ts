@@ -563,6 +563,35 @@ describe("each prop of a Lexical node has a key of its own", () => {
       });
   });
 
+  test("the root keeps both peers' changes across edits, reload and reset", () => {
+    const [a, b] = createPeers(() =>
+      $getRoot().append($createParagraphNode().append($createTextNode("Hi"))),
+    );
+    update(a!, () => $getRoot().setDirection("rtl"));
+    update(b!, () => $setState($getRoot(), colorState, "red"));
+    expect(stateKeysSent(a!)).toStrictEqual([["direction"]]);
+    expect(stateKeysSent(b!)).toStrictEqual([["$color"]]);
+    sync([a!, b!]);
+    expect(storedAt(a!)).toStrictEqual({ direction: "rtl", $color: "red" });
+    expect(editorJsonOf(b!).root).toMatchObject({
+      direction: "rtl",
+      $: { color: "red" },
+    });
+    expect(editorJsonOf(a!)).toStrictEqual(editorJsonOf(b!));
+    update(b!, () => {
+      $getRoot().setDirection(null);
+      $setState($getRoot(), colorState, "");
+      $textAt(0).setTextContent("Updated");
+    });
+    sync([a!, b!]);
+    expect(storedAt(a!)).toStrictEqual({});
+    expect(editorJsonOf(a!)).toStrictEqual(editorJsonOf(b!));
+    expect(editorJsonOf(a!).root.direction).toBeNull();
+    expect(
+      a!.editor.getEditorState().read(() => $getRoot().getTextContent()),
+    ).toBe("Updated");
+  });
+
   test("two people who change two NodeState keys of the same node keep both", () => {
     const [a, b] = createPeers(() =>
       $getRoot().append($createParagraphNode().append($createTextNode("Hi"))),

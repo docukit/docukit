@@ -23,6 +23,9 @@ import type { LegacyJsonDoc } from "../docnode/legacyJson.js";
  * the legacy document, which the new format does not have), but its other
  * nodes take new ids.
  *
+ * If a 0.4 extension saved the Lexical root's JSON in `j`, its properties
+ * are restored too. The children always come from the document tree.
+ *
  * It opens the document in a headless Lexical editor bound to an empty
  * document, so `options.nodes` must have the class of each Lexical node the
  * document uses, as the app's editor registers them (`HeadingNode`,
@@ -36,7 +39,7 @@ import type { LegacyJsonDoc } from "../docnode/legacyJson.js";
  * Operations of the old version are not converted: apply every pending
  * operation to the stored document before converting it.
  *
- * @throws if the document has a Lexical node whose class is not in
+ * @throws if the stored root is invalid, a Lexical node's class is not in
  * `options.nodes`, or if `options.nodeIdGenerator` gives an id again.
  *
  * @example
@@ -55,7 +58,8 @@ export function fromLegacyLexicalJson(
     nodeIdGenerator?: NodeIdGenerator;
   },
 ): JsonDoc {
-  const [id, type, , children = []] = legacy;
+  const [id, type, state, children = []] = legacy;
+  const root = legacyRoot(state.j);
   const { nodes: classes, ...config } = options;
   const editor = createHeadlessEditor({
     nodes: classes,
@@ -71,7 +75,9 @@ export function fromLegacyLexicalJson(
   const unbind = syncLexicalWithDoc(editor, doc);
   editor.update(
     () => {
-      $getRoot().append(...nodes.map($lexicalNode));
+      $getRoot()
+        .updateFromJSON(root)
+        .append(...nodes.map($lexicalNode));
     },
     { discrete: true, skipTransforms: true },
   );
@@ -89,6 +95,20 @@ export function fromLegacyLexicalJson(
     ids.add(nodeId);
   });
   return doc.toJSON();
+}
+
+function legacyRoot(value: string | undefined) {
+  if (value === undefined) return {};
+  let root: unknown;
+  try {
+    root = parseJson(value);
+  } catch {
+    // A syntax error can quote part of the document.
+    throw new Error("Invalid Lexical root");
+  }
+  if (!isRecord(root) || (root.type !== undefined && root.type !== "root"))
+    throw new Error("Invalid Lexical root");
+  return root;
 }
 
 /** A node of the legacy document: its Lexical JSON, and its children. */

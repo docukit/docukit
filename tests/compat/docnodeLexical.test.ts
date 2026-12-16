@@ -230,6 +230,49 @@ function loadedState(
 }
 
 describe("fromLegacyLexicalJson", () => {
+  test("keeps a 0.4 root extension's metadata and the document's own type", () => {
+    const { legacy, state } = oldDocument(
+      () => {
+        $getRoot().setDirection("rtl").setIndent(2).setFormat("right");
+        $content();
+      },
+      { type: "note" },
+    );
+    // Some 0.4 apps stored the serialized root in j, with its children separate.
+    legacy[2].j = JSON.stringify({ ...state.root, children: [] });
+    const json = fromLegacyLexicalJson(legacy, { nodes: NODES });
+    expect(json[0]).toBe("note");
+    expect(json[1]).toStrictEqual({
+      direction: "rtl",
+      indent: 2,
+      format: "right",
+    });
+    expect(
+      loadedState(json, legacy[0], createLexicalDocNodeConfig({ type: "note" }))
+        .state,
+    ).toStrictEqual(state);
+  });
+
+  test("an empty document keeps its root properties", () => {
+    const { legacy, state } = oldDocument(() => {
+      $getRoot().setDirection("rtl");
+    });
+    legacy[2].j = JSON.stringify(state.root);
+    const json = fromLegacyLexicalJson(legacy, { nodes: NODES });
+    expect(loadedState(json, legacy[0]).state).toStrictEqual(state);
+  });
+
+  test.each([JSON.stringify({ type: "paragraph" }), "private text", "null"])(
+    "rejects malformed legacy root metadata without quoting it (case %#)",
+    (value) => {
+      const { legacy } = oldDocument();
+      legacy[2].j = value;
+      expect(() => fromLegacyLexicalJson(legacy, { nodes: NODES })).toThrow(
+        /^Invalid Lexical root$/,
+      );
+    },
+  );
+
   test("a document of docnode-lexical 0.4.1 loads in the editor as it was", () => {
     const { legacy, state } = oldDocument();
     const json = fromLegacyLexicalJson(legacy, { nodes: NODES });

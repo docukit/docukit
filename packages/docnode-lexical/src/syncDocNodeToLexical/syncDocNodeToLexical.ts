@@ -6,7 +6,11 @@ import {
   type LexicalEditor,
 } from "lexical";
 
-import { $updateLexicalNode, LexicalDocNode } from "../lexicalDocNode.js";
+import {
+  $updateLexicalNode,
+  $updateLexicalRoot,
+  LexicalDocNode,
+} from "../lexicalDocNode.js";
 import {
   getIsApplyingOwnChanges,
   setIsApplyingOwnChanges,
@@ -117,6 +121,10 @@ function $showChanges(
       if (docNode) placed.add(docNode);
     }
   for (const id of updated) {
+    if (id === doc.root.id) {
+      $updateLexicalRoot(doc.root);
+      continue;
+    }
     const docNode = doc.getNodeById(id);
     if (!docNode?.is(LexicalDocNode)) continue;
     if ($lexicalNodeOf(docNode, keyBinding)) changed.add(docNode);

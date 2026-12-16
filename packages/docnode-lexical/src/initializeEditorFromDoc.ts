@@ -7,7 +7,11 @@ import {
   type LexicalNode,
 } from "lexical";
 
-import { $createLexicalNode, LexicalDocNode } from "./lexicalDocNode.js";
+import {
+  $createLexicalNode,
+  $updateLexicalRoot,
+  LexicalDocNode,
+} from "./lexicalDocNode.js";
 import {
   $recordNormalized,
   $isHidden,
@@ -57,6 +61,7 @@ export function initializeEditorFromDoc(
     () => {
       const root = $getRoot();
       root.clear();
+      $updateLexicalRoot(doc.root);
 
       const processChildren = (
         parentDocNode: DocNode,
