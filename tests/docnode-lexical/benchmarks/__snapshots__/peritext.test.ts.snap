@@ -1,0 +1,148 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Peritext, DocNode > peritext/comments-overlaps-two-comments-from-different-users 1`] = `
+{
+  "a>b": "paragraph(mark<abc-123>("The " mark<def-789>("Peritext")) " editor")",
+  "b>a": "paragraph(mark<abc-123>("The ") mark<def-789>("Peritext editor"))",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/handles-adding-a-mark-which-starts-and-ends-after-the-visible-sequence 1`] = `
+{
+  "a>b": "paragraph("A" link<A.com>("D"))",
+  "b>a": "paragraph("A" link<A.com>("DE"))",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/handles-adding-a-mark-which-starts-within-the-visible-sequence-but-ends-after-visible-sequence 1`] = `
+{
+  "a>b": "paragraph("ABC" link<A.com>("D"))",
+  "b>a": "paragraph("ABC" link<A.com>("D"))",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/handles-an-addmark-boundary-that-is-a-tombstone 1`] = `
+{
+  "a>b": "paragraph("The " "_Peritext_"{1} " editor")",
+  "b>a": "paragraph("The " "_Peritext_"{1} " editor")",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/handles-an-insertion-into-a-deleted-span-with-mark 1`] = `
+{
+  "a>b": "paragraph("The  editor")",
+  "b>a": "paragraph("The  editor")",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/handles-concurrent-deletion-and-insertion 1`] = `
+{
+  "a>b": "paragraph("abradacabra")",
+  "b>a": "paragraph("abracadabra")",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/handles-formatting-on-a-deleted-span 1`] = `
+{
+  "a>b": "paragraph("The editor")",
+  "b>a": "paragraph("The P" "eritex"{1} "t editor")",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/handles-formatting-on-a-single-deleted-character 1`] = `
+{
+  "a>b": "paragraph("ABDE")",
+  "b>a": "paragraph("ABDE")",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/links-arbitrarily-chooses-one-link-as-the-winner-when-fully-overlapping 1`] = `
+{
+  "a>b": "paragraph("The " link<https://inkandswitch.com>("Peritext") " editor")",
+  "b>a": "paragraph("The " link<https://google.com>("Peritext") " editor")",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/links-arbitrarily-chooses-one-link-as-the-winner-when-partially-overlapping 1`] = `
+{
+  "a>b": "paragraph(link<https://inkandswitch.com>("The " link<https://google.com>("Peritext")) " editor")",
+  "b>a": "paragraph(link<https://inkandswitch.com>("The ") link<https://google.com>("Peritext editor"))",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/links-converges-when-two-concurrent-links-end-at-the-same-place 1`] = `
+{
+  "a>b": "paragraph("The Peritex" link<https://inkandswitch.com>("t") " editor")",
+  "b>a": "paragraph("The " link<https://google.com>("Peritext") " editor")",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/merges-concurrent-bold-and-unbold 1`] = `
+{
+  "a>b": "paragraph("The Peritext"{1} " editor")",
+  "b>a": "paragraph("The Peritext"{1} " editor")",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/merges-concurrent-bold-and-unbold-where-unbold-is-inside-the-bold 1`] = `
+{
+  "a>b": "paragraph("The Peritext editor"{1})",
+  "b>a": "paragraph("The Peritext editor"{1})",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/merges-concurrent-bold-and-unbold-where-unbold-is-one-character 1`] = `
+{
+  "a>b": "paragraph("The Peritext editor"{1})",
+  "b>a": "paragraph("The Peritext editor"{1})",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/merges-concurrent-overlapping-bold-and-italic 1`] = `
+{
+  "a>b": "paragraph("The Peritext"{1} " editor")",
+  "b>a": "paragraph("The " "Peritext editor"{2})",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/merges-insert-at-end-of-doc-and-italic-to-end-of-doc 1`] = `
+{
+  "a>b": "paragraph("The Peritext"{1} " editor is great!")",
+  "b>a": "paragraph("The " "Peritext editor is great!"{2})",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/span-growing-behavior-with-concurrent-edits-handles-an-insertion-at-a-boundary-between-bold-and-unbolded-spans 1`] = `
+{
+  "a>b": "paragraph("AB"{1} "C")",
+  "b>a": "paragraph("AB"{1} "C")",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/span-growing-behavior-with-concurrent-edits-handles-an-insertion-at-boundary-between-unbolded-and-bold-spans 1`] = `
+{
+  "a>b": "paragraph("AB" "C"{1})",
+  "b>a": "paragraph("A" "BC"{1})",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/span-growing-behavior-with-concurrent-edits-handles-concurrent-adjacent-formatting-ops 1`] = `
+{
+  "a>b": "paragraph("A" "B"{1} "CDE")",
+  "b>a": "paragraph("A" "BC"{1} "DE")",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/span-growing-behavior-with-concurrent-edits-handles-insertion-where-one-mark-ends-and-another-begins 1`] = `
+{
+  "a>b": "paragraph("The " "Peritext[1]"{1} " editor"{2})",
+  "b>a": "paragraph("The [1]" "Peritext"{1} " editor"{2})",
+}
+`;
+
+exports[`Peritext, DocNode > peritext/span-growing-behavior-with-concurrent-edits-merges-concurrent-bold-and-insertion-at-the-mark-boundary 1`] = `
+{
+  "a>b": "paragraph("The *" "Peritext*"{1} " editor")",
+  "b>a": "paragraph("The **" "Peritext"{1} " editor")",
+}
+`;

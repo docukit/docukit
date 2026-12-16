@@ -12,14 +12,22 @@ import type { UnsubscribeDocHandler } from "../server/handlers/unsubscribe.js";
  */
 
 // TO-DECIDE: should params in fn's be objects?
-export interface DocBinding<
+type DocBindingHistory<D extends object> =
+  | {
+      exportHistory(doc: D): unknown;
+      importHistory(doc: D, history: unknown): void;
+    }
+  | { exportHistory?: never; importHistory?: never };
+
+export type DocBinding<
   D extends object = object,
   S extends object = object,
   O extends object = object,
-> {
+> = {
   // method syntax is required to avoid type errors
   create(type: string, id?: string): { doc: D; docId: string };
-  deserialize(serializedDoc: S): D;
+  /** Loads a stored document. `docId` is the id it is stored with. */
+  deserialize(serializedDoc: S, docId: string): D;
   serialize(doc: D): S;
   onChange(
     doc: D,
@@ -27,7 +35,7 @@ export interface DocBinding<
   ): void;
   applyOperations(doc: D, operations: O, flags?: TransactionFlags): void;
   dispose(doc: D): void;
-}
+} & DocBindingHistory<D>;
 
 // Keep this local instead of importing from @docukit/docnode because DocNode is
 // an optional peer dependency of @docukit/docsync.
@@ -62,7 +70,17 @@ export type SyncRequest<S = unknown, O = unknown> = {
 
 /** Shared response for the sync event (server sends, client receives). */
 export type SyncResponse<S = unknown, O = unknown> = Result<
-  { docId: string; operations: O[]; serializedDoc: S | null; clock: number },
+  {
+    docId: string;
+    operations: O[];
+    serializedDoc: S | null;
+    clock: number;
+    /**
+     * The server has no copy of a doc the client already synced. Nothing was
+     * saved: the client must repeat the request with its `serializedDoc`.
+     */
+    needsSerializedDoc?: true;
+  },
   {
     type: "AuthorizationError" | "DatabaseError" | "ValidationError";
     message: string;

@@ -5,13 +5,16 @@ import {
   mergeOperations,
   type Operations,
   type TransactionFlags,
+  type UndoHistory,
 } from "@docukit/docnode";
 import {
+  applyInServerOrder,
   assertDoc,
   checkUndoManager,
   createTextDocWithUndo,
   emptyUpdate,
   humanReadableOperations,
+  nextNodeId,
   text,
   Text,
   TextExtension,
@@ -327,6 +330,218 @@ describe("undoManager", () => {
     });
   });
 
+  test("exportHistory and importHistory preserve undo, redo, and metadata", () => {
+    const source = createTextDocWithUndo();
+    let token = 0;
+    source.undoManager.onPush(({ meta }) => {
+      meta.set("selection", { token: token++ });
+    });
+
+    source.root.append(...text(source, "1"));
+    source.forceCommit();
+    source.root.append(...text(source, "2"));
+    source.forceCommit();
+    source.undoManager.undo();
+    assertDoc(source, ["1"]);
+
+    const history = source.undoManager.exportHistory();
+    expect(history.undoStack[0]?.meta).toStrictEqual({
+      selection: { token: 0 },
+    });
+    expect(history.redoStack[0]?.meta).toStrictEqual({
+      selection: { token: 2 },
+    });
+
+    const replacement = Doc.fromJSON(
+      {
+        id: source.root.id,
+        type: "root",
+        extensions: [TextExtension],
+        undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
+      },
+      source.toJSON({ unsafe: true }),
+    );
+    replacement.forceCommit();
+    replacement.undoManager.importHistory(history);
+
+    const restoredMetadata: unknown[] = [];
+    replacement.undoManager.onPop(({ meta }) => {
+      restoredMetadata.push(meta.get("selection"));
+    });
+
+    replacement.undoManager.redo();
+    assertDoc(replacement, ["1", "2"]);
+    replacement.undoManager.undo();
+    assertDoc(replacement, ["1"]);
+    replacement.undoManager.undo();
+    assertDoc(replacement, []);
+    expect(restoredMetadata).toStrictEqual([
+      { token: 2 },
+      undefined,
+      { token: 0 },
+    ]);
+  });
+
+  test("importHistory preserves the merge interval timestamp", () => {
+    withMockedDateNow((setNow) => {
+      const source = createTextDocWithUndo(10, 500);
+      setNow(1000);
+      source.root.append(...text(source, "a"));
+      source.forceCommit();
+
+      const history = source.undoManager.exportHistory();
+      expect(history.lastUpdate).toBe(1000);
+
+      const replacement = Doc.fromJSON(
+        {
+          id: source.root.id,
+          type: "root",
+          extensions: [TextExtension],
+          undoManager: { maxUndoSteps: 10, mergeInterval: 500 },
+        },
+        source.toJSON({ unsafe: true }),
+      );
+      replacement.forceCommit();
+      replacement.undoManager.importHistory(history);
+
+      setNow(1200);
+      replacement.root.append(...text(replacement, "b"));
+      replacement.forceCommit();
+      replacement.undoManager.undo();
+      assertDoc(replacement, []);
+    });
+  });
+
+  test("importHistory validates the history and document identity", () => {
+    const source = createTextDocWithUndo();
+    source.root.append(...text(source, "1"));
+    source.forceCommit();
+    const history = source.undoManager.exportHistory();
+
+    expect(() => source.undoManager.importHistory({})).toThrowError(
+      "Invalid undo history",
+    );
+
+    const otherDoc = createTextDocWithUndo();
+    expect(() => otherDoc.undoManager.importHistory(history)).toThrowError(
+      "Undo history belongs to a different document",
+    );
+  });
+
+  test("importHistory changes nothing when a stack does not decode", () => {
+    const doc = createTextDocWithUndo();
+    doc.root.append(...text(doc, "1"));
+    doc.forceCommit();
+    doc.root.append(...text(doc, "2"));
+    doc.forceCommit();
+    doc.undoManager.undo();
+    const before = doc.undoManager.exportHistory();
+    expect(before.undoStack).toHaveLength(1);
+    expect(before.redoStack).toHaveLength(1);
+    const broken: UndoHistory = {
+      ...before,
+      undoStack: [...before.undoStack, ...before.redoStack],
+      // A run of one node, which the format writes as a single entry.
+      redoStack: [{ operations: ["s.0", 0, [[1, "1text"]]], meta: {} }],
+    };
+    let error: unknown;
+    try {
+      doc.undoManager.importHistory(broken);
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toBeInstanceOf(TypeError);
+    expect(error).toHaveProperty("message", "Invalid undo history");
+    expect(error).toHaveProperty(
+      "cause.message",
+      expect.stringContaining("a run of 1 nodes"),
+    );
+    expect(doc.undoManager.exportHistory()).toStrictEqual(before);
+  });
+
+  test("exportHistory and importHistory clone move operations", () => {
+    const doc = createTextDocWithUndo();
+    const history: UndoHistory = {
+      ...doc.undoManager.exportHistory(),
+      undoStack: [{ operations: ["", 2, "start"], meta: {} }],
+    };
+
+    doc.undoManager.importHistory(history);
+
+    expect(doc.undoManager.exportHistory().undoStack).toStrictEqual(
+      history.undoStack,
+    );
+  });
+
+  test("importHistory rejects malformed exported history paths", () => {
+    const doc = createTextDocWithUndo();
+    const valid = doc.undoManager.exportHistory();
+    const withOperations = (operations: unknown): unknown => ({
+      ...valid,
+      undoStack: [{ operations, meta: {} }],
+    });
+
+    const malformedHistories: unknown[] = [
+      null,
+      [],
+      new Date(),
+      { ...valid, docId: 1 },
+      { ...valid, docType: 1 },
+      { ...valid, undoStack: null },
+      { ...valid, undoStack: [null] },
+      { ...valid, undoStack: [{ operations: [""], meta: [] }] },
+      { ...valid, redoStack: null },
+      { ...valid, lastUpdate: "now" },
+      { ...valid, lastUpdate: Number.NaN },
+      withOperations(null),
+      withOperations([]),
+      withOperations([[]]),
+      withOperations([1]),
+      withOperations(["", null]),
+      withOperations(["", [0]]),
+      withOperations(["", [0, {}, 0, 0, 0]]),
+      withOperations(["", [0, [null], 0, 0, 0]]),
+      withOperations(["", [0, [["id"]], 0, 0, 0]]),
+      withOperations(["", [0, [["id", 1]], 0, 0, 0]]),
+      withOperations(["", [0, [["id", "type", "2"]], 0, 0, 0]]),
+      withOperations(["", [0, [["id", "type"]], null, 0, 0]]),
+      withOperations(["", [0, [["id", "type"]], 0, 0.5, 0]]),
+      withOperations(["", [0, [["id", "type"]], 0, 0, 0, 0]]),
+      // One node, without the list.
+      withOperations(["", [0, null, "type"]]),
+      withOperations(["", [0, "id", 1]]),
+      withOperations(["", [0, "id", "type", 0, 0, null]]),
+      withOperations(["", [0, "id", "type", 0, 0, 0, 0]]),
+      withOperations(["", [1]]),
+      withOperations(["", [1, null, 0]]),
+      withOperations(["", [1, "start", 0, 0]]),
+      withOperations(["", [2]]),
+      withOperations(["", [2, "start", 0, 0, 0, null]]),
+      withOperations(["", [2, "start", 0, 0, 0, 0, 0]]),
+      withOperations(["", [4]]),
+      // One row without its brackets.
+      withOperations(["", 1]),
+      withOperations(["", 1, "start", 0, 0]),
+      withOperations(["", 3, "node", "value", "x"]),
+      // The state patch: node, key and value triples, the last row.
+      withOperations(["", [3, "node", "value"]]),
+      withOperations(["", [3, {}, "value", "x"]]),
+      withOperations(["", [3, "node", 1, "x"]]),
+      withOperations(["", [3, ["node"], "value", ["x"]]]),
+      withOperations(["", [3, ["node", 1.5], "value", ["x"]]]),
+      withOperations(["", [3, ["node", 2, 0], "value", ["x", "y"]]]),
+      withOperations(["", [3, [{}, 2], "value", ["x", "y"]]]),
+      withOperations(["", [3, ["node", 2], "value", "x"]]),
+      withOperations(["", [3, "node", "value", "x"], [1, "start"]]),
+    ];
+
+    for (const malformed of malformedHistories) {
+      expect(() => doc.undoManager.importHistory(malformed)).toThrowError(
+        "Invalid undo history",
+      );
+    }
+  });
+
   test("maxUndoSteps 0 disables undo history", () => {
     const doc = new Doc({ type: "root", extensions: [TextExtension] });
     const undoManager = doc.undoManager;
@@ -373,31 +588,26 @@ describe("undoManager", () => {
 
   test("mergeOperations combines operations without mutating inputs", () => {
     const first: Operations = [
-      [[1, "a", 0]],
-      { a: { value: "1" }, b: { value: "2" } },
+      "",
+      [1, "a"],
+      [3, "a", "value", "1", "b", "value", "2"],
     ];
     const second: Operations = [
-      [[2, "b", 0, 0, 0, 0]],
-      { b: { value: "3" }, c: { value: "4" } },
+      "",
+      [2, "b"],
+      [3, "b", "value", "3", "c", "value", "4"],
     ];
+    const copies = structuredClone([first, second]);
 
     const merged = mergeOperations(first, second);
 
     expect(merged).toStrictEqual([
-      [
-        [1, "a", 0],
-        [2, "b", 0, 0, 0, 0],
-      ],
-      { a: { value: "1" }, b: { value: "3" }, c: { value: "4" } },
+      "",
+      [1, "a"],
+      [2, "b"],
+      [3, "a", "value", "1", "b", "value", "3", "c", "value", "4"],
     ]);
-    expect(first).toStrictEqual([
-      [[1, "a", 0]],
-      { a: { value: "1" }, b: { value: "2" } },
-    ]);
-    expect(second).toStrictEqual([
-      [[2, "b", 0, 0, 0, 0]],
-      { b: { value: "3" }, c: { value: "4" } },
-    ]);
+    expect([first, second]).toStrictEqual(copies);
   });
 
   test("undo immediately after a pending local update still undoes that update", () => {
@@ -481,10 +691,10 @@ describe("undoManager", () => {
           ],
           diff: {
             deleted: {
-              "2": ["text", { value: '"2"' }],
-              "2.1": ["text", { value: '"2.1"' }],
-              "2.2": ["text", { value: '"2.2"' }],
-              "3": ["text", { value: '"3"' }],
+              "2": ["text", { value: "2" }],
+              "2.1": ["text", { value: "2.1" }],
+              "2.2": ["text", { value: "2.2" }],
+              "3": ["text", { value: "3" }],
             },
             inserted: new Set(["5.1", "5.2", "5.3"]),
             moved: new Set(),
@@ -534,7 +744,7 @@ describe("undoManager", () => {
             'UPDATE: {"1 CHANGED":{"value":"1"}}',
           ],
           diff: {
-            deleted: { "1 CHANGED": ["text", { value: '"1 CHANGED"' }] },
+            deleted: { "1 CHANGED": ["text", { value: "1 CHANGED" }] },
             inserted: new Set(),
             moved: new Set(),
             updated: new Set(),
@@ -797,6 +1007,98 @@ describe("applyOperations", () => {
     expect(flags).toStrictEqual([{ skipUndo: true }, {}]);
     assertDoc(doc, ["remote", "local"]);
   });
+
+  test("skips inserts of nodes that already exist and applies the rest", () => {
+    const doc = createTextDocWithUndo();
+    checkUndoManager(2, doc, () => {
+      const [existing] = text(doc, "existing");
+      const created = nextNodeId(doc);
+      doc.root.append(existing!);
+      doc.forceCommit();
+      doc.applyOperations([
+        "",
+        [
+          0,
+          [
+            [existing!.id, "text"],
+            [created, "text"],
+          ],
+        ],
+        [3, existing!.id, "value", "updated", created, "value", "created"],
+      ]);
+      assertDoc(doc, ["updated", "created"]);
+      expect(doc.getNodeById(existing!.id)).toBe(existing);
+    });
+  });
+
+  test("a batch whose inserts all exist still applies its state patch", () => {
+    const doc = createTextDocWithUndo();
+    checkUndoManager(2, doc, () => {
+      const [existing] = text(doc, "existing");
+      doc.root.append(existing!);
+      doc.forceCommit();
+      doc.applyOperations([
+        "",
+        [0, [[existing!.id, "text"]]],
+        [3, existing!.id, "value", "updated"],
+      ]);
+      assertDoc(doc, ["updated"]);
+    });
+  });
+
+  test("an operation that cannot be created still aborts the batch silently", () => {
+    const doc = createTextDocWithUndo();
+    const [existing] = text(doc, "existing");
+    doc.root.append(existing!);
+    doc.forceCommit();
+    const id = nextNodeId(doc);
+    expect(() =>
+      doc.applyOperations([
+        "",
+        [0, [[id, "unregistered"]]],
+        [3, existing!.id, "value", "updated"],
+      ]),
+    ).not.toThrow();
+    assertDoc(doc, ["existing"]);
+  });
+
+  test("an undo step made redundant by an excluded change is skipped without breaking history", () => {
+    const doc = createTextDocWithUndo();
+    const [trash, other] = text(doc, "Trash", "other");
+    doc.forceCommit(() => doc.root.append(trash!, other!), { skipUndo: true });
+    trash!.delete();
+    doc.forceCommit();
+    doc.forceCommit(() => doc.root.append(trash!), { skipUndo: true });
+    doc.undoManager.undo();
+    assertDoc(doc, ["other", "Trash"]);
+    expect(doc.undoManager.canUndo()).toBe(false);
+    expect(doc.undoManager.canRedo()).toBe(false);
+    other!.state.value.set("edited");
+    doc.forceCommit();
+    // The undo that changed nothing must not leave the manager in undo mode.
+    expect(doc.undoManager.canUndo()).toBe(true);
+    expect(doc.undoManager.canRedo()).toBe(false);
+    doc.undoManager.undo();
+    assertDoc(doc, ["other", "Trash"]);
+  });
+
+  test("a redo step made redundant by an excluded change is skipped without breaking history", () => {
+    const doc = createTextDocWithUndo();
+    const [node] = text(doc, "node");
+    doc.forceCommit(() => doc.root.append(node!), { skipUndo: true });
+    node!.delete();
+    doc.forceCommit();
+    doc.undoManager.undo();
+    assertDoc(doc, ["node"]);
+    doc.forceCommit(() => node!.delete(), { skipUndo: true });
+    doc.undoManager.redo();
+    assertDoc(doc, []);
+    expect(doc.undoManager.canRedo()).toBe(false);
+    doc.root.append(...text(doc, "next"));
+    doc.forceCommit();
+    expect(doc.undoManager.canUndo()).toBe(true);
+    expect(doc.undoManager.canRedo()).toBe(false);
+  });
 });
 
 describe("change", () => {
@@ -838,7 +1140,7 @@ describe("change", () => {
       assertMutation("15", () => node.to(node).copy(doc.root, "append"));
       assertMutation("16", () => node.to(node).move(doc.root, "append"));
       assertMutation("17", () => doc.forceCommit());
-      assertMutation("18", () => doc.applyOperations([[], {}]));
+      assertMutation("18", () => doc.applyOperations([""]));
     });
   });
 
@@ -1030,5 +1332,76 @@ describe("batching", () => {
     logOp.push("update2");
     await Promise.resolve();
     expect(logOp).toStrictEqual(["update1", "change", "update2", "change"]);
+  });
+});
+
+describe("a move whose anchors were deleted concurrently", () => {
+  const config = {
+    id: "01kc52hq510g6y44jhq0wqrjb3",
+    type: "root",
+    extensions: [TextExtension],
+  };
+  const initial = (...values: string[]) => {
+    const doc = new Doc(config);
+    doc.root.append(...text(doc, ...values));
+    doc.forceCommit();
+    return doc;
+  };
+  const byValue = (target: Doc, value: string) =>
+    target.root
+      .descendants()
+      .find((node) => node.is(Text) && node.state.value.get() === value)!;
+
+  test("lands before its next sibling when the previous one is gone", () => {
+    const { server, replicas } = applyInServerOrder(
+      config,
+      initial("1", "2", "3", "4").toJSON(),
+      (replica) => byValue(replica, "2").delete(),
+      (replica) => byValue(replica, "4").move(byValue(replica, "2"), "after"),
+    );
+    assertDoc(server, ["1", "4", "3"]);
+    for (const replica of replicas) assertDoc(replica, ["1", "4", "3"]);
+  });
+
+  test("lands at the end of the root when both neighbors are gone", () => {
+    const { server } = applyInServerOrder(
+      config,
+      initial("1", "2", "3", "4", "5").toJSON(),
+      (replica) => byValue(replica, "2").to(byValue(replica, "3")).delete(),
+      (replica) => byValue(replica, "1").move(byValue(replica, "2"), "after"),
+    );
+    assertDoc(server, ["4", "5", "1"]);
+  });
+
+  const withChildren = () => {
+    const doc = initial("1", "2");
+    byValue(doc, "1").append(...text(doc, "1.1", "1.2"));
+    doc.forceCommit();
+    return doc.toJSON();
+  };
+
+  test("deletes the range when its new parent is gone", () => {
+    const { server, replicas } = applyInServerOrder(
+      config,
+      withChildren(),
+      (replica) => byValue(replica, "1").delete(),
+      (replica) => byValue(replica, "2").move(byValue(replica, "1.1"), "after"),
+    );
+    assertDoc(server, []);
+    for (const replica of replicas) assertDoc(replica, []);
+  });
+
+  test("checks the parent before the siblings", () => {
+    // The previous sibling left the parent before the parent was deleted.
+    const { server } = applyInServerOrder(
+      config,
+      withChildren(),
+      (replica) => {
+        byValue(replica, "1.1").move(byValue(replica, "2"), "after");
+        byValue(replica, "1").delete();
+      },
+      (replica) => byValue(replica, "2").move(byValue(replica, "1.1"), "after"),
+    );
+    assertDoc(server, ["1.1"]);
   });
 });

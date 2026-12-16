@@ -1,0 +1,81 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`random histories, DocNode > seed 1 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 2 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 3 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 4 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 5 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 6 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 7 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 8 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 9 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 10 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 11 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 12 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 13 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 14 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 15 1`] = `"undone but still there Ta0_"`;
+
+exports[`random histories, DocNode > seed 16 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 17 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 18 1`] = `"lost Tb1_ Tc2_ Tb3_ Tc4_ Ta5_ Ta8_ Ta9_"`;
+
+exports[`random histories, DocNode > seed 19 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 20 1`] = `"lost Tc7_"`;
+
+exports[`random histories, DocNode > seed 21 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 22 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 23 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 24 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 25 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 26 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 27 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 28 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 29 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 30 1`] = `"lost Tb13_"`;
+
+exports[`random histories, DocNode > seed 31 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 32 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 33 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 34 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 35 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 36 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 37 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 38 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 39 1`] = `"ok"`;
+
+exports[`random histories, DocNode > seed 40 1`] = `"ok"`;

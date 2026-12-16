@@ -63,7 +63,7 @@ console.log(root2.type); // 'richtext-editor' -> The doc type is considered the 
 
 ## Node State
 
-Node `StateDefinitions` are declared inside `NodeDefinitions`. DocNode ships 3 built‑in `StateDefinitions` for common primitives: `string`, `number`, and `boolean`.
+Node `StateDefinitions` are declared inside `NodeDefinitions`. DocNode ships 3 built‑in `StateDefinitions` for common primitives: `string`, `number`, and `boolean`. If several people can edit the same string at once and you want their edits merged letter by letter, instead of the last `set` replacing the whole string, use [`text()`](/docs/nodes/text).
 
 ```ts
 import { string, number, boolean, defineNode, Doc } from "@docukit/docnode";
@@ -100,6 +100,15 @@ const [changedFoo, prevFoo] = node.state.foo.getPrev(); // [true, ""]
 const [changedBar, prevBar] = node.state.bar.getPrev(); // [true, 0]
 const [changedBaz, prevBaz] = node.state.baz.getPrev(); // [false, false]
 ```
+
+<Callout type="warning">
+  Treat state values as read-only. To change an object or an array, give
+  `set` a new one, for example
+  `node.state.items.set((items) => [...items, "new"])`. A change made in
+  place is not an operation, so it doesn't reach other clients or the undo
+  manager. In development and tests (when `NODE_ENV` is `development` or
+  `test`), state values are frozen so that this mistake throws.
+</Callout>
 
 In the two subpages of this page ([Custom State](/docs/nodes/custom-state) and [Schema Migrations](/docs/nodes/migrations)), we explain how you can define your own StateDefinitions and their methods. If `string`, `boolean`, and `number` are sufficient for your use cases and you don't need to migrate the state of a node from one version to another, you can skip that pages.
 

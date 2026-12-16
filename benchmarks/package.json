@@ -1,0 +1,20 @@
+{
+  "name": "docukit-benchmarks",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE.md",
+  "type": "module",
+  "description": "Timing and memory benchmarks (kevin-fair, lexical-fair). Checked by the repo tools; never run in CI.",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@docukit/docnode": "workspace:*",
+    "@docukit/docnode-lexical": "workspace:*",
+    "@lexical/y": "0.54.0",
+    "@y/y": "14.0.0-rc.29",
+    "docnode-tests": "workspace:*",
+    "esbuild": "0.27.2",
+    "lexical": "0.54.0",
+    "valibot": "^1.0.0"
+  }
+}

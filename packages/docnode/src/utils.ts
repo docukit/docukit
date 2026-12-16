@@ -1,14 +1,45 @@
 import type { Doc, DocNode } from "./main.js";
-import type { StateRecord } from "./types.js";
+import type {
+  Json,
+  NodeDefinition,
+  StateDefinition,
+  StateRecord,
+  TextEngine,
+} from "./types.js";
+
+/**
+ * The engine of each definition `text()` made (see `text.ts`): a document
+ * reaches texts only through it, so that `text.ts` is bundled only with
+ * `text()`.
+ */
+export const textEngines = new WeakMap<StateDefinition, TextEngine>();
 
 // lowercase ulid
 export const ULID_REGEX = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 
+/**
+ * A node type: its `type`, the keys it declares in `state`, and optionally
+ * the definition of every other key (`additionalState`).
+ */
 export function defineNode<
   T extends string,
   S extends StateRecord,
->(nodeDefinition: { type: T; state?: S }) {
-  return { state: {} as S, ...nodeDefinition };
+  A extends StateDefinition,
+>(nodeDefinition: {
+  type: T;
+  state?: S;
+  additionalState: A;
+}): NodeDefinition<T, S> & { additionalState: A };
+export function defineNode<
+  T extends string,
+  S extends StateRecord,
+>(nodeDefinition: { type: T; state?: S }): NodeDefinition<T, S>;
+export function defineNode(nodeDefinition: {
+  type: string;
+  state?: StateRecord;
+  additionalState?: StateDefinition;
+}) {
+  return { state: {}, ...nodeDefinition };
 }
 
 export function detachRange(startNode: DocNode, endNode: DocNode) {
@@ -19,6 +50,25 @@ export function detachRange(startNode: DocNode, endNode: DocNode) {
   else oldParent["_set"]("first", endNode.next);
   if (oldNext) oldNext["_set"]("prev", oldPrev);
   else oldParent["_set"]("last", startNode.prev);
+}
+
+/**
+ * Throws if `id` is a key that every object inherits, like `__proto__` or
+ * `toString`: node ids are keys of plain objects, such as state patches.
+ */
+export function ownId(id: string) {
+  if (id in Object.prototype)
+    throw new Error(`Invalid node id: '${id}' is a key that every object has.`);
+  return id;
+}
+
+/** Like `ownId`, for the state keys of a state patch. */
+export function ownKey(key: string) {
+  if (key in Object.prototype)
+    throw new Error(
+      `Invalid state key: '${key}' is a key that every object has.`,
+    );
+  return key;
 }
 
 /**
@@ -58,12 +108,11 @@ export function withTransaction(
   const isNewTx = doc["_lifeCycleStage"] === "idle";
   if (isNewTx) {
     doc["_lifeCycleStage"] = "update";
-    queueMicrotask(() => {
-      // A forceCommit can put the stage into idle mode and there is no need to commit again.
-      if (doc["_lifeCycleStage"] === "update") doc.forceCommit();
-    });
+    queueMicrotask(doc["_commitTask"]);
   }
 
+  // What changes the document next builds on the record of a load.
+  if (doc["_unrecordedLoad"]) doc["_recordLoad"]();
   try {
     return fn();
   } catch (errorInUpdate) {
@@ -75,4 +124,67 @@ export function withTransaction(
     }
     if (!isApplyOperations) throw errorInUpdate;
   }
+}
+
+const isList = (json: Json): json is readonly Json[] => Array.isArray(json);
+
+/**
+ * Whether state values are frozen, as Yjs does in development
+ * (`ContentAny.js`): stored documents and the live state share objects, so a
+ * value changed in place, instead of with `set`, would change the document
+ * without an operation. Freezing makes that throw in development and tests.
+ * In production, or when `NODE_ENV` is not set, it costs nothing.
+ *
+ * `process.env.NODE_ENV` is written literally so that bundlers replace it.
+ */
+const FREEZE = isDevelopmentOrTest();
+
+function isDevelopmentOrTest() {
+  try {
+    const env = process.env.NODE_ENV;
+    return env === "development" || env === "test";
+  } catch {
+    // No `process` (a browser without a bundler that replaces it).
+    /* v8 ignore next -- @preserve */
+    return false;
+  }
+}
+
+/** Freezes `value` and the plain objects and lists in it (see `FREEZE`). */
+export function freezeInDev<V>(value: V): V {
+  /* v8 ignore if -- @preserve */
+  if (!FREEZE) return value;
+  deepFreeze(value);
+  return value;
+}
+
+function deepFreeze(value: unknown) {
+  if (typeof value !== "object" || !value || Object.isFrozen(value)) return;
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== Array.prototype) return;
+  Object.freeze(value);
+  for (const key in value) {
+    const item: unknown = Reflect.get(value, key);
+    deepFreeze(item);
+  }
+}
+
+/** Whether two JSON values are equal. */
+export function equalJson(a: Json | undefined, b: Json | undefined): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || !a) return false;
+  if (typeof b !== "object" || !b) return false;
+  if (isList(a)) {
+    if (!isList(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!equalJson(a[i], b[i])) return false;
+    return true;
+  }
+  if (isList(b)) return false;
+  let count = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(b, key) || !equalJson(a[key], b[key])) return false;
+    count++;
+  }
+  for (const _ in b) count--;
+  return count === 0;
 }

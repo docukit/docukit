@@ -47,21 +47,22 @@
 - Do your best to ensure that `await tick()` uses the default value of 3ms, or 10ms in some suites. If a longer wait time is required anywhere, it's a sign that there's something that needs optimization.
 - The pattern for exporting private APIs is to use class methods and properties prefixed with `private`. TypeScript allows access to these from outside the class using bracket notation. If you don't recognize the method, you may need to change it to `protected` in your source code. Never export top-level internal modules, nor use assertions to cast an internal property.
   - **IMPORTANT**: When writing tests that need to access internal class properties, ALWAYS change those properties from `private` to `protected` in the source code. Then use bracket notation (e.g., `instance["_property"]`) in tests WITHOUT any type assertions (`as`, `as any`, `as unknown as`). Never use type assertions to access private/internal properties - change them to `protected` instead.
-  - **Accepted exception:** `@docukit/docnode-lexical` may export `_INTERNAL_setupUndoManager` for tests that need to validate the undo binding without mounting React.
+  - **Accepted exception:** `@docukit/docnode-lexical/internal` may export `_INTERNAL_setupUndoManager` for tests that need to validate the undo binding without mounting React.
 
 ## TypeScript Rules
 
 - **NEVER add `any` (or `as any`, `as unknown as ...`, etc.) without first stopping, presenting every alternative you can think of, and waiting for explicit approval.** This applies to both implementation code and tests, to both new code and edits to existing code, and to both function signatures (including generic defaults like `<T = any>`) and local values. If TS inference is failing, the right move is to surface the problem and the trade-offs — not to silence it with `any`. Even if the existing code already used `any`, do not preserve it without asking.
 - Use TypeScript inference as much as possible. Do not add explicit return types, object shape types, or wrapper aliases when the inferred type is clear and stable from the implementation.
-- Never call a function with an explicit type parameter. Let TypeScript infer it. For example, write `createQueryResultReducer(...)`, not `createQueryResultReducer<Data>(...)`.
+- For DocuKit functions and APIs whose implementation we control, never call a function with an explicit type parameter. Let TypeScript infer it. For example, write `createQueryResultReducer(...)`, not `createQueryResultReducer<Data>(...)`.
   - Accepted exception: `serverProvider` factory calls may use explicit type parameters when TypeScript cannot infer the serialized document and operation types from context.
+  - This restriction does not apply to external libraries. Explicit type parameters such as `openDB<DocNodeIDB<S, O>>(...)` are allowed; do not replace them with more complex variable annotations just to avoid type parameters.
 
 ## Export Rules
 
 - Do not export types only because implementation code uses them internally.
 - Export a type only when it is used by public docs, public tests, or a real user-facing API.
 - Export as little runtime API as possible. Internal helpers should stay internal.
-- If a rare test needs a complex internal runtime helper, export it with the `_INTERNAL_` prefix and add a JSDoc `@internal` note on the source symbol.
+- If a rare test (or another DocuKit package) needs a complex internal runtime helper, export it from the package's `/internal` entry point (`src/exports/internal.ts`), never from its main entry, with the `_INTERNAL_` prefix and a JSDoc `@internal` note on the source symbol.
 
 ## Critical Rules for Agents
 

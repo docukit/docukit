@@ -1,0 +1,103 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`battery, DocNode > battery/bold-and-unbold-overlap, fails today 1`] = `
+{
+  "a>b": "paragraph("The fox jumped."{1})",
+  "b>a": "paragraph("The fox jumped."{1})",
+}
+`;
+
+exports[`battery, DocNode > battery/bold-in-paragraph-joined-with-previous 1`] = `
+{
+  "a>b": "paragraph("one two ")",
+  "b>a": "paragraph("one two three four")",
+}
+`;
+
+exports[`battery, DocNode > battery/bold-in-tail-while-enter 1`] = `
+{
+  "a>b": "paragraph("one " "three"{1} " four") / paragraph("two ")",
+  "b>a": "paragraph("one ") / paragraph("two three four")",
+}
+`;
+
+exports[`battery, DocNode > battery/create-link-while-typing-at-edges 1`] = `
+{
+  "a>b>c": "paragraph("see the " link<https://x>("cats") " now")",
+  "a>c>b": "paragraph("see the " link<https://x>("cats") " now")",
+  "b>a>c": "paragraph("see the " link<https://x>("cats") " now")",
+  "b>c>a": "paragraph("see the " link<https://x>("cats") " now")",
+  "c>a>b": "paragraph("see the " link<https://x>("cats") " now")",
+  "c>b>a": "paragraph("see the " link<https://x>("cats") " now")",
+}
+`;
+
+exports[`battery, DocNode > battery/link-keeps-range-when-paragraph-bolded, fails today 1`] = `
+{
+  "a>b": "paragraph("see "{1} link<https://x>("link") " here")",
+  "b>a": "paragraph("see "{1} link<https://x>("link") " here")",
+}
+`;
+
+exports[`battery, DocNode > battery/text-typed-at-the-cut 1`] = `
+{
+  "a>b": "paragraph("Hello NEW") / paragraph("world")",
+  "b>a": "paragraph("Hello NEW") / paragraph("world")",
+}
+`;
+
+exports[`battery, DocNode > battery/two-enters-different-places 1`] = `
+{
+  "a>b": "paragraph("one ") / paragraph() / paragraph("two three")",
+  "b>a": "paragraph("one ") / paragraph("two ") / paragraph("three")",
+}
+`;
+
+exports[`battery, DocNode > battery/two-overlapping-bolds, fails today 1`] = `
+{
+  "a>b": "paragraph("The fox"{1} " jumped.")",
+  "b>a": "paragraph("The " "fox jumped."{1})",
+}
+`;
+
+exports[`battery, DocNode > battery/two-words-formatted 1`] = `
+{
+  "a>b": "paragraph("one " "two"{1} " three four")",
+  "b>a": "paragraph("one " "two"{1} " three " "four"{2})",
+}
+`;
+
+exports[`battery, DocNode > battery/unbold-and-italic-overlap, fails today 1`] = `
+{
+  "a>b": "paragraph("abcde" "fgh"{1})",
+  "b>a": "paragraph("abc"{1} "defgh"{3})",
+}
+`;
+
+exports[`battery, DocNode > battery/undo-delete-does-not-revive-peer-delete 1`] = `
+{
+  "a>b": "paragraph("abcd")",
+  "b>a": "paragraph("acbd")",
+}
+`;
+
+exports[`battery, DocNode > battery/undo-delete-restores-in-place 1`] = `
+{
+  "a>b": "paragraph("abcZd")",
+  "b>a": "paragraph("abcZd")",
+}
+`;
+
+exports[`battery, DocNode > battery/undo-insert-keeps-peer-typing-around 1`] = `
+{
+  "a>b": "paragraph("ab")",
+  "b>a": "paragraph("ab")",
+}
+`;
+
+exports[`battery, DocNode > battery/undo-redo-only-own 1`] = `
+{
+  "a>b": "paragraph("aXbYc")",
+  "b>a": "paragraph("aXbYc")",
+}
+`;

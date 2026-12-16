@@ -1,5 +1,15 @@
 {
   "extends": "ultimate-tooling/bundler/dom",
-  "exclude": ["packages", "docs", "playwright", "tests", "examples"],
-  "compilerOptions": { "exactOptionalPropertyTypes": true }
+  "exclude": [
+    "packages",
+    "docs",
+    "playwright",
+    "tests",
+    "examples",
+    "benchmarks"
+  ],
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "exactOptionalPropertyTypes": true
+  }
 }

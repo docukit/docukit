@@ -1,5 +1,5 @@
 import type { DocSyncClient } from "../../index.js";
-import { dispatchDocQueryConnected } from "../../utils/dispatchDocQueryAction.js";
+import { dispatchAllDocQueriesConnected } from "../../utils/dispatchDocQueryAction.js";
 import { handleSync } from "../clientInitiated/sync/sync.js";
 
 export function handleConnect<
@@ -8,27 +8,24 @@ export function handleConnect<
   O extends object = object,
 >({ client }: { client: DocSyncClient<D, S, O> }): void {
   client["_socket"].on("connect", () => {
+    delete client["_connectionAttempt"];
+    client["_connectionError"] = undefined;
+    client["_connectionFetchStatus"] = "fetching";
+    // Resume every loaded query before notifying connect listeners or awaiting
+    // local flushes. Otherwise old subscriptions can still report `paused`
+    // while subscriptions created by a connect listener report `fetching`.
+    dispatchAllDocQueriesConnected(client);
     client["_events"].emit("connect");
     void (async () => {
-      const syncedDocIds = new Set<string>();
+      // Persist every pending batch first so the syncs below push it. A doc
+      // whose sync is already running just gets a rerun; nothing starts twice.
       await Promise.all(
-        [...client["_localOpsBatchState"].keys()].map(async (docId) => {
-          const didFlush = await client["_flushLocalOperations"](docId, {
-            sync: false,
-          });
-          if (didFlush) {
-            syncedDocIds.add(docId);
-            void handleSync(client, docId);
-          }
-        }),
+        [...client["_localOpsBatchState"].keys()].map((docId) =>
+          client["_flushLocalOperations"](docId, { sync: false }),
+        ),
       );
-
       for (const docId of client["_docsCache"].keys()) {
-        dispatchDocQueryConnected(client, docId);
-        const pushStatus = client["_pushStatusByDocId"].get(docId) ?? "idle";
-        if (!syncedDocIds.has(docId) && pushStatus === "idle") {
-          void handleSync(client, docId);
-        }
+        void handleSync(client, docId);
       }
     })();
   });

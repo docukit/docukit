@@ -1,0 +1,105 @@
+---
+title: Text
+description: The text() state, a string whose letters keep their place when several people edit it.
+---
+
+## A string that several people can edit
+
+`string()` replaces its whole value on every `set`. If two people edit the same title at once, the last `set` wins and the other edit is lost.
+
+`text()` is a string whose letters have ids. An edit says where it goes by naming the letters around it, so the edits of two people both stay, each where it was made.
+
+```ts
+import { Doc, defineNode, text } from "@docukit/docnode";
+
+const Paragraph = defineNode({ type: "paragraph", state: { body: text() } });
+
+const doc = new Doc({ extensions: [{ nodes: [Paragraph] }] });
+const p = doc.createNode(Paragraph);
+doc.root.append(p);
+
+p.state.body.insert(0, "Hello world");
+p.state.body.delete(5, 6); // "Hello"
+p.state.body.get(); // "Hello"
+p.state.body.length; // 5
+```
+
+A text starts empty, and it takes no default value. It is plain text: formatting such as bold goes on nodes.
+
+## Methods
+
+| Method                                       | What it does                                                                                          |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `get()`                                      | The text.                                                                                             |
+| `insert(index, text)`                        | Inserts `text` before the letter at `index`.                                                          |
+| `delete(index, length)`                      | Deletes `length` letters from `index`.                                                                |
+| `set(value)`                                 | Replaces the text with `value` (a string, or a function of the current text), with the smallest edit. |
+| `length`                                     | The length of the text, without building the string.                                                  |
+| `moveTo(index, length, target, targetIndex)` | Moves letters to another text of the document, or inside this one (see below).                        |
+| `idAt(index)`                                | The id of the letter at `index`, to keep a place such as a cursor (see below).                        |
+| `changes()`                                  | What changed in the text in this transaction (see below).                                             |
+| `getPrev()`                                  | `[changed, text]`: the text at the start of the transaction, like `getPrev` of other states.          |
+
+Indexes and lengths count like `string.length` and `slice`: most letters count as 1, and an emoji such as `👍` counts as 2. Unlike `slice`, an edit cannot cut an emoji in half: it throws.
+
+### `set`
+
+`set` keeps the start and the end that the old and the new text share, and only edits the part between them. It suits an `<input>` or any place where you only have the new value:
+
+```ts
+p.state.body.set("Hello!"); // inserts "!" at 5
+p.state.body.set((prev) => prev.toUpperCase());
+```
+
+When the text repeats letters, the same new value can come from edits in different places: typing `a` into `aa` gives `aaa` whether the new letter went first, second or last. `set` puts it after the shared start. Other people's edits follow letters, so if you know where the edit was, call `insert` and `delete` instead.
+
+## Moving letters
+
+Enter in the middle of a paragraph moves the letters after the cursor into a new paragraph. Backspace at the start of a paragraph moves all its letters to the end of the one before. Deleting and inserting them again would give them new ids, and the edits that other people make to them at the same time would be lost. `moveTo` moves them and keeps their ids:
+
+```ts
+// Enter at 5 in "Hello world": " world" goes to a new paragraph.
+const next = doc.createNode(Paragraph);
+p.insertAfter(next);
+p.state.body.moveTo(5, 6, next.state.body, 0);
+```
+
+`targetIndex` counts in the target after the letters leave. Both nodes must be in the document.
+
+## Keeping a cursor in place
+
+If you save a cursor as an index, it ends up in the wrong place when someone types before it. Save the id of a letter instead, and find the letter again later:
+
+```ts
+// The cursor is after "Hello".
+const id = p.state.body.idAt(4);
+
+// Later, after other people's edits:
+const letter = doc.getLetterById(id);
+if (letter) setCursor(letter.node, letter.index + 1);
+```
+
+This also works if the letter moves to another text. If it was deleted, `getLetterById` returns `undefined`.
+
+## What changed
+
+In a [normalize or change event](/docs/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docs/operations-and-diff#diff). `changes()` says what changed in the transaction, whether the change was local, remote or an undo. It is a delta, the format of [Quill](https://quilljs.com/docs/delta): from the start of the text, letters kept (`retain`), inserted and deleted.
+
+```ts
+// "Hello world" became "Oh, Hello!" in one transaction.
+p.state.body.changes();
+// [{ insert: "Oh, " }, { retain: 5 }, { insert: "!" }, { delete: 6 }]
+
+doc.onChange(({ diff }) => {
+  for (const id of diff.updated) {
+    const node = doc.getNodeById(id);
+    if (node?.is(Paragraph)) applyToEditor(node.state.body.changes());
+  }
+});
+```
+
+Several edits of one transaction come as one delta: letters typed one after the other are one `insert`, and letters typed and deleted in the same transaction are left out.
+
+An editor binding can apply these edits instead of comparing the old and the new string, which cannot tell where an edit went when letters repeat.
+
+`getPrev()` gives the text at the start of the transaction. Like [`getPrev` of other states](/docs/nodes#node-state), it can only be used with nodes in `diff.updated`.

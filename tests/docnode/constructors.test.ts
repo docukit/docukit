@@ -13,8 +13,10 @@ import type {
   DefaultStateMethods,
   JsonDoc,
 } from "@docukit/docnode";
+import { ulid } from "ulid";
 import {
   checkUndoManager,
+  DOCNODE_ID,
   TestNode,
   Text,
   TextExtension,
@@ -42,7 +44,7 @@ describe("types", () => {
       [
         string,
         "test",
-        { string?: string; number?: string; boolean?: string; date?: string },
+        { string?: Json; number?: Json; boolean?: Json; date?: Json },
       ]
     >();
   });
@@ -52,17 +54,30 @@ describe("types", () => {
     // but most people don't use it because it's not included in 'strict'
     // for historical reasons
     expectTypeOf<
-      ["1", "text", { value: "1" }, undefined]
+      ["text", { value: "1" }, undefined]
     >().not.toMatchTypeOf<JsonDoc>();
 
-    expectTypeOf<["1", "text", { value: "1" }]>().toMatchTypeOf<JsonDoc>();
+    expectTypeOf<["text", { value: "1" }]>().toMatchTypeOf<JsonDoc>();
+
+    expectTypeOf<["text", { value: "1" }, []]>().not.toMatchTypeOf<JsonDoc>();
 
     expectTypeOf<
-      ["1", "text", { value: "1" }, []]
+      ["text", { value: 1 }, [["text", "value"]], [0], [1, 0], [1]]
     >().not.toMatchTypeOf<JsonDoc>();
 
+    // The other nodes as columns, with state values as plain JSON.
     expectTypeOf<
-      ["1", "text", { value: "1" }, [["2", "text", { value: "2" }]]]
+      [
+        "text",
+        { value: 1 },
+        [["text", "value"]],
+        "-",
+        "1-",
+        "1",
+        ["2"],
+        "-0s",
+        "-,-,3",
+      ]
     >().toMatchTypeOf<JsonDoc>();
   });
 
@@ -149,7 +164,11 @@ describe("types", () => {
         expect(node.state.counter.get().counter).toBe(2);
         const json = doc.toJSON({ unsafe: true });
         const doc2 = Doc.fromJSON(
-          { type: "root", extensions: [{ nodes: [CounterNode] }] },
+          {
+            id: doc.root.id,
+            type: "root",
+            extensions: [{ nodes: [CounterNode] }],
+          },
           json,
         );
         const node2 = doc2.root.first as DocNode<typeof CounterNode>;
@@ -414,5 +433,39 @@ describe("createNode", () => {
     const doc = new Doc({ type: "root", extensions: [TextExtension] });
     // @ts-expect-error - private constructor
     new DocNode(doc, "text");
+  });
+
+  test("ids keep their time part when the root was created in the future", () => {
+    // The root comes from another device whose clock is one minute ahead.
+    const rootId = ulid(Date.now() + 60_000).toLowerCase();
+    const doc = new Doc({
+      type: "root",
+      id: rootId,
+      extensions: [TextExtension],
+    });
+    const node = doc.createNode(Text);
+    doc.root.append(node);
+    expect(node.id).toMatch(DOCNODE_ID("[\\w-]+"));
+  });
+  test("a node has no id until it is inserted", () => {
+    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const node = doc.createNode(Text);
+    expect(() => node.id).toThrowError(
+      "A node of type 'text' has no id until it is inserted into the document.",
+    );
+    doc.root.append(node);
+    expect(node.id).toMatch(DOCNODE_ID());
+  });
+
+  test("a subtree takes its ids when inserted, the parent before its children", () => {
+    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const [child1, child2, parent] = [1, 2, 3].map(() => doc.createNode(Text));
+    parent!.append(child1!, child2!);
+    child1!.insertAfter(doc.createNode(Text));
+    doc.root.append(parent!);
+    const clocks = [parent!, child1!, child1!.next!, child2!].map(
+      (node) => node.id.split(".")[1],
+    );
+    expect(clocks).toStrictEqual(["-", "0", "1", "2"]);
   });
 });

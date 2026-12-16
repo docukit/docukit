@@ -59,6 +59,19 @@ describe("state", () => {
     expect(node.state.value.get()).toBe("hello");
   });
 
+  test("state methods can be called on their own", () => {
+    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    checkUndoManager(2, doc, () => {
+      const node = doc.createNode(Text);
+      doc.root.append(node);
+      doc.forceCommit();
+      const { get, set, getPrev } = node.state.value;
+      set("hello");
+      expect(get()).toBe("hello");
+      expect(getPrev()).toStrictEqual([true, ""]);
+    });
+  });
+
   test("default value is not JSON serializable", () => {
     const MyNode = defineNode({
       type: "myNode",
@@ -80,7 +93,7 @@ describe("state", () => {
       assertJson(doc, ["root", {}, [["myNode", { value: '"20"' }]]]);
       const json = doc.toJSON({ unsafe: true });
       const doc2 = Doc.fromJSON(
-        { type: "root", extensions: [{ nodes: [MyNode] }] },
+        { id: doc.root.id, type: "root", extensions: [{ nodes: [MyNode] }] },
         json,
       );
       const node2 = doc2.root.first as DocNode<typeof MyNode>;
@@ -91,7 +104,7 @@ describe("state", () => {
       assertJson(doc, ["root", {}, [["myNode", {}]]]);
       const json2 = doc.toJSON({ unsafe: true });
       const doc3 = Doc.fromJSON(
-        { type: "root", extensions: [{ nodes: [MyNode] }] },
+        { id: doc.root.id, type: "root", extensions: [{ nodes: [MyNode] }] },
         json2,
       );
       const node3 = doc3.root.first as DocNode<typeof MyNode>;
@@ -211,7 +224,7 @@ describe("getState", () => {
     const nodeX = doc.createNode(TestNode);
     doc.root.append(nodeX);
     // 1. Default state
-    expect(nodeX["_state"]).toStrictEqual({});
+    expect({ ...nodeX["_state"] }).toStrictEqual({});
     expect(nodeX.state.string.get()).toStrictEqual("");
     expect(nodeX.state.number.get()).toStrictEqual(0);
     expect(nodeX.state.boolean.get()).toStrictEqual(false);
@@ -220,7 +233,7 @@ describe("getState", () => {
     // 2. After setting state
     nodeX.state.string.set("foo");
     expect(nodeX.state.string.get()).toStrictEqual("foo");
-    expect(nodeX["_state"]).toStrictEqual({ string: "foo" });
+    expect({ ...nodeX["_state"] }).toStrictEqual({ string: "foo" });
 
     // 3. After setting state to default
     expect(nodeX.state.string.set(""));
@@ -228,7 +241,7 @@ describe("getState", () => {
     // The next line is debatable. But the reason we don't query the default
     // value in setState is because it should be done in toJSON anyway, and
     // therefore this should be faster (although at a memory cost).
-    expect(nodeX["_state"]).toStrictEqual({ string: "" }); // instead of {} ?
+    expect({ ...nodeX["_state"] }).toStrictEqual({ string: "" }); // instead of {} ?
   });
 });
 
@@ -404,7 +417,7 @@ test("setState should update patchState only if the node is inserted", () => {
     // setting state for a node that is not attached yet
     emptyUpdate(doc, () => {
       node.state.value.set("1");
-      expect(doc["_operations"][1]).toStrictEqual({});
+      expect(doc["_operations"][1]).toStrictEqual(new Map());
     });
 
     // attaching a node with existing state
@@ -412,9 +425,9 @@ test("setState should update patchState only if the node is inserted", () => {
       doc,
       () => {
         doc.root.append(node);
-        expect(doc["_operations"][1]).toStrictEqual({
-          [node.id]: { value: '"1"' },
-        });
+        expect(doc["_operations"][1]).toStrictEqual(
+          new Map([[node.id, { value: "1" }]]),
+        );
       },
       (changeEvent) => {
         expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
@@ -438,9 +451,9 @@ test("setState should update patchState only if the node is inserted", () => {
       doc,
       () => {
         node.state.value.set("2");
-        expect(doc["_operations"][1]).toStrictEqual({
-          [node.id]: { value: '"2"' },
-        });
+        expect(doc["_operations"][1]).toStrictEqual(
+          new Map([[node.id, { value: "2" }]]),
+        );
       },
       (changeEvent) => {
         expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
@@ -600,7 +613,11 @@ describe("setState", () => {
       assertJson(doc, ["root", {}, [["myNode2", { value: '"undefined"' }]]]);
       const json = doc.toJSON({ unsafe: true });
       const doc2 = Doc.fromJSON(
-        { type: "root", extensions: [{ nodes: [MyNode, MyNode2] }] },
+        {
+          id: doc.root.id,
+          type: "root",
+          extensions: [{ nodes: [MyNode, MyNode2] }],
+        },
         json,
       );
       const node3 = doc2.root.first as DocNode<typeof MyNode2>;
@@ -614,14 +631,14 @@ describe("setState", () => {
     let node: DocNode<typeof Text>;
     checkUndoManager(3, doc, () => {
       node = doc.createNode(Text);
-      expect(node["_state"]).toStrictEqual({});
+      expect({ ...node["_state"] }).toStrictEqual({});
       expect(node.state.value.get()).toStrictEqual("");
       doc.root.append(node);
 
       doc.forceCommit();
       assertJson(doc, ["root", {}, [["text", {}]]]);
       node.state.value.set("foo");
-      expect(node["_state"]).toStrictEqual({ value: "foo" });
+      expect({ ...node["_state"] }).toStrictEqual({ value: "foo" });
       expect(node.state.value.get()).toStrictEqual("foo");
 
       doc.forceCommit();
@@ -630,7 +647,7 @@ describe("setState", () => {
       // The next line is debatable. But the reason we don't query the default
       // value in setState is because it should be done in toJSON anyway, and
       // therefore this should be faster (although at a memory cost).
-      expect(node["_state"]).toStrictEqual({ value: "" });
+      expect({ ...node["_state"] }).toStrictEqual({ value: "" });
       expect(node.state.value.get()).toStrictEqual("");
       assertJson(doc, ["root", {}, [["text", {}]]]);
     });
@@ -718,13 +735,13 @@ describe("setState", () => {
               deleted: {},
               inserted: new Set(),
               moved: new Set(),
-              updated: new Set(['{"string":"\\"bar\\""}']),
+              updated: new Set(['{"string":"bar"}']),
             },
             inverseOperations: [
-              'UPDATE: {"{\\"string\\":\\"\\\\\\"bar\\\\\\"\\"}":{"string":""}}',
+              'UPDATE: {"{\\"string\\":\\"bar\\"}":{"string":""}}',
             ],
             operations: [
-              'UPDATE: {"{\\"string\\":\\"\\\\\\"bar\\\\\\"\\"}":{"string":"bar"}}',
+              'UPDATE: {"{\\"string\\":\\"bar\\"}":{"string":"bar"}}',
             ],
           });
         },

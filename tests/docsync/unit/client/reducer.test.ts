@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { _INTERNAL_createReducer as createReducer } from "@docukit/docsync/client";
+import { _INTERNAL_createReducer as createReducer } from "@docukit/docsync/internal";
 
 type State = { count: number };
 

@@ -5,11 +5,13 @@ import {
   assertDoc,
   init,
   assertJson,
-  prettifyJson,
   TextExtension,
   TestExtension,
   TestNode,
   checkUndoManager,
+  packed,
+  readable,
+  storedTexts,
 } from "./utils.js";
 import {
   Doc,
@@ -20,6 +22,22 @@ import {
 } from "@docukit/docnode";
 import { test, expect, describe } from "vitest";
 import * as v from "valibot";
+
+const ROOT_ID = "01kdjkhm2wkfkcw7xkjdjrd1cc";
+
+/** A stored document of one text node "1", readable. */
+const storedText = () => {
+  const stored = readable(storedTexts(ROOT_ID, ["1"], ["1"]));
+  if (stored.length === 2) throw new Error("The document has a node");
+  return stored;
+};
+
+/** `storedText()`, with its node of `type` instead. */
+const storedWithType = (type: [name: string, ...keys: string[]]) => {
+  const stored = storedText();
+  stored[2] = [type];
+  return packed(stored);
+};
 
 describe.todo("toJSON", () => {});
 describe.todo("fromJSON", () => {});
@@ -58,7 +76,8 @@ describe("json serialization", () => {
     const node1 = doc.createNode(X);
     doc.root.append(node1);
     const json = node1.toJSON();
-    expect(prettifyJson(json)).toStrictEqual(["X", {}]);
+    const [, ...rest] = json;
+    expect(rest).toStrictEqual(["X", {}]);
   });
 
   test("DocNode.toJSON() - default state should not be included - non primitive value", () => {
@@ -89,7 +108,7 @@ describe("json serialization", () => {
       assertJson(doc, ["root", {}, [["X", {}]]]);
       const json2 = doc.toJSON({ unsafe: true });
       const doc2 = Doc.fromJSON(
-        { type: "root", extensions: [{ nodes: [X] }] },
+        { id: doc.root.id, type: "root", extensions: [{ nodes: [X] }] },
         json2,
       );
       const node2 = doc2.root.first as DocNode<typeof X>;
@@ -125,38 +144,26 @@ describe("json serialization", () => {
   });
 
   test("fromJSON", () => {
-    const doc = Doc.fromJSON({ type: "root", extensions: [TextExtension] }, [
-      "01kdjkhm2wkfkcw7xkjdjrd1cc",
-      "root",
-      {},
-      [
-        ["1", "text", { value: '"1"' }],
-        [
-          "2",
-          "text",
-          { value: '"2"' },
-          [
-            ["2.1", "text", { value: '"2.1"' }],
-            ["2.2", "text", { value: '"2.2"' }],
-          ],
-        ],
-        ["3", "text", { value: '"3"' }],
-        ["4", "text", { value: '"4"' }],
-      ],
-    ]);
+    const stored = new Doc({ type: "root", extensions: [TextExtension] });
+    const [one, two, three, four] = text(stored, "1", "2", "3", "4");
+    two!.append(...text(stored, "2.1", "2.2"));
+    stored.root.append(one!, two!, three!, four!);
+    stored.forceCommit();
+    const doc = Doc.fromJSON(
+      { id: stored.root.id, type: "root", extensions: [TextExtension] },
+      stored.toJSON(),
+    );
     assertDoc(doc, ["1", "2", "__2.1", "__2.2", "3", "4"]);
   });
 
   test("fromJSON with invalid state should not be imported", () => {
-    const doc = Doc.fromJSON({ type: "root", extensions: [TextExtension] }, [
-      "01kdjkhm2wkfkcw7xkjdjrd1cc",
-      "root",
-      {},
-      [
-        // value is a number here, but it should be a string
-        ["1", "text", { value: "1" }],
-      ],
-    ]);
+    const stored = storedText();
+    // value is a number here, but it should be a string
+    stored[6] = [1];
+    const doc = Doc.fromJSON(
+      { id: ROOT_ID, type: "root", extensions: [TextExtension] },
+      packed(stored),
+    );
     const node = doc.root.first as DocNode<typeof Text>;
     expect(node.state.value.get()).toStrictEqual("");
     assertJson(doc, ["root", {}, [["text", {}]]]);
@@ -173,7 +180,7 @@ describe("json serialization", () => {
       expect(rest).toStrictEqual(["test", {}]);
       assertJson(doc, ["root", {}, [["test", {}]]]);
       const doc2 = Doc.fromJSON(
-        { type: "root", extensions: [TestExtension] },
+        { id: doc.root.id, type: "root", extensions: [TestExtension] },
         doc.toJSON({ unsafe: true }),
       );
       const node2 = doc2.root.first as DocNode<typeof TestNode>;
@@ -183,10 +190,10 @@ describe("json serialization", () => {
       // setting value to true
       node.state.boolean.set(true);
       const [_id2, ...rest2] = node.toJSON();
-      expect(rest2).toStrictEqual(["test", { boolean: "1" }]);
+      expect(rest2).toStrictEqual(["test", { boolean: 1 }]);
       assertJson(doc, ["root", {}, [["test", { boolean: "1" }]]]);
       const doc3 = Doc.fromJSON(
-        { type: "root", extensions: [TestExtension] },
+        { id: doc.root.id, type: "root", extensions: [TestExtension] },
         doc.toJSON({ unsafe: true }),
       );
       const node3 = doc3.root.first as DocNode<typeof TestNode>;
@@ -197,12 +204,10 @@ describe("json serialization", () => {
 
   test("fromJSON contains a node that is not registered should throw", () => {
     expect(() =>
-      Doc.fromJSON({ type: "root", extensions: [TextExtension] }, [
-        "01kdjkhm2wkfkcw7xkjdjrd1cc",
-        "root",
-        {},
-        [["1", "node-not-registered", { value: '"1"' }]],
-      ]),
+      Doc.fromJSON(
+        { id: ROOT_ID, type: "root", extensions: [TextExtension] },
+        storedWithType(["node-not-registered", "value"]),
+      ),
     ).toThrowError(
       "Attempted to create a node of type 'node-not-registered' that was not registered.",
     );
@@ -210,46 +215,31 @@ describe("json serialization", () => {
 
   test("fromJSON contains a state that is not registered should throw", () => {
     expect(() =>
-      Doc.fromJSON({ type: "root", extensions: [TextExtension] }, [
-        "01kdjkhm2wkfkcw7xkjdjrd1cc",
-        "root",
-        {},
-        [["1", "text", { notRegistered: '"1"' }]],
-      ]),
+      Doc.fromJSON(
+        { id: ROOT_ID, type: "root", extensions: [TextExtension] },
+        storedWithType(["text", "notRegistered"]),
+      ),
     ).toThrowError(
       "Attempted to create a node of type 'text' with a state that is not registered: notRegistered",
     );
   });
 
-  test("fromJSON with config.id that does not match root node id should throw", () => {
-    const jsonWithId = "01kcfhzz66v3393xhggx6aeb6t";
-    const configId = "01jjjjjjjjjjjjjjjjjjjjjjjj";
-
-    expect(() =>
-      Doc.fromJSON(
-        { type: "root", extensions: [TextExtension], id: configId },
-        [jsonWithId, "root", {}],
-      ),
-    ).toThrowError(
-      `Attempted to create a document with id '${configId}' that does not match the root node id '${jsonWithId}'.`,
-    );
-  });
-
-  test("fromJSON with matching config.id and root node id should succeed", () => {
+  test("an empty document is stored without its id and loads with the given one", () => {
     const id = "01kcfhzz66v3393xhggx6aeb6t";
-
     const doc = Doc.fromJSON(
       { type: "root", extensions: [TextExtension], id },
-      [id, "root", {}],
+      ["root", {}],
     );
-
+    doc.forceCommit();
     expect(doc.root.id).toBe(id);
+    expect(doc.toJSON()).toStrictEqual(["root", {}]);
   });
 
   test("fromJSON with custom nodeIdGenerator with extractTime validates only root", () => {
     const baseTime = Date.now();
     const doc = Doc.fromJSON(
       {
+        id: `ts-${baseTime}`,
         type: "root",
         extensions: [TextExtension],
         nodeIdGenerator: {
@@ -258,15 +248,7 @@ describe("json serialization", () => {
           extractTime: (id) => parseInt(id.split("-")[1]!, 10),
         },
       },
-      [
-        `ts-${baseTime}`,
-        "root",
-        {},
-        [
-          ["compact-1", "text", { value: '"1"' }],
-          ["compact-2", "text", { value: '"2"' }],
-        ],
-      ],
+      storedTexts(`ts-${baseTime}`, ["compact-1", "compact-2"], ["1", "2"]),
     );
     expect(doc.root.id).toBe(`ts-${baseTime}`);
     assertDoc(doc, ["1", "2"]);
@@ -277,6 +259,7 @@ describe("json serialization", () => {
     expect(() =>
       Doc.fromJSON(
         {
+          id: "bad-root",
           type: "root",
           extensions: [TextExtension],
           nodeIdGenerator: {
@@ -285,7 +268,7 @@ describe("json serialization", () => {
             extractTime: (id) => parseInt(id.split("-")[1]!, 10),
           },
         },
-        ["bad-root", "root", {}],
+        ["root", {}],
       ),
     ).toThrowError("Invalid document id: bad-root.");
   });
@@ -293,6 +276,7 @@ describe("json serialization", () => {
   test("fromJSON with custom nodeIdGenerator without extractTime validates all nodes", () => {
     const doc = Doc.fromJSON(
       {
+        id: "ok-root",
         type: "root",
         extensions: [TextExtension],
         nodeIdGenerator: {
@@ -300,15 +284,7 @@ describe("json serialization", () => {
           validate: (id) => id.startsWith("ok-"),
         },
       },
-      [
-        "ok-root",
-        "root",
-        {},
-        [
-          ["ok-1", "text", { value: '"1"' }],
-          ["ok-2", "text", { value: '"2"' }],
-        ],
-      ],
+      storedTexts("ok-root", ["ok-1", "ok-2"], ["1", "2"]),
     );
     expect(doc.root.id).toBe("ok-root");
     assertDoc(doc, ["1", "2"]);
@@ -318,6 +294,7 @@ describe("json serialization", () => {
     expect(() =>
       Doc.fromJSON(
         {
+          id: "ok-root",
           type: "root",
           extensions: [TextExtension],
           nodeIdGenerator: {
@@ -325,7 +302,7 @@ describe("json serialization", () => {
             validate: (id) => id.startsWith("ok-"),
           },
         },
-        ["ok-root", "root", {}, [["bad-child", "text", { value: '"1"' }]]],
+        storedTexts("ok-root", ["bad-child"], ["1"]),
       ),
     ).toThrowError("Invalid node id: bad-child.");
   });

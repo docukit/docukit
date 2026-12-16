@@ -353,8 +353,8 @@ server.onSyncRequest((event) => {
     },
     "res.serializedDoc": {
       description:
-        "Full document snapshot (if squashing occurred). Present on success.",
-      type: "S",
+        "The server's document, sent when the client has no copy of it or is behind it. Otherwise null. Present on success.",
+      type: "S | null",
     },
     "res.clock": {
       description: "New clock value. Present on success.",

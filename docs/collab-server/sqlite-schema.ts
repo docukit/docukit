@@ -6,8 +6,18 @@ import {
   text,
 } from "drizzle-orm/sqlite-core";
 
+/**
+ * The tables of each DocNode stored format. When the format changes, bump it:
+ * the demo starts with empty tables and drops the old ones (see `sqlite-db.ts`).
+ * Its documents are demos that expire anyway, so they are not migrated.
+ */
+export const TABLES = {
+  documents: "documents_v2",
+  operations: "operations_v2",
+};
+
 export const documents = sqliteTable(
-  "documents",
+  TABLES.documents,
   {
     docId: text("doc_id").notNull().primaryKey(),
     doc: text("doc").notNull(),
@@ -15,11 +25,11 @@ export const documents = sqliteTable(
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
-  (table) => [index("documents_updated_at_idx").on(table.updatedAt)],
+  (table) => [index(`${TABLES.documents}_updated_at_idx`).on(table.updatedAt)],
 );
 
 export const operations = sqliteTable(
-  "operations",
+  TABLES.operations,
   {
     docId: text("doc_id").notNull(),
     clock: integer("clock").notNull(),
@@ -28,7 +38,7 @@ export const operations = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.docId, table.clock] }),
-    index("operations_doc_clock_idx").on(table.docId, table.clock),
-    index("operations_created_at_idx").on(table.createdAt),
+    index(`${TABLES.operations}_doc_clock_idx`).on(table.docId, table.clock),
+    index(`${TABLES.operations}_created_at_idx`).on(table.createdAt),
   ],
 );

@@ -78,7 +78,8 @@ describe("main.ts coverage", () => {
   });
 
   test("empty applyOperations throws during strict mode second normalize pass", () => {
-    const emptyOperations: Operations = [[], {}];
+    // Only a head: a batch with nothing in it.
+    const emptyOperations: Operations = [""];
     const TestExtension: Extension = {
       nodes: [Text],
       register: (doc) => {
@@ -165,7 +166,7 @@ describe("undoManager.ts coverage", () => {
     let popCount = 0;
 
     expect(undoManager.isEnabled).toBe(false);
-    expect(doc["_changeListeners"].size).toBe(0);
+    expect(doc["_undoListener"]).toBeUndefined();
 
     const removePushListener = undoManager.onPush(() => {
       pushCount++;
@@ -202,7 +203,9 @@ describe("undoManager.ts coverage", () => {
     const doc = createTextDocWithUndo(2);
     const undoManager = doc.undoManager;
     expect(undoManager.isEnabled).toBe(true);
-    expect(doc["_changeListeners"].size).toBe(1);
+    // It listens apart from the change listeners (see `_recordLoad`).
+    expect(doc["_undoListener"]).toBeDefined();
+    expect(doc["_changeListeners"].size).toBe(0);
 
     doc.root.append(...text(doc, "1"));
     doc.forceCommit();
@@ -287,6 +290,7 @@ describe("undoManager.ts coverage", () => {
 
     const doc = Doc.fromJSON(
       {
+        id: source.root.id,
         type: "root",
         extensions: [TextExtension],
         undoManager: { maxUndoSteps: 10 },
@@ -315,6 +319,7 @@ describe("undoManager.ts coverage", () => {
 
     const doc = Doc.fromJSON(
       {
+        id: source.root.id,
         type: "root",
         extensions: [TextExtension],
         undoManager: { maxUndoSteps: 10 },
@@ -347,6 +352,7 @@ describe("undoManager.ts coverage", () => {
 
     const doc = Doc.fromJSON(
       {
+        id: source.root.id,
         type: "root",
         extensions: [TextExtension],
         undoManager: { maxUndoSteps: 10 },
@@ -407,9 +413,13 @@ describe("operations.ts coverage", () => {
 
   test("move operation with missing range endpoints is ignored", () => {
     const doc = new Doc({ type: "root", extensions: [TextExtension] });
-    const operations: Operations = [[[2, "missing-start", 0, 0, 0, 0]], {}];
+    const operations: Operations = ["", [2, "missing-start", 0, 0, 0, 0]];
 
     expect(() => doc.applyOperations(operations)).not.toThrow();
+    const node = doc.createNode(Text);
+    doc.root.append(node);
+    doc.applyOperations(["", [2, node.id, "missing-end", 0, 0, 0]]);
+    expect(doc.root.first).toBe(node);
   });
 });
 

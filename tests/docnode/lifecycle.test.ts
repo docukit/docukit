@@ -7,6 +7,7 @@ import {
   assertError,
   updateAndListen,
   humanReadableOperations,
+  nextNodeId,
 } from "./utils.js";
 import { Doc, defineNode, type Extension } from "@docukit/docnode";
 
@@ -695,13 +696,11 @@ describe("onNormalize edge cases", () => {
 describe("applyOperations", () => {
   test("applyOperations triggers events with manual operations", () => {
     const doc = new Doc({ type: "root", extensions: [TextExtension] });
-    const nodeId = doc["_nodeIdGenerator"](doc);
+    const nodeId = nextNodeId(doc);
 
     checkUndoManager(1, doc, () => {
-      doc.applyOperations([
-        [[0, [[nodeId, "text"]], 0, 0, 0]],
-        { [nodeId]: { value: '"test"' } },
-      ]);
+      // The head is the node's id: `1` is that node.
+      doc.applyOperations([nodeId, [0, "text"], [3, 1, "value", "test"]]);
     });
     assertDoc(doc, ["test"]);
   });
@@ -762,5 +761,52 @@ describe("dispose", () => {
     expect(() => {
       doc.root.append(node);
     }).toThrowError("You can't trigger an update inside a disposed stage");
+  });
+});
+
+describe("change event", () => {
+  // Listeners may copy, serialize or inspect the event: its shape is public.
+  test("is a plain object with the same own properties", () => {
+    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    updateAndListen(
+      doc,
+      () => doc.root.append(doc.createNode(Text)),
+      (event) => {
+        expect(Object.getPrototypeOf(event)).toBe(Object.prototype);
+        expect(Reflect.ownKeys(event)).toStrictEqual([
+          "operations",
+          "inverseOperations",
+          "diff",
+          "flags",
+        ]);
+        const { operations, inverseOperations, ...data } =
+          Object.getOwnPropertyDescriptors(event);
+        for (const getter of [operations, inverseOperations]) {
+          expect(typeof getter.get).toBe("function");
+          expect({ ...getter, get: undefined }).toStrictEqual({
+            get: undefined,
+            set: undefined,
+            enumerable: true,
+            configurable: true,
+          });
+          // It writes its batch once, and works on its own.
+          expect(getter.get?.call(undefined)).toBe(getter.get?.call(event));
+        }
+        const value = { writable: true, enumerable: true, configurable: true };
+        expect(data).toStrictEqual({
+          diff: { ...value, value: doc["_diff"] },
+          flags: { ...value, value: doc["_transactionFlags"] },
+        });
+
+        const copy = {
+          operations: event.operations,
+          inverseOperations: event.inverseOperations,
+          diff: event.diff,
+          flags: event.flags,
+        };
+        expect({ ...event }).toStrictEqual(copy);
+        expect(JSON.stringify(event)).toBe(JSON.stringify(copy));
+      },
+    );
   });
 });

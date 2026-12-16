@@ -1,0 +1,17 @@
+---
+title: Internal reports
+description: Working notes for the people who maintain DocuKit. They are not documentation.
+---
+
+These pages are for DocuKit's authors and maintainers. They hold the goals, measurements and decisions of
+each version while it is being built: what we compare against, what counts as winning, and what we decided
+not to do. They change often, and nothing here is a promise about the libraries.
+
+If you use DocuKit, read the [documentation](/docnode) instead.
+
+| Report             | What                                                                          |
+| ------------------ | ----------------------------------------------------------------------------- |
+| [v0.5.0](./v0.5.0) | DocNode from scratch: trees, text and Lexical against Yjs, and how we measure |
+
+The measurements themselves live in the repo: `tests/docnode/benchmarks/`, `tests/docnode-lexical/benchmarks/`
+(sizes and correctness, checked in CI) and `benchmarks/` (time and memory, run by hand).

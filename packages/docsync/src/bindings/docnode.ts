@@ -21,11 +21,11 @@ export const DocNodeBinding = (docConfigs: DocConfig[]) => {
       return { doc, docId: doc.root.id };
     },
     serialize: (doc) => doc.toJSON({ unsafe: true }),
-    deserialize: (serializedDoc) => {
-      const type = serializedDoc[1];
+    deserialize: (serializedDoc, docId) => {
+      const type = serializedDoc[0];
       const docConfig = docConfigsMap.get(type);
       if (!docConfig) throw new Error(`Unknown type: ${type}`);
-      const doc = Doc.fromJSON(docConfig, serializedDoc);
+      const doc = Doc.fromJSON({ ...docConfig, id: docId }, serializedDoc);
       doc.forceCommit();
       return doc;
     },
@@ -35,6 +35,10 @@ export const DocNodeBinding = (docConfigs: DocConfig[]) => {
     ) => doc.onChange(cb),
     applyOperations: (doc, operations, flags) => {
       doc.applyOperations(operations, flags);
+    },
+    exportHistory: (doc) => doc.undoManager.exportHistory(),
+    importHistory: (doc, history) => {
+      doc.undoManager.importHistory(history);
     },
     dispose: (doc) => doc.dispose(),
   });

@@ -16,6 +16,7 @@ import {
   TextExtension,
   DOCNODE_ID,
   checkUndoManager,
+  nextNodeId,
 } from "./utils.js";
 
 describe("accessors & getters", () => {
@@ -41,7 +42,7 @@ describe("accessors & getters", () => {
         spy.mockRestore();
         let id!: string;
         for (let i = 0; i <= ms; i++) {
-          id = doc["_nodeIdGenerator"](doc);
+          id = nextNodeId(doc);
           if (i === 0) expect(id).toMatch(DOCNODE_ID(value, "-"));
         }
         expect(id).toMatch(DOCNODE_ID(value, value));
@@ -68,6 +69,7 @@ describe("accessors & getters", () => {
       });
       expect(doc.root.id).toBe("custom-0");
       const node = doc.createNode(Text);
+      doc.root.append(node);
       expect(node.id).toBe("custom-1");
     });
 
@@ -85,7 +87,8 @@ describe("accessors & getters", () => {
       });
       expect(doc.root.id).toBe(`ts-${baseTime}-0`);
       const node = doc.createNode(Text);
-      // Non-root uses nodeIdFactory (compact IDs), not generate
+      doc.root.append(node);
+      // Non-root uses NodeIds (compact IDs), not generate
       expect(node.id).toMatch(DOCNODE_ID());
     });
 
@@ -970,7 +973,7 @@ test("DocNode.doc is readonly and not enumerable", () => {
   const { root } = doc;
   expect(root.doc).toBe(doc);
   expect(Object.keys(root)).toStrictEqual([
-    "id",
+    "_id",
     "type",
     "_state",
     "parent",
@@ -978,11 +981,24 @@ test("DocNode.doc is readonly and not enumerable", () => {
     "next",
     "first",
     "last",
+    "_session",
+    "_clock",
   ]);
   const newDoc = new Doc({ type: "root", extensions: [TextExtension] });
   // @ts-expect-error - readonly
   const fn = () => (root.doc = newDoc);
-  expect(fn).toThrowError(
-    "Cannot assign to read only property 'doc' of object '#<DocNode>'",
-  );
+  expect(fn).toThrowError(TypeError);
+  expect(root.doc).toBe(doc);
+});
+
+test("a node can be read through a Proxy (as Vue, MobX or Valtio wrap it)", () => {
+  const doc = new Doc({ type: "root", extensions: [TextExtension] });
+  checkUndoManager(1, doc, () => {
+    const node = doc.createNode(Text);
+    doc.root.append(node);
+    const proxy = new Proxy(node, {});
+    expect(proxy.doc).toBe(doc);
+    proxy.state.value.set("hello");
+    expect(proxy.state.value.get()).toBe("hello");
+  });
 });

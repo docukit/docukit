@@ -1,11 +1,13 @@
 import { openDB, type DBSchema } from "idb";
 import type { SerializedDocPayload } from "../../shared/types.js";
+import { VERSION } from "../../shared/version.js";
 import type { ClientProvider, Identity } from "../types.js";
 
 interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
   docs: {
     key: string; // docId
     value: SerializedDocPayload<S>;
+    indexes: { clock_idx: number };
   };
   operations: {
     key: number;
@@ -21,11 +23,11 @@ export function indexedDBProvider<S extends object, O extends object>(
   identity: Identity,
 ): ClientProvider<S, O> {
   // Each user gets their own database for isolation and performance.
-  const dbName = `docsync-${identity.userId}`;
+  const dbName = `docsync:v${VERSION}:${identity.userId}`;
   const dbPromise = openDB<DocNodeIDB<S, O>>(dbName, 1, {
     upgrade(db) {
-      if (db.objectStoreNames.contains("docs")) return;
-      db.createObjectStore("docs", { keyPath: "docId" });
+      const docs = db.createObjectStore("docs", { keyPath: "docId" });
+      docs.createIndex("clock_idx", "clock");
       const operationsStore = db.createObjectStore("operations", {
         autoIncrement: true,
       });
@@ -42,6 +44,21 @@ export function indexedDBProvider<S extends object, O extends object>(
 
       try {
         const result = await callback({
+          async listClocks(arg) {
+            const wanted = arg?.docIds && new Set(arg.docIds);
+            const clocks: Array<{ docId: string; clock: number }> = [];
+            let cursor = await tx
+              .objectStore("docs")
+              .index("clock_idx")
+              .openKeyCursor();
+            while (cursor) {
+              if (!wanted || wanted.has(cursor.primaryKey))
+                clocks.push({ docId: cursor.primaryKey, clock: cursor.key });
+              cursor = await cursor.continue();
+            }
+            return clocks;
+          },
+
           async getSerializedDoc({ docId }) {
             const store = tx.objectStore("docs");
             return await store.get(docId);
@@ -56,8 +73,18 @@ export function indexedDBProvider<S extends object, O extends object>(
             // TODO: maybe I should add a docbinding.mergeOperations call here?
             const store = tx.objectStore("operations");
             const index = store.index("docId_idx");
-            const result = await index.getAll(docId);
-            return result.map((r) => r.operations);
+            // A cursor reads each batch together with the key the store gave
+            // it, so the id always belongs to the operations next to it.
+            const batches = [];
+            let cursor = await index.openCursor(IDBKeyRange.only(docId));
+            while (cursor) {
+              batches.push({
+                id: cursor.primaryKey,
+                operations: cursor.value.operations,
+              });
+              cursor = await cursor.continue();
+            }
+            return batches;
           },
 
           async saveOperations({ docId, operations }) {
@@ -65,17 +92,9 @@ export function indexedDBProvider<S extends object, O extends object>(
             await store.add({ operations, docId });
           },
 
-          async deleteOperations({ docId, count }) {
-            if (count <= 0) return;
+          async deleteOperations({ ids }) {
             const store = tx.objectStore("operations");
-            const index = store.index("docId_idx");
-            let cursor = await index.openCursor(IDBKeyRange.only(docId));
-            let deletedCount = 0;
-            while (cursor && deletedCount < count) {
-              await cursor.delete();
-              deletedCount++;
-              cursor = await cursor.continue();
-            }
+            await Promise.all(ids.map((id) => store.delete(id)));
           },
         });
         await tx.done;

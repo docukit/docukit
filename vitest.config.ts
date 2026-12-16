@@ -1,18 +1,55 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import type { Plugin } from "vite";
 import { defineConfig, type TestProjectConfiguration } from "vitest/config";
+import type { BrowserConfigOptions } from "vitest/node";
 import { playwright } from "@vitest/browser-playwright";
 import react from "@vitejs/plugin-react";
+
+declare global {
+  /** Set by tests/docsync/int/globalSetup.ts. */
+  var __DOCSYNC_FORGET_SERVER_DOC__: ((docId: string) => void) | undefined;
+}
 
 // In development: resolve to source files for faster testing without building
 // In CI: use dist files to test what actually gets published
 // see https://nx.dev/docs/technologies/test-tools/vitest/guides/testing-without-building-dependencies
 const resolveConfig = !process.env.CI ? { conditions: ["vitest"] } : {};
 
+/**
+ * The packages from npm that tests/compat converts from (the `-v041`
+ * aliases) load their published files: their `vitest` condition points to
+ * source files that npm does not have. Vitest runs them itself
+ * (`server.deps.inline`), so that this also resolves the DocuKit packages
+ * they import.
+ */
+const PUBLISHED = "/node_modules/.pnpm/@docukit+";
+const publishedDocukit: Plugin = {
+  name: "published-docukit",
+  enforce: "pre",
+  resolveId(source, importer) {
+    if (!importer || !source.startsWith("@docukit/")) return null;
+    const published = source.endsWith("-v041") || importer.includes(PUBLISHED);
+    return published ? createRequire(importer).resolve(source) : null;
+  },
+  // Without their source maps, which point to the same missing files.
+  load(id) {
+    return id.includes(PUBLISHED) ? readFileSync(id, "utf8") : null;
+  },
+};
+
 // Expose globalThis.gc() in node test workers.
 process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, "--expose-gc"]
   .filter(Boolean)
   .join(" ");
 
-const browserExclude = ["**/.context/**", "**/node_modules/**", "**/dist/**"];
+// benchmarks/: timing scripts that never run as tests, and their work folders (DocuKit checkouts with tests of their own).
+const browserExclude = [
+  "**/.context/**",
+  "**/node_modules/**",
+  "**/dist/**",
+  "benchmarks/**",
+];
 
 const nodeExclude = [
   "**/.context/**",
@@ -21,12 +58,18 @@ const nodeExclude = [
   "**/*.ui.test.ts",
   "**/node_modules",
   "**/dist",
+  "benchmarks/**",
 ];
 
 const project = (
   name: string,
   browser: boolean,
-  options?: { include?: string[]; exclude?: string[]; globalSetup?: string[] },
+  options?: {
+    include?: string[];
+    exclude?: string[];
+    globalSetup?: string[];
+    commands?: BrowserConfigOptions["commands"];
+  },
 ): TestProjectConfiguration => ({
   extends: true, // Extends root config to include resolve.conditions
   plugins: [react()],
@@ -60,15 +103,18 @@ const project = (
         launchOptions: { args: ["--js-flags=--expose-gc"] },
       }),
       instances: [{ browser: "chromium" }],
+      ...(options?.commands ? { commands: options.commands } : {}),
     },
   },
 });
 
 export default defineConfig({
+  plugins: [publishedDocukit],
   resolve: resolveConfig,
   // SSR mode is used by Vitest for Node environment tests
   ssr: { resolve: resolveConfig },
   test: {
+    server: { deps: { inline: [/\/node_modules\/\.pnpm\/@docukit\+/] } },
     // Global timeouts - prevent tests from hanging indefinitely
     // Node tests should be fast (2s max)
     testTimeout: 2000, // 2 seconds max per test
@@ -96,6 +142,15 @@ export default defineConfig({
           "tests/docsync2-react/**",
         ],
         globalSetup: ["./tests/docsync/int/globalSetup.ts"],
+        commands: {
+          // Set by the DocSync globalSetup, which runs in this same process.
+          forgetServerDoc: (_context, docId: string) => {
+            const forgetServerDoc = globalThis.__DOCSYNC_FORGET_SERVER_DOC__;
+            if (!forgetServerDoc)
+              throw new Error("DocSync test server is down");
+            forgetServerDoc(docId);
+          },
+        },
       }),
       project("browser-docsync2", true, {
         include: [

@@ -1,3 +1,5 @@
+import { expect, vi } from "vitest";
+
 import { DocNodeBinding } from "@docukit/docsync/docnode";
 import { DocSyncServer, inMemoryServerProvider } from "@docukit/docsync/server";
 import {
@@ -7,6 +9,29 @@ import {
 } from "@docukit/docsync/client";
 import { Doc, type JsonDoc, type Operations } from "@docukit/docnode";
 import { testDocConfig } from "../../int/utils.js";
+
+vi.mock(
+  process.env.CI
+    ? "../../../../packages/docsync/dist/src/client/utils/localIdentity.js"
+    : "../../../../packages/docsync/src/client/utils/localIdentity.js",
+  () => ({
+    readLocalMetadata: () => {
+      const userId = localStorage.getItem("docsync:localUserId");
+      return Promise.resolve({
+        deviceId: localStorage.getItem("docsync:deviceId") ?? "test-device",
+        identity: userId ? { userId } : undefined,
+      });
+    },
+    saveLocalIdentity: ({ userId }: { userId: string }) => {
+      localStorage.setItem("docsync:localUserId", userId);
+      return Promise.resolve();
+    },
+    clearLocalIdentity: () => {
+      localStorage.removeItem("docsync:localUserId");
+      return Promise.resolve();
+    },
+  }),
+);
 
 type TestClient = DocSyncClient<Doc, JsonDoc, Operations>;
 
@@ -33,20 +58,24 @@ const createMockDocSyncClient = (serverOverrides?: {
   if (serverOverrides?.localUserId !== undefined) {
     storage.set("docsync:localUserId", serverOverrides.localUserId);
   }
-  globalThis.localStorage = {
-    clear: () => storage.clear(),
-    getItem: (key) => storage.get(key) ?? null,
-    key: (index) => Array.from(storage.keys())[index] ?? null,
-    get length() {
-      return storage.size;
-    },
-    removeItem: (key) => {
-      storage.delete(key);
-    },
-    setItem: (key, value) => {
-      storage.set(key, value);
-    },
-  } satisfies Storage;
+  // Node 25+ defines a read-only `localStorage` global: assigning it throws.
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      clear: () => storage.clear(),
+      getItem: (key) => storage.get(key) ?? null,
+      key: (index) => Array.from(storage.keys())[index] ?? null,
+      get length() {
+        return storage.size;
+      },
+      removeItem: (key) => {
+        storage.delete(key);
+      },
+      setItem: (key, value) => {
+        storage.set(key, value);
+      },
+    } satisfies Storage,
+  });
 
   return new DocSyncClient({
     server: {
@@ -75,11 +104,13 @@ export const createTestClientProvider = (): ClientProvider<
     }),
 });
 
-const createServer = (port = BASE_PORT) => {
+type TestServerProvider = ReturnType<typeof inMemoryServerProvider>;
+
+const createServer = (port: number, provider: TestServerProvider) => {
   return new DocSyncServer({
     docBinding: DocNodeBinding([testDocConfig]),
     port,
-    provider: inMemoryServerProvider(),
+    provider,
     authenticate: ({ token }) => {
       if (token?.startsWith("valid-")) {
         return { userId: token.replace("valid-", "") };
@@ -88,12 +119,69 @@ const createServer = (port = BASE_PORT) => {
   });
 };
 
+/**
+ * The real in-memory provider, with transactions that can be held open after
+ * they read the log. This forces interleavings a socket cannot produce on
+ * demand, without replacing any storage behaviour.
+ */
+export const createHoldableProvider = () => {
+  const inner = inMemoryServerProvider();
+  const holds = new Map<number, number>();
+  const pendingChecks = new Set<() => void>();
+  let requested = 0;
+
+  const requestedAtLeast = (count: number) =>
+    new Promise<void>((resolve) => {
+      const check = () => {
+        if (requested < count) return;
+        pendingChecks.delete(check);
+        resolve();
+      };
+      pendingChecks.add(check);
+      check();
+    });
+
+  const provider: TestServerProvider = {
+    transaction: (options, callback) => {
+      const number = ++requested;
+      pendingChecks.forEach((check) => {
+        check();
+      });
+      const until = holds.get(number);
+      return inner.transaction(options, (ctx) =>
+        callback({
+          ...ctx,
+          getOperations: async (args) => {
+            const batches = await ctx.getOperations(args);
+            if (until !== undefined) await requestedAtLeast(until);
+            return batches;
+          },
+        }),
+      );
+    },
+  };
+
+  return {
+    provider,
+    /**
+     * Counting from this call, holds the given `transaction` open until `until`
+     * transactions have been requested. Queued ones count, so nothing deadlocks.
+     */
+    hold: (...entries: { transaction: number; until: number }[]) => {
+      for (const { transaction, until } of entries) {
+        holds.set(requested + transaction, requested + until);
+      }
+    },
+  };
+};
+
 export async function testWrapper(
   serverOverrides: {
     url?: string;
     auth?: ClientAuthConfig;
     port?: number;
     localUserId?: string;
+    provider?: TestServerProvider;
   },
   fn: (args: {
     server: DocSyncServer;
@@ -101,11 +189,23 @@ export async function testWrapper(
     waitForConnect: () => Promise<void>;
     waitForError: () => Promise<Error>;
     sync: (payload: SyncPayloadInput) => Promise<SyncResponse>;
+    /** Sends `count` operations to the server, one sync per operation. */
+    syncOperations: (docId: string, count: number) => Promise<void>;
+    /** Stores a snapshot at clock 0, then `count` operations after it. */
+    seedDocument: (docId: string, count: number) => Promise<JsonDoc>;
+    /** What the server has stored for the document. */
+    storedState: (
+      docId: string,
+    ) => Promise<{
+      snapshot: { serializedDoc: JsonDoc; clock: number } | undefined;
+      batches: Operations[][];
+    }>;
     socket: TestClient["_socket"];
   }) => Promise<void>,
 ) {
   const port = serverOverrides.port ?? BASE_PORT;
-  const server = createServer(port);
+  const provider = serverOverrides.provider ?? inMemoryServerProvider();
+  const server = createServer(port, provider);
   const client = createMockDocSyncClient({
     ...serverOverrides,
     url: serverOverrides.url ?? `ws://localhost:${port}`,
@@ -125,7 +225,44 @@ export async function testWrapper(
       socket.emit("sync", s(payload), resolve);
     });
 
-  await fn({ server, client, waitForConnect, waitForError, socket, sync });
+  const syncOperations = async (docId: string, count: number) => {
+    for (let clock = 0; clock < count; clock++) {
+      const res = await sync({
+        docId,
+        operations: [createTestOperation()],
+        clock,
+      });
+      expect(res).toMatchObject({ data: { clock: clock + 1 } });
+    }
+  };
+
+  const seedDocument = async (docId: string, count: number) => {
+    const docBinding = DocNodeBinding([testDocConfig]);
+    const serializedDoc = docBinding.serialize(
+      docBinding.create("test", docId).doc,
+    );
+    await sync({ docId, serializedDoc, clock: 0 });
+    await syncOperations(docId, count);
+    return serializedDoc;
+  };
+
+  const storedState = (docId: string) =>
+    provider.transaction({ mode: "readonly", docId }, async (ctx) => ({
+      snapshot: await ctx.getSerializedDoc({ docId }),
+      batches: await ctx.getOperations({ docId, clock: 0 }),
+    }));
+
+  await fn({
+    server,
+    seedDocument,
+    storedState,
+    client,
+    waitForConnect,
+    waitForError,
+    socket,
+    sync,
+    syncOperations,
+  });
   await server.close();
 }
 

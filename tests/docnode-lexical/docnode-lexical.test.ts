@@ -2,7 +2,7 @@ import { test, expect, describe } from "vitest";
 import { Doc } from "@docukit/docnode";
 import { syncLexicalWithDoc, LexicalDocNode } from "@docukit/docnode-lexical";
 import { assertJson } from "../docnode/utils.js";
-import { createLexicalDoc } from "./utils.js";
+import { createLexicalDoc, setLexicalJson } from "./utils.js";
 import {
   createEditor,
   type SerializedParagraphNode,
@@ -27,6 +27,8 @@ describe("docnode to lexical", () => {
         direction: null,
         format: "",
         indent: 0,
+        textFormat: undefined,
+        textStyle: undefined,
         type: "root",
         version: 1,
       },
@@ -35,7 +37,6 @@ describe("docnode to lexical", () => {
     expect(rootJson).toStrictEqual(
       '{"children":[],"direction":null,"format":"","indent":0,"type":"root","version":1}',
     );
-    assertJson(doc, ["root", {}, [["l", { j: rootJson }]]]);
   });
 
   test("doc provided", () => {
@@ -65,10 +66,10 @@ describe("docnode to lexical", () => {
     const dnText1 = doc.createNode(LexicalDocNode);
     const dnText2 = doc.createNode(LexicalDocNode);
 
-    dnParagraph1.state.j.set(paragraphJson);
-    dnParagraph2.state.j.set(paragraphJson);
-    dnText1.state.j.set(textJson);
-    dnText2.state.j.set(textJson);
+    setLexicalJson(dnParagraph1, paragraphJson);
+    setLexicalJson(dnParagraph2, paragraphJson);
+    setLexicalJson(dnText1, textJson);
+    setLexicalJson(dnText2, textJson);
 
     dnParagraph1.append(dnText1);
     dnParagraph2.append(dnText2);
@@ -80,13 +81,13 @@ describe("docnode to lexical", () => {
       [
         [
           "l",
-          { j: JSON.stringify(paragraphJson) },
-          [["l", { j: JSON.stringify(textJson) }]],
+          { k: '"paragraph"', direction: '"ltr"' },
+          [["l", { t: '"Hello, world!"' }]],
         ],
         [
           "l",
-          { j: JSON.stringify(paragraphJson) },
-          [["l", { j: JSON.stringify(textJson) }]],
+          { k: '"paragraph"', direction: '"ltr"' },
+          [["l", { t: '"Hello, world!"' }]],
         ],
       ],
     ]);
@@ -109,6 +110,8 @@ describe("docnode to lexical", () => {
         direction: null,
         format: "",
         indent: 0,
+        textFormat: undefined,
+        textStyle: undefined,
         type: "root",
         version: 1,
       },

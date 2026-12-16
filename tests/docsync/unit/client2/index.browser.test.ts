@@ -8,11 +8,14 @@ import {
   getStoredClock,
   tick,
   ops,
+  syncRequest,
   emptyOps,
   ChildNode,
   s,
   spyOnRequest,
+  syncStatus,
   triggerSync,
+  cacheDoc,
 } from "./utils.js";
 import type { Operations } from "@docukit/docnode";
 
@@ -50,7 +53,7 @@ describe("Client 2", () => {
       triggerSync(client, docId);
 
       await expect
-        .poll(() => client["_pushStatusByDocId"].get(docId))
+        .poll(() => syncStatus(client, docId))
         .toBe("pushing-with-pending");
     });
 
@@ -73,12 +76,8 @@ describe("Client 2", () => {
 
       triggerSync(client, docId1);
       triggerSync(client, docId2);
-      await expect
-        .poll(() => client["_pushStatusByDocId"].get(docId1))
-        .toBe("pushing");
-      await expect
-        .poll(() => client["_pushStatusByDocId"].get(docId2))
-        .toBe("pushing");
+      await expect.poll(() => syncStatus(client, docId1)).toBe("pushing");
+      await expect.poll(() => syncStatus(client, docId2)).toBe("pushing");
     });
 
     test("should be idempotent for same docId during push", async () => {
@@ -95,9 +94,7 @@ describe("Client 2", () => {
       triggerSync(client, docId);
       triggerSync(client, docId);
       await expect.poll(() => requestSpy.mock.calls.length).toBe(1);
-      expect(client["_pushStatusByDocId"].get(docId)).toBe(
-        "pushing-with-pending",
-      );
+      expect(syncStatus(client, docId)).toBe("pushing-with-pending");
     });
 
     test("should handle rapid successive calls correctly", async () => {
@@ -117,9 +114,7 @@ describe("Client 2", () => {
       triggerSync(client, docId);
 
       await expect.poll(() => requestSpy.mock.calls.length).toBe(2);
-      await expect
-        .poll(() => client["_pushStatusByDocId"].get(docId))
-        .toBe("idle");
+      await expect.poll(() => syncStatus(client, docId)).toBe("idle");
     });
   });
 
@@ -166,7 +161,7 @@ describe("Client 2", () => {
       let statusDuringPush: string | undefined;
       // eslint-disable-next-line @typescript-eslint/require-await -- sync mock of async interface
       spyOnRequest(client).mockImplementation(async () => {
-        statusDuringPush = client["_pushStatusByDocId"].get(docId);
+        statusDuringPush = syncStatus(client, docId);
         return { data: s({ docId }) };
       });
 
@@ -223,11 +218,9 @@ describe("Client 2", () => {
       await expect.poll(() => requestSpy.mock.calls.length).toBeGreaterThan(0);
       expect(requestSpy).toHaveBeenCalledWith(
         "sync",
-        expect.objectContaining({ docId, operations: [ops({ test: "data" })] }),
+        expect.objectContaining(syncRequest(docId, [ops({ test: "data" })])),
       );
-      await expect
-        .poll(() => client["_pushStatusByDocId"].get(docId))
-        .toBe("idle");
+      await expect.poll(() => syncStatus(client, docId)).toBe("idle");
       expect(await getOperationsCount(client, docId)).toBe(0);
     });
 
@@ -252,11 +245,9 @@ describe("Client 2", () => {
       await expect.poll(() => requestSpy.mock.calls.length).toBeGreaterThan(0);
       expect(requestSpy).toHaveBeenCalledWith(
         "sync",
-        expect.objectContaining({ docId, operations: [ops({ client: "op" })] }),
+        expect.objectContaining(syncRequest(docId, [ops({ client: "op" })])),
       );
-      await expect
-        .poll(() => client["_pushStatusByDocId"].get(docId))
-        .toBe("idle");
+      await expect.poll(() => syncStatus(client, docId)).toBe("idle");
       expect(await getOperationsCount(client, docId)).toBe(0);
     });
 
@@ -284,9 +275,7 @@ describe("Client 2", () => {
         "sync",
         expect.objectContaining({ docId, operations: [] }),
       );
-      await expect
-        .poll(() => client["_pushStatusByDocId"].get(docId))
-        .toBe("idle");
+      await expect.poll(() => syncStatus(client, docId)).toBe("idle");
     });
 
     test("should handle client sends no operations + server returns operations (pull with updates)", async () => {
@@ -335,15 +324,13 @@ describe("Client 2", () => {
         "sync",
         expect.objectContaining({ docId, operations: [] }),
       );
-      await expect
-        .poll(() => client["_pushStatusByDocId"].get(docId))
-        .toBe("idle");
+      await expect.poll(() => syncStatus(client, docId)).toBe("idle");
 
       // Verify server operations were applied to stored document
       const storedDoc = await provider.transaction("readonly", async (ctx) => {
         const stored = await ctx.getSerializedDoc({ docId });
         if (!stored) return null;
-        return docBinding.deserialize(stored.serializedDoc);
+        return docBinding.deserialize(stored.serializedDoc, docId);
       });
 
       if (!storedDoc) throw new Error("Stored doc not found");
@@ -359,6 +346,135 @@ describe("Client 2", () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe("handleSync - Success Path", () => {
+    test("keeps the replacement doc and resets status when history import throws", async () => {
+      const client = await createClient();
+      const docId = generateDocId();
+      const docBinding = client["_docBinding"];
+      const { doc: liveDoc } = await setupDocWithOperations(client, docId, {
+        operations: [],
+      });
+      cacheDoc(client, docId, liveDoc);
+
+      const { doc: serverDoc } = docBinding.create("test", docId);
+      serverDoc.root.append(serverDoc.createNode(ChildNode));
+      serverDoc.forceCommit();
+
+      const requestSpy = spyOnRequest(client);
+      requestSpy
+        .mockResolvedValueOnce({
+          data: s({
+            docId,
+            clock: 1,
+            serializedDoc: docBinding.serialize(serverDoc),
+          }),
+        })
+        .mockResolvedValue({ data: s({ docId, clock: 2 }) });
+
+      const importHistory = docBinding.importHistory;
+      if (!importHistory) throw new Error("Expected history support");
+      const importError = new Error("history import failed");
+      docBinding.importHistory = () => {
+        throw importError;
+      };
+
+      try {
+        await expect(client["_sync"](docId)).rejects.toBe(importError);
+      } finally {
+        docBinding.importHistory = importHistory;
+      }
+
+      expect(syncStatus(client, docId)).toBe("idle");
+      const replacementDoc = await client["_docsCache"].get(docId)?.promisedDoc;
+      expect(replacementDoc).toBeDefined();
+      expect(replacementDoc).not.toBe(liveDoc);
+      expect(replacementDoc?.root.first?.type).toBe("child");
+      expect(client["_docsCache"].get(docId)?.queryResult).toMatchObject({
+        status: "error",
+        fetchStatus: "idle",
+        error: importError,
+      });
+
+      await client["_sync"](docId);
+      expect(requestSpy).toHaveBeenCalledTimes(2);
+      expect(syncStatus(client, docId)).toBe("idle");
+      expect(client["_docsCache"].get(docId)?.queryResult).toMatchObject({
+        status: "success",
+        fetchStatus: "idle",
+      });
+    });
+
+    test("runs a queued sync when history import throws", async () => {
+      const client = await createClient();
+      const docId = generateDocId();
+      const docBinding = client["_docBinding"];
+      const { doc: liveDoc } = await setupDocWithOperations(client, docId, {
+        operations: [],
+      });
+      cacheDoc(client, docId, liveDoc);
+
+      const { doc: serverDoc } = docBinding.create("test", docId);
+      serverDoc.root.append(serverDoc.createNode(ChildNode));
+      serverDoc.forceCommit();
+
+      let finishQueuedRequest:
+        | ((response: { data: ReturnType<typeof s> }) => void)
+        | undefined;
+      const requestSpy = spyOnRequest(client);
+      requestSpy
+        .mockResolvedValueOnce({
+          data: s({
+            docId,
+            clock: 1,
+            serializedDoc: docBinding.serialize(serverDoc),
+          }),
+        })
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishQueuedRequest = resolve;
+            }),
+        );
+
+      const importHistory = docBinding.importHistory;
+      if (!importHistory) throw new Error("Expected history support");
+      const importError = new Error("history import failed");
+      docBinding.importHistory = () => {
+        // Simulates a local edit landing while the replacement doc is being
+        // set up: the sync is queued as pushing-with-pending and must survive
+        // the throw below.
+        void client["_sync"](docId);
+        throw importError;
+      };
+
+      try {
+        await expect(client["_sync"](docId)).rejects.toBe(importError);
+      } finally {
+        docBinding.importHistory = importHistory;
+      }
+
+      await expect.poll(() => requestSpy.mock.calls.length).toBe(2);
+      // The queued push is in flight, but the document is loaded and up to
+      // date, so the query stays settled: a background push is not a reason to
+      // tell the application it cannot serve the document.
+      const queryDuringQueuedSync =
+        client["_docsCache"].get(docId)?.queryResult;
+      expect(queryDuringQueuedSync).toMatchObject({
+        status: "success",
+        fetchStatus: "idle",
+      });
+      expect(queryDuringQueuedSync?.error).toBeUndefined();
+
+      if (!finishQueuedRequest) throw new Error("Expected queued sync request");
+      finishQueuedRequest({ data: s({ docId, clock: 2 }) });
+
+      // Confirming the same document reports nothing new, so the identity of
+      // the result survives the whole queued sync.
+      await expect.poll(() => requestSpy.mock.calls.length).toBe(2);
+      expect(client["_docsCache"].get(docId)?.queryResult).toBe(
+        queryDuringQueuedSync,
+      );
+    });
+
     test("should delete operations after successful push", async () => {
       const client = await createClient();
       const docId = generateDocId();
@@ -447,9 +563,7 @@ describe("Client 2", () => {
 
       await setupDocWithOperations(client, docId);
       triggerSync(client, docId);
-      await expect
-        .poll(() => client["_pushStatusByDocId"].get(docId))
-        .toBe("idle");
+      await expect.poll(() => syncStatus(client, docId)).toBe("idle");
     });
   });
 
@@ -491,9 +605,7 @@ describe("Client 2", () => {
       await setupDocWithOperations(client, docId);
       triggerSync(client, docId);
       await expect.poll(() => requestSpy.mock.calls.length).toBe(2);
-      await expect
-        .poll(() => client["_pushStatusByDocId"].get(docId))
-        .toBe("idle");
+      await expect.poll(() => syncStatus(client, docId)).toBe("idle");
     });
 
     test("should set status to idle before retry", async () => {
@@ -502,7 +614,7 @@ describe("Client 2", () => {
       const statusHistory: (string | undefined)[] = [];
       const requestSpy = spyOnRequest(client);
       requestSpy.mockImplementation(() => {
-        statusHistory.push(client["_pushStatusByDocId"].get(docId));
+        statusHistory.push(syncStatus(client, docId));
         if (statusHistory.length === 1)
           return Promise.reject(new Error("Network error"));
         return Promise.resolve({ data: s({ docId }) });
@@ -634,18 +746,12 @@ describe("Client 2", () => {
       await setupDocWithOperations(client, docId);
 
       triggerSync(client, docId);
-      await expect
-        .poll(() => client["_pushStatusByDocId"].get(docId))
-        .toBe("pushing");
+      await expect.poll(() => syncStatus(client, docId)).toBe("pushing");
 
       triggerSync(client, docId);
-      expect(client["_pushStatusByDocId"].get(docId)).toBe(
-        "pushing-with-pending",
-      );
+      expect(syncStatus(client, docId)).toBe("pushing-with-pending");
 
-      await expect
-        .poll(() => client["_pushStatusByDocId"].get(docId))
-        .toBe("idle");
+      await expect.poll(() => syncStatus(client, docId)).toBe("idle");
     });
   });
 });

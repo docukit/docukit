@@ -1,7 +1,69 @@
-import { describe, test, expect } from "vitest";
-import { emptyIDB, testWrapper, waitForLocalBroadcast } from "./utils.js";
+import { describe, test, expect, vi } from "vitest";
+import {
+  afterInitialLocalRead,
+  ChildNode,
+  emptyIDB,
+  testWrapper,
+  waitForLocalBroadcast,
+} from "./utils.js";
 
 describe("Local-First", () => {
+  test.each([false, true])(
+    "loads a copy downloaded between local load and sync (pending edits: %s)",
+    async (pendingEdits) => {
+      await testWrapper(async ({ docId, reference, otherTab, otherDevice }) => {
+        await otherDevice.loadDoc();
+        otherDevice.addChild("Remote");
+        otherDevice.doc?.forceCommit();
+        await otherDevice.assertIDBDoc({ doc: ["Remote"], ops: [] });
+        await reference.assertIDBDoc();
+
+        const restoreRead = await afterInitialLocalRead(reference, async () => {
+          await otherTab.loadDoc();
+          await otherTab.assertIDBDoc({ doc: ["Remote"], ops: [] });
+          if (pendingEdits) {
+            otherTab.disconnect();
+            otherTab.addChild("Pending");
+            otherTab.doc?.forceCommit();
+            await otherTab.assertIDBDoc({ doc: ["Remote"], ops: ["Pending"] });
+          }
+        });
+        const observer = reference.client.getDocObserver({
+          id: docId,
+          type: "test",
+          createIfMissing: false,
+        });
+        const unsubscribe = observer.subscribe(() => undefined);
+        try {
+          await expect
+            .poll(() => observer.getSnapshot().fetchStatus)
+            .toBe("idle");
+          const result = observer.getSnapshot();
+          expect(result.status).toBe("success");
+          expect(result.data).toBeDefined();
+          if (!result.data || !otherTab.doc)
+            throw new Error("Document not loaded");
+          const binding = reference.client["_docBinding"];
+          expect(binding.serialize(result.data.doc)).toStrictEqual(
+            binding.serialize(otherTab.doc),
+          );
+          expect(result.data.doc.undoManager.canUndo()).toBe(false);
+
+          // The recovered instance must use the normal local save path too.
+          result.data.doc.root.append(result.data.doc.createNode(ChildNode));
+          result.data.doc.forceCommit();
+          await reference.assertIDBDoc({
+            doc: pendingEdits ? ["Remote", "Pending", ""] : ["Remote", ""],
+            ops: [],
+          });
+        } finally {
+          unsubscribe();
+          restoreRead();
+        }
+      });
+    },
+  );
+
   test("cannot load doc twice", async () => {
     await testWrapper(async (clients) => {
       // Initially doc is undefined
@@ -127,10 +189,12 @@ describe("Local-First", () => {
       await otherTab.loadDoc();
       await otherTab.assertMemoryDoc(["Hello"]);
       await otherTab.assertIDBDoc({ doc: [], ops: ["Hello"] });
+      await otherTab.assertCanUndo(false);
       expect(syncCallCount(otherTab)).toBe(otherTabSyncCallsBeforeLoad);
 
       otherTab.connect();
       await otherTab.assertIDBDoc({ doc: ["Hello"], ops: [] });
+      await otherTab.assertCanUndo(false);
       expect(syncCallCount(otherTab)).toBeGreaterThan(
         otherTabSyncCallsBeforeLoad,
       );
@@ -166,7 +230,102 @@ describe("Local-First", () => {
     });
   });
 
-  test("local broadcast changes are undoable by the same user in another tab", async () => {
+  test("reconnect preserves undo when concurrent operations replace the doc", async () => {
+    await testWrapper(async ({ reference, otherDevice }) => {
+      await reference.loadDoc();
+      await otherDevice.loadDoc();
+      reference.doc?.forceCommit();
+      otherDevice.doc?.forceCommit();
+
+      reference.addChild("Earlier");
+      reference.doc?.forceCommit();
+      await reference.assertIDBDoc({ doc: ["Earlier"], ops: [] });
+      await otherDevice.assertMemoryDoc(["Earlier"]);
+
+      reference.disconnect();
+
+      reference.addChild("Local");
+      reference.doc?.forceCommit();
+      await reference.assertIDBDoc({ doc: ["Earlier"], ops: ["Local"] });
+      await reference.assertCanUndo(true);
+      const liveDoc = reference.doc;
+
+      otherDevice.addChild("Remote");
+      otherDevice.doc?.forceCommit();
+      await otherDevice.assertIDBDoc({ doc: ["Earlier", "Remote"], ops: [] });
+
+      reference.connect();
+
+      await reference.assertMemoryDoc(["Earlier", "Local", "Remote"]);
+      expect(reference.doc).not.toBe(liveDoc);
+      await reference.assertCanUndo(true);
+
+      reference.doc?.undoManager.undo();
+      await reference.assertMemoryDoc(["Earlier", "Remote"]);
+      await reference.assertCanUndo(true);
+
+      reference.doc?.undoManager.undo();
+      await reference.assertMemoryDoc(["Remote"]);
+    });
+  });
+
+  test("reconnect preserves an edit made during asynchronous reconciliation", async () => {
+    await testWrapper(async ({ reference, otherDevice }) => {
+      await reference.loadDoc();
+      await otherDevice.loadDoc();
+      reference.doc?.forceCommit();
+      otherDevice.doc?.forceCommit();
+
+      reference.disconnect();
+      reference.addChild("Local");
+      reference.doc?.forceCommit();
+      await reference.assertIDBDoc({ doc: [], ops: ["Local"] });
+
+      otherDevice.addChild("Remote");
+      otherDevice.doc?.forceCommit();
+      await otherDevice.assertIDBDoc({ doc: ["Remote"], ops: [] });
+
+      const local = await reference.client["_localPromise"];
+      const provider = local.provider;
+      const transaction = provider.transaction.bind(provider);
+      let injectEdit = true;
+      const transactionSpy = vi
+        .spyOn(provider, "transaction")
+        .mockImplementation((mode, callback) => {
+          if (mode !== "readwrite" || !injectEdit) {
+            return transaction(mode, callback);
+          }
+          injectEdit = false;
+          return transaction(mode, async (ctx) => {
+            const result = callback(ctx);
+            reference.addChild("During reconciliation");
+            reference.doc?.forceCommit();
+            return result;
+          });
+        });
+
+      const liveDoc = reference.doc;
+      try {
+        reference.connect();
+
+        await reference.assertMemoryDoc([
+          "Remote",
+          "Local",
+          "During reconciliation",
+        ]);
+        expect(reference.doc).not.toBe(liveDoc);
+
+        reference.doc?.undoManager.undo();
+        await reference.assertMemoryDoc(["Remote", "Local"]);
+        reference.doc?.undoManager.undo();
+        await reference.assertMemoryDoc(["Remote"]);
+      } finally {
+        transactionSpy.mockRestore();
+      }
+    });
+  });
+
+  test("local broadcasts keep undo and redo in the originating tab", async () => {
     await testWrapper(async ({ reference, otherTab }) => {
       await reference.loadDoc();
       await otherTab.loadDoc();
@@ -180,7 +339,27 @@ describe("Local-First", () => {
       await reference.assertMemoryDoc(["Hello"]);
 
       await reference.assertCanUndo(true);
-      await otherTab.assertCanUndo(true);
+      await otherTab.assertCanUndo(false);
+
+      otherTab.doc?.undoManager.undo();
+      await otherTab.assertMemoryDoc(["Hello"]);
+
+      reference.doc?.undoManager.undo();
+      await otherTab.assertMemoryDoc([]);
+      await otherTab.assertCanUndo(false);
+      expect(reference.doc?.undoManager.canRedo()).toBe(true);
+      expect(otherTab.doc?.undoManager.canRedo()).toBe(false);
+
+      otherTab.addChild("Other tab");
+      otherTab.doc?.forceCommit();
+      await reference.assertMemoryDoc(["Other tab"]);
+      expect(reference.doc?.undoManager.canRedo()).toBe(true);
+
+      reference.doc?.undoManager.redo();
+      await otherTab.assertMemoryDoc(["Other tab", "Hello"]);
+      otherTab.doc?.undoManager.undo();
+      await reference.assertMemoryDoc(["Hello"]);
+      await reference.assertCanUndo(true);
     });
   });
 

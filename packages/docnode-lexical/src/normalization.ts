@@ -1,0 +1,258 @@
+import { type Doc, type DocNode } from "@docukit/docnode";
+import {
+  $getNodeByKey,
+  $getRoot,
+  $isElementNode,
+  $isRootOrShadowRoot,
+  $isTextNode,
+  type ElementNode,
+  type LexicalNode,
+  type NodeKey,
+} from "lexical";
+
+import { $createLexicalNode, LexicalDocNode } from "./lexicalDocNode.js";
+import type { KeyBinding } from "./types.js";
+
+// Lexical normalizes text nodes at the end of every update, also when it
+// applies DocNode changes or loads the document: it merges neighbours with
+// the same format and removes empty ones. The document cannot change then
+// (it is in its change stage), so the merged nodes are kept here until the
+// next local update syncs them back to the document, as `@lexical/y` does
+// (`$handleNormalizationMergeConflicts`). Until then, the next DocNode
+// changes split the merged nodes again (see `splitNormalized`), so each
+// DocNode has its Lexical node.
+
+/** The text nodes Lexical merged or removed, not synced back yet. */
+export type Normalized = {
+  keys: Set<NodeKey>;
+  /**
+   * The text nodes that others were merged into, by key, with the ids
+   * of the DocNodes merged in each one, in order (its own first).
+   */
+  merges: Map<NodeKey, string[]>;
+};
+
+/**
+ * Keeps the Lexical keys of the text nodes that a DocNode → Lexical update
+ * merged or removed: the ones in `normalizedNodes`, and the ones with a
+ * DocNode that left the editor (an empty node is removed without a mark).
+ * Then records the DocNodes merged into each text node (see `Normalized`).
+ */
+export function $recordNormalized(
+  doc: Doc,
+  normalized: Normalized,
+  keyBinding: KeyBinding,
+  normalizedNodes: Set<NodeKey>,
+  dirtyLeaves: Set<NodeKey>,
+): void {
+  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+  const { keys, merges } = normalized;
+  for (const key of normalizedNodes)
+    if (lexicalKeyToDocNodeId.has(key)) keys.add(key);
+  for (const key of dirtyLeaves)
+    if (lexicalKeyToDocNodeId.has(key) && !$getNodeByKey(key)?.isAttached())
+      keys.add(key);
+
+  // The DocNodes after the one of a text node whose Lexical nodes left the
+  // editor, as long as their texts make its text.
+  merges.clear();
+  const merged = (docNode: DocNode) => {
+    const key = docNodeIdToLexicalKey.get(docNode.id);
+    return (
+      key !== undefined && keys.has(key) && !$getNodeByKey(key)?.isAttached()
+    );
+  };
+  for (const key of keys) {
+    const node = $getNodeByKey(key);
+    const id = lexicalKeyToDocNodeId.get(key);
+    const first = id === undefined ? undefined : doc.getNodeById(id);
+    if (!$isTextNode(node) || !node.isAttached() || !first) continue;
+    const text = node.getTextContent();
+    const members: string[] = [];
+    let joined = "";
+    for (
+      let docNode: DocNode | undefined = first;
+      docNode?.is(LexicalDocNode) &&
+      joined.length < text.length &&
+      (docNode === first || merged(docNode));
+      docNode = docNode.next
+    ) {
+      members.push(docNode.id);
+      joined += docNode.state.t.get();
+    }
+    if (members.length > 1 && joined === text) merges.set(key, members);
+  }
+}
+
+/**
+ * Moves the letters of the DocNodes merged into a text node (see
+ * `Normalized`) to the end of its own DocNode, in order, if it is still in
+ * the editor: its DocNode then has the text Lexical merged, and the local
+ * update is synced as an edit of that text. The others are left empty, to
+ * be deleted.
+ */
+export function $joinMerged(doc: Doc, normalized: Normalized): void {
+  for (const [key, members] of normalized.merges) {
+    const texts = members.flatMap((id) => {
+      const docNode = doc.getNodeById(id);
+      return docNode?.is(LexicalDocNode) ? [docNode.state.t] : [];
+    });
+    const [target, ...rest] = texts;
+    if (
+      !target ||
+      texts.length < members.length ||
+      !$getNodeByKey(key)?.isAttached()
+    )
+      continue;
+    for (const text of rest)
+      if (text.length > 0) text.moveTo(0, text.length, target, target.length);
+  }
+}
+
+/**
+ * The DocNodes of the text nodes Lexical merged or removed, to show the next
+ * DocNode changes: the ones that others were `merged` into, whose nodes get
+ * their own text again, and the ones `missing` in the editor, to be placed
+ * again (see `$placeNodes`). Lexical merges them again at the end of the
+ * update.
+ */
+export function splitNormalized(
+  doc: Doc,
+  { lexicalKeyToDocNodeId }: KeyBinding,
+  { keys, merges }: Normalized,
+) {
+  const merged = new Set<DocNode>();
+  const missing = new Set<DocNode>();
+  for (const key of keys) {
+    const id = lexicalKeyToDocNodeId.get(key);
+    // A deleted one leaves the editor with the rest (see `$showChanges`).
+    const docNode = id === undefined ? undefined : doc.getNodeById(id);
+    if (docNode && $getNodeByKey(key)?.isAttached()) merged.add(docNode);
+    else {
+      keys.delete(key);
+      if (docNode) missing.add(docNode);
+    }
+  }
+  merges.clear();
+  return { merged, missing };
+}
+
+/**
+ * Puts the Lexical node of each of `docNodes` where its DocNode is in the
+ * document: right after the node of the sibling before it, or first. One
+ * without a Lexical node gets one. A parent goes before its children, and
+ * siblings go from left to right, so what each one goes next to is already
+ * in its place. A parent left empty that cannot be (see `$cannotBeEmpty`)
+ * leaves the editor.
+ */
+export function $placeNodes(
+  docNodes: Iterable<DocNode>,
+  keyBinding: KeyBinding,
+  normalized: Normalized,
+): void {
+  const pending = new Set(docNodes);
+  const oldParents = new Set<ElementNode>();
+  const $place = (docNode: DocNode) => {
+    const { parent, doc } = docNode;
+    if (
+      parent &&
+      parent !== doc.root &&
+      (pending.has(parent) || !$lexicalNodeOf(parent, keyBinding))
+    ) {
+      pending.add(parent);
+      $place(parent);
+    }
+    // From the first one to place since the sibling that is in its place.
+    let node: DocNode | undefined = docNode;
+    for (let prev = docNode.prev; prev; prev = prev.prev)
+      if (pending.has(prev)) node = prev;
+      else if ($lexicalNodeOf(prev, keyBinding)) break;
+    for (; node && pending.has(docNode); node = node.next)
+      if (pending.delete(node)) {
+        const oldParent = $lexicalNodeOf(node, keyBinding)?.getParent();
+        if (oldParent) oldParents.add(oldParent);
+        $placeNode(node, keyBinding, normalized);
+      }
+  };
+  for (const docNode of [...pending]) if (pending.has(docNode)) $place(docNode);
+  for (const parent of oldParents)
+    if (parent.isAttached() && parent.isEmpty() && $cannotBeEmpty(parent))
+      parent.remove();
+}
+
+/**
+ * Whether Lexical removes an element with its last child: a list or a link,
+ * but not a table cell. Its commands expect one to have a child. The same
+ * rule as Lexical's `$removeNode`, so that an editor that loads the document
+ * shows the same as one that gets its changes.
+ */
+const $cannotBeEmpty = (node: ElementNode) =>
+  !node.canBeEmpty() && !$isRootOrShadowRoot(node);
+
+/**
+ * Whether the Lexical `node` of a DocNode is not shown: an empty text, or an
+ * element that cannot be empty (see `$cannotBeEmpty`) with nothing shown in
+ * it.
+ */
+export function $isHidden(docNode: DocNode, node: LexicalNode): boolean {
+  if ($isTextNode(node)) return node.getTextContentSize() === 0;
+  if (!$isElementNode(node) || !$cannotBeEmpty(node)) return false;
+  let child = docNode.first;
+  while (
+    child &&
+    (!child.is(LexicalDocNode) || $isHidden(child, $createLexicalNode(child)))
+  )
+    child = child.next;
+  return !child;
+}
+
+/** Puts the Lexical node of a DocNode in its place (see `$placeNodes`). */
+function $placeNode(
+  docNode: DocNode,
+  keyBinding: KeyBinding,
+  normalized: Normalized,
+) {
+  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+  const { parent } = docNode;
+  const element =
+    parent === docNode.doc.root
+      ? $getRoot()
+      : parent && $lexicalNodeOf(parent, keyBinding);
+  if (!docNode.is(LexicalDocNode) || !$isElementNode(element)) return;
+
+  let node = $lexicalNodeOf(docNode, keyBinding);
+  if (!node) {
+    node = $createLexicalNode(docNode);
+    if ($isElementNode(node) && $isHidden(docNode, node)) return;
+    const key = node.getKey();
+    const oldKey = docNodeIdToLexicalKey.get(docNode.id);
+    if (oldKey !== undefined) lexicalKeyToDocNodeId.delete(oldKey);
+    lexicalKeyToDocNodeId.set(key, docNode.id);
+    docNodeIdToLexicalKey.set(docNode.id, key);
+    // Lexical removes an empty one at the end of the update, without a mark:
+    // `$recordNormalized` finds it here.
+    if ($isTextNode(node) && node.getTextContentSize() === 0)
+      normalized.keys.add(key);
+  }
+
+  let prev: LexicalNode | undefined;
+  for (let sibling = docNode.prev; sibling && !prev; sibling = sibling.prev)
+    prev = $lexicalNodeOf(sibling, keyBinding);
+  if (prev) {
+    if (!prev.getNextSibling()?.is(node)) prev.insertAfter(node);
+    return;
+  }
+  const first = element.getFirstChild();
+  if (!first) element.append(node);
+  else if (!first.is(node)) first.insertBefore(node);
+}
+
+/** The Lexical node of a DocNode, if it has one in the editor. */
+export function $lexicalNodeOf(
+  docNode: DocNode,
+  { docNodeIdToLexicalKey }: KeyBinding,
+) {
+  const key = docNodeIdToLexicalKey.get(docNode.id);
+  const node = key === undefined ? null : $getNodeByKey(key);
+  return node?.isAttached() ? node : undefined;
+}

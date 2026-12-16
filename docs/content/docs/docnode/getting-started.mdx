@@ -14,12 +14,12 @@ npm i @docukit/docnode
 
 ```ts tab="Text Editor"
 // nodes.ts
-import { defineNode, number, string, boolean } from "@docukit/docnode";
+import { defineNode, number, text, boolean } from "@docukit/docnode";
 
 const TextNode = defineNode({
   type: "text",
   state: {
-    text: string(""),
+    text: text(),
     bold: boolean(false),
     italic: boolean(false),
     underline: boolean(false),

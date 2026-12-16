@@ -36,7 +36,7 @@ export function handleSync<
       req: SyncRequest<S, O>,
       cb: (res: SyncResponse<S, O>) => void,
     ): Promise<void> => {
-      const { type, docId, operations, serializedDoc, clock } = req;
+      const { docId, operations, serializedDoc, clock } = req;
       const startTime = Date.now();
 
       // TODO: we should validate req with Valibot here
@@ -94,36 +94,63 @@ export function handleSync<
       }
 
       try {
-        const result = await provider.transaction("readwrite", async (ctx) => {
-          const serverDoc = await ctx.getSerializedDoc({ docId });
+        const result = await provider.transaction(
+          { mode: "readwrite", docId },
+          async (ctx) => {
+            const serverDoc = await ctx.getSerializedDoc({ docId });
 
-          if (serverDoc === undefined && serializedDoc !== null) {
-            await ctx.saveSerializedDoc({ docId, serializedDoc, clock });
-          }
+            // The client already synced this doc (clock > 0), but the server
+            // has nothing for it, for example because it expired. Ask for the
+            // client's copy instead of saving operations with no doc under them.
+            // A log without a snapshot is still the doc, so it is kept as is.
+            if (
+              serverDoc === undefined &&
+              serializedDoc === null &&
+              clock > 0 &&
+              (await ctx.getOperations({ docId, clock: 0 })).length === 0
+            ) {
+              return {
+                docId,
+                operations: [],
+                serializedDoc: null,
+                clock,
+                needsSerializedDoc: true,
+              };
+            }
 
-          let responseSerializedDoc: S | null = null;
-          let operationsClock = clock;
-          if (
-            serverDoc !== undefined &&
-            (serializedDoc === null || serverDoc.clock > clock)
-          ) {
-            responseSerializedDoc = serverDoc.serializedDoc;
-            operationsClock = serverDoc.clock;
-          }
+            if (serverDoc === undefined && serializedDoc !== null) {
+              await ctx.saveSerializedDoc({ docId, serializedDoc, clock });
+            }
 
-          const serverOps = await ctx.getOperations({
-            docId,
-            clock: operationsClock,
-          });
-          const newClock = await ctx.saveOperations({ docId, operations });
+            // Clients send their doc while they are at clock 0, so a request at
+            // clock 0 without one comes from a client with no local copy. Any
+            // other client only needs the doc when it is behind the snapshot.
+            const clientHasDoc = serializedDoc !== null || clock > 0;
+            let responseSerializedDoc: S | null = null;
+            let operationsClock = clock;
+            if (
+              serverDoc !== undefined &&
+              (!clientHasDoc || serverDoc.clock > clock)
+            ) {
+              responseSerializedDoc = serverDoc.serializedDoc;
+              operationsClock = serverDoc.clock;
+            }
 
-          return {
-            docId,
-            operations: serverOps.flat(),
-            serializedDoc: responseSerializedDoc,
-            clock: newClock,
-          };
-        });
+            const serverOps = await ctx.getOperations({
+              docId,
+              clock: operationsClock,
+            });
+            const newClock = await ctx.saveOperations({ docId, operations });
+
+            return {
+              docId,
+              operations: serverOps.flat(),
+              serializedDoc: responseSerializedDoc,
+              clock: newClock,
+              needsSerializedDoc: false,
+            };
+          },
+        );
 
         cb({
           data: {
@@ -131,12 +158,14 @@ export function handleSync<
             operations: result.operations,
             serializedDoc: result.serializedDoc,
             clock: result.clock,
+            ...(result.needsSerializedDoc && { needsSerializedDoc: true }),
           },
         });
 
         const docRoom = io.sockets.adapter.rooms.get(`doc:${docId}`);
         const devicesInRoom = new Set<string>();
-        const shouldNotifyClients = operations.length > 0;
+        const shouldNotifyClients =
+          operations.length > 0 && !result.needsSerializedDoc;
 
         if (docRoom) {
           for (const socketId of docRoom) {
@@ -175,29 +204,32 @@ export function handleSync<
         });
 
         if (result.operations.length >= OPERATION_THRESHOLD) {
-          const {
-            docId: resultDocId,
-            operations: serverOps,
-            serializedDoc,
-            clock: resultClock,
-          } = result;
-          const allOperations = [...serverOps, ...operations];
-          const doc =
-            serializedDoc !== null
-              ? docBinding.deserialize(serializedDoc)
-              : docBinding.create(type, resultDocId).doc;
-          allOperations.forEach((operation) => {
-            docBinding.applyOperations(doc, operation);
-          });
-          const newSerializedDoc = docBinding.serialize(doc);
-          await provider.transaction("readwrite", async (ctx) => {
-            await ctx.saveSerializedDoc({
-              docId: resultDocId,
-              serializedDoc: newSerializedDoc,
-              clock: resultClock,
-            });
-            await ctx.deleteOperations({ docId: resultDocId, count: 1 });
-          });
+          await provider.transaction(
+            { mode: "readwrite", docId },
+            async (ctx) => {
+              const current = await ctx.getSerializedDoc({ docId });
+              // Without a snapshot the log is the only copy of these edits.
+              if (current === undefined) return;
+              const batches = await ctx.getOperations({
+                docId,
+                clock: current.clock,
+              });
+              if (batches.length === 0) return;
+
+              const doc = docBinding.deserialize(current.serializedDoc, docId);
+              batches.flat().forEach((operation) => {
+                docBinding.applyOperations(doc, operation);
+              });
+              await ctx.saveSerializedDoc({
+                docId,
+                serializedDoc: docBinding.serialize(doc),
+                // Read here, not taken from the response: a sync that landed in
+                // between is part of `batches` and must be covered by the clock.
+                clock: await ctx.saveOperations({ docId, operations: [] }),
+              });
+              await ctx.deleteOperations({ docId, count: batches.length });
+            },
+          );
         }
       } catch (error) {
         const errorMessage =

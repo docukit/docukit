@@ -18,6 +18,13 @@ export const docs = defineDocs({
   meta: { schema: metaSchema },
 });
 
+// Internal reports, for the maintainers: never in search or llms.txt.
+export const internal = defineDocs({
+  dir: "content/internal",
+  docs: { schema: frontmatterSchema },
+  meta: { schema: metaSchema },
+});
+
 // Blog posts collection
 export const blogPosts = defineCollections({
   type: "doc",

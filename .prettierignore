@@ -1,2 +1,11 @@
 pnpm-lock.yaml
 .context
+# Written by tests/docnode/benchmarks/kevin/yjs.test.ts
+tests/docnode/benchmarks/kevin/__snapshots__/*.json
+# Written by tests/docnode-lexical/benchmarks/lexical-y.test.ts
+tests/docnode-lexical/benchmarks/__snapshots__/*.json
+
+# Upstream-style harness files: kept as upstream formats them, so the patches apply.
+benchmarks/kevin-fair/harness
+# Copies of the internal report artifacts, kept as they are published
+docs/public/internal-reports

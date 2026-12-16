@@ -1,6 +1,6 @@
 {
   "name": "@docukit/docnode-lexical",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
   "license": "MIT",
   "homepage": "https://docukit.dev",
@@ -26,6 +26,11 @@
       "types": "./dist/src/exports/index.d.ts",
       "default": "./dist/src/exports/index.js"
     },
+    "./react": {
+      "vitest": "./src/exports/react.tsx",
+      "types": "./dist/src/exports/react.d.ts",
+      "default": "./dist/src/exports/react.js"
+    },
     "./*": {
       "vitest": [
         "./src/exports/*.ts",
@@ -39,9 +44,9 @@
     "@docukit/docnode": "workspace:*"
   },
   "peerDependencies": {
-    "@lexical/react": ">=0.38.2",
-    "@lexical/selection": ">=0.38.2",
-    "lexical": ">=0.38.2",
+    "@lexical/react": ">=0.51.0",
+    "@lexical/selection": ">=0.51.0",
+    "lexical": ">=0.51.0",
     "react": "^19.0.0"
   },
   "peerDependenciesMeta": {
@@ -53,10 +58,10 @@
     }
   },
   "devDependencies": {
-    "@lexical/react": "0.45.0",
-    "@lexical/selection": "0.45.0",
+    "@lexical/react": "0.54.0",
+    "@lexical/selection": "0.54.0",
     "@types/react": "^19.0.0",
-    "lexical": "0.45.0"
+    "lexical": "0.54.0"
   },
   "keywords": [
     "lexical",

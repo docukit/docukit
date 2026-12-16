@@ -1,0 +1,88 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`tree rows, DocNode > B1.8 1`] = `
+{
+  "bytes": 286736,
+  "bytesPerUpdate": 47.79,
+  "docGzip": 24207,
+  "docRaw": 32089,
+  "updates": 6000,
+}
+`;
+
+exports[`tree rows, DocNode > B1.9 1`] = `
+{
+  "bytes": 62947,
+  "bytesPerUpdate": 62947,
+  "docGzip": 24207,
+  "docRaw": 32089,
+  "updates": 1,
+}
+`;
+
+exports[`tree rows, DocNode > B1.10 1`] = `
+{
+  "bytes": 298734,
+  "bytesPerUpdate": 49.79,
+  "docGzip": 24206,
+  "docRaw": 32091,
+  "updates": 6000,
+}
+`;
+
+exports[`tree rows, DocNode > B1.11 1`] = `
+{
+  "bytes": 333982,
+  "bytesPerUpdate": 55.66,
+  "docGzip": 36530,
+  "docRaw": 49583,
+  "updates": 6000,
+}
+`;
+
+exports[`tree rows, DocNode > B3.1 1`] = `
+{
+  "bytes": 69730,
+  "bytesPerUpdate": 45.28,
+  "docGzip": 39,
+  "docRaw": 19,
+  "updates": 1540,
+}
+`;
+
+exports[`tree rows, DocNode > B3.2 1`] = `
+{
+  "bytes": 112850,
+  "bytesPerUpdate": 73.28,
+  "docGzip": 67,
+  "docRaw": 47,
+  "updates": 1540,
+}
+`;
+
+exports[`tree rows, DocNode > B3.3 1`] = `
+{
+  "bytes": 7844760,
+  "bytesPerUpdate": 5094,
+  "docGzip": 67,
+  "docRaw": 6177,
+  "updates": 1540,
+}
+`;
+
+exports[`tree rows, DocNode > B3.4 1`] = `
+{
+  "bytes": 57410,
+  "bytesPerUpdate": 37.28,
+  "docGzip": 9544,
+  "docRaw": 17475,
+  "updates": 1540,
+}
+`;
+
+exports[`tree rows, DocNode > file explorer like Fluski's, 2,000 nodes 1`] = `
+{
+  "docGzip": 7721,
+  "docRaw": 39621,
+}
+`;

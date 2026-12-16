@@ -1,3 +1,4 @@
+import { seedMetadata } from "../../metadataUtils.js";
 import {
   DocSyncClient,
   indexedDBProvider,
@@ -47,11 +48,25 @@ const createDocBinding = () =>
 // ============================================================================
 
 /** Creates test operations - the content doesn't matter for sync tests */
-export const ops = (data?: Record<string, string>): Operations =>
-  [[], data ? { testNode: data } : {}] as Operations;
+export const ops = (data: Record<string, string> = {}): Operations => [
+  "",
+  [
+    3,
+    ...Object.entries(data).flatMap(([key, value]) => ["testNode", key, value]),
+  ],
+];
 
-/** Empty operations */
-export const emptyOps = (): Operations => [[], {}] as Operations;
+/**
+ * The part of a sync request a test checks. Typed loosely: TypeScript gives up
+ * matching the type of the operations (recursive JSON) deep inside `expect`.
+ */
+export const syncRequest = (
+  docId: string,
+  operations: Operations[],
+): Record<string, unknown> => ({ docId, operations });
+
+/** Empty operations: a batch with only its head. */
+export const emptyOps = (): Operations => [""];
 
 // ============================================================================
 // Client Factory
@@ -63,7 +78,7 @@ export const emptyOps = (): Operations => [[], {}] as Operations;
 export const createClient = async () => {
   const docBinding = createDocBinding();
   const userId = generateTestUserId();
-  localStorage.setItem("docsync:localUserId", userId);
+  await seedMetadata(userId);
 
   const config: ClientConfig<Doc, JsonDoc, Operations> = {
     server: {
@@ -167,7 +182,7 @@ export const getOperationsCount = async (
   const ops = await provider.transaction("readonly", (ctx) =>
     ctx.getOperations({ docId }),
   );
-  return ops.flat().length;
+  return ops.flatMap((batch) => batch.operations).length;
 };
 
 /**
@@ -182,6 +197,46 @@ export const getStoredClock = async (
     ctx.getSerializedDoc({ docId }),
   );
   return stored?.clock;
+};
+
+export const cacheDoc = (
+  client: DocSyncClient<Doc, JsonDoc, Operations>,
+  docId: string,
+  doc = client["_docBinding"].create("test", docId).doc,
+) => {
+  client["_docsCache"].set(docId, {
+    promisedDoc: Promise.resolve(doc),
+    refCount: 1,
+    localVersion: 0,
+    type: "test",
+    queryResult: {
+      status: "success",
+      fetchStatus: "idle",
+      data: { doc, docId },
+    },
+    queryListeners: new Set(),
+    presence: {},
+    presenceListeners: new Set(),
+  });
+  return doc;
+};
+
+// ============================================================================
+// Sync Status (for tests)
+// ============================================================================
+
+/**
+ * Reads the sync flow-control state of a document off the client's queue:
+ * "idle" when nothing is in flight, "pushing" while one sync runs, and
+ * "pushing-with-pending" when another sync was requested during that run.
+ */
+export const syncStatus = (
+  client: DocSyncClient<Doc, JsonDoc, Operations>,
+  docId: string,
+) => {
+  const slot = client["_syncQueue"].get(docId);
+  if (!slot) return "idle";
+  return slot.rerun ? "pushing-with-pending" : "pushing";
 };
 
 // ============================================================================
@@ -199,21 +254,7 @@ export const triggerSync = (
 ): void => {
   // Ensure a cache entry exists so handleSync can read the type
   if (!client["_docsCache"].has(docId)) {
-    const { doc } = client["_docBinding"].create("test", docId);
-    client["_docsCache"].set(docId, {
-      promisedDoc: Promise.resolve(doc),
-      refCount: 1,
-      localVersion: 0,
-      type: "test",
-      queryResult: {
-        status: "success",
-        fetchStatus: "idle",
-        data: { doc, docId },
-      },
-      queryListeners: new Set(),
-      presence: {},
-      presenceListeners: new Set(),
-    });
+    cacheDoc(client, docId);
   }
 
   const socket = client["_socket"] as unknown as {

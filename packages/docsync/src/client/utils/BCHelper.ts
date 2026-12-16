@@ -23,16 +23,19 @@ export class BCHelper<
   private _closed = false;
 
   constructor(client: DocSyncClient<D, S, O>, userId: string) {
-    const channelName = `docsync:${userId}`;
+    // Tabs of another DocSync version use another channel, so they never
+    // exchange operations of another format. Not `docsync:`: 0.4 named its
+    // channels `docsync:${userId}`, and a user id can start with `v3:`.
+    const channelName = `docsync/v${client["_version"]}:${userId}`;
     this._channel = new BroadcastChannel(channelName);
     this._channel.onmessage = (ev: MessageEvent<BroadcastMessage<O>>) => {
       const msg = ev.data;
       if (msg.type === "OPERATIONS") {
         const { docId, flags, operations, presence, source } = msg;
-        const currentStatus = client["_pushStatusByDocId"].get(docId) ?? "idle";
-        if (currentStatus === "pushing") {
-          client["_pushStatusByDocId"].set(docId, "pushing-with-pending");
-        }
+        // Operations from another tab landed while a sync was in flight; that
+        // sync goes again when it finishes so the server sees them too.
+        const runningSync = client["_syncQueue"].get(docId);
+        if (runningSync) runningSync.rerun = true;
         void this._applyOperations(client, operations, docId, source, flags);
         const cacheEntry = client["_docsCache"].get(docId);
         if (cacheEntry)
@@ -63,7 +66,8 @@ export class BCHelper<
       source,
       doc,
       operations,
-      source === "network" ? { ...flags, skipUndo: true } : flags,
+      // Incoming changes belong to another tab, even for the same user.
+      { ...flags, skipUndo: true },
     );
   }
 

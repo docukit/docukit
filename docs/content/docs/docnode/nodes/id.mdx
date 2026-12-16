@@ -21,8 +21,11 @@ By default, DocNode uses **lowercase ULIDs** for root node IDs and a compact **b
 const doc = new Doc({ type: "root", extensions: [TextExtension] });
 doc.root.id; // '01kdfwt92h5jqa8a0tc7w3jfc8' (ULID)
 const node = doc.createNode(TextNode);
+doc.root.append(node);
 node.id; // '0abc.-' (compact base64)
 ```
+
+A node gets its id when it is inserted into the document, not when `createNode` makes it. Reading `node.id` before that throws. A subtree built before it is inserted gets its ids then, the parent before its children.
 
 ## Custom `nodeIdGenerator`
 
@@ -83,10 +86,12 @@ const doc = new Doc({
 
 When importing a document from JSON, DocNode validates node IDs using `nodeIdGenerator.validate`:
 
-- **With `extractTime`**: only the root node ID is validated (non-root nodes use the compact format).
+- **With `extractTime`**: only the document ID (`config.id`) is validated (non-root nodes use the compact format).
 - **Without `extractTime`**: all node IDs are validated.
+
+The stored JSON does not have the document ID, so `Doc.fromJSON` requires `config.id`: store the ID next to the JSON, for example as its key.
 
 ```ts
 // This will throw "Invalid node id: ..." if any ID fails validation
-const doc = Doc.fromJSON(config, jsonDoc);
+const doc = Doc.fromJSON({ ...config, id: docId }, jsonDoc);
 ```

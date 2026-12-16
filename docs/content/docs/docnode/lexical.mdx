@@ -11,6 +11,8 @@ import { TypeTable } from "fumadocs-ui/components/type-table";
 npm i @docukit/docnode @docukit/docnode-lexical
 ```
 
+It needs `lexical` 0.51.0 or newer.
+
 ## 2. Usage
 
 `DocNodePlugin` receives a DocNode Doc and syncs it with the Lexical editor. It is unopinionated about
@@ -57,6 +59,14 @@ const doc = new Doc(
   createLexicalDocNodeConfig({ undoManager: { maxUndoSteps: 100 } }),
 );
 ```
+
+`createLexicalDocNodeConfig` registers the root under the document's type
+(`docnode-lexical` by default). The root stores each property and each
+NodeState key separately, just like its children. If one person changes the
+root's direction while another changes its alignment, both edits survive.
+
+When upgrading, update every reader before saving non-default root properties.
+Older bindings don't recognize those keys on the root.
 
 ### Props
 

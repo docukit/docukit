@@ -1,0 +1,46 @@
+{
+  "keystroke20": {
+    "raw": 35,
+    "gzip": 10.2
+  },
+  "keystroke200": {
+    "raw": 35,
+    "gzip": 11.2
+  },
+  "keystroke2000": {
+    "raw": 37,
+    "gzip": 12.85
+  },
+  "move": {
+    "raw": 317,
+    "gzip": 111.82
+  },
+  "stored1000": {
+    "raw": 269992,
+    "gzip": 71079
+  },
+  "session": {
+    "raw": 365683,
+    "gzip": 102135
+  },
+  "storedAfterSession": {
+    "raw": 674339,
+    "gzip": 224931
+  },
+  "stored10000": {
+    "raw": 2643430,
+    "gzip": 685407
+  },
+  "march": {
+    "raw": 13893,
+    "gzip": 5192
+  },
+  "marchAfterFivePastes": {
+    "raw": 25114,
+    "gzip": 7659
+  },
+  "bundle": {
+    "raw": 492161,
+    "gzip": 160615
+  }
+}

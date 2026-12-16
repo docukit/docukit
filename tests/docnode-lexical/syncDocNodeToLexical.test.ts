@@ -3,77 +3,14 @@ import {
   createEditor,
   type ParagraphNode,
   type SerializedParagraphNode,
-  type SerializedRootNode,
   type SerializedTextNode,
 } from "lexical";
 import { describe, expect, test } from "vitest";
 
-import { Doc } from "@docukit/docnode";
-import {
-  createLexicalDocNodeConfig,
-  LexicalDocNode,
-  LexicalDocRootNode,
-  syncLexicalWithDoc,
-} from "@docukit/docnode-lexical";
-import { createLexicalDoc } from "./utils.js";
-
-const createDocWithRootState = (rootState: SerializedRootNode) =>
-  Doc.fromJSON(createLexicalDocNodeConfig(), [
-    "01kc52hq510g6y44jhq0wqrjb3",
-    "docnode-lexical",
-    { j: JSON.stringify(rootState) },
-  ]);
+import { syncLexicalWithDoc, LexicalDocNode } from "@docukit/docnode-lexical";
+import { createLexicalDoc, setLexicalJson } from "./utils.js";
 
 describe("docnode to lexical sync", () => {
-  test("initializes root metadata", () => {
-    const rootState: SerializedRootNode = {
-      children: [],
-      direction: "rtl",
-      format: "",
-      indent: 0,
-      type: "root",
-      version: 1,
-    };
-    const doc = createDocWithRootState(rootState);
-    const editor = createEditor({
-      namespace: "MyEditor",
-      onError: (error) => {
-        console.error(error);
-      },
-    });
-
-    syncLexicalWithDoc(editor, doc);
-
-    expect(editor.getEditorState().toJSON().root).toStrictEqual(rootState);
-  });
-
-  test("syncs live root metadata updates", () => {
-    const rootState: SerializedRootNode = {
-      children: [],
-      direction: "rtl",
-      format: "",
-      indent: 0,
-      type: "root",
-      version: 1,
-    };
-    const doc = createDocWithRootState(rootState);
-    const editor = createEditor({
-      namespace: "MyEditor",
-      onError: (error) => {
-        console.error(error);
-      },
-    });
-    syncLexicalWithDoc(editor, doc);
-
-    if (!doc.root.is(LexicalDocRootNode)) {
-      throw new Error("Expected a LexicalDocRootNode");
-    }
-    doc.root.state.j.set({ ...rootState, direction: "ltr" });
-    doc.forceCommit();
-
-    expect(editor.getEditorState().toJSON().root.direction).toBe("ltr");
-  });
-
   test("add paragraph to empty doc", () => {
     const editor = createEditor({
       namespace: "MyEditor",
@@ -103,7 +40,7 @@ describe("docnode to lexical sync", () => {
     };
 
     const dnParagraph = doc.createNode(LexicalDocNode);
-    dnParagraph.state.j.set(paragraphJson);
+    setLexicalJson(dnParagraph, paragraphJson);
     doc.root.append(dnParagraph);
     doc.forceCommit(); // Force DocNode to commit and trigger onChange
 
@@ -150,8 +87,8 @@ describe("docnode to lexical sync", () => {
 
     const dnParagraph = doc.createNode(LexicalDocNode);
     const dnText = doc.createNode(LexicalDocNode);
-    dnParagraph.state.j.set(paragraphJson);
-    dnText.state.j.set(textJson);
+    setLexicalJson(dnParagraph, paragraphJson);
+    setLexicalJson(dnText, textJson);
     dnParagraph.append(dnText);
     doc.root.append(dnParagraph);
     doc.forceCommit();
@@ -218,10 +155,10 @@ describe("docnode to lexical sync", () => {
     const dnP2 = doc.createNode(LexicalDocNode);
     const dnT2 = doc.createNode(LexicalDocNode);
 
-    dnP1.state.j.set(paragraphJson);
-    dnT1.state.j.set(textJson1);
-    dnP2.state.j.set(paragraphJson);
-    dnT2.state.j.set(textJson2);
+    setLexicalJson(dnP1, paragraphJson);
+    setLexicalJson(dnT1, textJson1);
+    setLexicalJson(dnP2, paragraphJson);
+    setLexicalJson(dnT2, textJson2);
 
     dnP1.append(dnT1);
     dnP2.append(dnT2);
@@ -233,9 +170,9 @@ describe("docnode to lexical sync", () => {
       const root = $getRoot();
       expect(root.getChildrenSize()).toBe(2);
 
-      const children: ParagraphNode[] = root.getChildren();
-      expect(children[0]?.getFirstChild()?.getTextContent()).toBe("First");
-      expect(children[1]?.getFirstChild()?.getTextContent()).toBe("Second");
+      const children = root.getChildren();
+      expect(children[0]?.getTextContent()).toBe("First");
+      expect(children[1]?.getTextContent()).toBe("Second");
     });
   });
 
@@ -273,8 +210,8 @@ describe("docnode to lexical sync", () => {
 
     const dnParagraph = doc.createNode(LexicalDocNode);
     const dnText = doc.createNode(LexicalDocNode);
-    dnParagraph.state.j.set(paragraphJson);
-    dnText.state.j.set(textJson);
+    setLexicalJson(dnParagraph, paragraphJson);
+    setLexicalJson(dnText, textJson);
     dnParagraph.append(dnText);
     doc.root.append(dnParagraph);
     doc.forceCommit();
@@ -293,7 +230,7 @@ describe("docnode to lexical sync", () => {
       ...textJson,
       text: "Updated",
     };
-    dnText.state.j.set(updatedTextJson);
+    setLexicalJson(dnText, updatedTextJson);
     doc.forceCommit();
 
     // Verify updated state in Lexical
@@ -353,10 +290,10 @@ describe("docnode to lexical sync", () => {
     const dnP2 = doc.createNode(LexicalDocNode);
     const dnT2 = doc.createNode(LexicalDocNode);
 
-    dnP1.state.j.set(paragraphJson);
-    dnT1.state.j.set(textJson1);
-    dnP2.state.j.set(paragraphJson);
-    dnT2.state.j.set(textJson2);
+    setLexicalJson(dnP1, paragraphJson);
+    setLexicalJson(dnT1, textJson1);
+    setLexicalJson(dnP2, paragraphJson);
+    setLexicalJson(dnT2, textJson2);
 
     dnP1.append(dnT1);
     dnP2.append(dnT2);
@@ -411,8 +348,8 @@ describe("docnode to lexical sync", () => {
     const dnP2 = doc.createNode(LexicalDocNode);
     const dnT2 = doc.createNode(LexicalDocNode);
 
-    dnP1.state.j.set(paragraphJson);
-    dnT1.state.j.set({
+    setLexicalJson(dnP1, paragraphJson);
+    setLexicalJson(dnT1, {
       detail: 0,
       format: 0,
       mode: "normal",
@@ -422,8 +359,8 @@ describe("docnode to lexical sync", () => {
       version: 1,
     } as SerializedTextNode);
 
-    dnP2.state.j.set(paragraphJson);
-    dnT2.state.j.set({
+    setLexicalJson(dnP2, paragraphJson);
+    setLexicalJson(dnT2, {
       detail: 0,
       format: 0,
       mode: "normal",
@@ -446,8 +383,8 @@ describe("docnode to lexical sync", () => {
     // Step 2: Add paragraph in the middle
     const dnPNew = doc.createNode(LexicalDocNode);
     const dnTNew = doc.createNode(LexicalDocNode);
-    dnPNew.state.j.set(paragraphJson);
-    dnTNew.state.j.set({
+    setLexicalJson(dnPNew, paragraphJson);
+    setLexicalJson(dnTNew, {
       detail: 0,
       format: 0,
       mode: "normal",
@@ -463,8 +400,8 @@ describe("docnode to lexical sync", () => {
     editor.getEditorState().read(() => {
       const root = $getRoot();
       expect(root.getChildrenSize()).toBe(3);
-      const children: ParagraphNode[] = root.getChildren();
-      expect(children[1]?.getFirstChild()?.getTextContent()).toBe("Middle");
+      const children = root.getChildren();
+      expect(children[1]?.getTextContent()).toBe("Middle");
     });
 
     // Step 3: Remove middle paragraph
@@ -474,9 +411,9 @@ describe("docnode to lexical sync", () => {
     editor.getEditorState().read(() => {
       const root = $getRoot();
       expect(root.getChildrenSize()).toBe(2);
-      const children: ParagraphNode[] = root.getChildren();
-      expect(children[0]?.getFirstChild()?.getTextContent()).toBe("One");
-      expect(children[1]?.getFirstChild()?.getTextContent()).toBe("Two");
+      const children = root.getChildren();
+      expect(children[0]?.getTextContent()).toBe("One");
+      expect(children[1]?.getTextContent()).toBe("Two");
     });
   });
 });
