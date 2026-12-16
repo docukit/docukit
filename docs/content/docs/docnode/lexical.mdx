@@ -74,29 +74,6 @@ children. Each root property and NodeState key syncs separately. If one
 person changes the direction while another changes the alignment, both
 edits survive.
 
-### Upgrading an existing editor
-
-If you registered `LexicalDocNode` by hand or added a separate root definition,
-replace that setup with the factory. Pass your existing document type to the
-factory so it registers the correct root. Keep any custom `nodeIdGenerator`.
-
-```ts
-const config = createLexicalDocNodeConfig({ type: "note" });
-const doc = Doc.fromJSON({ ...config, id }, saved);
-```
-
-Use the same configuration for server and client readers. Upgrade them all
-before writing non-default root properties. A 0.5.0 reader cannot load those
-keys, and DocSync's version check does not distinguish these bindings.
-
-- **From 0.4.x** — Apply pending operations with your original configuration
-  first. Then convert once with matching versions of `@docukit/compat` and
-  `@docukit/docnode-lexical` that support root properties. The converter reads
-  the root JSON from `j` if your app saved it there.
-- **From 0.5.0** — Load existing documents directly. If an earlier conversion
-  discarded root properties, recover them from the original 0.4.x data.
-  Keep any edits made since the conversion.
-
 ### Props
 
 <TypeTable
