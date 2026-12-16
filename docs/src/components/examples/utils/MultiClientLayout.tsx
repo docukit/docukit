@@ -54,39 +54,31 @@ export function MultiClientLayout({
   otherTabClient: DocSyncClient | undefined;
   otherDeviceClient: DocSyncClient | undefined;
 }) {
-  const [referenceConnected, setReferenceConnected] = useState(true);
-  const [otherTabConnected, setOtherTabConnected] = useState(true);
-  const [otherDeviceConnected, setOtherDeviceConnected] = useState(true);
+  const [deviceAConnected, setDeviceAConnected] = useState(true);
+  const [deviceBConnected, setDeviceBConnected] = useState(true);
 
-  const toggleReference = () => {
-    if (!referenceClient) return;
-    if (referenceConnected) {
+  const toggleDeviceA = () => {
+    if (!referenceClient || !otherTabClient) return;
+    if (deviceAConnected) {
       referenceClient.disconnect();
-    } else {
-      referenceClient.connect();
-    }
-    setReferenceConnected(!referenceConnected);
-  };
-
-  const toggleOtherTab = () => {
-    if (!otherTabClient) return;
-    if (otherTabConnected) {
       otherTabClient.disconnect();
     } else {
+      referenceClient.connect();
       otherTabClient.connect();
     }
-    setOtherTabConnected(!otherTabConnected);
+    setDeviceAConnected(!deviceAConnected);
   };
 
-  const toggleOtherDevice = () => {
+  const toggleDeviceB = () => {
     if (!otherDeviceClient) return;
-    if (otherDeviceConnected) {
+    if (deviceBConnected) {
       otherDeviceClient.disconnect();
     } else {
       otherDeviceClient.connect();
     }
-    setOtherDeviceConnected(!otherDeviceConnected);
+    setDeviceBConnected(!deviceBConnected);
   };
+
   return (
     <div className="grid w-full grid-cols-1 gap-4 pb-6 lg:grid-cols-3">
       {/* Reference Client - User 1 */}
@@ -97,8 +89,8 @@ export function MultiClientLayout({
               Reference
             </h2>
             <ConnectionToggle
-              onClick={toggleReference}
-              connected={referenceConnected}
+              onClick={toggleDeviceA}
+              connected={deviceAConnected}
               testId="reference-connection-toggle"
             />
           </div>
@@ -123,8 +115,8 @@ export function MultiClientLayout({
               Other Tab
             </h2>
             <ConnectionToggle
-              onClick={toggleOtherTab}
-              connected={otherTabConnected}
+              onClick={toggleDeviceA}
+              connected={deviceAConnected}
               testId="otherTab-connection-toggle"
             />
           </div>
@@ -149,8 +141,8 @@ export function MultiClientLayout({
               Other Device
             </h2>
             <ConnectionToggle
-              onClick={toggleOtherDevice}
-              connected={otherDeviceConnected}
+              onClick={toggleDeviceB}
+              connected={deviceBConnected}
               testId="otherDevice-connection-toggle"
             />
           </div>

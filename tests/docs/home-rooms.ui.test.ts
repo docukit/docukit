@@ -34,15 +34,46 @@ test("opening a room does not insert a second copy of its starting content", asy
   }
 });
 
+test("Reference and Other Tab toggle together while Other Device stays online", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const otherTab = page.locator("#otherTab [data-lexical-editor]");
+  const otherDevice = page.locator("#otherDevice [data-lexical-editor]");
+  await expect(otherDevice).toContainText(intro);
+
+  const referenceToggle = page.getByTestId("reference-connection-toggle");
+  const tabToggle = page.getByTestId("otherTab-connection-toggle");
+  const deviceToggle = page.getByTestId("otherDevice-connection-toggle");
+  await referenceToggle.click();
+  await expect(referenceToggle).toHaveText("Offline");
+  await expect(tabToggle).toHaveText("Offline");
+  await expect(deviceToggle).toHaveText("Online");
+
+  await writeInReference(page, "Local edit. ");
+  await expect(otherTab).toContainText("Local edit.");
+  await expect(otherDevice).not.toContainText("Local edit.");
+
+  await tabToggle.click();
+  await expect(referenceToggle).toHaveText("Online");
+  await expect(tabToggle).toHaveText("Online");
+  await expect(otherDevice).toContainText("Local edit.");
+});
+
 test("New creates a room offline and reopening a local room keeps its edits", async ({
   page,
 }) => {
   await page.goto("/");
   await expect(reference(page)).toContainText(intro);
   const firstId = await roomId(page).inputValue();
-  for (const panel of ["reference", "otherTab", "otherDevice"]) {
+  for (const panel of ["reference", "otherDevice"]) {
     await page.getByTestId(`${panel}-connection-toggle`).click();
   }
+  await expect(page.getByTestId(/-connection-toggle$/)).toHaveText([
+    "Offline",
+    "Offline",
+    "Offline",
+  ]);
   await writeInReference(page, "Offline change. ");
   await page.getByTestId("new-doc-button").click();
 
