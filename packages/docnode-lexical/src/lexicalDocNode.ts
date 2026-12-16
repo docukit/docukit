@@ -3,6 +3,7 @@ import {
   defineState,
   string,
   text,
+  type Doc,
   type DocConfig,
   type DocNode,
   type Json,
@@ -261,6 +262,18 @@ function equalJson(left: unknown, right: unknown): boolean {
   );
 }
 
+// Check the factory's registration before Lexical clears the editor. A
+// document can be bound more than once, including after a React remount.
+const lexicalDocs = new WeakSet<Doc>();
+
+export function assertLexicalConfig(doc: Doc) {
+  if (!lexicalDocs.has(doc))
+    throw new Error(
+      "Missing Lexical root configuration. Use createLexicalDocNodeConfig() and pass the document type to it.",
+    );
+}
+
+/** Configure both the root and its children for syncLexicalWithDoc and DocNodePlugin. */
 export function createLexicalDocNodeConfig(
   config?: Omit<Partial<DocConfig>, "extensions">,
 ): DocConfig {
@@ -271,5 +284,16 @@ export function createLexicalDocNodeConfig(
     type,
     additionalState: LexicalDocNode.additionalState,
   });
-  return { ...config, type, extensions: [{ nodes: [LexicalDocNode, root] }] };
+  return {
+    ...config,
+    type,
+    extensions: [
+      {
+        nodes: [LexicalDocNode, root],
+        register(doc) {
+          if (doc.root.type === type) lexicalDocs.add(doc);
+        },
+      },
+    ],
+  };
 }

@@ -45,7 +45,14 @@ function Editor({ doc, presence, setPresence }) {
 ```
 
 ```ts tab="Vanilla"
-// TODO: Add vanilla example
+import { Doc } from "@docukit/docnode";
+import {
+  createLexicalDocNodeConfig,
+  syncLexicalWithDoc,
+} from "@docukit/docnode-lexical";
+
+const doc = new Doc(createLexicalDocNodeConfig());
+const unbind = syncLexicalWithDoc(editor, doc);
 ```
 
 Configure undo history on the `Doc`, and don't mount Lexical's
@@ -60,13 +67,35 @@ const doc = new Doc(
 );
 ```
 
-`createLexicalDocNodeConfig` registers the root under the document's type
-(`docnode-lexical` by default). The root stores each property and each
-NodeState key separately, just like its children. If one person changes the
-root's direction while another changes its alignment, both edits survive.
+Both `DocNodePlugin` and `syncLexicalWithDoc` require a document created or
+loaded with `createLexicalDocNodeConfig()`. The factory registers the root
+under the document's type (`docnode-lexical` by default) and registers its
+children. Each root property and NodeState key syncs separately. If one
+person changes the direction while another changes the alignment, both
+edits survive.
 
-When upgrading, update every reader before saving non-default root properties.
-Older bindings don't recognize those keys on the root.
+### Upgrading an existing editor
+
+If you registered `LexicalDocNode` by hand or added a separate root definition,
+replace that setup with the factory. Pass your existing document type to the
+factory so it registers the correct root. Keep any custom `nodeIdGenerator`.
+
+```ts
+const config = createLexicalDocNodeConfig({ type: "note" });
+const doc = Doc.fromJSON({ ...config, id }, saved);
+```
+
+Use the same configuration for server and client readers. Upgrade them all
+before writing non-default root properties. A 0.5.0 reader cannot load those
+keys, and DocSync's version check does not distinguish these bindings.
+
+- **From 0.4.x** — Apply pending operations with your original configuration
+  first. Then convert once with matching versions of `@docukit/compat` and
+  `@docukit/docnode-lexical` that support root properties. The converter reads
+  the root JSON from `j` if your app saved it there.
+- **From 0.5.0** — Load existing documents directly. If an earlier conversion
+  discarded root properties, recover them from the original 0.4.x data.
+  Keep any edits made since the conversion.
 
 ### Props
 
@@ -98,6 +127,9 @@ Older bindings don't recognize those keys on the root.
 
 ## 3. With DocSync (recommended)
 
+Register `createLexicalDocNodeConfig()` in both DocSync bindings. If you
+pass a custom `type` to the factory, use the same type in `useDoc`.
+
 ```tsx tab="React"
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
 import { DocNodePlugin } from "@docukit/docnode-lexical/react";
@@ -106,7 +138,11 @@ import { useDoc, usePresence } from "../docsync/client";
 
 function Editor({ id }: { id: string }) {
   // [!code highlight:2]
-  const { doc, docId } = useDoc({ type: "lexical", id, createIfMissing: true });
+  const { doc, docId } = useDoc({
+    type: "docnode-lexical",
+    id,
+    createIfMissing: true,
+  });
   const [presence, setPresence] = usePresence({ docId });
 
   return (
