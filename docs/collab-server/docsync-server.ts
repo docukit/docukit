@@ -1,5 +1,6 @@
 import { DocNodeBinding } from "@docukit/docsync-react/docnode";
 import { DocSyncServer } from "@docukit/docsync-react/server";
+import { ordered } from "@docukit/docnode";
 import { createLexicalDocNodeConfig } from "@docukit/docnode-lexical";
 import { indexDocConfig } from "../src/components/examples/shared-config.ts";
 import { sqliteProvider } from "./sqlite-provider.ts";
@@ -12,7 +13,10 @@ if (!Number.isInteger(port) || port <= 0) {
 const server = new DocSyncServer({
   docBinding: DocNodeBinding([
     indexDocConfig,
-    createLexicalDocNodeConfig({ undoManager: { maxUndoSteps: 100 } }),
+    createLexicalDocNodeConfig({
+      mode: ordered(),
+      undoManager: { maxUndoSteps: 100 },
+    }),
   ]),
   port,
   provider: sqliteProvider({

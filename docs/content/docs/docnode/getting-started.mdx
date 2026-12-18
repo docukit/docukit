@@ -130,25 +130,34 @@ export const TodoListBaseExtension: Extension = {
 ## 3. Create your document
 
 ```ts tab="Text Editor"
-import { Doc } from "@docukit/docnode";
+import { Doc, ordered } from "@docukit/docnode";
 import { RichTextBaseExtension } from "./extensions";
 
-const doc = new Doc({ type: "article", extensions: [RichTextBaseExtension] });
+const doc = new Doc({
+  type: "article",
+  mode: ordered(),
+  extensions: [RichTextBaseExtension],
+});
 ```
 
 ```ts tab="Todo List"
-import { Doc } from "@docukit/docnode";
+import { Doc, ordered } from "@docukit/docnode";
 import { TodoListBaseExtension } from "./extensions";
 
-const doc = new Doc({ type: "todos", extensions: [TodoListBaseExtension] });
+const doc = new Doc({
+  type: "todos",
+  mode: ordered(),
+  extensions: [TodoListBaseExtension],
+});
 ```
 
 ```ts tab="File Explorer"
-import { Doc } from "@docukit/docnode";
+import { Doc, ordered } from "@docukit/docnode";
 import { FileExplorerBaseExtension } from "./extensions";
 
 const doc = new Doc({
   type: "explorer",
+  mode: ordered(),
   extensions: [FileExplorerBaseExtension],
 });
 ```

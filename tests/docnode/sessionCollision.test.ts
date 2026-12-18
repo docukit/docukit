@@ -1,10 +1,15 @@
-import { Doc, type DocConfig, type Operations } from "@docukit/docnode";
+import {
+  Doc,
+  type DocConfig,
+  type Operations,
+  ordered,
+} from "@docukit/docnode";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { Text, TextExtension, nextNodeId } from "./utils.js";
 
 const ROOT_ID = "01kc52hq510g6y44jhq0wqrjb3";
-const config = { type: "root", extensions: [TextExtension] };
+const config = { type: "root", mode: ordered(), extensions: [TextExtension] };
 
 /**
  * Documents loaded while the random source is frozen: every one gets the

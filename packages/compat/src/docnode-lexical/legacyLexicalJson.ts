@@ -1,4 +1,9 @@
-import { Doc, type JsonDoc, type NodeIdGenerator } from "@docukit/docnode";
+import {
+  Doc,
+  ordered,
+  type JsonDoc,
+  type NodeIdGenerator,
+} from "@docukit/docnode";
 import {
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
@@ -47,7 +52,7 @@ import type { LegacyJsonDoc } from "../docnode/legacyJson.js";
  * ```ts
  * const json = fromLegacyLexicalJson(stored, { nodes: [HeadingNode] });
  * const doc = Doc.fromJSON(
- *   { ...createLexicalDocNodeConfig(), id: stored[0] },
+ *   { ...createLexicalDocNodeConfig({ mode: ordered() }), id: stored[0] },
  *   json,
  * );
  * ```
@@ -70,7 +75,10 @@ export function fromLegacyLexicalJson(
     },
   });
   const nodes = children.map((child) => legacyNode(editor, child));
-  const doc = new Doc(createLexicalDocNodeConfig({ ...config, id, type }));
+  // Documents of older versions are all of the ordered mode.
+  const doc = new Doc(
+    createLexicalDocNodeConfig({ ...config, id, type, mode: ordered() }),
+  );
   // Bound first: the binding makes the editor match the document, which is
   // empty. The nodes then go into the document as the editor writes them.
   const unbind = syncLexicalWithDoc(editor, doc);

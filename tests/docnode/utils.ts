@@ -13,6 +13,7 @@ import {
   type Json,
   type JsonDoc,
   type DocConfig,
+  ordered,
 } from "@docukit/docnode";
 import {
   _INTERNAL_decodeOperations as decode,
@@ -101,6 +102,7 @@ export function createTextDocWithUndo(
 ): Doc {
   const doc = new Doc({
     type: "root",
+    mode: ordered(),
     extensions: [TextExtension],
     undoManager: { maxUndoSteps, mergeInterval },
   });
@@ -185,6 +187,7 @@ export function prettifyJson(json: JsonDoc): JsonWithoutId {
 
 export const textDocConfig: DocConfig = {
   type: "root",
+  mode: ordered(),
   extensions: [TextExtension],
 };
 
@@ -467,6 +470,7 @@ export const loadAndSave = (doc: Doc) => {
     {
       id: doc.root.id,
       type: doc.root.type,
+      mode: ordered(),
       extensions: [{ nodes: [...doc["_nodeDefs"]] }],
     },
     doc.toJSON(),
@@ -506,7 +510,11 @@ export function init(
     node4: DocNode<typeof Text>;
   }) => void,
 ) {
-  const doc = new Doc({ type: "root", extensions: [TextExtension] });
+  const doc = new Doc({
+    type: "root",
+    mode: ordered(),
+    extensions: [TextExtension],
+  });
   const { root } = doc;
   checkUndoManager(1, doc, () => {
     root.append(...text(doc, "1", "2", "3", "4"));
@@ -708,6 +716,7 @@ export function checkUndoManager(
     {
       id,
       type: "root",
+      mode: ordered(),
       extensions: [{ nodes }],
       undoManager: { maxUndoSteps: 1 },
     },
@@ -720,6 +729,7 @@ export function checkUndoManager(
     {
       id,
       type: "root",
+      mode: ordered(),
       extensions: [{ nodes }],
       undoManager: { maxUndoSteps: 10000000, mergeInterval: 0 },
     },
@@ -729,7 +739,7 @@ export function checkUndoManager(
 
   // This document will replay all operations, but twice each operation
   const doc4 = Doc.fromJSON(
-    { id, type: "root", extensions: [{ nodes }] },
+    { id, type: "root", mode: ordered(), extensions: [{ nodes }] },
     jsonDoc,
   );
 

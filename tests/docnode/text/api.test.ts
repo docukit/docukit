@@ -1,4 +1,10 @@
-import { Doc, type Operations, defineNode, text } from "@docukit/docnode";
+import {
+  Doc,
+  type Operations,
+  defineNode,
+  text,
+  ordered,
+} from "@docukit/docnode";
 import { _INTERNAL_decodeOperations as decode } from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import {
@@ -196,7 +202,11 @@ describe("text()", () => {
 
   test("the root can have a text", () => {
     const Root = defineNode({ type: "root", state: { title: text() } });
-    const doc = new Doc({ type: "root", extensions: [{ nodes: [Root] }] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [{ nodes: [Root] }],
+    });
     doc.forceCommit();
     const root = doc.root;
     if (!root.is(Root)) throw new Error("The root is not a Root");
@@ -271,6 +281,7 @@ describe("text() errors", () => {
   test("abort puts the text back, also from a normalize listener", () => {
     let abortInNormalize = false;
     const doc = textDoc({
+      mode: ordered(),
       extensions: [
         {
           nodes: [Paragraph],
@@ -308,7 +319,12 @@ describe("text() errors", () => {
   test.each([",", "|", ">"])("a text key cannot contain '%s'", (char) => {
     const Node = defineNode({ type: "n", state: { [`a${char}b`]: text() } });
     expect(
-      () => new Doc({ type: "root", extensions: [{ nodes: [Node] }] }),
+      () =>
+        new Doc({
+          type: "root",
+          mode: ordered(),
+          extensions: [{ nodes: [Node] }],
+        }),
     ).toThrowError(
       `The text key 'a${char}b' of node type 'n' cannot contain ',', '|' or '>'.`,
     );

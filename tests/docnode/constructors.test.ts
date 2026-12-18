@@ -5,6 +5,7 @@ import {
   defineState,
   defineNode,
   string,
+  ordered,
 } from "@docukit/docnode";
 import type {
   Json,
@@ -150,6 +151,7 @@ describe("types", () => {
       });
       const doc = new Doc({
         type: "root",
+        mode: ordered(),
         extensions: [{ nodes: [CounterNode] }],
       });
       checkUndoManager(1, doc, () => {
@@ -166,6 +168,7 @@ describe("types", () => {
           {
             id: doc.root.id,
             type: "root",
+            mode: ordered(),
             extensions: [{ nodes: [CounterNode] }],
           },
           json,
@@ -217,7 +220,12 @@ describe("types", () => {
       >();
       const MyNode = defineNode({ type: "myNode", state: { value: state } });
       expect(
-        () => new Doc({ type: "root", extensions: [{ nodes: [MyNode] }] }),
+        () =>
+          new Doc({
+            type: "root",
+            mode: ordered(),
+            extensions: [{ nodes: [MyNode] }],
+          }),
       ).toThrowError(
         `JSON serialization of the default value for state 'value' of node type 'myNode' is 'undefined', which is not allowed.`,
       );
@@ -299,7 +307,11 @@ describe("types", () => {
       >();
     });
     test("DocNode without NodeDefinition should not accept unknown keys", () => {
-      const doc = new Doc({ type: "root", extensions: [TestExtension] });
+      const doc = new Doc({
+        type: "root",
+        mode: ordered(),
+        extensions: [TestExtension],
+      });
       const unknownNode = doc.root as unknown as DocNode;
       const state = unknownNode.state;
       expectTypeOf(state).toEqualTypeOf<Record<never, never>>();
@@ -311,7 +323,11 @@ describe("types", () => {
     });
 
     test("NodeState.State", () => {
-      const doc = new Doc({ type: "root", extensions: [TestExtension] });
+      const doc = new Doc({
+        type: "root",
+        mode: ordered(),
+        extensions: [TestExtension],
+      });
       const node = doc.createNode(TestNode);
       expectTypeOf(node["_state"]).toEqualTypeOf<{
         string?: string;
@@ -335,6 +351,7 @@ describe("new Doc", () => {
       () =>
         new Doc({
           type: "root",
+          mode: ordered(),
           extensions: [{ nodes: [TextColliding, Text] }],
         }),
     ).toThrowError(
@@ -350,6 +367,7 @@ describe("new Doc", () => {
         () =>
           new Doc({
             type: "root",
+            mode: ordered(),
             extensions: [TextExtension],
             id: "invalid-id",
           }),
@@ -362,6 +380,7 @@ describe("new Doc", () => {
         () =>
           new Doc({
             type: "root",
+            mode: ordered(),
             extensions: [TextExtension],
             id: "01KCFHZZ66V3393XHGGX6AEB6T",
           }),
@@ -371,6 +390,7 @@ describe("new Doc", () => {
     test("should accept valid lowercase ULID", () => {
       const doc = new Doc({
         type: "root",
+        mode: ordered(),
         extensions: [TextExtension],
         id: "01kcfhzz66v3393xhggx6aeb6t",
       });
@@ -378,7 +398,11 @@ describe("new Doc", () => {
     });
 
     test("should auto-generate lowercase ULID when id is not provided", () => {
-      const doc = new Doc({ type: "root", extensions: [TextExtension] });
+      const doc = new Doc({
+        type: "root",
+        mode: ordered(),
+        extensions: [TextExtension],
+      });
       // Generated ULIDs should be lowercase and 26 characters
       expect(doc.root.id).toMatch(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/);
     });
@@ -388,6 +412,7 @@ describe("new Doc", () => {
         () =>
           new Doc({
             type: "test",
+            mode: ordered(),
             extensions: [TextExtension],
             id: "bad-id",
             nodeIdGenerator: {
@@ -401,6 +426,7 @@ describe("new Doc", () => {
     test("custom validate accepts valid root id", () => {
       const doc = new Doc({
         type: "test",
+        mode: ordered(),
         extensions: [TextExtension],
         id: "ok-123",
         nodeIdGenerator: {
@@ -415,7 +441,11 @@ describe("new Doc", () => {
 
 describe("createNode", () => {
   test("create node with definition not registered should throw", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const fn = () => doc.root.append(doc.createNode(TestNode));
     expect(fn).toThrowError(
       "You attempted to create a node of type 'test' with a node definition that was not registered.",
@@ -423,19 +453,31 @@ describe("createNode", () => {
   });
 
   test("create node outside of a transaction should NOT throw", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const node = doc.createNode(Text);
     expect(node).toBeDefined();
   });
 
   test("private constructor", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     // @ts-expect-error - private constructor
     new DocNode(doc, "text");
   });
 
   test("a node has no id until it is inserted", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const node = doc.createNode(Text);
     expect(() => node.id).toThrowError(
       "A node of type 'text' has no id until it is inserted into the document.",
@@ -445,7 +487,11 @@ describe("createNode", () => {
   });
 
   test("a subtree takes its ids when inserted, the parent before its children", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const [child1, child2, parent] = [1, 2, 3].map(() => doc.createNode(Text));
     parent!.append(child1!, child2!);
     child1!.insertAfter(doc.createNode(Text));

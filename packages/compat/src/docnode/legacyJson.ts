@@ -1,5 +1,6 @@
 import {
   Doc,
+  ordered as orderedMode,
   type DocConfig,
   type Json,
   type JsonDoc,
@@ -102,10 +103,12 @@ export function fromLegacyJson(
   };
   walk(legacy, true);
   // Without the `register` of each extension: it could add nodes to the
-  // converted document, as it does to a new one.
+  // converted document, as it does to a new one. Its operations are of the
+  // ordered mode, the only one older versions had.
   const doc = new Doc({
     ...config,
     id,
+    mode: orderedMode(),
     extensions: config.extensions.map(({ nodes = [] }) => ({ nodes })),
   });
   if (ordered.length === 0 && !patch[id]) return doc.toJSON();

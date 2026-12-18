@@ -768,8 +768,9 @@ function placeIn(
 /**
  * Applies an insert of letters of session `s` from clock `c` of which some
  * are here already, from `here` on: the others go together where its row
- * says, as the nodes of an insert do (see `onApplyOperations`). Apart from
- * `engine.insert`, which runs for every row, so that it stays small.
+ * says, as the nodes of an insert do (see `applyRows` in `ordered.ts`).
+ * Apart from `engine.insert`, which runs for every row, so that it stays
+ * small.
  */
 function insertMissing(
   doc: Doc,
@@ -817,7 +818,7 @@ type LetterPlace = { state: TextState; index: number };
 /**
  * The letters from `start` to `end`, both included, if they are in the same
  * text, in that order. Else there is no such range, and the operation does
- * nothing: THE RANGE RULE (see `onApplyOperations`).
+ * nothing: THE RANGE RULE (see `applyRows` in `ordered.ts`).
  */
 function rangeBetween(
   start: LetterPlace | undefined,

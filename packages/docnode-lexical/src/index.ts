@@ -13,7 +13,7 @@ import type { KeptSelection } from "./syncDocNodeToLexical/transformSelection.js
 
 /**
  * Sync Lexical and DocNode. Returns a cleanup function to unbind.
- * Create or load the document with `createLexicalDocNodeConfig()`.
+ * Create or load the document with `createLexicalDocNodeConfig({ mode })`.
  */
 export function syncLexicalWithDoc(
   editor: LexicalEditor,

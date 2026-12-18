@@ -64,7 +64,11 @@ const ExampleNode = defineNode({
   type: "example",
   state: { value: string("") },
 });
-const doc = new Doc({ type: "root", extensions: [{ nodes: [ExampleNode] }] });
+const doc = new Doc({
+  type: "root",
+  mode: ordered(),
+  extensions: [{ nodes: [ExampleNode] }],
+});
 
 doc.onChange(() => {
   console.log("changed"); // HOW MANY TIMES WILL THIS BE CALLED?
@@ -131,7 +135,7 @@ const MyExtension: Extension = {
   },
 };
 
-const config = { extensions: [MyExtension] };
+const config = { type: "root", mode: ordered(), extensions: [MyExtension] };
 const doc = new Doc(config);
 
 // ❌ Not allowed, need to be in a `register` callback

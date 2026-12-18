@@ -1,4 +1,4 @@
-import { Doc, type Operations } from "@docukit/docnode";
+import { Doc, type Operations, ordered } from "@docukit/docnode";
 import { _INTERNAL_decodeOperations as decode } from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import {
@@ -253,7 +253,7 @@ describe("applying letter rows", () => {
   });
 
   test("a document without texts drops letter rows", () => {
-    const doc = new Doc({ type: "root", extensions: [] });
+    const doc = new Doc({ type: "root", mode: ordered(), extensions: [] });
     doc.applyOperations(["a.1", "@0,body|x"]);
     doc.applyOperations(["a.1", 1, 1]);
     expect(doc.root.first).toBeUndefined();

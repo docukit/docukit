@@ -51,8 +51,8 @@ import {
   ulid,
 } from "./idGenerator.js";
 import { UndoManager } from "./undoManager.js";
-import { decodeOperations } from "./wire.js";
 import type { Letters, Splice } from "./text.js";
+import type { ModeEngine } from "./mode.js";
 
 /** Where a node keeps its document (see `DocNode.doc`). */
 const DOC: unique symbol = Symbol("doc");
@@ -773,10 +773,13 @@ export class Doc {
   protected _nodeIds: NodeIds | undefined;
   /** Whether nodes take their ids from `_nodeIds` (see `_takeId`). */
   protected _compactIds = false;
+  /** How operations travel and are applied (see `DocConfig.mode`). */
+  protected readonly _mode: ModeEngine;
   readonly root: DocNode;
   readonly undoManager: UndoManager;
 
   constructor(config: DocConfig) {
+    this._mode = config.mode["_engine"];
     this._nodeDefs = new Set();
     this._resolvedNodeDefs = new Map();
     const RootNode = defineNode({ type: config.type });
@@ -1180,7 +1183,7 @@ export class Doc {
   }
 
   applyOperations(operations: ops.Operations, flags?: TransactionFlags) {
-    this._applyDraft(decodeOperations(operations), flags);
+    this._applyDraft(this._mode.decode(operations), flags);
   }
 
   /** `applyOperations` of operations as this document records them. */

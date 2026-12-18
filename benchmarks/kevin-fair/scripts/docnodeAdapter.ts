@@ -32,6 +32,8 @@ const Root = defineNode({
 const config = () => ({
   type: "root",
   id: ROOT_ID,
+  // `?.`: a tree from before `mode` has no `ordered`, and ignores the key.
+  mode: DN.ordered?.(),
   extensions: [{ nodes: [Root, Item] }],
 });
 

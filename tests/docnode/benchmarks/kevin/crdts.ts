@@ -6,6 +6,7 @@ import {
   defineNode,
   defineState,
   text,
+  ordered,
 } from "@docukit/docnode";
 import * as Y13 from "yjs";
 import { clientId13, clientId14 } from "./seeded.js";
@@ -177,6 +178,7 @@ const ROOT_ID = "01kc52hq510g6y44jhq0wqrjb3";
 const config = () => ({
   type: "root",
   id: ROOT_ID,
+  mode: ordered(),
   extensions: [{ nodes: [Root, Item] }],
 });
 

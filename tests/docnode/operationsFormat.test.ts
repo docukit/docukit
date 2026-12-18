@@ -3,6 +3,7 @@ import {
   defineNode,
   defineState,
   type Operations,
+  ordered,
 } from "@docukit/docnode";
 import {
   _INTERNAL_decodeOperations as decode,
@@ -274,7 +275,11 @@ describe("operations format", () => {
   });
 
   test("a number node of the patch is its difference from the one before", () => {
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
     const nodes = [1, 2, 3, 4].map(() => doc.createNode(TestNode));
     const [batch] = batchesOf(doc, () => {
       nodes.forEach((node, at) => {
@@ -603,7 +608,11 @@ describe("applying operations", () => {
     const extension = register
       ? { nodes: [Maybe], register }
       : { nodes: [Maybe] };
-    const maybeConfig = { type: "root", extensions: [extension] };
+    const maybeConfig = {
+      type: "root",
+      mode: ordered(),
+      extensions: [extension],
+    };
     const sender = new Doc(maybeConfig);
     const node = sender.createNode(Maybe);
     sender.root.append(node);
