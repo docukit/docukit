@@ -273,13 +273,17 @@ export function assertLexicalConfig(doc: Doc) {
     );
 }
 
-/** Configure both the root and its children for syncLexicalWithDoc and DocNodePlugin. */
+/**
+ * Configure both the root and its children for syncLexicalWithDoc and
+ * DocNodePlugin. `mode` is required, as in `DocConfig`.
+ */
 export function createLexicalDocNodeConfig(
-  config?: Omit<Partial<DocConfig>, "extensions">,
+  config: Omit<Partial<DocConfig>, "extensions" | "mode"> &
+    Pick<DocConfig, "mode">,
 ): DocConfig {
   // DocNode reserves the document type for the root. Lexical already knows
   // its type and it cannot hold text, so only its props need storage.
-  const type = config?.type ?? "docnode-lexical";
+  const type = config.type ?? "docnode-lexical";
   const root = defineNode({
     type,
     additionalState: LexicalDocNode.additionalState,

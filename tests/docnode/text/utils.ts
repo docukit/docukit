@@ -7,6 +7,7 @@ import {
   defineNode,
   string,
   text,
+  ordered,
 } from "@docukit/docnode";
 
 /** A paragraph: a text and a flag. */
@@ -26,6 +27,7 @@ export const Pair = defineNode({
 
 export const config: DocConfig = {
   type: "root",
+  mode: ordered(),
   extensions: [{ nodes: [Paragraph, Box, Pair] }],
 };
 

@@ -12,6 +12,7 @@ import {
   type JsonDoc,
   type Operations,
   type DocNode,
+  ordered,
 } from "@docukit/docnode";
 import { _INTERNAL_decodeOperations as decodeOperations } from "@docukit/docnode/internal";
 import { ulid } from "ulid";
@@ -113,6 +114,7 @@ export const ChildNode = defineNode({
 
 export const testDocConfig = {
   type: "test",
+  mode: ordered(),
   extensions: [{ nodes: [ChildNode] }],
   // Integration tests assert individual undo steps, so do not merge adjacent
   // edits based on wall-clock timing.

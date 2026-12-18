@@ -18,7 +18,11 @@ When your domain data already has its own IDs (database rows, external entities,
 By default, DocNode uses **lowercase ULIDs** for root node IDs and a compact **base64 Lamport Timestamp** for all other nodes. The compact IDs encode the elapsed time since the document was created, 3 random characters, and a monotonic clock — making them short and collision-resistant.
 
 ```ts
-const doc = new Doc({ type: "root", extensions: [TextExtension] });
+const doc = new Doc({
+  type: "root",
+  mode: ordered(),
+  extensions: [TextExtension],
+});
 doc.root.id; // '01kdfwt92h5jqa8a0tc7w3jfc8' (ULID)
 const node = doc.createNode(TextNode);
 doc.root.append(node);
@@ -54,6 +58,7 @@ import { ulid, decodeTime } from "ulid";
 
 const doc = new Doc({
   type: "editor",
+  mode: ordered(),
   extensions: [TextExtension],
   nodeIdGenerator: {
     generate: () => ulid().toLowerCase(),
@@ -77,6 +82,7 @@ import { v4 as uuidv4, validate } from "uuid";
 
 const doc = new Doc({
   type: "editor",
+  mode: ordered(),
   extensions: [TextExtension],
   nodeIdGenerator: { generate: () => uuidv4(), validate },
 });

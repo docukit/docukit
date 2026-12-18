@@ -10,7 +10,7 @@ import {
   nextNodeId,
   text,
 } from "./utils.js";
-import { Doc, defineNode, type Extension } from "@docukit/docnode";
+import { Doc, defineNode, type Extension, ordered } from "@docukit/docnode";
 
 describe("register lifecycle", () => {
   test("register is called when Doc is created", () => {
@@ -25,7 +25,11 @@ describe("register lifecycle", () => {
       },
     };
 
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
 
     expect(registerCalled).toBe(true);
     expect(receivedDoc).toBe(doc);
@@ -52,7 +56,11 @@ describe("register lifecycle", () => {
       },
     };
 
-    new Doc({ type: "root", extensions: [Extension1, Extension2, Extension3] });
+    new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [Extension1, Extension2, Extension3],
+    });
 
     expect(callOrder).toStrictEqual([1, 2, 3]);
   });
@@ -66,7 +74,7 @@ describe("register lifecycle", () => {
       },
     };
 
-    new Doc({ type: "root", extensions: [TestExtension] });
+    new Doc({ type: "root", mode: ordered(), extensions: [TestExtension] });
 
     expect(called).toBe(true);
   });
@@ -80,7 +88,11 @@ describe("register lifecycle", () => {
         doc.root.append(node);
       },
     };
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
     assertDoc(doc, ["test"]);
   });
 
@@ -100,7 +112,11 @@ describe("register lifecycle", () => {
         });
       },
     };
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
     assertDoc(doc, ["test", "test2"]);
   });
 
@@ -116,7 +132,11 @@ describe("register lifecycle", () => {
         });
       },
     };
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
     assertDoc(doc, ["test"]);
   });
 
@@ -136,7 +156,7 @@ describe("register lifecycle", () => {
         });
       },
     };
-    new Doc({ type: "root", extensions: [TestExtension] });
+    new Doc({ type: "root", mode: ordered(), extensions: [TestExtension] });
     expect(changeLogs).toStrictEqual([1]);
   });
 
@@ -144,6 +164,7 @@ describe("register lifecycle", () => {
     const logs: string[] = [];
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [
         TextExtension,
         {
@@ -180,7 +201,11 @@ describe("doc.onNormalize", () => {
       },
     };
 
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
 
     // Normalize should be called when a transaction is committed
     checkUndoManager(1, doc, () => {
@@ -193,7 +218,11 @@ describe("doc.onNormalize", () => {
   });
 
   test("onNormalize throws when called outside register", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
 
     expect(() => {
       doc.onNormalize(() => {
@@ -216,7 +245,11 @@ describe("doc.onNormalize", () => {
       },
     };
 
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
 
     checkUndoManager(1, doc, () => {
       const node = doc.createNode(Text);
@@ -252,6 +285,7 @@ describe("doc.onNormalize", () => {
 
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [Extension1, Extension2],
       strictMode: false,
     });
@@ -285,6 +319,7 @@ describe("doc.onNormalize", () => {
 
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [TestExtension],
       strictMode: false,
     });
@@ -305,7 +340,11 @@ describe("doc.onNormalize", () => {
       },
     };
 
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
 
     checkUndoManager(3, doc, () => {
       // Transaction 1
@@ -343,6 +382,7 @@ describe("doc.onNormalize", () => {
 
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [TestExtension],
       strictMode: false,
     });
@@ -376,6 +416,7 @@ describe("doc.onNormalize", () => {
 
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [TestExtension],
       strictMode: false,
     });
@@ -411,7 +452,12 @@ describe("onNormalize in strict mode", () => {
 
     // This should throw because normalize keeps mutating on second pass
     expect(() => {
-      new Doc({ type: "root", extensions: [TestExtension], strictMode: true });
+      new Doc({
+        type: "root",
+        mode: ordered(),
+        extensions: [TestExtension],
+        strictMode: true,
+      });
     }).toThrowError(
       /Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass./,
     );
@@ -443,7 +489,12 @@ describe("onNormalize in strict mode", () => {
 
     // In strict mode, this should throw because normalize keeps adding nodes
     expect(() => {
-      new Doc({ type: "root", extensions: [TestExtension], strictMode: true });
+      new Doc({
+        type: "root",
+        mode: ordered(),
+        extensions: [TestExtension],
+        strictMode: true,
+      });
     }).toThrowError(
       /Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass./,
     );
@@ -469,6 +520,7 @@ describe("onNormalize in strict mode", () => {
 
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [TestExtension],
       strictMode: true,
     });
@@ -508,6 +560,7 @@ describe("onNormalize with operations", () => {
 
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [TestExtension],
       strictMode: false,
     });
@@ -549,7 +602,11 @@ describe("lifecycle transitions", () => {
       },
     };
 
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
     stages.push(doc["_lifeCycleStage"] as string);
 
     // Should start in init, then move to idle
@@ -568,7 +625,11 @@ describe("lifecycle transitions", () => {
   });
 
   test("cannot call onNormalize during update phase", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
 
     let normalizeCallAttempted = false;
 
@@ -588,7 +649,11 @@ describe("lifecycle transitions", () => {
   });
 
   test("cannot call onNormalize during change event", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
 
     checkUndoManager(1, doc, () => {
       const unregister = doc.onChange(() => {
@@ -620,7 +685,11 @@ describe("onNormalize edge cases", () => {
       },
     };
 
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
 
     checkUndoManager(1, doc, () => {
       const node = doc.createNode(Text);
@@ -641,7 +710,11 @@ describe("onNormalize edge cases", () => {
       },
     };
 
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
 
     expect(() => {
       checkUndoManager(1, doc, () => {
@@ -662,6 +735,7 @@ describe("onNormalize edge cases", () => {
       const doc = new Doc({
         type: "root",
         strictMode,
+        mode: ordered(),
         extensions: [
           {
             nodes: [Text],
@@ -699,7 +773,11 @@ describe("onNormalize edge cases", () => {
       // No register
     };
 
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
 
     checkUndoManager(1, doc, () => {
       const node = doc.createNode(Text);
@@ -713,6 +791,7 @@ describe("onNormalize edge cases", () => {
   test("if normalize reverts the tx, the change event should not be triggered", () => {
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [
         TextExtension,
         {
@@ -738,7 +817,11 @@ describe("onNormalize edge cases", () => {
 
 describe("applyOperations", () => {
   test("applyOperations triggers events with manual operations", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const nodeId = nextNodeId(doc);
 
     checkUndoManager(1, doc, () => {
@@ -751,7 +834,11 @@ describe("applyOperations", () => {
 
 describe("dispose", () => {
   test("dispose throws if called during an update event", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     checkUndoManager(1, doc, () => {
       const node = doc.createNode(Text);
       doc.root.append(node);
@@ -762,7 +849,11 @@ describe("dispose", () => {
   });
 
   test("dispose throws if called during a change event", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     doc.onChange(() => {
       expect(() => {
         doc.dispose();
@@ -776,6 +867,7 @@ describe("dispose", () => {
   test("dispose throws if called during a normalize event", () => {
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [
         TextExtension,
         {
@@ -798,7 +890,11 @@ describe("dispose", () => {
   });
 
   test("can't update a document after being disposed", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const node = doc.createNode(Text);
     doc.dispose();
     expect(() => {
@@ -810,7 +906,11 @@ describe("dispose", () => {
 describe("change event", () => {
   // Listeners may copy, serialize or inspect the event: its shape is public.
   test("is a plain object with the same own properties", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     updateAndListen(
       doc,
       () => doc.root.append(doc.createNode(Text)),

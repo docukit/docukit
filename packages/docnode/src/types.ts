@@ -5,6 +5,7 @@ import type {
   Operations,
   OrderedOperation,
 } from "./operations.js";
+import type { Mode } from "./mode.js";
 
 // For convention, we are not goint to uppercase all letters in Json (JSON),
 // except in fromJSON and toJSON functions (for compatibility with the web standard).
@@ -369,6 +370,21 @@ export type DocConfig = {
    * Configures the document's built-in undo manager.
    */
   undoManager?: UndoManagerConfig;
+  /**
+   * How the document syncs with other replicas. It has no default, so an app
+   * downloads only the mode it uses. Every replica of a document must use the
+   * same mode.
+   *
+   * - `ordered()`: a server puts the operations of all replicas in one
+   *   order, and each replica applies them in that order.
+   *
+   * @example
+   * ```ts
+   * import { ordered } from "@docukit/docnode";
+   * const doc = new Doc({ type: "root", extensions: [], mode: ordered() });
+   * ```
+   */
+  mode: Mode;
 };
 
 // https://github.com/microsoft/TypeScript/issues/13923#issuecomment-2191862501

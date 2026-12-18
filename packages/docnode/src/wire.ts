@@ -110,7 +110,7 @@ import { ownId, ownKey } from "./utils.js";
 //   the second: a split of a text node inserts the new nodes right after it,
 //   then moves its last letters to them.
 // - A delete or a move whose letters are not in one text any more does
-//   nothing: THE RANGE RULE (see `onApplyOperations`).
+//   nothing: THE RANGE RULE (see `applyRows` in `ordered.ts`).
 // - A batch of one row that is not a state patch is written without the
 //   row's brackets: `[head, 2, 1, 0, 0, -1]` moves the head's node. A delete
 //   of the head's node alone is `[head, 1]`, and of the head's letter alone

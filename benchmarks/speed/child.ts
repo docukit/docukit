@@ -1,6 +1,6 @@
 // One measured process for one library (`node --expose-gc child.mjs docnode|yjs <trace>`). It prints its numbers as JSON; see
 // README.md for what each one is. run.ts bundles it and starts it.
-import { Doc, defineNode, text, type JsonDoc } from "@docukit/docnode";
+import { Doc, defineNode, ordered, text, type JsonDoc } from "@docukit/docnode";
 import {
   docNodeExplorer,
   explorerConfig,
@@ -44,7 +44,11 @@ function check(read: unknown, expected: unknown) {
 // ---------------------------------------------------------------- DocNode
 
 const Root = defineNode({ type: "paper", state: { body: text() } });
-const paperConfig = { type: "paper", extensions: [{ nodes: [Root] }] };
+const paperConfig = {
+  type: "paper",
+  mode: ordered(),
+  extensions: [{ nodes: [Root] }],
+};
 // The id is not in the saved document: the app has it next to it.
 const id = "01kc52hq510g6y44jhq0wqrjb3";
 /** Only its type: `Doc.fromJSON` checks the rest. */

@@ -3,12 +3,15 @@
 ## Example
 
 ```ts
+import { ordered } from "@docukit/docnode";
 import { DocSyncClient, indexedDBProvider } from "@docukit/docsync2/client";
 import { DocNodeBinding, DocNodeValidators } from "@docukit/docsync2/docnode";
 import { DocSyncServer } from "@docukit/docsync2/server";
 
 const docSync = new DocSyncClient({
-  docBinding: DocNodeBinding([{ type: "note", extensions: [] }]),
+  docBinding: DocNodeBinding([
+    { type: "note", mode: ordered(), extensions: [] },
+  ]),
   server: { url: "ws://localhost:3000", auth: { getToken } },
   local: { provider: indexedDBProvider, getIdentity },
 });

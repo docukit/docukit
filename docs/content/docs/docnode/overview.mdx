@@ -11,7 +11,14 @@ The entire DocNode API is included in the following snippet.
 {/* TODO: Hover over the functions to view the tsdocs with more details. */}
 
 ```ts
-import { Doc, string, number, text, defineNode } from "@docukit/docnode";
+import {
+  Doc,
+  string,
+  number,
+  text,
+  defineNode,
+  ordered,
+} from "@docukit/docnode";
 
 /*===============================================
             CONSTRUCTORS AND BUILDERS
@@ -29,6 +36,7 @@ const MyNodeDef = defineNode({
 // New doc that accepts MyNodeDef
 const doc = new Doc({
   type: "myDoc", // The type of the document, and of its root node
+  mode: ordered(), // How replicas sync, see "Mode" below
   extensions: [{ nodes: [MyNodeDef] }],
   undoManager: { maxUndoSteps: 100 },
 });
@@ -112,7 +120,7 @@ const jsonDoc = doc.toJSON(); // Get the JSON representation of the doc (without
 
 // Create a new doc from the given JSON and the id it was stored with:
 const doc2 = Doc.fromJSON(
-  { extensions: [{ nodes: [MyNodeDef] }], id: doc.root.id },
+  { mode: ordered(), extensions: [{ nodes: [MyNodeDef] }], id: doc.root.id },
   jsonDoc,
 );
 
@@ -135,3 +143,22 @@ doc.undoManager.onPop(callback); // Listen after undo or redo pops a step
 doc.forceCommit(callback, { skipUndo: true }); // Commit without adding to undo history
 doc.applyOperations(operations, { skipUndo: true }); // Apply operations without adding to undo history
 ```
+
+## Mode
+
+`mode` says how a document syncs with its other copies. It is required: you
+choose it, so your app downloads only the mode it uses. Every copy of a
+document must use the same mode.
+
+### `ordered()`
+
+A server puts the changes of all users in one order, and every copy applies
+them in that order, right on the document.
+
+This was the only mode DocNode had at first. We sometimes called it
+"ID-based OT". That confused people: most people link OT (Operational
+Transformation) with changes that are transformed against other changes, and
+here they are not. Each change applies directly to the document. That is why
+the mode is now called `ordered`.
+
+Have a better name in mind? [Tell us](https://github.com/docukit/docukit/issues), we'd love to hear it.

@@ -19,6 +19,7 @@ import {
   defineNode,
   string,
   defineState,
+  ordered,
 } from "@docukit/docnode";
 import { test, expect, describe } from "vitest";
 import * as v from "valibot";
@@ -72,7 +73,11 @@ describe("json serialization", () => {
 
   test("DocNode.toJSON() - default state should not be included", () => {
     const X = defineNode({ type: "X", state: { foo: string("default") } });
-    const doc = new Doc({ type: "root", extensions: [{ nodes: [X] }] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [{ nodes: [X] }],
+    });
     const node1 = doc.createNode(X);
     doc.root.append(node1);
     const json = node1.toJSON();
@@ -92,7 +97,11 @@ describe("json serialization", () => {
         }),
       },
     });
-    const doc = new Doc({ type: "root", extensions: [{ nodes: [X] }] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [{ nodes: [X] }],
+    });
     checkUndoManager(1, doc, () => {
       const node1 = doc.createNode(X);
       doc.root.append(node1);
@@ -108,7 +117,12 @@ describe("json serialization", () => {
       assertJson(doc, ["root", {}, [["X", {}]]]);
       const json2 = doc.toJSON({ unsafe: true });
       const doc2 = Doc.fromJSON(
-        { id: doc.root.id, type: "root", extensions: [{ nodes: [X] }] },
+        {
+          id: doc.root.id,
+          type: "root",
+          mode: ordered(),
+          extensions: [{ nodes: [X] }],
+        },
         json2,
       );
       const node2 = doc2.root.first as DocNode<typeof X>;
@@ -122,6 +136,7 @@ describe("json serialization", () => {
   test("toJSON should throw in normalize or update stage if unsafe is not true", () => {
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [
         {
           nodes: [Text],
@@ -144,13 +159,22 @@ describe("json serialization", () => {
   });
 
   test("fromJSON", () => {
-    const stored = new Doc({ type: "root", extensions: [TextExtension] });
+    const stored = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const [one, two, three, four] = text(stored, "1", "2", "3", "4");
     two!.append(...text(stored, "2.1", "2.2"));
     stored.root.append(one!, two!, three!, four!);
     stored.forceCommit();
     const doc = Doc.fromJSON(
-      { id: stored.root.id, type: "root", extensions: [TextExtension] },
+      {
+        id: stored.root.id,
+        type: "root",
+        mode: ordered(),
+        extensions: [TextExtension],
+      },
       stored.toJSON(),
     );
     assertDoc(doc, ["1", "2", "__2.1", "__2.2", "3", "4"]);
@@ -161,7 +185,12 @@ describe("json serialization", () => {
     // value is a number here, but it should be a string
     stored[6] = [1];
     const doc = Doc.fromJSON(
-      { id: ROOT_ID, type: "root", extensions: [TextExtension] },
+      {
+        id: ROOT_ID,
+        type: "root",
+        mode: ordered(),
+        extensions: [TextExtension],
+      },
       packed(stored),
     );
     const node = doc.root.first as DocNode<typeof Text>;
@@ -170,7 +199,11 @@ describe("json serialization", () => {
   });
 
   test("Boolean state should be serialized as a number", () => {
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
     const node = doc.createNode(TestNode);
     checkUndoManager(1, doc, () => {
       doc.root.append(node);
@@ -180,7 +213,12 @@ describe("json serialization", () => {
       expect(rest).toStrictEqual(["test", {}]);
       assertJson(doc, ["root", {}, [["test", {}]]]);
       const doc2 = Doc.fromJSON(
-        { id: doc.root.id, type: "root", extensions: [TestExtension] },
+        {
+          id: doc.root.id,
+          type: "root",
+          mode: ordered(),
+          extensions: [TestExtension],
+        },
         doc.toJSON({ unsafe: true }),
       );
       const node2 = doc2.root.first as DocNode<typeof TestNode>;
@@ -193,7 +231,12 @@ describe("json serialization", () => {
       expect(rest2).toStrictEqual(["test", { boolean: 1 }]);
       assertJson(doc, ["root", {}, [["test", { boolean: "1" }]]]);
       const doc3 = Doc.fromJSON(
-        { id: doc.root.id, type: "root", extensions: [TestExtension] },
+        {
+          id: doc.root.id,
+          type: "root",
+          mode: ordered(),
+          extensions: [TestExtension],
+        },
         doc.toJSON({ unsafe: true }),
       );
       const node3 = doc3.root.first as DocNode<typeof TestNode>;
@@ -205,7 +248,12 @@ describe("json serialization", () => {
   test("fromJSON contains a node that is not registered should throw", () => {
     expect(() =>
       Doc.fromJSON(
-        { id: ROOT_ID, type: "root", extensions: [TextExtension] },
+        {
+          id: ROOT_ID,
+          type: "root",
+          mode: ordered(),
+          extensions: [TextExtension],
+        },
         storedWithType(["node-not-registered", "value"]),
       ),
     ).toThrowError(
@@ -216,7 +264,12 @@ describe("json serialization", () => {
   test("fromJSON contains a state that is not registered should throw", () => {
     expect(() =>
       Doc.fromJSON(
-        { id: ROOT_ID, type: "root", extensions: [TextExtension] },
+        {
+          id: ROOT_ID,
+          type: "root",
+          mode: ordered(),
+          extensions: [TextExtension],
+        },
         storedWithType(["text", "notRegistered"]),
       ),
     ).toThrowError(
@@ -227,7 +280,7 @@ describe("json serialization", () => {
   test("an empty document is stored without its id and loads with the given one", () => {
     const id = "01kcfhzz66v3393xhggx6aeb6t";
     const doc = Doc.fromJSON(
-      { type: "root", extensions: [TextExtension], id },
+      { type: "root", mode: ordered(), extensions: [TextExtension], id },
       ["root", {}],
     );
     doc.forceCommit();
@@ -241,6 +294,7 @@ describe("json serialization", () => {
       {
         id: `ts-${baseTime}`,
         type: "root",
+        mode: ordered(),
         extensions: [TextExtension],
         nodeIdGenerator: {
           generate: () => `ts-${baseTime}`,
@@ -261,6 +315,7 @@ describe("json serialization", () => {
         {
           id: "bad-root",
           type: "root",
+          mode: ordered(),
           extensions: [TextExtension],
           nodeIdGenerator: {
             generate: () => `ts-${baseTime}`,
@@ -278,6 +333,7 @@ describe("json serialization", () => {
       {
         id: "ok-root",
         type: "root",
+        mode: ordered(),
         extensions: [TextExtension],
         nodeIdGenerator: {
           generate: () => `ok-${Date.now()}`,
@@ -296,6 +352,7 @@ describe("json serialization", () => {
         {
           id: "ok-root",
           type: "root",
+          mode: ordered(),
           extensions: [TextExtension],
           nodeIdGenerator: {
             generate: () => `ok-${Date.now()}`,

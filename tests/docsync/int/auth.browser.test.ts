@@ -9,11 +9,12 @@ import {
   type QueryResult,
 } from "@docukit/docsync/client";
 import { DocNodeBinding } from "@docukit/docsync/docnode";
-import { defineNode, string, type Doc } from "@docukit/docnode";
+import { defineNode, string, type Doc, ordered } from "@docukit/docnode";
 
 const docBinding = DocNodeBinding([
   {
     type: "t",
+    mode: ordered(),
     extensions: [
       { nodes: [defineNode({ type: "c", state: { v: string("") } })] },
     ],

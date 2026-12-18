@@ -15,6 +15,7 @@ import {
   string,
   type DocNode,
 } from "@docukit/docnode";
+import * as docnode from "@docukit/docnode";
 import { gzipSync } from "node:zlib";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -92,6 +93,8 @@ const sentence = () => {
 const configs = {
   "explorer-ulid": () => ({
     type: "explorer",
+    // `?.`: a tree from before `mode` has no `ordered`, and ignores the key.
+    mode: docnode.ordered?.(),
     extensions: [{ nodes: [Active, Trash, Folder, File] }],
     nodeIdGenerator: {
       generate: ulid,
@@ -100,10 +103,14 @@ const configs = {
   }),
   explorer: () => ({
     type: "explorer",
+    // `?.`: a tree from before `mode` has no `ordered`, and ignores the key.
+    mode: docnode.ordered?.(),
     extensions: [{ nodes: [Active, Trash, Folder, File] }],
   }),
   lexical: () => ({
     type: "docnode-lexical",
+    // `?.`: a tree from before `mode` has no `ordered`, and ignores the key.
+    mode: docnode.ordered?.(),
     extensions: [{ nodes: [Lexical] }],
   }),
 };

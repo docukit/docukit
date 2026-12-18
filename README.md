@@ -31,14 +31,18 @@ npm i @docukit/docnode
 ```
 
 ```ts
-import { Doc, defineNode, string } from "@docukit/docnode";
+import { Doc, defineNode, ordered, string } from "@docukit/docnode";
 
 const PageNode = defineNode({
   type: "page",
   state: { title: string(""), body: string("") },
 });
 
-const doc = new Doc({ type: "page", extensions: [{ nodes: [PageNode] }] });
+const doc = new Doc({
+  type: "page",
+  mode: ordered(),
+  extensions: [{ nodes: [PageNode] }],
+});
 
 doc.root.state.title.set("Hello, local-first.");
 ```

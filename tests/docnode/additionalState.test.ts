@@ -8,6 +8,7 @@ import {
   text,
   type DocConfig,
   type DocNode,
+  ordered,
 } from "@docukit/docnode";
 import {
   applyInServerOrder,
@@ -49,6 +50,7 @@ const Formatter = defineNode({
 const config = {
   id: "01kc52hq2wb2tqdx9yeh0r5k4t",
   type: "root",
+  mode: ordered(),
   extensions: [{ nodes: [Shape, Plain, Labeled, Formatter] }],
 } satisfies DocConfig;
 
@@ -245,11 +247,21 @@ describe("additionalState", () => {
   test("a type has at most one, and it is not a text", () => {
     const Other = defineNode({ type: "shape", additionalState: number(0) });
     expect(
-      () => new Doc({ type: "root", extensions: [{ nodes: [Shape, Other] }] }),
+      () =>
+        new Doc({
+          type: "root",
+          mode: ordered(),
+          extensions: [{ nodes: [Shape, Other] }],
+        }),
     ).toThrowError("Node type 'shape' has two definitions of additionalState.");
     const Texts = defineNode({ type: "texts", additionalState: text() });
     expect(
-      () => new Doc({ type: "root", extensions: [{ nodes: [Texts] }] }),
+      () =>
+        new Doc({
+          type: "root",
+          mode: ordered(),
+          extensions: [{ nodes: [Texts] }],
+        }),
     ).toThrowError(
       "The additionalState of node type 'texts' cannot be a text().",
     );
