@@ -103,9 +103,9 @@ export type ClientConfig<
   server: { url: string; auth: ClientAuthConfig };
   timing?: {
     /**
-     * Maximum time to batch local operation updates while another user is
-     * online in the same document, and presence updates that are visible to
-     * local tabs or collaborators.
+     * Maximum time to batch local operations while another user or device
+     * is online in the same document. Presence updates for local tabs and
+     * collaborators also use this timing.
      *
      * Recommended values are between 33ms (30 fps, used in Figma) and 100ms
      * (10 fps) for a collaborative experience.
@@ -114,8 +114,8 @@ export type ClientConfig<
      */
     collabMaxDebounce?: number;
     /**
-     * Maximum time to batch local operations when no other user is online in
-     * the same document.
+     * Maximum time to batch local operations when no other user or device
+     * is online in the same document.
      *
      * Recommended values are between 1s and 10s.
      *

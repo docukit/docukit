@@ -145,7 +145,7 @@ describe("authentication", () => {
 });
 
 describe("collaboration", () => {
-  test("reports collaboration only when another user joins the same document", async () => {
+  test("keeps same-device tabs local until a different user joins the document", async () => {
     const port = testPort(9);
     mockBrowserGlobals("device-id");
 

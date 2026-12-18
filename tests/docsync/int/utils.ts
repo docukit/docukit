@@ -212,8 +212,8 @@ type ClientsSetup = {
   reference: ClientUtils;
   otherTab: ClientUtils;
   otherDevice: ClientUtils;
-  /** A device that has never opened the document: its own user and IndexedDB. */
-  addNewDevice: () => Promise<ClientUtils>;
+  /** A new device ID, with a fresh account unless a user ID is provided. */
+  addNewDevice: (userId?: string) => Promise<ClientUtils>;
   /**
    * Another tab of the reference user that runs another DocSync version, like
    * a tab left open across a deploy. The server rejects it, so it works
@@ -237,8 +237,12 @@ export const testWrapper = async (
 ): Promise<void> => {
   const clients = await setupClients();
   const newDevices: ClientUtils[] = [];
-  const addNewDevice = async () => {
-    const device = await createDevice(clients.docId, createDocBinding());
+  const addNewDevice = async (userId?: string) => {
+    const device = await createDevice(
+      clients.docId,
+      createDocBinding(),
+      userId,
+    );
     newDevices.push(device);
     return device;
   };
@@ -356,8 +360,8 @@ const createClientWithConfig = async (config: {
 const createDevice = async (
   docId: string,
   docBinding: ReturnType<typeof createDocBinding>,
+  userId = generateUserId(),
 ): Promise<ClientUtils> => {
-  const userId = generateUserId(); // Different user = different IDB + BC namespace
   const client = await createClientWithConfig({
     userId,
     deviceId: crypto.randomUUID(),

@@ -12,15 +12,18 @@ export function broadcastCollaborationState<
 
   const socketIds: string[] = [];
   const userIds = new Set<string>();
+  const deviceIds = new Set<string>();
   for (const socketId of room) {
     const targetSocket = io.sockets.sockets.get(socketId);
     if (!targetSocket) continue;
-    const { userId } = targetSocket.data;
+    const { userId, deviceId } = targetSocket.data;
     socketIds.push(socketId);
     userIds.add(userId);
+    deviceIds.add(deviceId);
   }
 
-  const hasCollaborators = userIds.size > 1;
+  // Only tabs of the same account on one device can rely on BroadcastChannel.
+  const hasCollaborators = userIds.size > 1 || deviceIds.size > 1;
   for (const socketId of socketIds) {
     const targetSocket = io.sockets.sockets.get(socketId);
     if (!targetSocket) continue;
