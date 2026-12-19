@@ -112,8 +112,11 @@ const DAGGER =
 
 const header = (results: Results) => {
   const { meta } = results;
+  const [binding, yjs] = results.subjects.some(({ kind }) => kind === "yjs13")
+    ? ["@lexical/yjs", "yjs"]
+    : ["@lexical/y", "@y/y"];
   return [
-    `Generated ${meta.generatedAt}. Node ${meta.node}, Lexical ${meta.lexical} for every subject, @lexical/y ${meta.lexicalY} with @y/y ${meta.yjs}. Machine at start: ${JSON.stringify(meta.machineAtStart)}.`,
+    `Generated ${meta.generatedAt}. Node ${meta.node}, Lexical ${meta.lexical} for every subject, ${binding} ${meta.lexicalY} with ${yjs} ${meta.yjs}. Machine at start: ${JSON.stringify(meta.machineAtStart)}.`,
     "",
     ...Object.entries(meta.trees).map(
       ([name, tree]) =>

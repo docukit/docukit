@@ -221,8 +221,9 @@ async function main() {
       mode: compare ? "compare" : "single",
       node: process.version,
       lexical: versionOf("lexical"),
-      lexicalY: versionOf("@lexical/y"),
-      yjs: versionOf("@y/y"),
+      // The binding and Yjs that the run measures (see `header` in report.ts).
+      lexicalY: versionOf(options.yjs13 ? "@lexical/yjs" : "@lexical/y"),
+      yjs: versionOf(options.yjs13 ? "yjs" : "@y/y"),
       cores: availableParallelism(),
       machineAtStart: machineState(),
       rounds: options.rounds,
