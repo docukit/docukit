@@ -1201,7 +1201,7 @@ export const buried = new WeakMap<
 >();
 
 /** Whether letter (or stamp) `a` is newer than `b`. */
-function isNewer(doc: Doc, a: Letter, b: Letter) {
+export function isNewer(doc: Doc, a: Letter, b: Letter) {
   if (a.c !== b.c) return a.c > b.c;
   if (a.s === b.s) return false;
   const ids = doc["_crdt"]!.ids;

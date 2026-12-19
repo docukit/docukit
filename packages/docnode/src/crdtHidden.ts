@@ -21,6 +21,7 @@ import {
   insertAt,
   insertRow,
   isBefore,
+  isNewer,
   isDeletedNew,
   isRestOf,
   isRestore,
@@ -356,9 +357,15 @@ export function copy(
   const pieceOf = new Map<string, Piece>();
   const made = new Map<Piece, Letter>();
   const s = ids["_index"];
+  const slots: { slot: Letter; last: string }[] = [];
+  (doc["_crdt"]!.copiedSlots ??= new Map()).set(hiddenKey(node.id, key), slots);
   for (const piece of pieces) {
-    const c = ids.take(piece.text.length);
+    // And one id more, which no letter takes: a slot between this piece
+    // and the next one (see `slotInCopy`).
+    const c = ids.take(piece.text.length + 1);
     made.set(piece, { s, c });
+    const last = letterId(doc, { s, c: c + piece.text.length });
+    slots.push({ slot: piece.rank.slot, last });
     for (let k = 0; k < piece.text.length; k++) {
       const old = letterId(doc, { s: piece.s, c: piece.c + k });
       copied.set(old, letterId(doc, { s, c: c + k }));
@@ -400,6 +407,26 @@ export function copy(
     deleteLetters(state, startOf(state, run) + offset, piece.text.length);
   }
   return copied;
+}
+
+/**
+ * The slot that a move of an undo or a redo into `text`, a copy, gets for
+ * `slot`, which is not a letter that a copy made again (a move's own id). If
+ * the transaction copied `text`: right after the newest piece older than it
+ * (see `copy`), so that it keeps its place among them. Else `0`, the newest.
+ */
+export function slotInCopy(doc: Doc, [node, key]: TextRef, slot: string) {
+  const pieces =
+    node === 0
+      ? undefined
+      : doc["_crdt"]!.copiedSlots?.get(hiddenKey(node, key));
+  if (!pieces) return 0;
+  const ids = doc["_crdt"]!.ids;
+  const at = { s: ids.split(slot), c: ids.splitClock };
+  let now = slot;
+  for (const piece of pieces)
+    if (isNewer(doc, at, piece.slot)) now = piece.last;
+  return now;
 }
 
 /**
