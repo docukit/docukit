@@ -126,3 +126,16 @@ describe("three people edit a tree at once, without a server", () => {
     },
   );
 });
+
+// Seeds past the CI range that once ended apart, each by a cause of its own:
+// hidden letters dropped for a node that was out only because its box was
+// deleted (21505, 43071), an undo that moved a deleted node and the nodes
+// that hang from it (2430), the link of a deleted node dropped while another
+// hung from it (4236), an undo that put a node back out of the order of the
+// links (6936), nodes kept in place in the order of the stamps (23156), and
+// a stale box after a move of this replica (25926).
+const apart = [
+  2430, 4236, 6936, 17715, 19166, 19730, 21505, 23156, 24336, 25926, 29316,
+  30980, 43071,
+];
+test.each(apart)("seed %i ends with the same tree", (seed) => edits(seed));

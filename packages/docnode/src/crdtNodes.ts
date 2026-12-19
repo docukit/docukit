@@ -136,13 +136,12 @@ export class NodeLinks {
   private readonly _order = new Map<string, string[]>();
   /** The box of each node with a place. */
   private readonly _boxOf = new Map<string, string>();
-  /** The deleted nodes that keep their link. */
-  readonly dead = new Set<string>();
   /**
-   * Deleted nodes that never moved, by their box, which is not deleted: their
-   * link is dropped when it is (see `sweep`), wherever they are shown then.
+   * The deleted nodes. Each keeps its link, as Yjs keeps deleted items:
+   * another replica can hang a node from it at the same time, and no one
+   * knows when all have seen the delete.
    */
-  private readonly _waiting = new Map<string, Set<string>>();
+  readonly dead = new Set<string>();
   /** The nodes out of the tree that are not deleted. */
   readonly ghosts = new Map<string, DocNode>();
   /** The stamps of the values set after their node's insert. */
@@ -212,6 +211,10 @@ export class NodeLinks {
   private _changedLink(id: string) {
     const box = this._boxOf.get(id);
     if (box !== undefined) this._dirty.add(box);
+    // Also the box that shows it: an edit of this replica moves it in the
+    // tree before the orders are read again.
+    const shown = this._doc["_nodeMap"].get(id)?.parent;
+    if (shown) this._dirty.add(shown.id);
     this._changed.add(id);
   }
 
@@ -233,21 +236,6 @@ export class NodeLinks {
       } else this.links.delete(id);
       this._changedLink(id);
       this._moved.add(id);
-    });
-  }
-
-  /** Drops the link of `id`: what hangs from it has no place. */
-  private _drop(id: string) {
-    const old = this.links.get(id)!;
-    this._removeKid(id);
-    this.links.delete(id);
-    this.dead.delete(id);
-    this._changedLink(id);
-    this._journal.push(() => {
-      this.links.set(id, old);
-      this.dead.add(id);
-      this._addKid(id, old);
-      this._changedLink(id);
     });
   }
 
@@ -406,13 +394,11 @@ export class NodeLinks {
     const root = this._doc.root.id;
     const toRoot = this._toRoot;
     // The nodes that `id` hangs from in its box, it first: the last one's
-    // link says the box, unless it hangs from a link that was dropped.
+    // link says the box.
     const pathOf = (id: string) => {
       const path = [id];
-      for (let at = this._rawAnchorOf(id); at !== ""; ) {
-        if (!this.links.has(at)) return [...path, at];
+      for (let at = this._rawAnchorOf(id); at !== ""; )
         at = this._rawAnchorOf(path[path.push(at) - 1]!);
-      }
       return path;
     };
     // Where a cut is, a node is in the root (see `_boxFor`).
@@ -587,53 +573,17 @@ export class NodeLinks {
     this.dead.add(id);
     this.ghosts.delete(id);
     this.stamps.delete(id);
-    const box = this.boxOf(id);
-    const boxes = box === undefined ? [] : [box];
-    for (const each of boxes) this.touched.add(each);
+    // It keeps its link: it has a box.
+    const box = this.boxOf(id)!;
+    this.touched.add(box);
     this._journal.push(() => {
       this.dead.delete(id);
       if (stamps) this.stamps.set(id, stamps);
       // Out of the tree: it comes back as a ghost (see `sync`).
       const back = ghost ?? node;
       if (back && !this._doc["_nodeMap"].has(id)) this.ghosts.set(id, back);
-      for (const each of boxes) this.touched.add(each);
+      this.touched.add(box);
     });
-  }
-
-  /**
-   * Drops the links that nothing can reach any more: of deleted nodes that
-   * never moved, in a deleted box. `killed` are the nodes just killed.
-   */
-  sweep(killed: readonly string[]) {
-    const isGone = (box: string) => this.dead.has(box) || !this.links.has(box);
-    const root = this._doc.root.id;
-    const queue: string[] = [];
-    for (const id of killed)
-      queue.push(id, ...this.orderOf(id), ...(this._waiting.get(id) ?? []));
-    while (queue.length > 0) {
-      const id = queue.pop()!;
-      const link = this.links.get(id);
-      if (!link || !this.dead.has(id) || link.moved) continue;
-      if (link.box === root) continue;
-      if (!isGone(link.box)) {
-        this.wait(id, link.box);
-        continue;
-      }
-      this._drop(id);
-      for (const kid of this._after.get(id) ?? []) queue.push(kid);
-      for (const kid of this._before.get(id) ?? []) queue.push(kid);
-    }
-  }
-
-  /**
-   * Deleted node `id`, which never moved, waits for its box to be deleted
-   * (see `sweep`). Without a record: one that a rollback leaves waits for
-   * nothing, as the sweep looks again whether it is deleted.
-   */
-  wait(id: string, box: string) {
-    let waiting = this._waiting.get(box);
-    if (!waiting) this._waiting.set(box, (waiting = new Set()));
-    waiting.add(id);
   }
 
   // ### State values
@@ -979,10 +929,20 @@ function pinStays(doc: Doc, id: string, only?: (id: string) => boolean) {
     (x) => x !== id && links.anchorOf(x) === id && (only?.(x) ?? true),
   );
   const undo: MoveNodes[] = [];
-  let at = links.between(box, prev, under);
-  for (const stay of stays) {
+  const seen = all.filter((x) => x !== id);
+  for (const [i, stay] of stays.entries()) {
+    // Right after what is seen before it: after the one before, also what
+    // hangs from that one, whose stamps can go before its new link.
+    const first = seen.findIndex(reacher(links, stay));
+    const at =
+      i === 0
+        ? links.between(box, prev, under)
+        : links.between(
+            box,
+            seen[first - 1]!,
+            new Set(all.filter(reacher(links, id))),
+          );
     undo.push(relink(doc, stay, box, at));
-    at = { anchor: stay, before: false };
   }
   return undo;
 }
@@ -1026,7 +986,6 @@ export function killRows(doc: Doc, tops: readonly DocNode[]) {
   }
   close();
   for (const node of nodes) links.kill(node.id, node);
-  links.sweep([...killed]);
   return rows;
 }
 
@@ -1202,7 +1161,7 @@ function applyRemote(doc: Doc, operations: Operations) {
         break;
       }
       case 1:
-        links.sweep(killRun(doc, op[1], op[2]));
+        killRun(doc, op[1], op[2]);
         isSynced = false;
         break;
       case 2: {
@@ -1213,12 +1172,11 @@ function applyRemote(doc: Doc, operations: Operations) {
         const stamp: Stamp = created.has(id)
           ? { s: ids.split(id), t: ids.splitClock, q: ordinal + 1 }
           : { t, s, q: ordinal + 1 };
-        const old = links.links.get(id);
-        if (old && isNewer(doc, old.stamp, stamp)) break;
+        // Its link is here, also if it was deleted: none is dropped.
+        const old = links.links.get(id)!;
+        if (isNewer(doc, old.stamp, stamp)) break;
         const box = parent === 0 ? root : parent;
         links.put(id, { ...placeOfRow(prev, next), box, stamp, moved: true });
-        // A node that is not here was deleted, and its link dropped.
-        if (!old) links.kill(id);
         isSynced = false;
         break;
       }
@@ -1236,10 +1194,8 @@ function applyRemote(doc: Doc, operations: Operations) {
   if (!isSynced) sync(doc);
   for (const [id, state] of patch) {
     const node = doc.getNodeById(id) ?? links.ghosts.get(id);
-    // A node deleted in this transaction (dead, or in a deleted box without
-    // a link) is still in the tree until it ends.
+    // A node deleted in this transaction is still in the tree until it ends.
     if (!node || links.dead.has(id)) continue;
-    if (node !== doc.root && !links.links.has(id)) continue;
     setValues(doc, node, state, created.has(id) ? undefined : { t, s, q: 0 });
   }
   if (s < 0) return;
@@ -1248,7 +1204,7 @@ function applyRemote(doc: Doc, operations: Operations) {
   doc["_crdt"]!.ids.saw(last + 1);
 }
 
-/** Kills the nodes of ids `start` to `end` (see `killRows`): the ones killed. */
+/** Kills the nodes of ids `start` to `end` (see `killRows`). */
 function killRun(doc: Doc, start: string, end: string | 0) {
   const links = linksOf(doc);
   const ids = doc["_crdt"]!.ids;
@@ -1256,7 +1212,6 @@ function killRun(doc: Doc, start: string, end: string | 0) {
   const from = ids.splitClock;
   ids.split(end || start);
   const to = ids.splitClock;
-  const killed: string[] = [];
   for (let c = from; c <= to; c++) {
     const id = idOf(doc, s, c);
     if (!links.links.has(id) || links.dead.has(id)) continue;
@@ -1264,9 +1219,7 @@ function killRun(doc: Doc, start: string, end: string | 0) {
     if (!node && links.fresh.has(id)) forgetFresh(doc, id);
     // With the node, for an abort to put it back.
     links.kill(id, node);
-    killed.push(id);
   }
-  return killed;
 }
 
 /**
@@ -1349,6 +1302,28 @@ export function sync(doc: Doc) {
     box["_set"]("first", undefined);
     box["_set"]("last", undefined);
   }
+  // Whether a node hangs, through its anchors, from one that the
+  // transaction gave a new link: it moves with it.
+  const follows = new Map<string, boolean>();
+  const isMovedWith = (id: string) => {
+    const path: string[] = [];
+    let is = false;
+    for (let at = id; ; at = links.anchorOf(at)) {
+      const known = follows.get(at);
+      if (known !== undefined) {
+        is = known;
+        break;
+      }
+      path.push(at);
+      if (links.relinked.has(at)) {
+        is = true;
+        break;
+      }
+      if (!links.links.has(at) || links.anchorOf(at) === "") break;
+    }
+    for (const at of path) follows.set(at, is);
+    return is;
+  };
   const isRemote = doc["_crdt"]!.isRemote;
   doc["_crdt"]!.isRemote = true;
   try {
@@ -1378,11 +1353,7 @@ export function sync(doc: Doc) {
         if (prev) prev["_set"]("next", node);
         else box["_set"]("first", node);
         prev = node;
-        if (
-          from &&
-          (from !== box || links.relinked.has(id)) &&
-          !diff.inserted.has(id)
-        )
+        if (from && (from !== box || isMovedWith(id)) && !diff.inserted.has(id))
           diff.moved.add(id);
       }
       box["_set"]("last", prev);
@@ -1428,9 +1399,12 @@ function hide(doc: Doc, node: DocNode) {
   for (const each of subtreeOf(node)) {
     const id = each.id;
     map.delete(id);
-    // Made and deleted by one edit: no one else saw it, nor typed in it.
-    // Not two edits that come in one transaction: others saw the first.
-    if ((doc["_crdt"]!.isRemoteTx ? links.fresh : links.created).has(id))
+    // Made and deleted by one edit, or made by one that aborts: no one else
+    // saw it, nor typed in it. Not two edits that come in one transaction:
+    // others saw the first. Not one that is out only because its box is
+    // deleted here: others can show it, and a move can bring it back.
+    const made = doc["_crdt"]!.isRemoteTx ? links.fresh : links.created;
+    if (made.has(id) && (links.dead.has(id) || !links.links.has(id)))
       (doc["_deletedNew"] ??= new Set()).add(id);
     const textKeys = doc["_resolvedNodeDefs"].get(each.type)!.textKeys;
     if (textKeys) doc["_textEngine"]!.detach(each, textKeys);
@@ -1604,6 +1578,9 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
           redone.set(id, copy.id);
           fillCopy(doc, copy, id, restored);
         }
+        // The tree as the links say: a node that the edit moved right before
+        // the same one goes before or after the copies by its stamp.
+        sync(doc);
         break;
       }
       case 1: {
@@ -2221,12 +2198,6 @@ export function readLinks(
     for (const [id, link, isDead] of rowLinks) {
       links.put(id, link, true);
       if (isDead) links.dead.add(id);
-    }
-    // Deleted nodes that never moved wait for their box (see `sweep`).
-    for (const id of links.dead) {
-      const { box, moved } = links.links.get(id)!;
-      const isGone = links.dead.has(box) || !links.links.has(box);
-      if (!moved && box !== root.id && !isGone) links.wait(id, box);
     }
     links.readOrders();
     links.touched.clear();

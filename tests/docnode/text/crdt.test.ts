@@ -680,6 +680,21 @@ describe("crdt(), saved and loaded", () => {
     );
   });
 
+  test("nodes and letters with clocks past 30 bits come back after a reload", () => {
+    const doc = textDoc({}, true);
+    doc["_crdt"]!.ids.take(2 ** 31);
+    paragraph(doc, "ab");
+    paragraph(doc, "c");
+    doc.forceCommit();
+    const [p, q] = paragraphs(doc);
+    q!.state.body.moveTo(0, 1, p!.state.body, 1);
+    q!.move(p!, "before");
+    doc.forceCommit();
+    const loaded = reloaded(doc);
+    expect(texts(loaded)).toStrictEqual(["", "acb"]);
+    expect(loaded.toJSON()).toStrictEqual(doc.toJSON());
+  });
+
   test("letters typed and moved at the same time come after a reload", () => {
     const [a, b] = bothEditAndReload(
       (doc) => {
@@ -921,16 +936,22 @@ describe("crdt(), an aborted transaction", () => {
     ]);
   });
 
-  test(
-    "random edits aborted here, or in a batch of others, leave nothing",
-    () => {
-      const seeds = Array.from({ length: seedCount(300) }, (_, i) => i + 1);
-      const wrong = seeds.flatMap((seed) =>
-        abortsOf(seed).map((what) => `${seed}: ${what}`),
-      );
+  // In parts of 500 seeds: a part lets the commits that wait run, and stays
+  // short.
+  const seeds = seedCount(300);
+  const starts = Array.from(
+    { length: Math.ceil(seeds / 500) },
+    (_, i) => i * 500,
+  );
+  test.each(starts)(
+    "random edits aborted here, or in a batch of others, leave nothing, seeds from %i",
+    { timeout: seedTimeout(8000) },
+    (from) => {
+      const wrong: string[] = [];
+      for (let seed = from + 1; seed <= Math.min(from + 500, seeds); seed++)
+        for (const what of abortsOf(seed)) wrong.push(`${seed}: ${what}`);
       expect(wrong).toStrictEqual([]);
     },
-    seedTimeout(8000),
   );
 
   test("of a batch of others that waited, and fails when the one it needs comes", () => {

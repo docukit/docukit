@@ -224,8 +224,9 @@ describe("crdt(), circles of moves", () => {
       },
       (doc) => byText(doc, "y").move(boxOf(doc, "x"), "append"),
     );
-    // "y" goes into the box that A deleted: it goes with it.
-    expect(treeOf(a)).toStrictEqual([]);
+    // The box hangs in "y" and "y" in the box. The circle is cut at "y",
+    // which stays in the document: nothing typed is lost.
+    expect(treeOf(a)).toStrictEqual(["y"]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 });
@@ -351,5 +352,26 @@ describe("crdt(), the history of the undo", () => {
     other.undoManager.importHistory(history);
     other.undoManager.undo();
     expect(texts(other)).toStrictEqual(["abc"]);
+  });
+});
+
+describe("crdt(), a node in a box that others deleted", () => {
+  test("undone and redone, every replica saves the same", () => {
+    const { replica, edit } = orderedServer((doc) => boxWith(doc, "x"), true);
+    const [a, b] = [replica({ undoManager }), replica({ undoManager })];
+    const deleted = edit(a, (doc) => boxOf(doc, "x").delete());
+    // At the same time, B puts a new paragraph "y" into the box.
+    const put = edit(b, (doc) =>
+      paragraph(doc, "y").move(boxOf(doc, "x"), "append"),
+    );
+    exchange([a, put], [b, deleted]);
+    // The undo takes "y" out of the deleted box and deletes it: the others
+    // keep its text, and so does B. The redo puts a copy in the deleted box,
+    // which changes nothing: no one gets it, and B forgets it.
+    const undone = edit(b, (doc) => doc.undoManager.undo());
+    const redone = edit(b, (doc) => doc.undoManager.redo());
+    exchange([a, [...undone, ...redone]]);
+    expect(texts(b)).toStrictEqual([]);
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 });

@@ -289,12 +289,22 @@ export class CrdtDoc {
 
   /**
    * Forgets the links that a transaction of this replica that changed nothing
-   * made (nodes made and deleted in it): no one gets its batch.
+   * made (nodes made and deleted in it, or put in a deleted box), and their
+   * texts: no one gets its batch.
    */
   discard() {
+    if (this.isRemoteTx) return;
+    const { created } = this.links;
+    const hidden = this.hiddenTexts;
+    if (hidden && created.size > 0)
+      for (const name of hidden.keys())
+        if (created.has(name.slice(0, name.indexOf(" ")))) {
+          hidden.delete(name);
+          this.letters = undefined;
+        }
     // Not through `ready`: a commit of nothing after a load does not make
     // the links that it left for later.
-    if (!this.isRemoteTx) this.links.rollback();
+    this.links.rollback();
   }
 
   /**
@@ -435,7 +445,10 @@ function copyDeletedToDiff(node: DocNode) {
   const insertedInSameTransaction = diff.inserted.delete(node.id);
   diff.moved.delete(node.id);
   if (insertedInSameTransaction) {
-    (doc["_deletedNew"] ??= new Set()).add(node.id);
+    // Made by the transaction: no one else saw it. Not one that it only
+    // showed (it came out of a deleted box): the others keep its texts.
+    if (doc["_crdt"]!.links.created.has(node.id))
+      (doc["_deletedNew"] ??= new Set()).add(node.id);
     return;
   }
   const inversePatch = doc["_inverseOperations"][1];
