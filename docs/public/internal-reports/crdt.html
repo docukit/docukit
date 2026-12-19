@@ -1,0 +1,303 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>DocNode without a server</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column; tables with their own scroll; the AI part collapsed at the end. */
+:root {
+  --bg: #f5f7f6;
+  --surface: #ffffff;
+  --fg: #17211d;
+  --muted: #5a6a63;
+  --line: #d9e1dd;
+  --accent: #23705a;
+  --accent-soft: #e2f1eb;
+  --hi: #1d5c2e; --hi-bg: #dff1e3;
+  --mid: #8a5a00; --mid-bg: #fbf1dc;
+  --lo: #6b7470; --lo-bg: #eceeed;
+  --bad: #a23a2a; --bad-bg: #f8e3df;
+  --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #101614; --surface: #17201d; --fg: #e3ebe7; --muted: #93a49c; --line: #2a3632;
+    --accent: #6fd0b0; --accent-soft: #1a332b;
+    --hi: #9ad8a8; --hi-bg: #1c3524; --mid: #e3b55c; --mid-bg: #2e2512; --lo: #a3aca8; --lo-bg: #242c29; --bad: #f08a78; --bad-bg: #3a1f1a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #101614; --surface: #17201d; --fg: #e3ebe7; --muted: #93a49c; --line: #2a3632;
+  --accent: #6fd0b0; --accent-soft: #1a332b;
+  --hi: #9ad8a8; --hi-bg: #1c3524; --mid: #e3b55c; --mid-bg: #2e2512; --lo: #a3aca8; --lo-bg: #242c29; --bad: #f08a78; --bad-bg: #3a1f1a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 15px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 32px 64px;
+}
+.wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+header { display: flex; flex-direction: column; gap: 8px; }
+.eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+h1, h2, h3 { font-family: var(--font-display); margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
+h1 { font-size: clamp(28px, 4vw, 38px); line-height: 1.1; }
+h2 { font-size: 21px; }
+h3 { font-size: 15.5px; margin-top: 4px; }
+p { margin: 0; max-width: 74ch; }
+a { color: var(--accent); text-underline-offset: 2px; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+section { display: flex; flex-direction: column; gap: 12px; }
+.note { font-size: 13.5px; color: var(--muted); max-width: 84ch; }
+ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; max-width: 84ch; }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+thead th { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+tbody tr:last-child td { border-bottom: 0; }
+td:first-child { white-space: nowrap; }
+.pill { display: inline-block; font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.pill.hi { color: var(--hi); background: var(--hi-bg); }
+.pill.mid { color: var(--mid); background: var(--mid-bg); }
+.pill.lo { color: var(--lo); background: var(--lo-bg); }
+code { font-family: var(--font-mono); font-size: 0.9em; }
+pre.ex { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; font-family: var(--font-mono); font-size: 13px; line-height: 1.6; }
+pre.ex .lb { color: var(--muted); }
+pre.ex .k { color: var(--accent); font-weight: 600; }
+details { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 10px 14px; }
+details > summary { cursor: pointer; font-weight: 500; font-size: 14px; color: var(--accent); }
+details[open] > summary { margin-bottom: 10px; }
+details.ai { border-style: dashed; background: transparent; }
+details.ai > summary { color: var(--muted); font-weight: 400; font-size: 13px; }
+details.ai, details.ai li, details.ai p { font-size: 13px; color: var(--muted); }
+.inner { display: flex; flex-direction: column; gap: 10px; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.tabs button { font: inherit; font-size: 14.5px; font-weight: 500; color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; cursor: pointer; }
+.tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.page { display: flex; flex-direction: column; gap: 32px; }
+.subjects { display: flex; gap: 6px; flex-wrap: wrap; }
+.subjects button { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+.subjects button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); border-color: var(--accent); }
+.subjects button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+table.pct th, table.pct td { text-align: right; white-space: nowrap; }
+table.pct th:first-child, table.pct td:first-child { text-align: left; }
+table.pct th:nth-child(2), table.pct td:nth-child(2) { text-align: left; }
+table.pct .sub { color: var(--muted); font-size: 12.5px; }
+td.pc { font-family: var(--font-mono); font-size: 13px; font-weight: 500; }
+td.pc.good { color: var(--hi); background: var(--hi-bg); }
+td.pc.bad { color: var(--bad); background: var(--bad-bg); }
+td.pc.eq { color: var(--muted); }
+td.pc.dim { opacity: .45; }
+td[data-tip] { cursor: help; }
+.info { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 4px; border: 1px solid var(--muted); border-radius: 50%; color: var(--muted); font: 600 11px/1 var(--font-mono); font-style: normal; cursor: help; vertical-align: middle; }
+.info:hover, .info:focus-visible { color: var(--fg); border-color: var(--fg); outline: none; }
+.tip p { margin: 0 0 6px; } .tip p:last-child { margin: 0; }
+.tip table { font-size: 11px; border-collapse: collapse; margin-top: 4px; } .tip td, .tip th { padding: 2px 4px; border-top: 1px solid rgba(127,127,127,.4); text-align: left; }
+.tip code { font-size: 11px; color: inherit; background: transparent; }
+.tip .scroll, .tip table, .tip thead, .tip tbody, .tip tr, .tip th, .tip td { color: inherit !important; background: transparent !important; border-color: rgba(127,127,127,.45) !important; box-shadow: none !important; }
+.tip th { font-weight: 600; }
+.tip { position: fixed; z-index: 10; max-width: min(420px, calc(100vw - 32px)); max-height: 70vh; overflow: hidden; background: var(--fg); color: var(--bg); font-size: 12px; line-height: 1.4; padding: 6px 10px; border-radius: 8px; pointer-events: none; box-shadow: 0 4px 16px rgba(0,0,0,.2); }
+td.na { color: var(--muted); text-align: right; }
+table.ops code { white-space: nowrap; }
+table.ops tr.op td { border-top: 2px solid var(--line); }
+table.ops tr.op b { white-space: normal; }
+table.ops tr.fmt td { color: var(--muted); font-size: 13px; padding-block: 5px; }
+#p3 td.pc, #p7 td.pc { font-family: inherit; }
+table.exp tbody + tbody > tr:first-child > * { border-top: 1px solid var(--line); }
+table.exp tr.more { display: none; }
+table.exp tbody.open tr.more { display: table-row; }
+table.exp tbody.x > tr:first-child { cursor: pointer; }
+table.exp tbody.x > tr:first-child:hover > td { background: var(--accent-soft); }
+table.exp button.tw { font: inherit; color: inherit; background: none; border: 0; padding: 0 0 0 1.2em; text-indent: -1.2em; text-align: left; cursor: pointer; white-space: normal; }
+table.ops.exp button.tw { white-space: nowrap; }
+table.exp button.tw::before { content: "▸"; display: inline-block; width: 1.2em; text-indent: 0; color: var(--accent); }
+table.exp tbody.open button.tw::before { content: "▾"; }
+table.exp button.tw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+table.exp tr.grp > th { text-align: left; font-size: 13px; font-weight: 600; color: var(--muted); padding: 14px 12px 6px; }
+table.exp tr.more.why td { white-space: normal; color: var(--muted); font-size: 13.5px; padding-left: calc(12px + 1.1em); }
+.rule { border: 2px solid var(--accent); border-radius: 10px; background: var(--accent-soft); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.rule p { margin: 0; }
+.allx { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; align-self: flex-start; }
+.allx:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pill.bad { color: var(--bad); background: var(--bad-bg); }
+table.lev th:nth-child(2), table.lev td:nth-child(2) { text-align: right; }
+table.ops.flat tr.grp > th { text-align: left; font-size: 13px; font-weight: 600; padding: 14px 12px 6px; }
+table.ops.flat td:nth-child(4) { min-width: 200px; }
+table.ops.flat td:nth-child(5) { min-width: 130px; }
+table.prs td, table.prs th { padding-block: 5px; }
+table.prs .ck { text-align: center; white-space: nowrap; }
+.nvmark { font-size: 11px; color: var(--muted); }
+h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
+</style>
+
+<div class="wrap">
+<header>
+  <div class="eyebrow">DocNode · prototype · Dec 15, 2026</div>
+  <h1>One engine, with or without a server</h1>
+  <nav class="tabs" role="tablist" aria-label="Tabs">
+    <button role="tab" id="t0" aria-controls="p0">Result</button>
+    <button role="tab" id="t1" aria-controls="p1">The 7 operations</button>
+    <button role="tab" id="t2" aria-controls="p2">Open</button>
+  </nav>
+</header>
+
+<div class="page" role="tabpanel" id="p0" aria-labelledby="t0">
+<section>
+  <h2>Goal</h2>
+  <ul>
+    <li><b>One engine</b> that replaces the one of v0.5.0. Batches can arrive in any order, and more than once: everyone ends with the same document.</li>
+    <li><b>The server is optional.</b> When there is one, it also tells what can be forgotten.</li>
+    <li><b>Still ahead of Yjs 13 and 14</b> in the important rows of Kevin Jahns's and Gerard Rovira's benchmarks. Part of the margin of v0.5.0 can be spent on this.</li>
+  </ul>
+</section>
+<section>
+  <h2>Does it work without a server?</h2>
+  <p class="note">A prototype of the new rules under the real DocNode and Lexical. The editors swap batches directly, shuffled, some of them twice.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Test</th><th>v0.5.0 (with server)</th><th>New (no server)</th><th>Yjs</th></tr></thead>
+    <tbody>
+      <tr><td>Gerard's races, right result</td><td>20 of 21</td><td><b>20 of 21</b></td><td>19</td></tr>
+      <tr><td>Research battery, right result</td><td>25 of 29</td><td><b>25 of 29</b></td><td>24</td></tr>
+      <tr><td>Gerard's 1,800 sessions</td><td>all agree, no word lost</td><td><b>all agree, no word lost</b></td><td>all agree</td></tr>
+      <tr><td>400 random histories with undo, 3 people</td><td>all agree</td><td><b>all agree</b></td><td></td></tr>
+      <tr><td>900,000 random histories of the rules alone</td><td></td><td><b>all agree</b></td><td></td></tr>
+      <tr><td>10,000 edits on each side, offline, then joined</td><td></td><td><b>51 ms</b>, same document</td><td></td></tr>
+    </tbody></table></div>
+  <p class="note">The 5 cases that fail are the same as in v0.5.0: two people format overlapping text at the same time.</p>
+</section>
+<section>
+  <h2>What does it cost?</h2>
+  <div class="scroll"><table class="pct">
+    <thead><tr><th>Row</th><th>Unit</th><th>v0.5.0</th><th>New</th><th>Best Yjs</th><th>New vs Yjs</th></tr></thead>
+    <tbody>
+      <tr><td>B4, sent per change</td><td class="sub">B raw</td><td>25.9</td><td>25.9</td><td>29.1</td><td class="pc good">−11 %</td></tr>
+      <tr><td>Gerard, sent per key</td><td class="sub">B raw / gzip</td><td>26 / 8.2</td><td>26 / 8.2</td><td>35 / 11.2</td><td class="pc good">−26 % / −27 %</td></tr>
+      <tr><td>Gerard, session of 10,000 edits, sent</td><td class="sub">KB raw / gzip</td><td>358.8 / 93.1</td><td>361.7 / 95.0</td><td>365.7 / 102.1</td><td class="pc good">−1 % / −7 %</td></tr>
+      <tr><td>Gerard, move a paragraph, sent</td><td class="sub">B raw</td><td>35</td><td>39</td><td>317</td><td class="pc good">−88 %</td></tr>
+      <tr><td>B4, stored, server can forget</td><td class="sub">KB raw / gzip</td><td>132.5 / 43.2</td><td>132.5 / 43.2</td><td>159.9 / 68.8</td><td class="pc good">−17 % / −37 %</td></tr>
+      <tr><td>B4, stored, nothing forgotten</td><td class="sub">KB raw / gzip</td><td></td><td>163.4 / 63.7</td><td>159.9 / 68.8</td><td class="pc bad">+2 % / −7 %</td></tr>
+      <tr><td>Gerard, stored after the session, server can forget</td><td class="sub">KB raw / gzip</td><td>360.0 / 136.1</td><td>360.0 / 136.1</td><td>674.3 / 224.9</td><td class="pc good">−47 % / −39 %</td></tr>
+      <tr><td>Gerard, stored after the session, nothing forgotten</td><td class="sub">KB raw / gzip</td><td></td><td>456.6 / 192.2</td><td>674.3 / 224.9</td><td class="pc good">−32 % / −15 %</td></tr>
+      <tr><td>Code of the new rules</td><td class="sub">KB min / gzip</td><td></td><td>6.0 / 2.5</td><td></td><td class="pc eq">prototype</td></tr>
+      <tr><td>Load, time per key, memory</td><td></td><td></td><td colspan="3" style="text-align:left">not measured: the prototype is not built for speed</td></tr>
+    </tbody></table></div>
+  <p class="note"><b>Sent</b>: the real batches of each benchmark, written in the new format. <b>Stored</b>: the real document plus what the new engine keeps, written with DocNode's own columns; it is an estimate until the format is built. Deleted nodes (218 in the session) and the stamps of state values are not counted.</p>
+</section>
+</div>
+
+<div class="page" role="tabpanel" id="p1" aria-labelledby="t1" hidden>
+<section>
+  <h2>Three additions</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>What</th><th>How</th><th>Taken from</th></tr></thead>
+    <tbody>
+      <tr><td><b>Mark</b></td><td>A deleted letter or node leaves its place behind, without its content. An insert next to it still finds where to go.</td><td>Yjs</td></tr>
+      <tr><td><b>Stamp</b></td><td>The first number of a batch is larger than every number its author has seen. It costs nothing when the batch inserts something: it is the id of the first new item.</td><td>Automerge</td></tr>
+      <tr><td><b>Short log</b></td><td>Only the changes of structure. If an older batch arrives, the newer ones are undone, the old one is put in, and they are done again.</td><td>Loro, for its tree</td></tr>
+    </tbody></table></div>
+</section>
+<section>
+  <h2>The operations</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Nº</th><th>Operation</th><th>What changes on the wire</th><th>Why any order gives the same</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>insert nodes</td><td>nothing</td><td>log</td></tr>
+      <tr><td>1</td><td>delete nodes</td><td>a range lists its runs of ids</td><td>deleted is deleted, in any order</td></tr>
+      <tr><td>2</td><td>move nodes</td><td>a stamp, if the batch inserts nothing</td><td>log</td></tr>
+      <tr><td>3</td><td>set state</td><td>a stamp, if the batch inserts nothing</td><td>the newest stamp wins</td></tr>
+      <tr><td>4</td><td>insert letters</td><td>nothing</td><td>after <code>prev</code>, the newest first; the log when it has no <code>prev</code>, or is typed before a newer letter</td></tr>
+      <tr><td>5</td><td>delete letters</td><td>a range lists its runs of ids</td><td>deleted is deleted, in any order</td></tr>
+      <tr><td>6</td><td>move letters</td><td>a stamp, if the batch inserts nothing</td><td>log</td></tr>
+    </tbody></table></div>
+  <p class="note">An undo of a delete says that the item lives again, with a count of its lives, so that a late copy of the old delete does nothing.</p>
+</section>
+<section>
+  <h2>Example: Enter while someone types</h2>
+<pre class="ex"><span class="lb">Text:</span>  hello world
+
+<span class="lb">Ana, offline, stamp 12:</span>  Enter before "world"    →  new paragraph, <span class="k">move "from w to the end"</span>
+<span class="lb">Leo, offline, stamp 12:</span>  types "!" at the end    →  <span class="k">insert "!" after "d"</span>
+
+<span class="lb">Ana's batch first:</span>   "!" goes after "d", which is in the new paragraph.
+<span class="lb">Leo's batch first:</span>   "!" is already after "d", and the move takes it.
+
+<span class="lb">Both:</span>  hello / world!</pre>
+  <p class="note">The move says "to the end" and not a list of letters. That is why it stays short, and why it takes what others typed there.</p>
+</section>
+<section>
+  <h2>What can be forgotten</h2>
+  <ul>
+    <li><b>With a server:</b> marks and log go away when the server knows that everyone has them. The stored document is then the one of v0.5.0.</li>
+    <li><b>Without a server:</b> they stay. Yjs keeps its marks too.</li>
+  </ul>
+</section>
+<section>
+  <h2>One engine, one path</h2>
+  <p>Everything is shared: document, nodes, state, wire, columns, undo and the text tree. The new rules are small, so they go inside, without a second class or import path. <code>text()</code> stays apart, as today.</p>
+</section>
+</div>
+
+<div class="page" role="tabpanel" id="p2" aria-labelledby="t2" hidden>
+<section>
+  <h2>Open</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>What</th><th>State</th></tr></thead>
+    <tbody>
+      <tr><td><b>Speed and memory</b></td><td>Not measured. v0.5.0 is far ahead of Yjs in B4; marks make the text tree larger. First thing to measure in the real engine.</td></tr>
+      <tr><td><b>B4 stored without a server</b></td><td>2 % larger than Yjs raw, 7 % smaller gzip. The log is 8 KB for 1,880 entries, written in a simple way.</td></tr>
+      <tr><td><b>Session sent</b></td><td>Only 4 KB under Yjs. Any byte added per edit loses the row.</td></tr>
+      <tr><td><b>Undo</b></td><td>In 22 of 11,079 local edits, all in histories with undo, the prototype put something in another place than v0.5.0 does. Everyone agrees, but each case needs a look.</td></tr>
+      <tr><td><b>Sync without a server</b></td><td>How two people find out which batches are missing. A delete has no number of its own, as in Yjs.</td></tr>
+      <tr><td><b><code>onNormalize</code></b></td><td>It must not run on what comes from others (issue #96).</td></tr>
+      <tr><td><b>New ids</b></td><td>They must start after the largest number seen, not from zero.</td></tr>
+    </tbody></table></div>
+</section>
+<details class="ai"><summary>Reference for the AI</summary><div class="inner">
+  <ul>
+    <li>Lists are flat, with marks inside. Letter insert: right after <code>prev</code>, skipping items whose stamp is newer (RGA, as Automerge). No origins are stored.</li>
+    <li>Logged: node inserts, node moves, letter moves, letters with no <code>prev</code>, and letters whose <code>next</code> is newer than <code>prev</code> and is not the letter right after it in the same run. The last one keeps backward typing together; without it, <code>battery/backward-typing-three-replicas</code> fails.</li>
+    <li>Log order: (number of the batch, session, index). A late batch undoes the log entries newer than it, runs, and redoes them. Several late batches are sorted and cost one trip.</li>
+    <li>A move cuts its range and leaves one "cut" entry; the pasted range sits between "open" and "close" entries. Undo of a move puts back all that is between them. A range that ends in a letter also takes the items right after it that are newer than the move. Range rule: <code>start</code> and <code>end</code> must be in the text named, at that point of the log; else nothing. A node moved into itself: nothing.</li>
+    <li>Letters with no <code>prev</code> whose <code>next</code> is in another text: they go after the "open" of the first move from that text that has <code>next</code> between its ends now. Asking "which move took it" instead diverged in 2 of 60,000 histories.</li>
+    <li>Delete and undo of a delete: item alive when its deleted life is lower than its life; both only grow.</li>
+    <li>Controls: of 20,000 histories, 8,966 diverge without the log trip, 2,392 without the RGA rule and 305 without the rule of the end of a range.</li>
+    <li>Session of 10,000 edits: 244 of 9,995 batches need a stamp of their own (+2.8 KB). Log: 1,617 node inserts, 2,454 letter moves, 154 node moves, 149 letters at a start, 188 letters typed before. Marks alone: 369.2 / 141.3 KB. B4: 77,463 marks, 155.0 / 57.9 KB with marks and no log.</li>
+    <li>Lexical's binding always moves letters "from here to the end", or a whole text. An exact list of the letters moved was discarded: 5 or more id runs per move, which loses the session row.</li>
+    <li>Discarded: every replica sorts and replays all batches (no marks, but all the history: 335 KB raw for B4); fractional indexes; a second engine (#116, #117: 48 KB gzip).</li>
+    <li>B4 stored rows count the text and its ids only. Yjs 13 and 14 give the same there.</li>
+  </ul>
+</div></details>
+</div>
+</div>
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const show = (id) => {
+    for (const t of tabs) {
+      const on = t.id === id;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    }
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(t.id));
+    t.addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!step) return;
+      const next = tabs[(i + step + tabs.length) % tabs.length];
+      show(next.id);
+      next.focus();
+    });
+  });
+  show('t0');
+})();
+</script>
+</body></html>
