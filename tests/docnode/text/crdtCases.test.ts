@@ -12,6 +12,7 @@ import {
   exchange,
   orderedServer,
   paragraph,
+  paragraphs,
   rootTextDoc,
   texts,
   textDoc,
@@ -368,6 +369,47 @@ describe("crdt(), the history of the undo", () => {
     const loaded = reloaded(doc);
     expect(loaded.toJSON()).toStrictEqual(doc.toJSON());
     expect(loaded.root.is(Root) && loaded.root.state.name.get()).toBe("a");
+  });
+
+  test("moved to another document keeps the copies an undo made", () => {
+    const doc = crdtDoc();
+    const node = paragraph(doc, "a");
+    doc.forceCommit();
+    node.state.title.set("changed");
+    doc.forceCommit();
+    node.delete();
+    doc.forceCommit();
+    // The copy of the node that the undo makes takes its place.
+    doc.undoManager.undo();
+    doc.forceCommit();
+    const history = doc.undoManager.exportHistory();
+    const other = withHistory(doc);
+    other.undoManager.importHistory(history);
+    doc.undoManager.undo();
+    other.undoManager.undo();
+    doc.forceCommit();
+    other.forceCommit();
+    const titles = (of: Doc) => paragraphs(of).map((p) => p.state.title.get());
+    expect(titles(doc)).toStrictEqual([""]);
+    expect(titles(other)).toStrictEqual(titles(doc));
+    expect(texts(other)).toStrictEqual(texts(doc));
+  });
+
+  test("with copies that are not pairs of ids does not load", () => {
+    const doc = crdtDoc();
+    const history = doc.undoManager.exportHistory();
+    const load = (value: unknown) => () => doc.undoManager.importHistory(value);
+    expect(load({ ...history, crdtRedone: [["a"]] })).toThrowError(
+      "Invalid undo history",
+    );
+    expect(load("history")).toThrowError("Invalid undo history");
+  });
+
+  test("of ordered() has no copies an undo made", () => {
+    const doc = textDoc({ undoManager });
+    paragraph(doc, "a");
+    doc.forceCommit();
+    expect("crdtRedone" in doc.undoManager.exportHistory()).toBe(false);
   });
 
   test("of the delete of a text with letters that came back", () => {

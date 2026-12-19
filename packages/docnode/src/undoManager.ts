@@ -28,7 +28,7 @@ type UndoManagerEvent = { meta: UndoStackItem["meta"]; type: "undo" | "redo" };
 type Handler = (event: UndoManagerEvent) => void;
 
 export class UndoManager {
-  private readonly _doc: Doc;
+  protected readonly _doc: Doc;
   private readonly _maxUndoSteps: number;
   private readonly _mergeInterval: number;
   protected _undoStack: UndoStackItem[] = [];

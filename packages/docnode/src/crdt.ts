@@ -42,6 +42,7 @@ import {
   type TextState,
 } from "./crdtText.js";
 import { decodeCrdtOperations, encodeCrdtOperations } from "./crdtWire.js";
+import { UndoManager, type UndoHistory } from "./undoManager.js";
 import type { CrdtDraft, CrdtOperation } from "./crdtTypes.js";
 
 // `crdt()`: documents that sync without a central order. Every replica
@@ -152,6 +153,7 @@ export class CrdtDoc {
     this._doc = doc;
     this.ids = ids;
     this.links = new NodeLinks(doc);
+    keepRedoneInHistory();
   }
 
   /** An insert right after `target`, or at its start (`isStart`). */
@@ -392,6 +394,54 @@ export class CrdtDoc {
     readLinks(doc, stored, sessions);
     this.isLoadOnly = true;
   }
+}
+
+/** The history of the undo of `crdt()`, with the copies its undos made. */
+type CrdtHistory = UndoHistory & { crdtRedone?: [string, string][] };
+
+/** Whether `value` is a list of pairs of ids, as `crdtRedone`. */
+const isRedone = (value: unknown): value is [string, string][] =>
+  Array.isArray(value) &&
+  value.every(
+    (pair) =>
+      Array.isArray(pair) &&
+      pair.length === 2 &&
+      typeof pair[0] === "string" &&
+      typeof pair[1] === "string",
+  );
+
+let isRedoneKept = false;
+
+/**
+ * The history of the undo of a document of `crdt()` has the copies that its
+ * undos and redos made (`CrdtDoc.redone`): another document that takes the
+ * history needs them for its undos (see `nowOf` in `crdtNodes.ts`). It is
+ * here, not in `UndoManager`: the histories of other modes do not change,
+ * and their apps do not load it.
+ */
+function keepRedoneInHistory() {
+  if (isRedoneKept) return;
+  isRedoneKept = true;
+  const proto = UndoManager.prototype;
+  // Called on the manager below, with `call`.
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const { exportHistory, importHistory } = proto;
+  proto.exportHistory = function (this: UndoManager) {
+    const history: CrdtHistory = exportHistory.call(this);
+    const redone = this["_doc"]["_crdt"]?.redone;
+    if (redone && redone.size > 0) history.crdtRedone = [...redone];
+    return history;
+  };
+  proto.importHistory = function (this: UndoManager, history: unknown) {
+    const redone =
+      typeof history === "object" && history !== null && "crdtRedone" in history
+        ? history.crdtRedone
+        : [];
+    if (!isRedone(redone)) throw new TypeError("Invalid undo history");
+    importHistory.call(this, history);
+    const crdt = this["_doc"]["_crdt"];
+    if (crdt) for (const [old, id] of redone) crdt.redone.set(old, id);
+  };
 }
 
 /**
