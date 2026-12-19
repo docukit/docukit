@@ -160,6 +160,7 @@ export class DocSyncClient<
               clientId: this._clientId,
               claimedUserId: identity?.userId ?? null,
               version: this._version,
+              supportsLocalPresence: true,
             };
             if (auth.mode === "request") {
               cb(authPayload);
@@ -375,7 +376,7 @@ export class DocSyncClient<
         createIfMissing ? type : undefined,
       );
       const queryResult = this._initialQueryResult();
-      this._docsCache.set(docId, {
+      const cacheEntry: DocCacheEntry<D> = {
         promisedDoc,
         refCount: 1,
         localVersion: 0,
@@ -385,7 +386,16 @@ export class DocSyncClient<
         queryListeners: new Set([listener]),
         presence: {},
         presenceListeners: new Set(),
-      });
+      };
+      this._docsCache.set(docId, cacheEntry);
+      void this._localPromise.then(
+        () => {
+          if (this._docsCache.get(docId) === cacheEntry) {
+            this._bcHelper?.broadcast({ type: "PRESENCE_REQUEST", docId });
+          }
+        },
+        () => undefined,
+      );
       listener(queryResult);
       this._observePromisedDoc(docId, promisedDoc, localLoadMode);
     }
@@ -628,6 +638,13 @@ export class DocSyncClient<
         const presenceState = this._presenceDebounceState.get(docId);
         clearTimeout(presenceState?.timeout);
         this._presenceDebounceState.delete(docId);
+        if (presenceState) {
+          this._bcHelper?.broadcast({
+            type: "PRESENCE",
+            docId,
+            presence: { [this._clientId]: null },
+          });
+        }
         this._collabDocIds.delete(docId);
         clearSyncRetry(this, docId);
         if (doc) {

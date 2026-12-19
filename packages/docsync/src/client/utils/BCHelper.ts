@@ -1,5 +1,6 @@
 import type { DocSyncClient } from "../index.js";
 import { applyPresencePatch } from "./applyPresencePatch.js";
+import { getOwnPresencePatch } from "./getOwnPresencePatch.js";
 
 type BroadcastSource = "network" | "local-broadcast";
 
@@ -12,7 +13,8 @@ type BroadcastMessage<O> =
       flags: { skipUndo?: boolean };
       presence: Record<string, unknown>;
     }
-  | { type: "PRESENCE"; docId: string; presence: Record<string, unknown> };
+  | { type: "PRESENCE"; docId: string; presence: Record<string, unknown> }
+  | { type: "PRESENCE_REQUEST"; docId: string };
 
 export class BCHelper<
   D extends object,
@@ -47,6 +49,15 @@ export class BCHelper<
         const cacheEntry = client["_docsCache"].get(docId);
         if (!cacheEntry) return;
         applyPresencePatch(client["_clientId"], cacheEntry, presence);
+      }
+      if (msg.type === "PRESENCE_REQUEST") {
+        const { docId } = msg;
+        const cacheEntry = client["_docsCache"].get(docId);
+        if (!cacheEntry?.refCount) return;
+        const presence = getOwnPresencePatch(client, docId);
+        if (Object.keys(presence).length > 0) {
+          this.broadcast({ type: "PRESENCE", docId, presence });
+        }
       }
     };
   }

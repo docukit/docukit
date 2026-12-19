@@ -183,6 +183,11 @@ type ClientUtils = {
     release: () => void;
     restore: () => void;
   };
+  holdPresenceUpdates: () => {
+    pending: () => number;
+    releaseNext: () => void;
+    restore: () => void;
+  };
 };
 
 type SyncSummary = {
@@ -443,6 +448,24 @@ const createClientUtils = async (
       return cachedDoc;
     },
     reqSpy,
+    holdPresenceUpdates: () => {
+      const queued: (() => void)[] = [];
+      reqSpy.mockImplementation((event, payload, ack) => {
+        if (event === "presence") {
+          queued.push(() => sendToServer(event, payload, ack));
+        } else {
+          sendToServer(event, payload, ack);
+        }
+      });
+      return {
+        pending: () => queued.length,
+        releaseNext: () => queued.shift()?.(),
+        restore: () => {
+          reqSpy.mockImplementation(sendToServer);
+          for (const send of queued.splice(0)) send();
+        },
+      };
+    },
     loadDoc: async ({ createIfMissing } = { createIfMissing: true }) => {
       if (cleanup) {
         throw new Error("Doc already loaded. Call unLoadDoc() first.");

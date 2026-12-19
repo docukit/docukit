@@ -184,6 +184,8 @@ export type ServerProvider<S extends object, O extends object> = {
 export type AuthenticatedSocketData<TContext = unknown> = {
   userId: string;
   deviceId: string;
+  /** Both tabs must support local presence before the server skips a relay. */
+  supportsLocalPresence: boolean;
   /** Client-generated id for presence (set from auth or socket.id in connection flow) */
   clientId: string;
   context: TContext;
