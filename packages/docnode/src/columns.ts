@@ -378,14 +378,49 @@ function readVarint(text: string, at: number) {
   return -1;
 }
 
-/** `width` columns of numbers of any sign, as `writeIdColumns` writes three. */
+/**
+ * The largest number that `putSmall` writes with operations on bits: 2^30 - 1,
+ * as a literal, which a bundler drops where `putSmall` is not used.
+ */
+const MAX_SMALL = 0x3fffffff;
+
+/**
+ * `put`, by operations on bits for a number of up to 30 bits: twice as fast
+ * for a long column. Only `writeColumns` uses it, which `crdt()` writes with.
+ */
+function putSmall(value: number) {
+  if (value > MAX_SMALL) return put(value);
+  reserve(7);
+  let rest = value | 0;
+  while (rest > 31) {
+    bytes[length++] = CODES[32 | (rest & 31)]!;
+    rest >>>= 5;
+  }
+  bytes[length++] = CODES[rest]!;
+}
+
+/**
+ * `width` columns of numbers of any sign, as `writeIdColumns` writes three
+ * (see `putSignedColumn`).
+ */
 export function writeColumns(numbers: readonly number[], width: number) {
   for (let column = 0; column < width; column++) {
     if (column > 0) {
       reserve(1);
       bytes[length++] = COMMA;
     }
-    putSignedColumn(numbers, column, width);
+    for (let at = column; at < numbers.length; ) {
+      const value = numbers[at]!;
+      let end = at + width;
+      while (end < numbers.length && numbers[end] === value) end += width;
+      const twice = 2 * value;
+      if (end === at + width) putSmall(twice < 0 ? -2 * twice - 1 : 2 * twice);
+      else {
+        putSmall(twice < 0 ? -2 * twice - 3 : 2 * twice + 2);
+        putSmall(2 * ((end - at) / width - 1));
+      }
+      at = end;
+    }
   }
   return written();
 }
