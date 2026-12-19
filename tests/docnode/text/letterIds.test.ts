@@ -1,4 +1,4 @@
-import { Doc, defineNode, string } from "@docukit/docnode";
+import { Doc, defineNode, string, ordered } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { checkUndoManager } from "../utils.js";
 import {
@@ -161,7 +161,11 @@ describe("idAt and getLetterById", () => {
 
   test("a document without texts has no letters", () => {
     const Title = defineNode({ type: "title", state: { value: string("") } });
-    const doc = new Doc({ type: "root", extensions: [{ nodes: [Title] }] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [{ nodes: [Title] }],
+    });
     expect(doc.getLetterById("abc.1")).toBeUndefined();
   });
 

@@ -4,6 +4,7 @@ import {
   defineNode,
   type Extension,
   type Operations,
+  ordered,
 } from "@docukit/docnode";
 import {
   TextExtension,
@@ -19,7 +20,11 @@ import {
 describe("main.ts coverage", () => {
   // Line 280-282: move with "prepend" position (newPrev = undefined)
   test("move with prepend", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     doc.root.append(...text(doc, "1", "2", "3"));
     const node1 = doc.root.first!;
     const node3 = doc.root.last!;
@@ -29,7 +34,11 @@ describe("main.ts coverage", () => {
 
   // Line 394: children().find() with includeSelf: true
   test("children find with includeSelf", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     doc.root.append(...text(doc, "1"));
     const node = doc.root.first!;
     const found = node.children({ includeSelf: true }).find(() => true);
@@ -38,7 +47,11 @@ describe("main.ts coverage", () => {
 
   // Line 473: descendants().find() with includeSelf: true
   test("descendants find with includeSelf", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     doc.root.append(...text(doc, "1"));
     const node = doc.root.first!;
     const found = node.descendants({ includeSelf: true }).find(() => true);
@@ -50,6 +63,7 @@ describe("main.ts coverage", () => {
     expect(() => {
       new Doc({
         type: "root",
+        mode: ordered(),
         extensions: [
           {
             nodes: [
@@ -65,7 +79,11 @@ describe("main.ts coverage", () => {
 
   // Line 659: setState with same value (early return)
   test("setState with same value", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const node = doc.createNode(Text);
     doc.root.append(node);
     node.state.value.set("hello");
@@ -90,7 +108,12 @@ describe("main.ts coverage", () => {
     };
 
     expect(() => {
-      new Doc({ type: "root", extensions: [TestExtension], strictMode: true });
+      new Doc({
+        type: "root",
+        mode: ordered(),
+        extensions: [TestExtension],
+        strictMode: true,
+      });
     }).toThrowError(
       "Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass.",
     );
@@ -99,7 +122,11 @@ describe("main.ts coverage", () => {
 
 describe("stateDefinitions.ts coverage", () => {
   test("number and boolean fromJSON not default", () => {
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
     checkUndoManager(2, doc, () => {
       const node = doc.createNode(TestNode);
       doc.root.append(node);
@@ -115,7 +142,11 @@ describe("stateDefinitions.ts coverage", () => {
 
 describe("undoManager.ts coverage", () => {
   test("canUndo and canRedo are false when disabled manager is empty", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const undoManager = doc.undoManager;
     expect(undoManager.isEnabled).toBe(false);
     expect(undoManager.canUndo()).toBe(false);
@@ -160,7 +191,11 @@ describe("undoManager.ts coverage", () => {
   });
 
   test("disabled undoManager stays inert after edits", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const undoManager = doc.undoManager;
     let pushCount = 0;
     let popCount = 0;
@@ -284,7 +319,11 @@ describe("undoManager.ts coverage", () => {
   });
 
   test("same-microtask updates after fromJSON do not seed undo history", () => {
-    const source = new Doc({ type: "root", extensions: [TextExtension] });
+    const source = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     source.root.append(...text(source, "seed"));
     source.forceCommit();
 
@@ -292,6 +331,7 @@ describe("undoManager.ts coverage", () => {
       {
         id: source.root.id,
         type: "root",
+        mode: ordered(),
         extensions: [TextExtension],
         undoManager: { maxUndoSteps: 10 },
       },
@@ -313,7 +353,11 @@ describe("undoManager.ts coverage", () => {
   });
 
   test("fromJSON keeps the initial transaction open until forceCommit", () => {
-    const source = new Doc({ type: "root", extensions: [TextExtension] });
+    const source = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     source.root.append(...text(source, "seed"));
     source.forceCommit();
 
@@ -321,6 +365,7 @@ describe("undoManager.ts coverage", () => {
       {
         id: source.root.id,
         type: "root",
+        mode: ordered(),
         extensions: [TextExtension],
         undoManager: { maxUndoSteps: 10 },
       },
@@ -346,7 +391,11 @@ describe("undoManager.ts coverage", () => {
   });
 
   test("fromJSON allows registering onChange before the initial transaction commits", () => {
-    const source = new Doc({ type: "root", extensions: [TextExtension] });
+    const source = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     source.root.append(...text(source, "seed"));
     source.forceCommit();
 
@@ -354,6 +403,7 @@ describe("undoManager.ts coverage", () => {
       {
         id: source.root.id,
         type: "root",
+        mode: ordered(),
         extensions: [TextExtension],
         undoManager: { maxUndoSteps: 10 },
       },
@@ -376,6 +426,7 @@ describe("undoManager.ts coverage", () => {
   test("same-microtask updates after doc creation do not seed undo history", () => {
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [TextExtension],
       undoManager: { maxUndoSteps: 10 },
     });
@@ -397,7 +448,11 @@ describe("undoManager.ts coverage", () => {
 describe("operations.ts coverage", () => {
   // Line 110: ": 0" branch - occurs when deleting and reinserting a node with a single child that has descendants
   test("delete and reinsert node with single child with grandchildren", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     // Create a parent with a SINGLE child that has grandchildren
     const parent = doc.createNode(Text);
     const singleChild = doc.createNode(Text);
@@ -412,7 +467,11 @@ describe("operations.ts coverage", () => {
   });
 
   test("move operation with missing range endpoints is ignored", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const operations: Operations = ["", [2, "missing-start", 0, 0, 0, 0]];
 
     expect(() => doc.applyOperations(operations)).not.toThrow();
@@ -431,6 +490,7 @@ describe("idGenerator.ts coverage", () => {
       new Doc({
         type: "root",
         id: "root-id",
+        mode: ordered(),
         extensions: [TextExtension],
         nodeIdGenerator: {
           generate: () => "root-id",
@@ -448,6 +508,7 @@ describe("idGenerator.ts coverage", () => {
       new Doc({
         type: "root",
         id: "root-id",
+        mode: ordered(),
         extensions: [TextExtension],
         nodeIdGenerator: {
           generate: () => "root-id",
@@ -467,7 +528,11 @@ describe("idGenerator.ts coverage", () => {
 describe("utils.ts coverage", () => {
   // Line 18: detachRange with nodes that have different parents
   test("move range with different parents throws", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const parent1 = doc.createNode(Text);
     const parent2 = doc.createNode(Text);
     doc.root.append(parent1, parent2);

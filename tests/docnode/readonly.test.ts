@@ -5,6 +5,7 @@ import {
   type DeepImmutable,
   defineNode,
   string,
+  ordered,
 } from "@docukit/docnode";
 import {
   TestNode,
@@ -38,7 +39,11 @@ describe("accessors & getters", () => {
           .spyOn(Date, "now")
           .mockImplementationOnce(() => msBase) // ulid() in Doc constructor
           .mockImplementationOnce(() => msBase + ms);
-        const doc = new Doc({ type: "root", extensions: [{ nodes: [Text] }] });
+        const doc = new Doc({
+          type: "root",
+          mode: ordered(),
+          extensions: [{ nodes: [Text] }],
+        });
         spy.mockRestore();
         let id!: string;
         for (let i = 0; i <= ms; i++) {
@@ -61,6 +66,7 @@ describe("accessors & getters", () => {
       let counter = 0;
       const doc = new Doc({
         type: "test",
+        mode: ordered(),
         extensions: [TextExtension],
         nodeIdGenerator: {
           generate: () => `custom-${counter++}`,
@@ -78,6 +84,7 @@ describe("accessors & getters", () => {
       let counter = 0;
       const doc = new Doc({
         type: "test",
+        mode: ordered(),
         extensions: [TextExtension],
         nodeIdGenerator: {
           generate: () => `ts-${baseTime}-${counter++}`,
@@ -97,6 +104,7 @@ describe("accessors & getters", () => {
         () =>
           new Doc({
             type: "test",
+            mode: ordered(),
             extensions: [TextExtension],
             nodeIdGenerator: {
               generate: () => "id-123",
@@ -178,6 +186,7 @@ describe("is", () => {
   const X = defineNode({ type: "X", state: { bar: string("") } });
   const doc = new Doc({
     type: "root",
+    mode: ordered(),
     extensions: [{ nodes: [TestNode, TestNode2, TestNode3, X] }],
   });
   const node = doc.createNode(TestNode);
@@ -388,7 +397,11 @@ describe("descendants", () => {
     expect(node3_1?.state.value.get()).toBe("3.1");
   });
   test("find with type guard", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const isText = (node: DocNode) => node.is(Text);
     const node = doc.root.descendants().find(isText);
     expectTypeOf(node).toEqualTypeOf<DocNode<typeof Text> | undefined>();
@@ -506,7 +519,11 @@ describe("ancestors", () => {
   });
 
   test("find with type guard", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     checkUndoManager(1, doc, () => {
       doc.root.append(...text(doc, "test"));
       const isText = (node: DocNode) => node.is(Text);
@@ -612,7 +629,11 @@ describe("prevSiblings", () => {
   });
 
   test("find with type guard", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     checkUndoManager(1, doc, () => {
       doc.root.append(...text(doc, "test"));
       const isText = (node: DocNode) => node.is(Text);
@@ -713,7 +734,11 @@ describe("nextSiblings", () => {
   });
 
   test("find with type guard", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     checkUndoManager(1, doc, () => {
       doc.root.append(...text(doc, "test"));
       const isText = (node: DocNode) => node.is(Text);
@@ -836,7 +861,11 @@ describe("children", () => {
   });
 
   test("find with type guard", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const isText = (node: DocNode) => node.is(Text);
     const node = doc.root.children().find(isText);
     expectTypeOf(node).toEqualTypeOf<DocNode<typeof Text> | undefined>();
@@ -910,7 +939,11 @@ describe("to()", () => {
   });
 
   test("find with type guard", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     checkUndoManager(1, doc, () => {
       doc.root.append(...text(doc, "test"));
       const isText = (node: DocNode) => node.is(Text);
@@ -969,7 +1002,11 @@ describe("to()", () => {
 });
 
 test("DocNode.doc is readonly and not enumerable", () => {
-  const doc = new Doc({ type: "root", extensions: [TextExtension] });
+  const doc = new Doc({
+    type: "root",
+    mode: ordered(),
+    extensions: [TextExtension],
+  });
   const { root } = doc;
   expect(root.doc).toBe(doc);
   expect(Object.keys(root)).toStrictEqual([
@@ -984,7 +1021,11 @@ test("DocNode.doc is readonly and not enumerable", () => {
     "_session",
     "_clock",
   ]);
-  const newDoc = new Doc({ type: "root", extensions: [TextExtension] });
+  const newDoc = new Doc({
+    type: "root",
+    mode: ordered(),
+    extensions: [TextExtension],
+  });
   // @ts-expect-error - readonly
   const fn = () => (root.doc = newDoc);
   expect(fn).toThrowError(TypeError);
@@ -992,7 +1033,11 @@ test("DocNode.doc is readonly and not enumerable", () => {
 });
 
 test("a node can be read through a Proxy (as Vue, MobX or Valtio wrap it)", () => {
-  const doc = new Doc({ type: "root", extensions: [TextExtension] });
+  const doc = new Doc({
+    type: "root",
+    mode: ordered(),
+    extensions: [TextExtension],
+  });
   checkUndoManager(1, doc, () => {
     const node = doc.createNode(Text);
     doc.root.append(node);

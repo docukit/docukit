@@ -10,11 +10,15 @@ description: The text() state, a string whose letters keep their place when seve
 `text()` is a string whose letters have ids. An edit says where it goes by naming the letters around it, so the edits of two people both stay, each where it was made.
 
 ```ts
-import { Doc, defineNode, text } from "@docukit/docnode";
+import { Doc, defineNode, ordered, text } from "@docukit/docnode";
 
 const Paragraph = defineNode({ type: "paragraph", state: { body: text() } });
 
-const doc = new Doc({ type: "root", extensions: [{ nodes: [Paragraph] }] });
+const doc = new Doc({
+  type: "root",
+  mode: ordered(),
+  extensions: [{ nodes: [Paragraph] }],
+});
 const p = doc.createNode(Paragraph);
 doc.root.append(p);
 

@@ -17,6 +17,7 @@ import {
   type Doc,
   type JsonDoc,
   type Operations,
+  ordered,
 } from "@docukit/docnode";
 import { ulid } from "ulid";
 import {
@@ -390,8 +391,16 @@ describe("DocSyncClient", () => {
 
       expect(() =>
         DocNodeBinding([
-          { type: "test", extensions: [{ nodes: [TestNode] }] },
-          { type: "test", extensions: [{ nodes: [DuplicateNode] }] },
+          {
+            type: "test",
+            mode: ordered(),
+            extensions: [{ nodes: [TestNode] }],
+          },
+          {
+            type: "test",
+            mode: ordered(),
+            extensions: [{ nodes: [DuplicateNode] }],
+          },
         ]),
       ).toThrow("Duplicate doc type: test");
     });
@@ -421,7 +430,11 @@ describe("DocSyncClient", () => {
             auth: { mode: "token", getToken },
           },
           docBinding: DocNodeBinding([
-            { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
+            {
+              type: "test",
+              mode: ordered(),
+              extensions: [{ nodes: [TestNode, ChildNode] }],
+            },
           ]),
           local: { provider: indexedDBProvider },
         });
@@ -470,7 +483,11 @@ describe("DocSyncClient", () => {
           },
         },
         docBinding: DocNodeBinding([
-          { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
+          {
+            type: "test",
+            mode: ordered(),
+            extensions: [{ nodes: [TestNode, ChildNode] }],
+          },
         ]),
         local: { provider: indexedDBProvider },
       });

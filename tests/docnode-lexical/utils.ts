@@ -1,6 +1,7 @@
 import {
   Doc,
   mergeOperations,
+  ordered,
   type DocNode,
   type JsonDoc,
   type JsonDocNode,
@@ -47,6 +48,7 @@ export const createLexicalDoc = ({
     {
       ...createLexicalDocNodeConfig({
         type: "root",
+        mode: ordered(),
         undoManager: {
           maxUndoSteps: enableUndoManager ? 100 : 0,
           mergeInterval,
@@ -79,7 +81,7 @@ export type Peer = {
 export type PeerOptions = { undo?: boolean; presence?: boolean };
 
 const peerConfig = {
-  ...createLexicalDocNodeConfig({ type: "root" }),
+  ...createLexicalDocNodeConfig({ type: "root", mode: ordered() }),
   id: "01kc52hq510g6y44jhq0wqrjb3",
 };
 

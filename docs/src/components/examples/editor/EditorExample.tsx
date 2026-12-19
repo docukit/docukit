@@ -2,6 +2,7 @@
 
 import type React from "react";
 import { useEffect, useState } from "react";
+import { ordered } from "@docukit/docnode";
 import {
   createLexicalDocNodeConfig,
   type Presence,
@@ -29,7 +30,10 @@ const USER_COLORS: Record<string, string> = {
 };
 
 const useClients = createMultiClients([
-  createLexicalDocNodeConfig({ undoManager: { maxUndoSteps: 100 } }),
+  createLexicalDocNodeConfig({
+    mode: ordered(),
+    undoManager: { maxUndoSteps: 100 },
+  }),
 ]);
 
 function EditorSkeletonDivider() {
