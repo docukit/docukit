@@ -1,9 +1,5 @@
 import { type Doc } from "./main.js";
-import {
-  mergeDrafts,
-  type DraftOperations,
-  type Operations,
-} from "./operations.js";
+import { mergeDrafts, type DocDraft, type Operations } from "./operations.js";
 import type { UndoManagerConfig } from "./types.js";
 import type { ModeEngine } from "./mode.js";
 
@@ -12,10 +8,7 @@ import type { ModeEngine } from "./mode.js";
  * operations are kept as the document records them: merging the steps of a
  * burst of typing needs no decoding, and only `exportHistory` writes them.
  */
-type UndoStackItem = {
-  operations: DraftOperations;
-  meta: Map<string, unknown>;
-};
+type UndoStackItem = { operations: DocDraft; meta: Map<string, unknown> };
 
 export type UndoHistoryItem = {
   operations: Operations;

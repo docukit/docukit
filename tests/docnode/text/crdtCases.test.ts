@@ -1,0 +1,355 @@
+import { Doc, type DocNode, crdt, defineNode, string } from "@docukit/docnode";
+import { describe, expect, test } from "vitest";
+import { checkUndoManager, reloaded } from "../utils.js";
+import {
+  Box,
+  Paragraph,
+  RootWithText,
+  atOnce,
+  byText,
+  config,
+  exchange,
+  orderedServer,
+  paragraph,
+  rootTextDoc,
+  texts,
+  textDoc,
+  treeOf,
+} from "./utils.js";
+
+// Rare cases of `crdt()`: each test is one of them, with undo, redo and
+// replicas that get the batches (see `checkUndoManager`).
+
+const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
+
+/** An empty document of `crdt()` with undo. */
+const crdtDoc = () => textDoc({ undoManager }, true);
+
+/** The config of a document with a text in its root, of `doc`'s id. */
+const rootConfig = (doc: Doc) => ({
+  type: "root",
+  extensions: [{ nodes: [RootWithText, Paragraph] }],
+  id: doc.root.id,
+});
+
+/** `doc` saved and loaded again, with undo. */
+const withHistory = (doc: Doc) => {
+  const loaded = Doc.fromJSON(
+    { ...config, mode: crdt(), id: doc.root.id, undoManager },
+    doc.toJSON(),
+  );
+  loaded.forceCommit();
+  return loaded;
+};
+
+describe("crdt(), nodes", () => {
+  test("two nodes inserted at once are undone as one range", () => {
+    const doc = crdtDoc();
+    checkUndoManager(1, doc, () => {
+      doc.root.append(doc.createNode(Paragraph), doc.createNode(Paragraph));
+    });
+  });
+
+  test("a node deleted and inserted again in one transaction", () => {
+    const doc = crdtDoc();
+    checkUndoManager(2, doc, () => {
+      const [a, b] = [paragraph(doc, "a"), paragraph(doc, "b")];
+      doc.forceCommit();
+      a.delete();
+      b.append(a);
+    });
+  });
+
+  test("a node deleted, inserted again and deleted again in one transaction", () => {
+    const doc = crdtDoc();
+    checkUndoManager(2, doc, () => {
+      const [a, b] = [paragraph(doc, "a"), paragraph(doc, "b")];
+      doc.forceCommit();
+      a.delete();
+      b.append(a);
+      b.delete();
+    });
+  });
+
+  test("a new box with a node in it, deleted in the same transaction", () => {
+    const doc = crdtDoc();
+    checkUndoManager(1, doc, () => {
+      paragraph(doc, "a");
+      const box = doc.createNode(Box);
+      box.append(doc.createNode(Paragraph));
+      doc.root.append(box);
+      box.delete();
+    });
+  });
+
+  test("nodes put into a node that is not in the document yet", () => {
+    const doc = crdtDoc();
+    checkUndoManager(1, doc, () => {
+      const box = doc.createNode(Box);
+      const [a, b] = [doc.createNode(Paragraph), doc.createNode(Paragraph)];
+      box.prepend(a);
+      a.insertAfter(b);
+      box.prepend(doc.createNode(Paragraph));
+      doc.root.append(box);
+    });
+  });
+});
+
+/** A paragraph with the text `text`, not in the document yet. */
+const detached = (doc: Doc, text: string) => {
+  const node = doc.createNode(Paragraph);
+  node.state.body.insert(0, text);
+  return node;
+};
+
+/** A box with a paragraph of the text `text`, at the end of the root. */
+const boxWith = (doc: Doc, text: string) => {
+  const box = doc.createNode(Box);
+  box.append(detached(doc, text));
+  doc.root.append(box);
+};
+
+/** Two boxes of one paragraph each, "x" and "y", then a paragraph "z". */
+const twoBoxes = (doc: Doc) => {
+  boxWith(doc, "x");
+  boxWith(doc, "y");
+  paragraph(doc, "z");
+};
+
+/** The paragraph with the text `text`, wherever it is. */
+const paragraphOf = (doc: Doc, text: string) => {
+  let found: DocNode | undefined;
+  doc.root.descendants().forEach((node) => {
+    if (node.is(Paragraph) && node.state.body.get() === text) found = node;
+  });
+  return found!;
+};
+
+/** The box of the paragraph with the text `text`. */
+const boxOf = (doc: Doc, text: string) => paragraphOf(doc, text).parent!;
+
+describe("crdt(), circles of moves", () => {
+  test("two boxes put into each other at once: the newest move is cut", () => {
+    const [a, b] = atOnce(
+      twoBoxes,
+      (doc) => boxOf(doc, "x").move(boxOf(doc, "y"), "append"),
+      (doc) => boxOf(doc, "y").move(boxOf(doc, "x"), "append"),
+    );
+    // "z" hangs right after the box of "x", where B put it.
+    expect(treeOf(a)).toStrictEqual([["y", ["x"], "z"]]);
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
+  });
+
+  test("a circle of three boxes, ended by a move made at the same time", () => {
+    const setup = (doc: Doc) => {
+      paragraph(doc, "v");
+      twoBoxes(doc);
+      boxWith(doc, "w");
+    };
+    const { replica, edit } = orderedServer(setup, true);
+    const [a, b, c] = [replica(), replica(), replica()];
+    const byA = edit(a, (doc) => {
+      boxOf(doc, "x").move(boxOf(doc, "y"), "append");
+      boxOf(doc, "y").move(boxOf(doc, "w"), "append");
+    });
+    const byB = edit(b, (doc) =>
+      boxOf(doc, "w").move(boxOf(doc, "x"), "append"),
+    );
+    const byC = edit(c, (doc) =>
+      boxOf(doc, "y").move(paragraphOf(doc, "v"), "after"),
+    );
+    exchange([a, byB], [b, byA]);
+    expect(treeOf(a)).toStrictEqual(["v", "z", ["w", ["y", ["x"]]]]);
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
+    // C's move ends the circle: the box of "w" goes back where B moved it.
+    // C put "z" right after the box of "x", and it goes with it.
+    exchange([a, byC], [b, byC], [c, [...byA, ...byB]]);
+    expect(treeOf(a)).toStrictEqual(["v", ["y", ["x", ["w"]], "z"]]);
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
+    expect(a.toJSON()).toStrictEqual(c.toJSON());
+  });
+
+  test("a move of a node of a circle of boxes keeps the cut where it is", () => {
+    const { replica, edit } = orderedServer(twoBoxes, true);
+    const [a, b] = [replica(), replica()];
+    const byA = edit(a, (doc) =>
+      boxOf(doc, "x").move(boxOf(doc, "y"), "append"),
+    );
+    const byB = edit(b, (doc) =>
+      boxOf(doc, "y").move(boxOf(doc, "x"), "append"),
+    );
+    exchange([a, byB], [b, byA]);
+    // The box of "x" moves in the box of "y", which the cut put in the root.
+    const later = edit(a, (doc) =>
+      boxOf(doc, "x").move(paragraphOf(doc, "y"), "before"),
+    );
+    expect(treeOf(a)).toStrictEqual([[["x"], "y", "z"]]);
+    exchange([b, later]);
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
+  });
+
+  test("a move of a node of a circle of places keeps the cut where it is", () => {
+    const setup = (doc: Doc) => {
+      for (const text of ["p", "q", "r", "s"]) paragraph(doc, text);
+    };
+    const { replica, edit } = orderedServer(setup, true);
+    const [a, b] = [replica(), replica()];
+    // "p" right before "s", and "s" right before "p": a circle.
+    const byA = edit(a, (doc) =>
+      byText(doc, "p").move(byText(doc, "s"), "before"),
+    );
+    const byB = edit(b, (doc) =>
+      byText(doc, "s").move(byText(doc, "p"), "before"),
+    );
+    exchange([a, byB], [b, byA]);
+    expect(texts(a)).toStrictEqual(["q", "r", "p", "s"]);
+    const later = edit(a, (doc) =>
+      byText(doc, "p").move(byText(doc, "s"), "after"),
+    );
+    expect(texts(a)).toStrictEqual(["q", "r", "s", "p"]);
+    exchange([b, later]);
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
+  });
+
+  test("a box put into a paragraph and deleted, while the paragraph goes into it", () => {
+    const [a, b] = atOnce(
+      (doc) => {
+        boxWith(doc, "x");
+        paragraph(doc, "y");
+      },
+      (doc) => {
+        const box = boxOf(doc, "x");
+        box.move(byText(doc, "y"), "append");
+        box.delete();
+      },
+      (doc) => byText(doc, "y").move(boxOf(doc, "x"), "append"),
+    );
+    // "y" goes into the box that A deleted: it goes with it.
+    expect(treeOf(a)).toStrictEqual([]);
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
+  });
+});
+
+describe("crdt(), places in one transaction", () => {
+  test("a node inserted right before one where the transaction moved another", () => {
+    const doc = crdtDoc();
+    checkUndoManager(2, doc, () => {
+      const [p, q] = [paragraph(doc, "p"), paragraph(doc, "q")];
+      const r = paragraph(doc, "r");
+      // "x" hangs right before "q".
+      q.insertBefore(detached(doc, "x"));
+      doc.forceCommit();
+      r.move(byText(doc, "x"), "before");
+      byText(doc, "x").insertBefore(detached(doc, "n"));
+      expect(texts(doc)).toStrictEqual(["p", "r", "n", "x", "q"]);
+      expect(p.parent).toBe(doc.root);
+    });
+  });
+});
+
+describe("crdt(), a stored document", () => {
+  test("of nodes without texts: a replica that loads it makes newer moves", () => {
+    const setup = (doc: Doc) => {
+      for (let i = 0; i < 4; i++) doc.root.append(doc.createNode(Box));
+    };
+    const { replica, edit } = orderedServer(setup, true);
+    const [a, b] = [replica(), replica()];
+    const moved = a.root.last!.id;
+    exchange([b, edit(a, (doc) => doc.root.last!.move(doc.root, "prepend"))]);
+    expect(a.root.first!.id).toBe(moved);
+    expect(b.toJSON()).toStrictEqual(a.toJSON());
+  });
+
+  test("of ordered() loads, and is saved again, also after an edit", () => {
+    const doc = textDoc();
+    paragraph(doc, "ab");
+    doc.forceCommit();
+    const loaded = Doc.fromJSON(
+      { ...config, mode: crdt(), id: doc.root.id },
+      doc.toJSON(),
+    );
+    loaded.forceCommit();
+    expect(texts(reloaded(loaded))).toStrictEqual(["ab"]);
+    paragraph(loaded, "cd");
+    loaded.forceCommit();
+    expect(texts(reloaded(loaded))).toStrictEqual(["ab", "cd"]);
+  });
+
+  test("of ordered() with only a text of the root loads and is saved again", () => {
+    const doc = rootTextDoc();
+    if (doc.root.is(RootWithText)) doc.root.state.title.insert(0, "Title");
+    doc.forceCommit();
+    const loaded = Doc.fromJSON(
+      { ...rootConfig(doc), mode: crdt() },
+      doc.toJSON(),
+    );
+    loaded.forceCommit();
+    expect(loaded.toJSON()).toStrictEqual(doc.toJSON());
+  });
+
+  test("of nodes whose ids are not session.clock does not load", () => {
+    let made = 0;
+    const generate = () => `user-${made++}`;
+    const doc = textDoc({
+      nodeIdGenerator: { generate, validate: () => true },
+    });
+    paragraph(doc, "ab");
+    doc.forceCommit();
+    // A generator that takes any id, with a time for the new ones.
+    const nodeIdGenerator = {
+      generate,
+      validate: () => true,
+      extractTime: () => 0,
+    };
+    const load = () =>
+      Doc.fromJSON(
+        { ...config, mode: crdt(), id: doc.root.id, nodeIdGenerator },
+        doc.toJSON(),
+      );
+    expect(load).toThrowError(
+      "A document of crdt() needs node ids of the form session.clock, not 'user-1'.",
+    );
+  });
+});
+
+describe("crdt(), an abort", () => {
+  test("of a move of letters puts them back", () => {
+    const doc = crdtDoc();
+    const [a, b] = [paragraph(doc, "ab"), paragraph(doc, "cd")];
+    doc.forceCommit();
+    a.state.body.moveTo(0, 1, b.state.body, 1);
+    doc.abort();
+    expect(texts(doc)).toStrictEqual(["ab", "cd"]);
+    expect(texts(reloaded(doc))).toStrictEqual(["ab", "cd"]);
+  });
+});
+
+describe("crdt(), the history of the undo", () => {
+  test("of a value of the root, whose id is not session.clock", () => {
+    const Root = defineNode({ type: "root", state: { name: string("") } });
+    const own = { type: "root", mode: crdt(), undoManager };
+    const doc = new Doc({ ...own, extensions: [{ nodes: [Root] }] });
+    doc.forceCommit();
+    if (doc.root.is(Root)) doc.root.state.name.set("a");
+    doc.forceCommit();
+    // An inverse that names no id of a session has no head.
+    const [inverse] = doc.undoManager.exportHistory().undoStack;
+    expect(inverse!.operations[0]).toBe("");
+  });
+
+  test("of the delete of a text with letters that came back", () => {
+    const doc = crdtDoc();
+    const node = paragraph(doc, "abc");
+    doc.forceCommit();
+    node.state.body.delete(1, 1);
+    doc.forceCommit();
+    doc.undoManager.undo();
+    node.delete();
+    doc.forceCommit();
+    const history = doc.undoManager.exportHistory();
+    const other = withHistory(doc);
+    other.undoManager.importHistory(history);
+    other.undoManager.undo();
+    expect(texts(other)).toStrictEqual(["abc"]);
+  });
+});

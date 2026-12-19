@@ -377,3 +377,28 @@ function readVarint(text: string, at: number) {
   nextAt = at;
   return -1;
 }
+
+/** `width` columns of numbers of any sign, as `writeIdColumns` writes three. */
+export function writeColumns(numbers: readonly number[], width: number) {
+  for (let column = 0; column < width; column++) {
+    if (column > 0) {
+      reserve(1);
+      bytes[length++] = COMMA;
+    }
+    putSignedColumn(numbers, column, width);
+  }
+  return written();
+}
+
+/** The columns of `writeColumns`, at most `max` numbers each, or `undefined`. */
+export function readColumns(text: unknown, width: number, max: number) {
+  if (typeof text !== "string") return undefined;
+  const parts = text.split(",", width + 1);
+  const columns = parts.map((part) =>
+    readSignedColumn(part, 0, part.length, max),
+  );
+  const size = columns[0]!.length;
+  return columns.length === width && columns.every((c) => c.length === size)
+    ? columns
+    : undefined;
+}
