@@ -1052,7 +1052,8 @@ function isApplied(doc: Doc, operations: Operations) {
 /**
  * Whether a batch names only what this replica has: nodes and letters of
  * batches applied, and its own (every id of its head's session from its
- * tick on).
+ * tick on). A delete or a move of a range needs every id in it: one that is
+ * not here yet would be left out.
  */
 function isReady(doc: Doc, operations: Operations) {
   const links = linksOf(doc);
@@ -1062,11 +1063,22 @@ function isReady(doc: Doc, operations: Operations) {
   const has = (id: string | 0, length = 1) => {
     if (id === 0 || id === root) return true;
     const session = ids.split(id);
-    const clock = ids.splitClock;
-    return (
-      (s >= 0 && session === s && clock >= t) ||
-      links.covers(session, clock, clock + length - 1)
-    );
+    const from = ids.splitClock;
+    // The batch's own ids, from its tick on.
+    const to =
+      s >= 0 && session === s
+        ? Math.min(from + length, t) - 1
+        : from + length - 1;
+    return to < from || links.covers(session, from, to);
+  };
+  // The ids from `start` to `end`, of one session (see `killRows`). A row
+  // whose ends are of two sessions names only them.
+  const hasRange = (start: string, end: string | 0) => {
+    if (end === 0) return has(start);
+    const session = ids.split(end);
+    const to = ids.splitClock;
+    if (ids.split(start) !== session) return has(start) && has(end);
+    return has(start, to - ids.splitClock + 1);
   };
   const [ordered, patch] = decodeCrdtOperations(operations);
   for (const op of ordered) {
@@ -1077,7 +1089,8 @@ function isReady(doc: Doc, operations: Operations) {
         break;
       case 1:
       case 8:
-        names = [op[1], op[2]];
+        if (!hasRange(op[1], op[2])) return false;
+        names = [];
         break;
       case 2:
         names = [op[1], op[3], op[4], op[5]];
@@ -1089,9 +1102,9 @@ function isReady(doc: Doc, operations: Operations) {
         break;
       }
       case 9:
+        if (!op[1].every((link) => has(link.letter, link.length))) return false;
         names = op[1].flatMap((link) => [
           link.text[0],
-          link.letter,
           link.parent,
           link.slot,
           link.real ?? 0,
@@ -1931,10 +1944,12 @@ export function commit(doc: Doc) {
 
 // ### Stored
 
-/** Whether the document has links to store (see `writeLinks`). */
+/** Whether the document has links or waiting batches to store (see `writeLinks`). */
 export function hasLinks(doc: Doc) {
   const links = linksOf(doc);
-  return links.links.size > 0 || links.covered.size > 0;
+  return (
+    links.links.size > 0 || links.covered.size > 0 || links.pending.length > 0
+  );
 }
 
 /**
@@ -2033,8 +2048,12 @@ export function writeLinks(
   const keys: string[] = [];
   lastS = 0;
   lastC = 0;
-  for (const { id, s: own, c } of byId([...links.stamps.keys()])) {
-    const s = sessionIndex(own) + 1;
+  // The root first, as session 0: its id need not be session.clock.
+  const stamped = byId([...links.stamps.keys()].filter((id) => id !== root));
+  if (links.stamps.has(root))
+    stamped.unshift({ id: root, s: 0, c: 0, session: "" });
+  for (const { id, s: own, c } of stamped) {
+    const s = id === root ? 0 : sessionIndex(own) + 1;
     const of = links.stamps.get(id)!;
     for (const key of [...of.keys()].sort()) {
       const { t, s: by, q } = of.get(key)!;
@@ -2164,7 +2183,7 @@ export function readLinks(
     lastC = 0;
     for (const [s, dc, index, t, by, q] of readRows(stampsText, STAMP_WIDTH)) {
       const c = s === lastS ? lastC + dc! : dc!;
-      const id = idOfColumns(s!, c);
+      const id = s === 0 ? root.id : idOfColumns(s!, c);
       const key = keys[index!];
       if (key === undefined) throw invalidLinks();
       let of = links.stamps.get(id);

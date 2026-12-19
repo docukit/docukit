@@ -187,5 +187,11 @@ documents and its download are smaller.
 Node ids must contain a time (the default ids do; a custom `nodeIdGenerator`
 needs `extractTime`).
 
+A document stored with `ordered()` does not load in `crdt()`: pick the mode
+before you store documents.
+
+Send and apply the changes of `crdt()` one by one: do not join them with
+`mergeOperations`.
+
 Known limits: text typed inside a range that someone else deletes at the same
 time is lost, and an undo of a delete loses what others typed in it meanwhile.

@@ -264,9 +264,10 @@ export type TextEngine = {
     readonly empty?: boolean;
     /**
      * In `crdt()`, reads the texts of deleted nodes and the links, once the
-     * nodes are read, and throws if the column has runs left.
+     * nodes are read, and throws if the column has runs left. Returns
+     * whether the column has letters.
      */
-    finish?(doc: Doc): void;
+    finish?(doc: Doc): boolean;
   };
 };
 

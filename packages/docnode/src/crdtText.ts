@@ -1925,8 +1925,8 @@ export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
     // before it, as they were.
     for (let k = 0; k < row.length; ) {
       const id = k === 0 ? row.letter : plus(row.letter, k);
-      const letter = k === 0 && !isRepair ? head : find(doc, id);
-      if (!letter) return;
+      // Every letter it names is here (see `isReady` in `crdtNodes.ts`).
+      const letter = k === 0 && !isRepair ? head : find(doc, id)!;
       const run = headOrTail(letter, true);
       // The letters of the run that the last move of its first one did not
       // name are a part of their own: the move can win on them and not on it
@@ -2743,6 +2743,7 @@ export const crdtTexts: TextEngine = {
             run.target = parent;
           }
         }
+        return lengths.length > 0;
       },
     };
   },

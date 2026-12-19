@@ -336,13 +336,12 @@ export class CrdtDoc {
   ) {
     const doc = this._doc;
     if ((this.hiddenTexts?.size ?? 0) > 0) letters?.hidden?.(doc);
-    const nodeLinks = hasLinks(doc)
-      ? writeLinks(doc, (session) => ids.index(session))
-      : undefined;
+    // Always: a stored document with nodes or letters and no links is of
+    // another mode (see `read`).
+    const nodeLinks = writeLinks(doc, (session) => ids.index(session));
     return (json: Exclude<JsonDoc, { length: 2 }>) => {
       const links = json.length === 12 ? letters?.links?.() : undefined;
       if (links !== undefined) json.push(links);
-      if (!nodeLinks) return;
       // The columns before it that are not there, empty.
       if (json.length === 9) json.push("");
       if (json.length === 10) json.push([]);
@@ -374,7 +373,13 @@ export class CrdtDoc {
       seen = Math.max(seen, node["_clock"] + 1);
     }
     this.ids.saw(seen);
-    letters?.finish?.(doc);
+    const hasLetters = letters?.finish?.(doc) ?? false;
+    // Nodes or letters without links: a document of another mode, whose ids
+    // no batch of crdt() covers.
+    if (!stored && (doc.root.first || hasLetters))
+      throw new Error(
+        "A stored document of ordered() does not load in crdt(): every copy of a document must use the same mode.",
+      );
     readLinks(doc, stored, sessions);
     this.isLoadOnly = true;
   }

@@ -153,7 +153,8 @@ export type StoredHidden = [columns: string, keys: string[], texts?: string[]];
  *   (tick from the node's clock, session plus 1, place in its edit).
  * - `ghosts`: the type and values of each ghost, in the order of its rows.
  * - `stamps` and `keys`: the stamps of values set after their node's insert:
- *   the node's id, the index of the key in `keys`, and the stamp.
+ *   the node's id (the root as session 0), the index of the key in `keys`,
+ *   and the stamp.
  * - `pending`: the batches that wait.
  */
 export type JsonNodeLinks = [

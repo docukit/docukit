@@ -6,6 +6,7 @@ import {
   Paragraph,
   RootWithText,
   atOnce,
+  batchOf,
   byText,
   config,
   exchange,
@@ -261,31 +262,47 @@ describe("crdt(), a stored document", () => {
     expect(b.toJSON()).toStrictEqual(a.toJSON());
   });
 
-  test("of ordered() loads, and is saved again, also after an edit", () => {
+  test("of ordered() does not load, if it has nodes or letters", () => {
+    const refused =
+      "A stored document of ordered() does not load in crdt(): every copy of a document must use the same mode.";
     const doc = textDoc();
-    paragraph(doc, "ab");
+    paragraph(doc);
+    doc.forceCommit();
+    const load = () =>
+      Doc.fromJSON({ ...config, mode: crdt(), id: doc.root.id }, doc.toJSON());
+    expect(load).toThrowError(refused);
+    const titled = rootTextDoc();
+    if (titled.root.is(RootWithText)) titled.root.state.title.insert(0, "T");
+    titled.forceCommit();
+    const withTitle = { ...rootConfig(titled), mode: crdt() };
+    expect(() => Doc.fromJSON(withTitle, titled.toJSON())).toThrowError(
+      refused,
+    );
+  });
+
+  test("of ordered() without nodes or letters loads", () => {
+    const doc = textDoc();
     doc.forceCommit();
     const loaded = Doc.fromJSON(
       { ...config, mode: crdt(), id: doc.root.id },
       doc.toJSON(),
     );
     loaded.forceCommit();
-    expect(texts(reloaded(loaded))).toStrictEqual(["ab"]);
-    paragraph(loaded, "cd");
+    paragraph(loaded, "ab");
     loaded.forceCommit();
-    expect(texts(reloaded(loaded))).toStrictEqual(["ab", "cd"]);
+    expect(texts(reloaded(loaded))).toStrictEqual(["ab"]);
   });
 
-  test("of ordered() with only a text of the root loads and is saved again", () => {
-    const doc = rootTextDoc();
-    if (doc.root.is(RootWithText)) doc.root.state.title.insert(0, "Title");
-    doc.forceCommit();
-    const loaded = Doc.fromJSON(
-      { ...rootConfig(doc), mode: crdt() },
-      doc.toJSON(),
-    );
-    loaded.forceCommit();
-    expect(loaded.toJSON()).toStrictEqual(doc.toJSON());
+  test("keeps the batches that wait, also with nothing else in it", () => {
+    const { replica } = orderedServer(() => undefined, true);
+    const [author, other] = [replica(), replica()];
+    const insert = batchOf(author, () => paragraph(author, "a"));
+    const remove = batchOf(author, () => author.root.first!.delete());
+    exchange([other, [remove]]);
+    const loaded = reloaded(other);
+    exchange([loaded, [insert]]);
+    expect(texts(loaded)).toStrictEqual([]);
+    expect(loaded.toJSON()).toStrictEqual(author.toJSON());
   });
 
   test("of nodes whose ids are not session.clock does not load", () => {
@@ -338,6 +355,21 @@ describe("crdt(), the history of the undo", () => {
     expect(inverse!.operations[0]).toBe("");
   });
 
+  test("of a value of the root, saved and loaded again", () => {
+    const Root = defineNode({ type: "root", state: { name: string("") } });
+    const doc = new Doc({
+      type: "root",
+      mode: crdt(),
+      extensions: [{ nodes: [Root] }],
+    });
+    doc.forceCommit();
+    if (doc.root.is(Root)) doc.root.state.name.set("a");
+    doc.forceCommit();
+    const loaded = reloaded(doc);
+    expect(loaded.toJSON()).toStrictEqual(doc.toJSON());
+    expect(loaded.root.is(Root) && loaded.root.state.name.get()).toBe("a");
+  });
+
   test("of the delete of a text with letters that came back", () => {
     const doc = crdtDoc();
     const node = paragraph(doc, "abc");
@@ -373,5 +405,80 @@ describe("crdt(), a node in a box that others deleted", () => {
     exchange([a, [...undone, ...redone]]);
     expect(texts(b)).toStrictEqual([]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
+  });
+});
+
+/** The children of `doc`'s root. */
+const nodesOf = (doc: Doc) => {
+  const nodes: DocNode[] = [];
+  doc.root.children().forEach((node) => nodes.push(node));
+  return nodes;
+};
+
+/** The texts of the paragraphs of `doc`'s root. */
+const bodiesOf = (doc: Doc) =>
+  nodesOf(doc).map((node) => (node as DocNode<typeof Paragraph>).state.body);
+
+/** Three empty paragraphs. */
+const threeParagraphs = (doc: Doc) => {
+  for (let i = 0; i < 3; i++) paragraph(doc);
+};
+
+describe("crdt(), batches out of order", () => {
+  test("a delete of a range waits for every node in it", () => {
+    const { replica } = orderedServer(threeParagraphs, true);
+    const [author, other] = [replica(), replica()];
+    const [a, b, c] = nodesOf(author).map((node) =>
+      batchOf(author, () => node.insertBefore(author.createNode(Paragraph))),
+    );
+    const d = batchOf(author, () =>
+      author.root.first!.to(author.root.last!).delete(),
+    );
+    exchange([other, [a!, c!, d, b!]]);
+    expect(texts(author)).toStrictEqual([]);
+    expect(other.toJSON()).toStrictEqual(author.toJSON());
+  });
+
+  test("a delete of letters waits for every letter in it", () => {
+    const { replica } = orderedServer(threeParagraphs, true);
+    const [author, other] = [replica(), replica()];
+    const [one, two] = bodiesOf(author);
+    // "a", "b" and "c" have clocks one after the other. "b" is typed in
+    // another text and moved between the others: the insert of "c" does not
+    // name it.
+    const [a, b, c, move] = [
+      batchOf(author, () => one!.insert(0, "a")),
+      batchOf(author, () => two!.insert(0, "b")),
+      batchOf(author, () => one!.insert(1, "c")),
+      batchOf(author, () => two!.moveTo(0, 1, one!, 1)),
+    ];
+    const d = batchOf(author, () => one!.delete(0, 3));
+    exchange([other, [a, c, d, b, move]]);
+    expect(texts(author)).toStrictEqual(["", "", ""]);
+    expect(other.toJSON()).toStrictEqual(author.toJSON());
+  });
+
+  test("a move of letters waits for every letter it moves", () => {
+    const { replica } = orderedServer(threeParagraphs, true);
+    const [author, mover, other] = [replica(), replica(), replica()];
+    const [one, , three] = bodiesOf(author);
+    const typed = ["a", "b", "c"].map((letter, i) =>
+      batchOf(author, () => one!.insert(i, letter)),
+    );
+    exchange([mover, typed]);
+    // "b" goes elsewhere, at the same time as the move of all three.
+    const [, two] = bodiesOf(mover);
+    const moveB = batchOf(mover, () =>
+      bodiesOf(mover)[0]!.moveTo(1, 1, two!, 0),
+    );
+    // Letters that make the clock of the author newer.
+    const later = batchOf(author, () => three!.insert(0, "xxxxxxxx"));
+    const moveAll = batchOf(author, () => one!.moveTo(0, 3, three!, 0));
+    exchange([author, [moveB]], [mover, [later, moveAll]]);
+    const [a, b, c] = typed;
+    exchange([other, [a!, later, moveAll, moveB, b!, c!]]);
+    expect(texts(other)).toStrictEqual(["", "", "abcxxxxxxxx"]);
+    expect(mover.toJSON()).toStrictEqual(author.toJSON());
+    expect(other.toJSON()).toStrictEqual(author.toJSON());
   });
 });
