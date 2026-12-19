@@ -52,6 +52,7 @@ export function handleUnsubscribeDoc<
       applyPresenceUpdate(presenceByDoc, socket, clientId, {
         docId,
         presence: null,
+        localTabsNotified: true,
       });
       broadcastCollaborationState(server, docId);
 

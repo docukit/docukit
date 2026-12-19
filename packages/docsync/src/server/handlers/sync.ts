@@ -2,6 +2,7 @@ import type { SyncRequest, SyncResponse } from "../../shared/types.js";
 import type { ServerConnectionSocket } from "../types.js";
 import type { DocSyncServer } from "../index.js";
 import { broadcastCollaborationState } from "../utils/broadcastCollaborationState.js";
+import { presenceOnJoin } from "../utils/applyPresenceUpdate.js";
 
 const OPERATION_THRESHOLD = 100;
 
@@ -88,7 +89,7 @@ export function handleSync<
           docId,
         });
 
-        const presence = presenceByDoc.get(docId);
+        const presence = presenceOnJoin(io, socket, presenceByDoc.get(docId));
         if (presence) socket.emit("presence", { docId, presence });
         broadcastCollaborationState(server, docId);
       }

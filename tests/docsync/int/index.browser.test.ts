@@ -1,4 +1,5 @@
 import { describe, test, expect, vi } from "vitest";
+import type { Presence } from "@docukit/docsync/client";
 import {
   afterInitialLocalRead,
   ChildNode,
@@ -8,6 +9,37 @@ import {
 } from "./utils.js";
 
 describe("Local-First", () => {
+  test("shares presence across devices of the same account", async () => {
+    await testWrapper(async ({ docId, reference, addNewDevice }) => {
+      const { userId } = (await reference.client["_localPromise"]).identity;
+      const peer = await addNewDevice(userId);
+      // Separate browsers cannot exchange presence over BroadcastChannel.
+      peer.client["_bcHelper"]?.close();
+      await reference.loadDoc();
+      const cursor = { anchor: 3, focus: 7 };
+      reference.client.setPresence({ docId, presence: cursor });
+      await peer.loadDoc();
+
+      let received: Presence | undefined;
+      const unsubscribe = peer.client.getPresence({ docId }, (presence) => {
+        received = presence;
+      });
+      try {
+        await expect
+          .poll(() => received)
+          .toEqual({ [reference.client["_clientId"]]: cursor });
+        reference.client.setPresence({ docId, presence: null });
+        await expect.poll(() => received).toEqual({});
+      } finally {
+        unsubscribe();
+      }
+      peer.disconnect();
+      await expect
+        .poll(() => reference.client["_collabDocIds"].has(docId))
+        .toBe(false);
+    });
+  });
+
   test.each([false, true])(
     "loads a copy downloaded between local load and sync (pending edits: %s)",
     async (pendingEdits) => {

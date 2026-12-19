@@ -43,6 +43,7 @@ export function handlePresence<
       applyPresenceUpdate(server["_presenceByDoc"], socket, clientId, {
         docId,
         presence,
+        localTabsNotified: true,
       });
       cb({ data: void undefined });
     },

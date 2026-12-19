@@ -721,6 +721,7 @@ describe("DocSyncClient", () => {
         }
 
         bcHelper.close();
+        postMessageSpy.mockClear();
         bcHelper.broadcast({
           type: "PRESENCE",
           docId: "doc-id",
@@ -3252,17 +3253,16 @@ describe("DocSyncClient", () => {
         // Trigger a document change
         doc.root.append(doc.createNode(ChildNode));
         await expect
-          .poll(() => postMessageSpy.mock.calls.length)
-          .toBeGreaterThan(0);
-        expect(postMessageSpy).toHaveBeenCalledWith({
-          type: "OPERATIONS",
-          docId,
-          source: "local-broadcast",
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-          operations: expect.anything(),
-          flags: {},
-          presence: {},
-        });
+          .poll(() => postMessageSpy)
+          .toHaveBeenCalledWith({
+            type: "OPERATIONS",
+            docId,
+            source: "local-broadcast",
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+            operations: expect.anything(),
+            flags: {},
+            presence: {},
+          });
       } finally {
         globalThis.BroadcastChannel = originalBroadcastChannel;
       }
