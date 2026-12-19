@@ -416,10 +416,7 @@ export function copy(
  * (see `copy`), so that it keeps its place among them. Else `0`, the newest.
  */
 export function slotInCopy(doc: Doc, [node, key]: TextRef, slot: string) {
-  const pieces =
-    node === 0
-      ? undefined
-      : doc["_crdt"]!.copiedSlots?.get(hiddenKey(node, key));
+  const pieces = doc["_crdt"]!.copiedSlots?.get(hiddenKey(node, key));
   if (!pieces) return 0;
   const ids = doc["_crdt"]!.ids;
   const at = { s: ids.split(slot), c: ids.splitClock };

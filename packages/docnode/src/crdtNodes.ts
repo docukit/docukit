@@ -1052,8 +1052,8 @@ function isApplied(doc: Doc, operations: Operations) {
 /**
  * Whether a batch names only what this replica has: nodes and letters of
  * batches applied, and its own (every id of its head's session from its
- * tick on). A delete or a move of a range needs every id in it: one that is
- * not here yet would be left out.
+ * tick on). A delete of a range needs every id in it: one that is not here
+ * yet would be left out.
  */
 function isReady(doc: Doc, operations: Operations) {
   const links = linksOf(doc);
@@ -1102,9 +1102,9 @@ function isReady(doc: Doc, operations: Operations) {
         break;
       }
       case 9:
-        if (!op[1].every((link) => has(link.letter, link.length))) return false;
         names = op[1].flatMap((link) => [
           link.text[0],
+          link.letter,
           link.parent,
           link.slot,
           link.real ?? 0,

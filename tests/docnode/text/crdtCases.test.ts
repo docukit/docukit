@@ -1,4 +1,13 @@
-import { Doc, type DocNode, crdt, defineNode, string } from "@docukit/docnode";
+import { readFileSync } from "node:fs";
+import {
+  Doc,
+  type DocNode,
+  type JsonDoc,
+  type Operations,
+  crdt,
+  defineNode,
+  string,
+} from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { checkUndoManager, reloaded } from "../utils.js";
 import {
@@ -500,7 +509,7 @@ describe("crdt(), batches out of order", () => {
     expect(other.toJSON()).toStrictEqual(author.toJSON());
   });
 
-  test("a move of letters waits for every letter it moves", () => {
+  test("a move of letters that comes before one of them", () => {
     const { replica } = orderedServer(threeParagraphs, true);
     const [author, mover, other] = [replica(), replica(), replica()];
     const [one, , three] = bodiesOf(author);
@@ -522,5 +531,45 @@ describe("crdt(), batches out of order", () => {
     expect(texts(other)).toStrictEqual(["", "", "abcxxxxxxxx"]);
     expect(mover.toJSON()).toStrictEqual(author.toJSON());
     expect(other.toJSON()).toStrictEqual(author.toJSON());
+  });
+});
+
+/**
+ * A random session of replicas, as `fixtures/crdtFuzz27871.json` keeps
+ * it: the start, every batch, and for each replica the batches it got (its
+ * own too) in the order it got them, `-1` where it was saved and loaded.
+ */
+type Session = {
+  rootId: string;
+  start: JsonDoc;
+  batches: Operations[];
+  orders: number[][];
+};
+
+describe("crdt(), a random session of replicas", () => {
+  // A repair in a move names a letter that is gone on some replicas: the
+  // move goes on without it.
+  test("ends the same in the order each replica got the batches", () => {
+    const file = new URL("fixtures/crdtFuzz27871.json", import.meta.url);
+    const session = JSON.parse(readFileSync(file, "utf8")) as Session;
+    const load = (json: JsonDoc) => {
+      const doc = Doc.fromJSON(
+        { ...config, mode: crdt(), id: session.rootId },
+        json,
+      );
+      doc.forceCommit();
+      return doc;
+    };
+    const ends = session.orders.map((order) => {
+      let doc = load(session.start);
+      for (const at of order)
+        if (at < 0) doc = load(doc.toJSON());
+        else {
+          doc.applyOperations(session.batches[at]!);
+          doc.forceCommit();
+        }
+      return doc.toJSON();
+    });
+    for (const end of ends) expect(end).toStrictEqual(ends[0]);
   });
 });
