@@ -1,4 +1,4 @@
-import { Doc, type DocConfig, type DocNode } from "@docukit/docnode";
+import { Doc, type DocConfig, type DocNode, crdt } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { seedCount, seedTimeout } from "../../utils/seeds.js";
 import { Box, Pair, Paragraph, config, textDoc } from "./utils.js";
@@ -92,14 +92,18 @@ function change(doc: Doc, random: Random) {
   }
 }
 
-/** An author with undo, and a replica that applies each of its batches. */
-function authorAndReplica(random: Random) {
-  const start = textDoc();
+/**
+ * An author with undo, and a replica that applies each of its batches: in
+ * `ordered()`, or in `crdt()` (`isCrdt`).
+ */
+function authorAndReplica(random: Random, isCrdt: boolean) {
+  const start = textDoc({}, isCrdt);
   plant(start, random);
   start.forceCommit();
   const load = (options?: Partial<DocConfig>) => {
+    const own = { ...config, ...options, id: start.root.id };
     const doc = Doc.fromJSON(
-      { ...config, ...options, id: start.root.id },
+      isCrdt ? { ...own, mode: crdt() } : own,
       start.toJSON(),
     );
     doc.forceCommit();
@@ -117,6 +121,34 @@ function authorAndReplica(random: Random) {
 }
 
 /**
+ * Six steps of random moves and changes, then every undo gives the first
+ * texts and every redo the last ones, with the replica equal all along.
+ */
+function undoAndRedo(seed: number, isCrdt: boolean) {
+  const random = randomOf(seed);
+  const { author, expectEqual } = authorAndReplica(random, isCrdt);
+  const values = () => textsOf(author).map((text) => text.get());
+  const states = [values()];
+  for (let step = 0; step < 6; step++) {
+    for (let i = random(3); i >= 0; i--)
+      if (random(4) === 0) change(author, random);
+      else move(author, random);
+    author.forceCommit();
+    states.push(values());
+  }
+  while (author.undoManager.canUndo()) {
+    author.undoManager.undo();
+    expectEqual();
+  }
+  expect(values()).toStrictEqual(states[0]);
+  while (author.undoManager.canRedo()) {
+    author.undoManager.redo();
+    expectEqual();
+  }
+  expect(values()).toStrictEqual(states.at(-1));
+}
+
+/**
  * Each test runs 10 groups of seeds: 30 seeds from 0, 1000, … 9000 in CI.
  * `SEEDS=n` runs n seeds in all, n / 10 per group (see
  * `tests/utils/seeds.ts`).
@@ -127,54 +159,52 @@ const SEEDS = Array.from(
   (_, group) => group * Math.max(1000, PER_GROUP),
 );
 
-describe("random moves of letters", { timeout: seedTimeout(2000) }, () => {
-  test.each(SEEDS)(
-    "an author and a replica end equal, with undo and redo (from seed %i)",
-    (from) => {
-      for (let seed = from; seed < from + PER_GROUP; seed++) {
-        const random = randomOf(seed);
-        const { author, expectEqual } = authorAndReplica(random);
-        for (let step = 0; step < 12; step++) {
-          const kind = random(6);
-          if (kind === 0) author.undoManager.undo();
-          else if (kind === 1) author.undoManager.redo();
-          else
-            for (let i = random(3); i >= 0; i--)
-              if (random(4) === 0) change(author, random);
-              else move(author, random);
-          author.forceCommit();
-          expectEqual();
+describe.each([
+  ["in ordered()", false],
+  ["in crdt()", true],
+])(
+  "random moves of letters, %s",
+  { timeout: seedTimeout(2000) },
+  (_, isCrdt) => {
+    test.each(SEEDS)(
+      "an author and a replica end equal, with undo and redo (from seed %i)",
+      (from) => {
+        for (let seed = from; seed < from + PER_GROUP; seed++) {
+          const random = randomOf(seed);
+          const { author, expectEqual } = authorAndReplica(random, isCrdt);
+          for (let step = 0; step < 12; step++) {
+            const kind = random(6);
+            if (kind === 0) author.undoManager.undo();
+            else if (kind === 1) author.undoManager.redo();
+            else
+              for (let i = random(3); i >= 0; i--)
+                if (random(4) === 0) change(author, random);
+                else move(author, random);
+            author.forceCommit();
+            expectEqual();
+          }
         }
-      }
-    },
-  );
+      },
+    );
 
-  test.each(SEEDS)(
-    "an undo of them gives the first texts (from seed %i)",
-    (from) => {
-      for (let seed = from; seed < from + PER_GROUP; seed++) {
-        const random = randomOf(seed);
-        const { author, expectEqual } = authorAndReplica(random);
-        const values = () => textsOf(author).map((text) => text.get());
-        const states = [values()];
-        for (let step = 0; step < 6; step++) {
-          for (let i = random(3); i >= 0; i--)
-            if (random(4) === 0) change(author, random);
-            else move(author, random);
-          author.forceCommit();
-          states.push(values());
-        }
-        while (author.undoManager.canUndo()) {
-          author.undoManager.undo();
-          expectEqual();
-        }
-        expect(values()).toStrictEqual(states[0]);
-        while (author.undoManager.canRedo()) {
-          author.undoManager.redo();
-          expectEqual();
-        }
-        expect(values()).toStrictEqual(states.at(-1));
-      }
-    },
-  );
-});
+    test.each(SEEDS)(
+      "an undo of them gives the first texts (from seed %i)",
+      (from) => {
+        for (let seed = from; seed < from + PER_GROUP; seed++)
+          undoAndRedo(seed, isCrdt);
+      },
+    );
+
+    // A redo moves letters into a copy of their node (it was undone): they
+    // keep their place among the letters that the copy made.
+    test("a redo of a move into a copy of its node (seed 16870)", () => {
+      undoAndRedo(16870, isCrdt);
+    });
+
+    // Its undo has a move whose letters all moved again since: only what
+    // `keepMove` keeps is left of it.
+    test("an undo of a move with nothing left to move (seed 20970)", () => {
+      undoAndRedo(20970, isCrdt);
+    });
+  },
+);

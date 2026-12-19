@@ -41,7 +41,7 @@ type LetterPlace = { state: TextState; index: number };
 function textIn(doc: Doc, text: TextEngine, [nodeId, key]: TextRef) {
   const node = nodeId === 0 ? doc.root : doc.getNodeById(nodeId);
   const keys = node && doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
-  return keys?.includes(key) ? text.stateOf(node!, key) : undefined;
+  return keys?.includes(key) ? text.stateOf!(node!, key) : undefined;
 }
 
 /**
@@ -56,9 +56,9 @@ function placeIn(
   prev: string | 0,
   next: string | 0,
 ): LetterPlace | undefined {
-  const before = prev === 0 ? undefined : text.indexOf(doc, prev);
+  const before = prev === 0 ? undefined : text.indexOf!(doc, prev);
   if (before) return { state: before.state, index: before.index + 1 };
-  const after = next === 0 ? undefined : text.indexOf(doc, next);
+  const after = next === 0 ? undefined : text.indexOf!(doc, next);
   if (after) return after;
   const state = parent === 0 ? undefined : textIn(doc, text, parent);
   return state && { state, index: 0 };
@@ -72,7 +72,7 @@ function insertLetters(doc: Doc, text: TextEngine, operation: InsertLetters) {
   const c = ids.splitClock;
   // Letters that are here already are left as they are, like nodes: a row
   // with some of them here puts back only the others (`insertMissing`).
-  const all = text.lettersOf(doc);
+  const all = text.lettersOf!(doc);
   const here = all.from(s, c);
   if (here && here.c < c + letters.length)
     return insertMissing(doc, text, operation, here, s, c);
@@ -81,7 +81,7 @@ function insertLetters(doc: Doc, text: TextEngine, operation: InsertLetters) {
   // A letter of this session past what it made: another replica has it.
   const last = `${ids.session(s)}.${numberToBase64(c + letters.length - 1)}`;
   if (ids.collides(last)) ids.renew();
-  text.insert(target.state, target.index, letters, s, c);
+  text.insert!(target.state, target.index, letters, s, c);
 }
 
 /**
@@ -99,7 +99,7 @@ function insertMissing(
   c: number,
 ) {
   const [, , letters, parent, prev, next] = operation;
-  const all = text.lettersOf(doc);
+  const all = text.lettersOf!(doc);
   const end = c + letters.length;
   const missing: [clock: number, length: number][] = [];
   let at = c;
@@ -116,7 +116,7 @@ function insertMissing(
   let index = target.index;
   for (const [clock, length] of missing) {
     const from = clock - c;
-    text.insert(
+    text.insert!(
       target.state,
       index,
       letters.slice(from, from + length),
@@ -149,9 +149,9 @@ function deleteLetters(
   start: string,
   end: string | 0,
 ) {
-  const from = text.indexOf(doc, start);
-  const range = rangeBetween(from, end === 0 ? from : text.indexOf(doc, end));
-  if (range) text.delete(range.state, range.index, range.length);
+  const from = text.indexOf!(doc, start);
+  const range = rangeBetween(from, end === 0 ? from : text.indexOf!(doc, end));
+  if (range) text.delete!(range.state, range.index, range.length);
 }
 
 /**
@@ -166,8 +166,8 @@ function movedBy(
   const state = textIn(doc, text, oldParent);
   if (!state) return undefined;
   const range = rangeBetween(
-    start === 0 ? { state, index: 0 } : text.indexOf(doc, start),
-    end === 0 ? { state, index: state.length - 1 } : text.indexOf(doc, end),
+    start === 0 ? { state, index: 0 } : text.indexOf!(doc, start),
+    end === 0 ? { state, index: state.length - 1 } : text.indexOf!(doc, end),
   );
   return range?.state === state ? range : undefined;
 }
@@ -184,7 +184,7 @@ function moveLetters(doc: Doc, text: TextEngine, operation: MoveLetters) {
   if (inside > 0 && inside < length) return;
   const to = inside > 0 ? target.index - length : target.index;
   if (state === target.state && to === index) return;
-  text.move(state, index, length, target.state, to);
+  text.move!(state, index, length, target.state, to);
 }
 
 /**

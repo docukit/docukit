@@ -23,7 +23,7 @@ import type { Replica, Subject } from "./types.ts";
 
 const DOC_ID = "01kc52hq510g6y44jhq0wqrjb3";
 // Separate undo steps (no merging), as in the DocSync tests and as stopCapturing() on the Yjs side.
-const config = {
+export const baseConfig = {
   ...createLexicalDocNodeConfig({
     type: "fair",
     // `?.`: a tree from before `mode` has no `ordered`, and ignores the key.
@@ -32,6 +32,8 @@ const config = {
   }),
   id: DOC_ID,
 };
+
+type Config = typeof baseConfig;
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -51,7 +53,7 @@ const serialize = (doc: DocNode.Doc): string => {
   return JSON.stringify(doc.toJSON());
 };
 // Inside the load windows: the stored JSON is read back as it was written, with no check (see README, "Typing").
-const load = (json: string): DocNode.Doc => {
+const load = (config: Config, json: string): DocNode.Doc => {
   const doc = DocNode.Doc.fromJSON(config, JSON.parse(json));
   doc.forceCommit();
   return doc;
@@ -81,7 +83,7 @@ function bindReplica(doc: DocNode.Doc): Replica {
   };
 }
 
-function createReplica(paragraphs: string[]): Promise<Replica> {
+function createReplica(config: Config, paragraphs: string[]): Promise<Replica> {
   const doc = new DocNode.Doc(config);
   doc.forceCommit();
   const replica = bindReplica(doc);
@@ -97,8 +99,8 @@ function createReplica(paragraphs: string[]): Promise<Replica> {
   return Promise.resolve(replica);
 }
 
-function loadReplica(stored: Uint8Array) {
-  const doc = load(dec.decode(stored));
+function loadReplica(config: Config, stored: Uint8Array) {
+  const doc = load(config, dec.decode(stored));
   const editor = newEditor([]);
   const unbind = syncLexicalWithDoc(editor, doc);
   if (editor.getEditorState().read(() => $getRoot().getChildrenSize()) === 0)
@@ -106,4 +108,11 @@ function loadReplica(stored: Uint8Array) {
   return Promise.resolve({ editor, dispose: unbind });
 }
 
-export const subject: Subject = { kind: "docnode", createReplica, loadReplica };
+/** The subject of one config: `docnode-crdt.ts` gives it the config of `crdt()`. */
+export const createSubject = (config: Config): Subject => ({
+  kind: "docnode",
+  createReplica: (paragraphs) => createReplica(config, paragraphs),
+  loadReplica: (stored) => loadReplica(config, stored),
+});
+
+export const subject = createSubject(baseConfig);

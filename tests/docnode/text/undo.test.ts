@@ -1,15 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { checkUndoManager } from "../utils.js";
-import {
-  Paragraph,
-  bodies,
-  docWithParagraph,
-  first,
-  paragraph,
-  textDoc,
-} from "./utils.js";
+import { bodies, first, inMode, modes, Paragraph, paragraph } from "./utils.js";
 
-describe("undo of texts", () => {
+describe.each(modes)("undo of texts in %s", (_, isCrdt) => {
+  const { docWithParagraph, textDoc } = inMode(isCrdt);
+
   test("inserts, deletes and sets are undone and redone", () => {
     const doc = textDoc();
     checkUndoManager(5, doc, () => {

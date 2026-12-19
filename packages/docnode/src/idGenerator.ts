@@ -119,9 +119,9 @@ function base64ToNumber(text: string, from: number) {
 export class NodeIds {
   private readonly _createdAt: number;
   private _session = "";
-  private _clock = FIRST_CHAR;
+  protected _clock = FIRST_CHAR;
   /** How many ids this session made: `_clock` as a number. */
-  private _made = 0;
+  protected _made = 0;
   /** The sessions of the document's nodes, by index. */
   private _sessions: string[] = [];
   /**

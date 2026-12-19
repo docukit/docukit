@@ -1,5 +1,6 @@
 import { type Doc, type DocNode } from "./main.js";
-import type { Operations, OrderedOperation } from "./operations.js";
+import type { DocOperation, Operations } from "./operations.js";
+import type { JsonNodeLinks, StoredLinks } from "./crdtTypes.js";
 import type { Mode } from "./mode.js";
 import type { Letters, TextState } from "./text.js";
 
@@ -177,21 +178,23 @@ export type TextEngine = {
    * The node is inserted: its texts go into the document, and `ordered`
    * gets the inserts of their letters, after the insert of the node.
    */
-  attach(node: DocNode, keys: string[], ordered: OrderedOperation[]): void;
+  attach(node: DocNode, keys: string[], ordered: DocOperation[]): void;
   /**
    * The node is deleted: its texts leave the document, and with `inverse`,
    * the inserts that put their letters back after the node.
    */
-  detach(node: DocNode, keys: string[], inverse?: OrderedOperation[]): void;
+  detach(node: DocNode, keys: string[], inverse?: DocOperation[]): void;
   /**
    * The text of the node's key, which must be in the document or being
-   * inserted.
+   * inserted. This and the five below are what `ordered()` applies its rows
+   * of letters with: a mode with texts of its own (see `ModeEngine.text`)
+   * has none of them.
    */
-  stateOf(node: DocNode, key: string): TextState;
+  stateOf?(node: DocNode, key: string): TextState;
   /** The letters of the document by id, which it builds the first time. */
-  lettersOf(doc: Doc): Letters;
+  lettersOf?(doc: Doc): Letters;
   /** The text and index of the letter `id`, if it is in the document. */
-  indexOf(
+  indexOf?(
     doc: Doc,
     id: string,
   ): { state: TextState; index: number } | undefined;
@@ -199,7 +202,7 @@ export type TextEngine = {
    * Inserts `text` at `index`, its letters of session `s` from clock `c`,
    * and records the insert, its inverse and the change.
    */
-  insert(
+  insert?(
     state: TextState,
     index: number,
     text: string,
@@ -207,12 +210,12 @@ export type TextEngine = {
     c: number,
   ): void;
   /** Deletes `length` letters from `index`, and records it. */
-  delete(state: TextState, index: number, length: number): void;
+  delete?(state: TextState, index: number, length: number): void;
   /**
    * Moves `length` letters from `index` of `oldParent` to `parent`, where
    * they start at `to` after the move, and records it.
    */
-  move(
+  move?(
     oldParent: TextState,
     index: number,
     length: number,
@@ -234,6 +237,15 @@ export type TextEngine = {
     write(node: DocNode, key: string): void;
     /** A session, a clock and a length for each run (see `writeIdColumns`). */
     readonly runs: number[];
+    /**
+     * Whether a text with the default value is written anyway: in `crdt()`,
+     * an empty text can keep the marks of its deleted letters.
+     */
+    keeps?(value: unknown): boolean;
+    /** In `crdt()`, writes the runs of the texts of deleted nodes. */
+    hidden?(doc: Doc): void;
+    /** In `crdt()`, the links that the runs do not say (see `StoredLinks`). */
+    links?(): StoredLinks | undefined;
   };
   /**
    * Reads the `letters` column of a stored document, one text at a time.
@@ -242,11 +254,20 @@ export type TextEngine = {
   lettersReader(
     column: unknown,
     sessions: number[],
+    links?: unknown,
   ): {
     /** The text of the node's key, `text` with the ids of its runs. */
     read(node: DocNode, key: string, text: string): unknown;
     /** Throws if the column has runs left. */
     end(): void;
+    /** Whether an empty text is read too (see `keeps`). */
+    readonly empty?: boolean;
+    /**
+     * In `crdt()`, reads the texts of deleted nodes and the links, once the
+     * nodes are read, and throws if the column has runs left. Returns
+     * whether the column has letters.
+     */
+    finish?(doc: Doc): boolean;
   };
 };
 
@@ -278,6 +299,8 @@ export type JsonDoc =
       ints?: string,
       custom?: string[],
       letters?: string,
+      links?: StoredLinks | 0,
+      nodeLinks?: JsonNodeLinks,
     ];
 
 /**
@@ -404,6 +427,8 @@ export type DocConfig = {
    *
    * - `ordered()`: a server puts the operations of all replicas in one
    *   order, and each replica applies them in that order.
+   * - `crdt()`: each replica applies the operations of the others in any
+   *   order, with a server or without one, and all end the same.
    *
    * @example
    * ```ts

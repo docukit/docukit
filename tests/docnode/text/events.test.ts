@@ -2,11 +2,11 @@ import { Doc, type Diff } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { getPrevError } from "../utils.js";
 import {
-  Paragraph,
-  config,
-  docWithParagraph,
   first,
+  inMode,
+  modes,
   orderedServer,
+  Paragraph,
   paragraph,
 } from "./utils.js";
 
@@ -25,7 +25,9 @@ function applyDelta(
   return out + text.slice(at);
 }
 
-describe("text events", () => {
+describe.each(modes)("text events in %s", (_, isCrdt) => {
+  const { config, docWithParagraph } = inMode(isCrdt);
+
   test("changes() has the change of the transaction as one delta", () => {
     const { doc, body } = docWithParagraph();
     body.insert(0, "Hola mundo");
@@ -89,7 +91,10 @@ describe("text events", () => {
   });
 
   test("remote changes are in changes() too", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc, "ab"));
+    const { replica, edit } = orderedServer(
+      (doc) => paragraph(doc, "ab"),
+      isCrdt,
+    );
     const [docA, docB] = [replica(), replica()];
     const batches = edit(docA, () => {
       first(docA).state.body.insert(1, "X");
