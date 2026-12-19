@@ -128,6 +128,9 @@ importers:
       '@lexical/y':
         specifier: 0.54.0
         version: 0.54.0(@y/y@14.0.0-rc.29)(typescript@5.9.3)
+      '@lexical/yjs':
+        specifier: 0.54.0
+        version: 0.54.0(typescript@5.9.3)(yjs@13.6.29)
       '@y/y':
         specifier: 14.0.0-rc.29
         version: 14.0.0-rc.29
