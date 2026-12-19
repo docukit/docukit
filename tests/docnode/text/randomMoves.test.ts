@@ -121,6 +121,34 @@ function authorAndReplica(random: Random, isCrdt: boolean) {
 }
 
 /**
+ * Six steps of random moves and changes, then every undo gives the first
+ * texts and every redo the last ones, with the replica equal all along.
+ */
+function undoAndRedo(seed: number, isCrdt: boolean) {
+  const random = randomOf(seed);
+  const { author, expectEqual } = authorAndReplica(random, isCrdt);
+  const values = () => textsOf(author).map((text) => text.get());
+  const states = [values()];
+  for (let step = 0; step < 6; step++) {
+    for (let i = random(3); i >= 0; i--)
+      if (random(4) === 0) change(author, random);
+      else move(author, random);
+    author.forceCommit();
+    states.push(values());
+  }
+  while (author.undoManager.canUndo()) {
+    author.undoManager.undo();
+    expectEqual();
+  }
+  expect(values()).toStrictEqual(states[0]);
+  while (author.undoManager.canRedo()) {
+    author.undoManager.redo();
+    expectEqual();
+  }
+  expect(values()).toStrictEqual(states.at(-1));
+}
+
+/**
  * Each test runs 10 groups of seeds: 30 seeds from 0, 1000, … 9000 in CI.
  * `SEEDS=n` runs n seeds in all, n / 10 per group (see
  * `tests/utils/seeds.ts`).
@@ -162,30 +190,15 @@ describe.each([
     test.each(SEEDS)(
       "an undo of them gives the first texts (from seed %i)",
       (from) => {
-        for (let seed = from; seed < from + PER_GROUP; seed++) {
-          const random = randomOf(seed);
-          const { author, expectEqual } = authorAndReplica(random, isCrdt);
-          const values = () => textsOf(author).map((text) => text.get());
-          const states = [values()];
-          for (let step = 0; step < 6; step++) {
-            for (let i = random(3); i >= 0; i--)
-              if (random(4) === 0) change(author, random);
-              else move(author, random);
-            author.forceCommit();
-            states.push(values());
-          }
-          while (author.undoManager.canUndo()) {
-            author.undoManager.undo();
-            expectEqual();
-          }
-          expect(values()).toStrictEqual(states[0]);
-          while (author.undoManager.canRedo()) {
-            author.undoManager.redo();
-            expectEqual();
-          }
-          expect(values()).toStrictEqual(states.at(-1));
-        }
+        for (let seed = from; seed < from + PER_GROUP; seed++)
+          undoAndRedo(seed, isCrdt);
       },
     );
+
+    // Its undo has a move whose letters all moved again since: only what
+    // `keepMove` keeps is left of it.
+    test("an undo of a move with nothing left to move (seed 20970)", () => {
+      undoAndRedo(20970, isCrdt);
+    });
   },
 );

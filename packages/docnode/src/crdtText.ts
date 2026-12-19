@@ -1965,9 +1965,9 @@ export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
     if (last && !lastMoveOfLetter(doc, next))
       kept.push(keepMove(doc, next, last));
   });
-  // Each row applies: its first letter is here (see above).
   if (goesOn) before[1].push(...applied);
-  else ordered.push([9, applied, letterId(doc, first)]);
+  // An inverse can have no links, only what `keepMove` keeps.
+  else if (applied.length > 0) ordered.push([9, applied, letterId(doc, first)]);
   if (inverse.length === 0 && kept.length === 0) return;
   const back: CrdtMoveLetters = [9, inverse, ""];
   if (kept.length > 0) keptBy.set(back, kept);
