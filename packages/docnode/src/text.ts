@@ -1,5 +1,5 @@
 import type { Doc, DocNode } from "./main.js";
-import type { InsertLetters, MoveLetters, TextRef } from "./operations.js";
+import type { InsertLetters, TextRef } from "./operations.js";
 import type { StateDefinition, TextEngine } from "./types.js";
 import { MAX_CLOCK, clockAt, numberToBase64 } from "./idGenerator.js";
 import { MAX_STORED_NODES, readIdColumns } from "./columns.js";
@@ -25,7 +25,9 @@ import { TextTree, type Leaf } from "./textTree.js";
 // - Operations: see the table in `wire.ts`. Deleting letters (`5`) is apart
 //   from deleting nodes (`1`): a custom node id can be the id of a letter, so
 //   each row says which one it names. An undo puts letters back with their
-//   own ids.
+//   own ids. The mode applies the rows of other replicas, with `engine` (see
+//   `applyRows` in `ordered.ts`): that is what a mode without a server does
+//   otherwise.
 // - Moving letters (`moveTo`, for Enter and for Backspace at the start of a
 //   paragraph, see `MoveLetters`) is apart from moving nodes (`2`) for the
 //   same reason: the letters keep their ids, so the edits of other replicas
@@ -74,7 +76,7 @@ export const isText = (definition: StateDefinition) =>
   textEngines.has(definition);
 
 /** Letters of one session with consecutive clocks, the first at `c`. */
-class Run {
+export class Run {
   /** The index of its session in the document's `NodeIds`. */
   s: number;
   c: number;
@@ -92,7 +94,7 @@ class Run {
 }
 
 /** The text of a node's key: its runs in order. */
-class TextState {
+export class TextState {
   readonly node: DocNode;
   readonly key: string;
   readonly tree: TextTree<Run>;
@@ -739,116 +741,9 @@ function valueOf(node: DocNode, key: string) {
   return typeof value === "string" ? value : "";
 }
 
-/** The text that an operation names, if its node is in the document. */
-function textIn(doc: Doc, [nodeId, key]: TextRef) {
-  const node = nodeId === 0 ? doc.root : doc.getNodeById(nodeId);
-  const keys = node && doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
-  return keys?.includes(key) ? stateOf(node!, key) : undefined;
-}
-
-/**
- * Where an insert or a move puts letters: right after `prev`, or if it is gone
- * right before `next`, wherever they are now, or if it is gone too at the
- * start of `parent`. If that is gone too, or not named, nowhere.
- */
-function placeIn(
-  doc: Doc,
-  parent: TextRef | 0,
-  prev: string | 0,
-  next: string | 0,
-): LetterPlace | undefined {
-  const before = prev === 0 ? undefined : indexOf(doc, prev);
-  if (before) return { state: before.state, index: before.index + 1 };
-  const after = next === 0 ? undefined : indexOf(doc, next);
-  if (after) return after;
-  const state = parent === 0 ? undefined : textIn(doc, parent);
-  return state && { state, index: 0 };
-}
-
-/**
- * Applies an insert of letters of session `s` from clock `c` of which some
- * are here already, from `here` on: the others go together where its row
- * says, as the nodes of an insert do (see `applyRows` in `ordered.ts`).
- * Apart from `engine.insert`, which runs for every row, so that it stays
- * small.
- */
-function insertMissing(
-  doc: Doc,
-  operation: InsertLetters,
-  letters: Letters,
-  here: Run,
-  s: number,
-  c: number,
-) {
-  const [, , text, parent, prev, next] = operation;
-  const end = c + text.length;
-  const missing: [clock: number, length: number][] = [];
-  let at = c;
-  let run: Run | undefined = here;
-  while (run && run.c < end) {
-    if (run.c > at) missing.push([at, run.c - at]);
-    at = run.c + run.text.length;
-    run = at < end ? letters.from(s, at) : undefined;
-  }
-  if (at < end) missing.push([at, end - at]);
-  if (missing.length === 0) return;
-  const target = placeIn(doc, parent, prev, next);
-  if (!target) return;
-  let index = target.index;
-  for (const [clock, length] of missing) {
-    const from = clock - c;
-    insertLetters(
-      target.state,
-      index,
-      text.slice(from, from + length),
-      s,
-      clock,
-    );
-    index += length;
-  }
-}
-
 /** The error of a `letters` column that does not fit its texts. */
 const invalidLetters = (what: string) =>
   new Error(`Invalid stored document: ${what}.`);
-
-/** A place in a text: its letter at `index`, or its end. */
-type LetterPlace = { state: TextState; index: number };
-
-/**
- * The letters from `start` to `end`, both included, if they are in the same
- * text, in that order. Else there is no such range, and the operation does
- * nothing: THE RANGE RULE (see `applyRows` in `ordered.ts`).
- */
-function rangeBetween(
-  start: LetterPlace | undefined,
-  end: LetterPlace | undefined,
-) {
-  if (!start || start.state !== end?.state || end.index < start.index)
-    return undefined;
-  const { state, index } = start;
-  return { state, index, length: end.index - index + 1 };
-}
-
-/** The letters that a delete takes (see `DeleteLetters`), if any. */
-function deletedBy(doc: Doc, start: string, end: string | 0) {
-  const from = indexOf(doc, start);
-  return rangeBetween(from, end === 0 ? from : indexOf(doc, end));
-}
-
-/**
- * The letters that a move takes (see `MoveLetters`), if any: they are still
- * in the text it says.
- */
-function movedBy(doc: Doc, [, oldParent, start, end]: MoveLetters) {
-  const state = textIn(doc, oldParent);
-  if (!state) return undefined;
-  const range = rangeBetween(
-    start === 0 ? { state, index: 0 } : indexOf(doc, start),
-    end === 0 ? { state, index: state.length - 1 } : indexOf(doc, end),
-  );
-  return range?.state === state ? range : undefined;
-}
 
 /**
  * Moves `length` letters from `index` of `oldParent` to `parent`, where they
@@ -1062,9 +957,21 @@ export class TextMethods {
   }
 }
 
-/** What `doc` asks of texts (see `TextEngine`). */
+/** What `doc` and its mode ask of texts (see `TextEngine`). */
 const engine: TextEngine = {
   methods: (node, key) => new TextMethods(node, key),
+
+  stateOf,
+
+  lettersOf,
+
+  indexOf,
+
+  insert: insertLetters,
+
+  delete: deleteLetters,
+
+  move: moveLetters,
 
   attach: (node, keys, ordered) => {
     // A node loaded in the document has its letters there already (see
@@ -1093,30 +1000,6 @@ const engine: TextEngine = {
     }
   },
 
-  insert: (doc, operation) => {
-    const [, start, text, parent, prev, next] = operation;
-    const ids = doc["_nodeIds"]!;
-    const s = ids.split(start);
-    const c = ids.splitClock;
-    // Letters that are here already are left as they are, like nodes: a row
-    // with some of them here puts back only the others (`insertMissing`).
-    const letters = lettersOf(doc);
-    const here = letters.from(s, c);
-    if (here && here.c < c + text.length)
-      return insertMissing(doc, operation, letters, here, s, c);
-    const target = placeIn(doc, parent, prev, next);
-    if (!target) return;
-    // A letter of this session past what it made: another replica has it.
-    const last = `${ids.session(s)}.${numberToBase64(c + text.length - 1)}`;
-    if (ids.collides(last)) ids.renew();
-    insertLetters(target.state, target.index, text, s, c);
-  },
-
-  delete: (doc, start, end) => {
-    const range = deletedBy(doc, start, end);
-    if (range) deleteLetters(range.state, range.index, range.length);
-  },
-
   letter: (doc, id) => {
     // Not a `session.clock` id: no letter has it (`split` would throw for
     // some of them, and the id can come from the network).
@@ -1125,20 +1008,6 @@ const engine: TextEngine = {
     if (!letter) return undefined;
     const { node, key } = letter.state;
     return { node, key, index: letter.index };
-  },
-
-  move: (doc, operation) => {
-    const [, , , , parent, prev, next] = operation;
-    const target = placeIn(doc, parent, prev, next);
-    const range = movedBy(doc, operation);
-    if (!target || !range) return;
-    const { state, index, length } = range;
-    const inside = state === target.state ? target.index - index : 0;
-    // Strictly into the letters it moves, or where they are already.
-    if (inside > 0 && inside < length) return;
-    const to = inside > 0 ? target.index - length : target.index;
-    if (state === target.state && to === index) return;
-    moveLetters(state, index, length, target.state, to);
   },
 
   /**

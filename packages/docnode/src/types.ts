@@ -1,11 +1,7 @@
 import { type Doc, type DocNode } from "./main.js";
-import type {
-  InsertLetters,
-  MoveLetters,
-  Operations,
-  OrderedOperation,
-} from "./operations.js";
+import type { Operations, OrderedOperation } from "./operations.js";
 import type { Mode } from "./mode.js";
+import type { Letters, TextState } from "./text.js";
 
 // For convention, we are not goint to uppercase all letters in Json (JSON),
 // except in fromJSON and toJSON functions (for compatibility with the web standard).
@@ -169,9 +165,10 @@ export type AdditionalState = {
 };
 
 /**
- * What a document asks of `text()` (see `text.ts`). The document reaches it
- * through the definitions `text()` makes (`textEngines`), so that only
- * documents with texts bundle it.
+ * What a document and its mode ask of `text()` (see `text.ts`). The document
+ * reaches it through the definitions `text()` makes (`textEngines`), so that
+ * only documents with texts bundle it. The mode applies the rows of letters
+ * with it (see `applyRows` in `ordered.ts`).
  */
 export type TextEngine = {
   /** What `node.state[key]` gives for a text key. */
@@ -186,12 +183,42 @@ export type TextEngine = {
    * the inserts that put their letters back after the node.
    */
   detach(node: DocNode, keys: string[], inverse?: OrderedOperation[]): void;
-  /** Applies an insert of letters. */
-  insert(doc: Doc, operation: InsertLetters): void;
-  /** Applies a delete of the letters from `start` to `end`. */
-  delete(doc: Doc, start: string, end: string | 0): void;
-  /** Applies a move of letters. */
-  move(doc: Doc, operation: MoveLetters): void;
+  /**
+   * The text of the node's key, which must be in the document or being
+   * inserted.
+   */
+  stateOf(node: DocNode, key: string): TextState;
+  /** The letters of the document by id, which it builds the first time. */
+  lettersOf(doc: Doc): Letters;
+  /** The text and index of the letter `id`, if it is in the document. */
+  indexOf(
+    doc: Doc,
+    id: string,
+  ): { state: TextState; index: number } | undefined;
+  /**
+   * Inserts `text` at `index`, its letters of session `s` from clock `c`,
+   * and records the insert, its inverse and the change.
+   */
+  insert(
+    state: TextState,
+    index: number,
+    text: string,
+    s: number,
+    c: number,
+  ): void;
+  /** Deletes `length` letters from `index`, and records it. */
+  delete(state: TextState, index: number, length: number): void;
+  /**
+   * Moves `length` letters from `index` of `oldParent` to `parent`, where
+   * they start at `to` after the move, and records it.
+   */
+  move(
+    oldParent: TextState,
+    index: number,
+    length: number,
+    parent: TextState,
+    to: number,
+  ): void;
   /** Where the letter `id` is (see `Doc.getLetterById`). */
   letter(
     doc: Doc,

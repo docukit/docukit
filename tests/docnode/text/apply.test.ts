@@ -253,9 +253,16 @@ describe("applying letter rows", () => {
   });
 
   test("a document without texts drops letter rows", () => {
+    const { doc: source, body } = docWithParagraph();
+    body.insert(0, "abc");
+    const deleteAndMove = [
+      batchOf(source, () => body.delete(0, 1)),
+      batchOf(source, () => body.moveTo(0, 1, body, 1)),
+    ];
     const doc = new Doc({ type: "root", mode: ordered(), extensions: [] });
     doc.applyOperations(["a.1", "@0,body|x"]);
     doc.applyOperations(["a.1", 1, 1]);
+    for (const batch of deleteAndMove) doc.applyOperations(batch);
     expect(doc.root.first).toBeUndefined();
   });
 
