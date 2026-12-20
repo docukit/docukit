@@ -22,7 +22,7 @@ import {
 describe("accessors & getters", () => {
   init(({ doc, root, node1, node2, node4 }) => {
     test("id", () => {
-      expect(node1.id.length).toBe(9); // can be greater than 9 in other conditions
+      expect(node1.id.length).toBe(11); // can be greater than 11 in other conditions
       expect(node1.id).toMatch(DOCNODE_ID());
       const ULID = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/;
       expect(root.id).toMatch(ULID);
@@ -31,30 +31,15 @@ describe("accessors & getters", () => {
     });
 
     test("id generator", () => {
-      const msBase = Date.now();
-
-      const assertTimeId = (ms: number, value: string) => {
-        const spy = vi
-          .spyOn(Date, "now")
-          .mockImplementationOnce(() => msBase) // ulid() in Doc constructor
-          .mockImplementationOnce(() => msBase + ms);
-        const doc = new Doc({ type: "root", extensions: [{ nodes: [Text] }] });
-        spy.mockRestore();
-        let id!: string;
-        for (let i = 0; i <= ms; i++) {
-          id = nextNodeId(doc);
-          if (i === 0) expect(id).toMatch(DOCNODE_ID(value, "-"));
-        }
-        expect(id).toMatch(DOCNODE_ID(value, value));
-      };
-
-      assertTimeId(0, "-");
-      assertTimeId(1, "0");
-      assertTimeId(10, "9");
-      assertTimeId(37, "_");
-      assertTimeId(64, "0-");
-      assertTimeId(64 ** 3 - 1, "zzz");
-      assertTimeId(64 ** 3, "0---");
+      const doc = new Doc({ type: "root", extensions: [{ nodes: [Text] }] });
+      const ids = Array.from({ length: 64 ** 2 + 1 }, () => nextNodeId(doc));
+      const session = ids[0]!.split(".")[0]!;
+      expect(session).toMatch(/^[\w-]{9}$/);
+      expect(ids.every((id) => id.startsWith(`${session}.`))).toBe(true);
+      expect(ids[0]).toBe(`${session}.-`);
+      expect(ids[1]).toBe(`${session}.0`);
+      expect(ids[64]).toBe(`${session}.0-`);
+      expect(ids[64 ** 2]).toBe(`${session}.0--`);
     });
 
     test("custom nodeIdGenerator without extractTime uses generate for all nodes", () => {
@@ -90,25 +75,6 @@ describe("accessors & getters", () => {
       doc.root.append(node);
       // Non-root uses NodeIds (compact IDs), not generate
       expect(node.id).toMatch(DOCNODE_ID());
-    });
-
-    test("custom nodeIdGenerator with extractTime that throws wraps the error", () => {
-      expect(
-        () =>
-          new Doc({
-            type: "test",
-            extensions: [TextExtension],
-            nodeIdGenerator: {
-              generate: () => "id-123",
-              validate: () => true,
-              extractTime: () => {
-                throw new Error("bad format");
-              },
-            },
-          }),
-      ).toThrowError(
-        "Failed to extract time from root id 'id-123'. bad format",
-      );
     });
 
     test("type", () => {

@@ -66,8 +66,7 @@ describe("sizes, DocNode", { timeout: 8000 }, () => {
     test("bytes of the session, and the stored doc after it", () => {
       const sizes = steps.end();
       expect(sizes).toMatchSnapshot();
-      // Not smaller raw: every edit sends its 6 random characters, 3 more than
-      // the 3 of v0.5.0 (about 30 KB over the 10,000 edits).
+      expect(sizes.session.raw).toBeLessThan(lexicalY.session.raw);
       expect(sizes.session.gzip).toBeLessThan(lexicalY.session.gzip);
       expect(sizes.storedAfterSession.raw).toBeLessThan(
         lexicalY.storedAfterSession.raw,

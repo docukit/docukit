@@ -49,7 +49,7 @@ import {
   NodeIds,
   numberToBase64,
 } from "./idGenerator.js";
-import { decodeTime, ulid } from "ulid";
+import { ulid } from "ulid";
 import { UndoManager } from "./undoManager.js";
 import { decodeOperations } from "./wire.js";
 import type { Letters, Splice } from "./text.js";
@@ -850,7 +850,6 @@ export class Doc {
     const idGen: NodeIdGenerator = config.nodeIdGenerator ?? {
       generate: () => ulid().toLowerCase(),
       validate: (id) => ULID_REGEX.test(id),
-      extractTime: (id) => decodeTime(id.toUpperCase()),
     };
 
     this._idGen = idGen;
@@ -864,11 +863,10 @@ export class Doc {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     this.root = new DocNode(this, config.type, id);
     this._nodeMap.set(id, this.root);
-    // Letters have ids `session.clock` even when the generator has no time:
-    // their sessions then count from 1970, not from the root.
-    this._compactIds = idGen.extractTime !== undefined;
-    if (idGen.extractTime) this._nodeIds = new NodeIds(this, idGen.extractTime);
-    else if (this._textEngine) this._nodeIds = new NodeIds(this, () => 0);
+    // Letters have ids `session.clock` even when the nodes do not.
+    this._compactIds =
+      !config.nodeIdGenerator || idGen.extractTime !== undefined;
+    if (this._compactIds || this._textEngine) this._nodeIds = new NodeIds();
 
     this._lifeCycleStage = "init";
     config.extensions.forEach((extension) => {

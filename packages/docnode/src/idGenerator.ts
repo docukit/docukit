@@ -19,6 +19,8 @@ export const MAX_CLOCK = ALPH_LEN ** CLOCK_DIGITS - 1;
  * a longer session is written whole, as one of a custom generator.
  */
 export const MAX_SESSION_LENGTH = 64;
+/** The random characters of a session: 54 bits. */
+const SESSION_LENGTH = 9;
 
 // O(1) char -> index map
 const IDX = new Int16Array(128).fill(-1);
@@ -101,9 +103,10 @@ function base64ToNumber(text: string, from: number) {
 
 /**
  * The node ids of a document's session: `session.clock`, the session being
- * the milliseconds since the root was created and a few random characters,
- * and the clock growing from 0, so that ids grow monotonically and seldom
- * collide.
+ * 9 random characters (54 bits, as many as Yjs 14's client id) and the
+ * clock growing from 0, so that ids grow monotonically and seldom collide.
+ * There is no time in the session: in every update a random character
+ * protects more than a character of milliseconds.
  *
  * Two replicas can still get the same session. Like Yjs with its client id
  * (`cleanupTransactions`), a replica that receives an id of its session that
@@ -117,7 +120,6 @@ function base64ToNumber(text: string, from: number) {
  * them (see `Doc.toJSON`).
  */
 export class NodeIds {
-  private readonly _createdAt: number;
   private _session = "";
   private _clock = FIRST_CHAR;
   /** How many ids this session made: `_clock` as a number. */
@@ -136,15 +138,7 @@ export class NodeIds {
   /** The clock of the id `split` read last. */
   private _splitClock = 0;
 
-  constructor(doc: Doc, extractTime: (id: string) => number) {
-    const rootId = doc.root.id;
-    try {
-      this._createdAt = extractTime(rootId);
-    } catch (error) {
-      throw new Error(
-        `Failed to extract time from root id '${rootId}'. ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
+  constructor() {
     this.renew();
   }
 
@@ -170,9 +164,7 @@ export class NodeIds {
 
   /** Starts a new session: later ids are of it. */
   renew() {
-    // Absolute: a root clock ahead of this device would leave the time part empty.
-    const milisecondsPassed = Math.abs(Date.now() - this._createdAt);
-    this._session = numberToBase64(milisecondsPassed) + randomStringBase64(6);
+    this._session = randomStringBase64(SESSION_LENGTH);
     this._clock = FIRST_CHAR;
     this._made = 0;
     this._index = this.register(this._session);
