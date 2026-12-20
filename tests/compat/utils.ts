@@ -161,3 +161,53 @@ export type OldOperations = Parameters<typeof upgradeOperations>[0];
 /** The document `json` converted from `legacy`, loaded with `config`. */
 export const loaded = (legacy: LegacyJsonDoc, json: JsonDoc) =>
   Doc.fromJSON({ ...config, id: legacy[0] }, json);
+
+/**
+ * A document that DocNode 0.5.1 saved, which two sessions edited: an item
+ * with an item in it, and a note whose text() has letters of both. Its
+ * sessions, "-d1A" and "-deZ", share their first 2 characters. It was made
+ * with `@docukit/docnode@0.5.1`, with the config of `textNoteConfig` but
+ * only the `title` and `count` of each item:
+ *
+ * ```ts
+ * const first = new Doc(config);
+ * // An item "First" with count 3, and a note "Hello".
+ * const second = Doc.fromJSON({ ...config, id }, first.toJSON());
+ * // An item "Second" in the first one, and ", world" at the end of the note.
+ * ```
+ */
+export const v05Document = () => ({
+  id: "01maap728fa5s9fk5bq0smckk5",
+  json: [
+    "root",
+    {},
+    [
+      ["item", "title", "count"],
+      ["note", "body"],
+    ],
+    "-01",
+    "31-0",
+    "510",
+    ["First", 0, "Second", "Hello, world"],
+    "70,--d1A1eZ",
+    "-32,13,53",
+    "AQM",
+    [],
+    "-3,73,J-",
+  ] satisfies JsonDoc,
+  /** Its tree, as `treeOf` gives it. */
+  tree: [
+    "01maap728fa5s9fk5bq0smckk5",
+    "root",
+    {},
+    [
+      [
+        "-d1A.-",
+        "item",
+        { title: "First", count: 3 },
+        [["-deZ.-", "item", { title: "Second" }]],
+      ],
+      ["-d1A.0", "note", { body: "Hello, world" }],
+    ],
+  ],
+});
