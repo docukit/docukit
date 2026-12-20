@@ -51,7 +51,7 @@ expect.addEqualityTesters([
  * characters, and the clock.
  */
 export const DOCNODE_ID = (sessionId = "[\\w-]+", clockId = "[\\w-]+") =>
-  new RegExp(`^${sessionId}[\\w-]{3}\\.${clockId}$`);
+  new RegExp(`^${sessionId}[\\w-]{6}\\.${clockId}$`);
 
 export const Text = defineNode({ type: "text", state: { value: string("") } });
 

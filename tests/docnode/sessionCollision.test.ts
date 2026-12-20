@@ -14,7 +14,7 @@ const config = { type: "root", mode: ordered(), extensions: [TextExtension] };
 /**
  * Documents loaded while the clock and the random source are frozen: every
  * one gets the same session (the milliseconds since the root was created,
- * then three random characters).
+ * then six random characters).
  */
 function sameSession<T>(load: () => T): T {
   const now = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 0, 1));
