@@ -157,7 +157,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <li>Only the 7 operations of v0.5, made to give the same result in any order.</li>
     <li>Ahead of Yjs 13 and 14 in the important rows. Convergence is not negotiable.</li>
   </ul>
-  <p class="note">PRs: <a href="https://github.com/docukit/docukit/pull/241">#241</a> (<code>ordered()</code>), <a href="https://github.com/docukit/docukit/pull/242">#242</a> (<code>crdt()</code>), <a href="https://github.com/docukit/docukit/pull/245">#245</a> (6 random characters). Stack #243, drafts.</p>
+  <p class="note">PRs: <a href="https://github.com/docukit/docukit/pull/241">#241</a> (<code>ordered()</code>), <a href="https://github.com/docukit/docukit/pull/242">#242</a> (<code>crdt()</code>), <a href="https://github.com/docukit/docukit/pull/245">#245</a> (sessions of 9 random characters). Stack #243, drafts.</p>
+  <p class="note"><b>The sizes and times below were measured with sessions of milliseconds + 6 random characters</b>, before #245 changed them to 9 random characters: every update is now 3 B smaller, and stored documents with many sessions a little bigger. Not measured again yet.</p>
 </section>
 
 <section>
@@ -173,7 +174,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
       <tr><td>Random letter moves with undo and redo</td><td>50,000</td><td class="pc bad">1 (not a divergence)</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Nothing here is a formal proof. "Same" means every replica saves byte-equal JSON. Measured at 99da1c67, before the 6 random characters. The one failure is seed 2905: one person, undo ×3 then redo ×3, and a moved letter comes back in the wrong place ("azxybc" instead of "axyzbc"). Everyone agrees on the wrong result.</p>
+  <p class="note">Nothing here is a formal proof. "Same" means every replica saves byte-equal JSON. Measured at 99da1c67, with 3 random characters. The one failure is seed 2905: one person, undo ×3 then redo ×3, and a moved letter comes back in the wrong place ("azxybc" instead of "axyzbc"). Everyone agrees on the wrong result.</p>
 </section>
 
 <section>
@@ -283,75 +284,67 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <div class="page" role="tabpanel" id="p1" aria-labelledby="t1" hidden>
 <section>
   <h2>Decision</h2>
-  <p>Every session id gets <b>6 random characters (36 bits)</b> instead of 3 (18 bits), in both modes. A session is the milliseconds since the root was created, then the random characters. <a href="https://github.com/docukit/docukit/pull/245">#245</a>.</p>
-  <p>Two replicas with the same session write the same ids. Then operations are lost and replicas can end with different documents, in <code>ordered()</code> and in <code>crdt()</code>. DocNode cannot see it happen: it keeps no log of operations.</p>
+  <p>A session id is <b>9 random characters (54 bits)</b> and nothing else, in both modes. Before, it was the milliseconds since the document was created plus 3 random characters (18 bits). <a href="https://github.com/docukit/docukit/pull/245">#245</a>.</p>
+  <p>Two replicas with the same session write the same ids: operations are lost and replicas can end with different documents, in <code>ordered()</code> and <code>crdt()</code>. DocNode keeps no log of operations, so it cannot see it happen.</p>
 </section>
 
 <section>
-  <h2>Chance that two clients share a session</h2>
-  <div class="scroll"><table>
-    <thead><tr><th>Clients that start in the same millisecond</th><th>3 characters</th><th>6 characters</th></tr></thead>
-    <tbody>
-      <tr><td>100</td><td class="pc bad">1.9 %</td><td class="pc good">7.2 × 10⁻⁸</td></tr>
-      <tr><td>1,000</td><td class="pc bad">85 %</td><td class="pc good">7.3 × 10⁻⁶</td></tr>
-    </tbody>
-  </table></div>
-  <p class="note">The worst case. Clients that start at different times are safer: spread over 1 second the milliseconds add about 10 bits, over 1 hour about 22.</p>
+  <h2>Why no milliseconds</h2>
+  <ul>
+    <li>Every update carries the whole session. In a document older than 12 days the milliseconds take <b>6 characters</b>.</li>
+    <li>They only separate two sessions that start in different milliseconds. Two people online who write without seeing each other started within about 0.5 s: the milliseconds add about <b>10 bits</b>. The same 6 characters at random add <b>36 bits</b>.</li>
+    <li>They win only if fewer than 1 in 262,144 pairs of sessions that write without seeing each other started in the same millisecond: long offline time. They lose with tabs restored together, scripts and a coarse <code>Date.now()</code>.</li>
+    <li>With or without milliseconds the risk grows in a straight line with time: a new session avoids the ones already in the document it loads, and takes a new session when it sees its own. What keeps it small is the number of random bits.</li>
+  </ul>
 </section>
 
 <section>
-  <h2>What the others do</h2>
+  <h2>Risk against size, and the others</h2>
   <div class="scroll"><table>
-    <thead><tr><th>Library</th><th>Random id</th><th>When two clients get the same id</th></tr></thead>
+    <thead><tr><th>Session</th><th>Random bits</th><th>Bytes per update (1-year-old document)</th><th>Online only</th><th>5 % of sessions offline 4 h</th><th>Sessions started in the same ms</th></tr></thead>
     <tbody>
-      <tr><td>DocNode v0.6</td><td>36 bits + milliseconds</td><td>Takes a new session when it sees its own in a remote update. What was already written is not protected.</td></tr>
-      <tr><td>Yjs 13</td><td>32 bits</td><td>The same. Its FAQ says the document can be "permanently corrupted".</td></tr>
-      <tr><td>Yjs 14</td><td>53 bits</td><td>The same.</td></tr>
-      <tr><td>Loro</td><td>64 bits</td><td>Refuses the import: it keeps every operation.</td></tr>
-      <tr><td>Automerge</td><td>128 bits</td><td>Finds it with the hashes of its changes.</td></tr>
-      <tr><td>diamond-types</td><td>a name the app chooses</td><td>Its docs say the replicas diverge.</td></tr>
+      <tr><td>ms + 3 (v0.5.0)</td><td>18</td><td>9</td><td class="pc bad">7 × 10⁻⁴</td><td class="pc bad">7 × 10⁻⁴</td><td class="pc bad">4 %</td></tr>
+      <tr><td>ms + 6</td><td>36</td><td>12</td><td>3 × 10⁻⁹</td><td>3 × 10⁻⁹</td><td>1 × 10⁻⁷</td></tr>
+      <tr><td>8 random</td><td>48</td><td>8</td><td>7 × 10⁻¹⁰</td><td>1 × 10⁻⁶</td><td>4 × 10⁻¹¹</td></tr>
+      <tr><td><b>9 random (v0.6)</b></td><td><b>54</b></td><td><b>9</b></td><td class="pc good">1 × 10⁻¹¹</td><td class="pc good">2 × 10⁻⁸</td><td class="pc good">6 × 10⁻¹³</td></tr>
+      <tr><td>10 random</td><td>60</td><td>10</td><td>2 × 10⁻¹³</td><td>2 × 10⁻¹⁰</td><td>9 × 10⁻¹⁵</td></tr>
+      <tr><td>Yjs 13</td><td>32</td><td>~5</td><td>4 × 10⁻⁵</td><td class="pc bad">6 %</td><td>2 × 10⁻⁶</td></tr>
+      <tr><td>Yjs 14</td><td>53</td><td>~8</td><td>2 × 10⁻¹¹</td><td>3 × 10⁻⁸</td><td>1 × 10⁻¹²</td></tr>
+      <tr><td>Loro</td><td>64</td><td>8</td><td>~0</td><td>1 × 10⁻¹¹</td><td>~0</td></tr>
+      <tr><td>Automerge</td><td>128</td><td>16</td><td>0</td><td>0</td><td>0</td></tr>
     </tbody>
   </table></div>
+  <p class="note">Expected collisions in an app with 1 million documents, 3 sessions a day each, for 10 years; online sessions see each other within 0.5 s. Loro and Automerge also detect a collision (they keep every operation); Yjs and DocNode do not. Each random character adds 1 B and divides the risk by 64. To match a UUID: 13 characters for UUID v7's 74 random bits, 21 for UUID v4 (122), 22 for 128 bits.</p>
+  <p><b>Why not 10 characters:</b> 64 times less risk, but every update grows 1 B, and the Lexical 10,000-edit session becomes 368,805 B raw against 365,683 for <code>@lexical/y</code>: that row would be lost. 9 is the first length with as many bits as Yjs 14 that keeps it.</p>
 </section>
 
 <section>
   <h2>Cost</h2>
-  <p>A session has two parts: the milliseconds since the document was created (more letters as the document gets older), then the random letters.</p>
+  <p>The updates are the same size as in v0.5.0: 9 random characters are as long as v0.5's 6 characters of milliseconds and 3 random ones in the benchmarks' documents. Stored documents with many sessions grow: sessions made close in time no longer share their first characters.</p>
   <div class="scroll"><table>
-    <thead><tr><th>Document age</th><th>Milliseconds</th><th>Session before (3 random)</th><th>Session after (6 random)</th></tr></thead>
+    <thead><tr><th>Row (<code>ordered()</code>)</th><th>ms + 3 (v0.5.0)</th><th>ms + 6</th><th><b>9 random</b></th><th>Best Yjs</th></tr></thead>
     <tbody>
-      <tr><td>1 second</td><td>2 letters</td><td>5</td><td>8</td></tr>
-      <tr><td>1 hour</td><td>4 letters</td><td>7</td><td>10</td></tr>
-      <tr><td>1 day</td><td>5 letters</td><td>8</td><td>11</td></tr>
-      <tr><td><b>11 months: every benchmark here</b></td><td><b>6 letters</b></td><td><b>9</b></td><td><b>12</b></td></tr>
-      <tr><td>2.2 years</td><td>7 letters</td><td>10</td><td>13</td></tr>
+      <tr><td>B4, bytes per update</td><td>25.89</td><td>28.89</td><td class="pc good">25.89</td><td>29.12</td></tr>
+      <tr><td>B1.5, bytes per update</td><td>34.01</td><td>37.01</td><td class="pc good">34.01</td><td>34.88</td></tr>
+      <tr><td>B1.7, bytes per update</td><td>28.66</td><td>31.66</td><td class="pc good">28.66</td><td>29.76</td></tr>
+      <tr><td>Lexical, 10,000-edit session, sent raw</td><td>358,810</td><td>388,795</td><td class="pc good">358,810</td><td>365,683</td></tr>
+      <tr><td>B3.4, stored raw (1,540 sessions)</td><td>17,475</td><td>22,095</td><td class="pc good">25,120</td><td>26,586</td></tr>
+      <tr><td>B3.4, stored gzip</td><td>9,544</td><td>13,290</td><td class="pc bad">15,718</td><td>11,608</td></tr>
+      <tr><td>B3.5, stored raw (1,540 sessions)</td><td>12,860</td><td>17,480</td><td class="pc good">20,505</td><td>24,306</td></tr>
+      <tr><td>B3.5, stored gzip</td><td>8,449</td><td>12,193</td><td class="pc bad">14,663</td><td>11,945</td></tr>
     </tbody>
   </table></div>
-  <p class="note">The benchmarks (Kevin and Lexical) create their document with a root id from Dec 10, 2025 and edit it 325–375 days later. For a new document each session would be 4 letters shorter, for a 1-day-old document 1 letter shorter.</p>
-  <p>+3 B in each update that creates ids (nodes or letters), and +3 B per session in a stored document. An update that only changes values does not carry the session, so it does not change.</p>
-  <p>Rows whose verdict against the best Yjs changes (<code>ordered()</code>, from the tables below):</p>
-  <div class="scroll"><table>
-    <thead><tr><th>Row</th><th>Best Yjs</th><th>3 characters</th><th>6 characters</th></tr></thead>
-    <tbody>
-      <tr><td>B4, bytes per update</td><td>29.12</td><td class="pc good">25.89 (−11 %)</td><td class="pc eq">28.89 (−0.8 %)</td></tr>
-      <tr><td>B1.1, bytes per update</td><td>26.29</td><td class="pc good">23.31 (−11 %)</td><td class="pc eq">26.31 (+0.1 %)</td></tr>
-      <tr><td>B1.5, bytes per update</td><td>34.88</td><td class="pc good">34.01 (−2.5 %)</td><td class="pc bad">37.01 (+6.1 %)</td></tr>
-      <tr><td>B1.7, bytes per update</td><td>29.76</td><td class="pc good">28.66 (−3.7 %)</td><td class="pc bad">31.66 (+6.4 %)</td></tr>
-      <tr><td>B3.4, stored gzip (1,540 sessions)</td><td>11,608</td><td class="pc good">9,544 (−18 %)</td><td class="pc bad">13,290 (+14 %)</td></tr>
-      <tr><td>B3.5, stored gzip (1,540 sessions)</td><td>11,945</td><td class="pc good">8,449 (−29 %)</td><td class="pc bad">12,193 (+2.1 %)</td></tr>
-      <tr><td>Lexical, session of 10,000 edits, raw</td><td>358 KB</td><td class="pc good">351 KB</td><td class="pc bad">380 KB</td></tr>
-    </tbody>
-  </table></div>
-  <p class="note">Random characters do not compress, so B3.4 and B3.5 grow almost as much gzip as raw. The Yjs numbers are the v0.5.0 report's. The Yjs 13 run the repo saves for CI sends 1 B more per update in the B1 rows (B1.1: 27.29), so there B1.1 still wins and B1.3 goes from a tie to a loss. The Lexical keystroke row shows a loss raw against the 28 B of @lexical/y printed in v0.5.0; the repo's CI has 35 B, and DocNode wins.</p>
+  <p class="note">Against v0.5.0, only B3.4 and B3.5 gzip change verdict (from wins to losses); every other cell stays within a few bytes. Yjs as in the v0.5.0 report. The benchmarks' documents were created on Dec 10, 2025 and edited 325–375 days later, so v0.5's sessions there had 6 characters of milliseconds; in a new document they had 2.</p>
 </section>
+
 <section>
   <h2>Every row, before and after</h2>
-  <p class="note">The tables of the v0.5.0 report. <b>3 random chars</b> = v0.5.0 as it is in that report. <b>6 random chars</b> = the DocNode byte cells measured again with 6; wins, losses and ties are decided again from the numbers. Times are not measured again: the change is 3 bytes per session. % against the best of Yjs 13 and 14 · green wins, red loses, gray tie · dimmed = low relevance · hover to see values.</p>
+  <p class="note">The tables of the v0.5.0 report. <b>3 random chars</b> = v0.5.0 as it is in that report. <b>9 random chars (v0.6)</b> = the DocNode byte cells measured again with sessions of 9 random characters and no milliseconds; wins, losses and ties are decided again from the numbers. Times are not measured again. % against the best of Yjs 13 and 14 · green wins, red loses, gray tie · dimmed = low relevance · hover to see values.</p>
 </section>
 <section>
   <h3>Tree rows <span class="info" tabindex="0" role="button" aria-label="More information">i<span class="info-body" hidden><p><b>Kevin, N = 6000.</b> % against the best of Yjs 13.6.11 (the upstream one) and Yjs 14. Base adapter; in B2/B3 the DocNode time includes the rebase.</p><p><b>After</b> = #206 (<code>8422a58b</code>, Dec 7). <b>Before</b> = main <code>918f3ac0</code> (Dec 1). Full method: 2 warm-up passes and 30 + 30 rounds, with Yjs in the same ones; it wins or loses only if the whole margin is beyond ±2 %. Load and save = mean of up to 50 repetitions. Memory = the loaded document, with a clean heap. Measured with <code>benchmarks/kevin-fair</code>.</p></span></span></h3>
   <p class="note">Tab 1 of v0.5.0. B1.8 and B1.9 are not comparable (Yjs stores the list in a single piece): the fair ones are G1.8 and G1.9.</p>
-  <div class="subjects" data-t="hoy" role="group" aria-label="Session random part"><button type="button" data-s="hoy" aria-pressed="false">3 random chars (v0.5)</button><button type="button" data-s="hoy6" aria-pressed="true">6 random chars</button></div>
+  <div class="subjects" data-t="hoy" role="group" aria-label="Session random part"><button type="button" data-s="hoy" aria-pressed="false">3 random chars (v0.5)</button><button type="button" data-s="hoy6" aria-pressed="true">9 random chars (v0.6)</button></div>
   <div class="scroll cmp-t" data-t="hoy" data-s="hoy" data-r6s="hoy6"><table class="pct"><thead><tr><th>Row</th><th>bytes per update<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>document<br><small>gzip</small><br><span class="pill hi">high</span></th><th>document<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>load<br><small>mean of up to 50 repetitions</small><br><span class="pill hi">high</span></th><th>memory<br><span class="pill mid">medium</span></th><th>time<br><span class="pill mid">medium</span></th><th>save<br><small>mean of up to 50 repetitions</small><br><span class="pill lo">low</span></th></tr></thead><tbody>
 <tr><td><b>B1.8</b> <span class="sub">add numbers at the end</span> <span class="pill lo">low</span></td><td data-r6="B1.8:u" class="pc bad dim" data-tip="DocNode 47.8 B · Yjs 13 31.2 B · Yjs 14 35.2 B · loses · exact" tabindex="0">+53 %</td><td data-r6="B1.8:g" class="pc good dim" data-tip="DocNode 24.2 KB · Yjs 13 29.7 KB · Yjs 14 29.7 KB · wins · exact" tabindex="0">−19 %</td><td data-r6="B1.8:r" class="pc good dim" data-tip="DocNode 32.1 KB · Yjs 13 35.6 KB · Yjs 14 35.6 KB · wins · exact" tabindex="0">−10.0 %</td><td class="pc bad dim" data-tip="DocNode 3.25 ms · Yjs 13 0.83 ms · Yjs 14 0.87 ms · loses · margin [+288 %, +298 %] · load once (shown only): +342 %" tabindex="0">+293 %</td><td class="pc bad dim" data-tip="DocNode 1.39 MB · Yjs 13 65.2 kB · Yjs 14 66.2 kB · loses · margin [+2,001 %, +2,068 %] · fragile (one round moves the result)" tabindex="0">+2,033 %</td><td class="pc good dim" data-tip="DocNode 30.89 ms · Yjs 13 91.97 ms · Yjs 14 102.91 ms · wins · margin [−67 %, −65 %]" tabindex="0">−66 %</td><td class="pc bad dim" data-tip="DocNode 0.31 ms · Yjs 13 0.15 ms · Yjs 14 0.15 ms · loses · margin [+100 %, +110 %] · save once (shown only): +111 %" tabindex="0">+105 %</td></tr>
 <tr><td><b>G1.8</b> <span class="sub">add numbers at the end, fair</span> <span class="pill lo">low</span></td><td data-r6="G1.8:u" class="pc bad dim" data-tip="DocNode 47.8 B · Yjs 13 XmlElement 41.6 B · Yjs 14 Node 45.6 B · loses · exact" tabindex="0">+15 %</td><td data-r6="G1.8:g" class="pc good dim" data-tip="DocNode 24.2 KB · Yjs 13 XmlElement 30.0 KB · Yjs 14 Node 30.0 KB · wins · exact" tabindex="0">−19 %</td><td data-r6="G1.8:r" class="pc good dim" data-tip="DocNode 32.1 KB · Yjs 13 XmlElement 83.7 KB · Yjs 14 Node 83.7 KB · wins · exact" tabindex="0">−62 %</td><td class="pc good dim" data-tip="DocNode 2.88 ms · Yjs 13 XmlElement 4.32 ms · Yjs 14 Node 5.67 ms · wins · margin [−35 %, −32 %] · load once (shown only): −20 %" tabindex="0">−33 %</td><td class="pc good dim" data-tip="DocNode 1.33 MB · Yjs 13 XmlElement 6.12 MB · Yjs 14 Node 7.79 MB · wins · margin [−79 %, −78 %]" tabindex="0">−78 %</td><td class="pc good dim" data-tip="DocNode 32.93 ms · Yjs 13 XmlElement 192.02 ms · Yjs 14 Node 215.21 ms · wins · margin [−83 %, −83 %]" tabindex="0">−83 %</td><td class="pc good dim" data-tip="DocNode 0.26 ms · Yjs 13 XmlElement 0.63 ms · Yjs 14 Node 0.83 ms · wins · margin [−60 %, −59 %] · save once (shown only): −35 %" tabindex="0">−59 %</td></tr>
@@ -368,7 +361,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <section>
   <h3>Real documents <span class="info" tabindex="0" role="button" aria-label="More information">i<span class="info-body" hidden><p>% against the best of Yjs 13 and 14 with the same structure: one <code>Y.XmlElement</code> (Yjs 13) or <code>Y.Node</code> (Yjs 14) per node, with its states as attributes; save and load with V2 updates, like Kevin's adapter. With DocNode ids (own ids such as ULID are not fair: Yjs does not store them).</p><p>main: 15 rounds × 2 runs (Nov 27), each process loads and saves 2 times before measuring; memory on a second load. Prototype: same run against #152, 10 rounds (Nov 29).</p></span></span></h3>
   <p class="note">Tab 1 of v0.5.0. The same document built in Yjs, one element per node.</p>
-  <div class="subjects" data-t="ddespues" role="group" aria-label="Session random part"><button type="button" data-s="ddespues" aria-pressed="false">3 random chars (v0.5)</button><button type="button" data-s="ddespues6" aria-pressed="true">6 random chars</button></div>
+  <div class="subjects" data-t="ddespues" role="group" aria-label="Session random part"><button type="button" data-s="ddespues" aria-pressed="false">3 random chars (v0.5)</button><button type="button" data-s="ddespues6" aria-pressed="true">9 random chars (v0.6)</button></div>
   <div class="scroll cmp-t" data-t="ddespues" data-s="ddespues" data-r6s="ddespues6"><table class="pct"><thead><tr><th>Document</th><th>Relev.</th><th>document<br><small>gzip</small><br><span class="pill hi">high</span></th><th>document<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>load<br><span class="pill hi">high</span></th><th>memory<br><small>per node</small><br><span class="pill mid">medium</span></th><th>save<br><span class="pill lo">low</span></th></tr></thead><tbody>
 <tr><td><b>Fluski-style explorer</b> <span class="sub">2,003 nodes</span></td><td><span class="pill hi">high</span></td><td data-r6="explorer:g" class="pc good" data-tip="DocNode 7.8 KB · Yjs 13 12.1 KB · Yjs 14 12.1 KB · wins · exact" tabindex="0">−36 %</td><td data-r6="explorer:r" class="pc good" data-tip="DocNode 39.7 KB · Yjs 13 60.5 KB · Yjs 14 60.5 KB · wins · exact" tabindex="0">−34 %</td><td class="pc good" data-tip="DocNode 0.95 ms · Yjs 13 2.69 ms · Yjs 14 3.37 ms · wins · margin [−69 %, −61 %]" tabindex="0">−65 %</td><td class="pc good" data-tip="DocNode 201 B · Yjs 13 1090 B · Yjs 14 1366 B · wins · margin [−82 %, −81 %]" tabindex="0">−82 %</td><td class="pc good dim" data-tip="DocNode 0.18 ms · Yjs 13 0.90 ms · Yjs 14 1.66 ms · wins · margin [−83 %, −79 %]" tabindex="0">−80 %</td></tr>
 </tbody></table></div>
@@ -376,7 +369,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <section>
   <h3>Text rows <span class="info" tabindex="0" role="button" aria-label="More information">i<span class="info-body" hidden><p><b>Rows (Kevin, N = 6000):</b> B4 = one person writes a real paper (260,000 edits, one replica). B1 = one person writes and another reads. B2 = two write at the same time. B3 = 465 clients at the same time.</p><p><b>Version:</b> #206 (<code>8422a58b</code>, Dec 7). Full method: 30 + 30 rounds with Yjs 13 and 14 in the same ones, exact bytes and sizes. Load and save = mean of up to 50 repetitions. Measured with <code>benchmarks/kevin-fair</code>.</p></span></span></h3>
   <p class="note">Tab 2 of v0.5.0.</p>
-  <div class="subjects" data-t="m2" role="group" aria-label="Session random part"><button type="button" data-s="m2" aria-pressed="false">3 random chars (v0.5)</button><button type="button" data-s="m26" aria-pressed="true">6 random chars</button></div>
+  <div class="subjects" data-t="m2" role="group" aria-label="Session random part"><button type="button" data-s="m2" aria-pressed="false">3 random chars (v0.5)</button><button type="button" data-s="m26" aria-pressed="true">9 random chars (v0.6)</button></div>
   <div class="scroll cmp-t" data-t="m2" data-s="m2" data-r6s="m26"><table class="pct"><thead><tr><th>Row</th><th>bytes per update<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>document<br><small>gzip</small><br><span class="pill hi">high</span></th><th>document<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>load<br><small>mean of up to 50 repetitions</small><br><span class="pill hi">high</span></th><th>memory<br><span class="pill mid">medium</span></th><th>time<br><span class="pill mid">medium</span></th><th>save<br><small>mean of up to 50 repetitions</small><br><span class="pill lo">low</span></th></tr></thead><tbody>
 <tr><td><b>B4</b> <span class="sub">edit a real paper (260,000 edits)</span> <span class="pill hi">high</span></td><td data-r6="B4:u" class="pc good" data-tip="DocNode 25.9 B · Yjs 13 29.1 B · Yjs 14 32.1 B · wins · exact" tabindex="0">−11 %</td><td data-r6="B4:g" class="pc good" data-tip="DocNode 43.2 KB · Yjs 13 68.8 KB · Yjs 14 68.8 KB · wins · exact" tabindex="0">−37 %</td><td data-r6="B4:r" class="pc good" data-tip="DocNode 132.5 KB · Yjs 13 159.9 KB · Yjs 14 159.9 KB · wins · exact" tabindex="0">−17 %</td><td class="pc good" data-tip="DocNode 0.49 ms · Yjs 13 5.58 ms · Yjs 14 6.89 ms · wins · margin [−92 %, −91 %] · load once (shown only): −85 %" tabindex="0">−91 %</td><td class="pc good" data-tip="DocNode 653.8 kB · Yjs 13 3.14 MB · Yjs 14 3.60 MB · wins · margin [−81 %, −77 %] · low precision" tabindex="0">−79 %</td><td class="pc good" data-tip="DocNode 552.98 ms · Yjs 13 1,964.39 ms · Yjs 14 7,589.42 ms · wins · margin [−72 %, −72 %]" tabindex="0">−72 %</td><td class="pc good dim" data-tip="DocNode 0.38 ms · Yjs 13 0.79 ms · Yjs 14 0.95 ms · wins · margin [−54 %, −48 %] · low precision · save once (shown only): −21 %" tabindex="0">−52 %</td></tr>
 <tr><td><b>B1.1</b> <span class="sub">type at the end</span> <span class="pill mid">medium</span></td><td data-r6="B1.1:u" class="pc good" data-tip="DocNode 23.3 B · Yjs 13 26.3 B · Yjs 14 30.3 B · wins · exact" tabindex="0">−11 %</td><td data-r6="B1.1:g" class="pc eq" data-tip="DocNode 3.7 KB · Yjs 13 3.7 KB · Yjs 14 3.7 KB · tie · exact" tabindex="0">+0.9 %</td><td data-r6="B1.1:r" class="pc eq" data-tip="DocNode 6.1 KB · Yjs 13 6.0 KB · Yjs 14 6.0 KB · tie · exact" tabindex="0">+0.6 %</td><td class="na" data-tip="DocNode 0.02 ms · no verdict: both means under 0.1 ms" tabindex="0">—</td><td class="pc bad" data-tip="DocNode 23.3 kB · Yjs 13 18.2 kB · Yjs 14 24.5 kB · loses · margin [+23 %, +30 %]" tabindex="0">+28 %</td><td class="pc good" data-tip="DocNode 26.77 ms · Yjs 13 78.15 ms · Yjs 14 90.80 ms · wins · margin [−67 %, −65 %]" tabindex="0">−66 %</td><td class="na" data-tip="DocNode 0.01 ms · no verdict: both means under 0.1 ms" tabindex="0">—</td></tr>
@@ -396,7 +389,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <section>
   <h3>Lexical: what counts </h3>
   <p class="note">Tab 3 of v0.5.0. "Gerard": it is on Gerard's page. "Us": we added it in DocNode. Open a row to see what it is.</p>
-  <div class="subjects" data-t="lex1" role="group" aria-label="Session random part"><button type="button" data-s="lex1" aria-pressed="false">3 random chars (v0.5)</button><button type="button" data-s="lex16" aria-pressed="true">6 random chars</button></div>
+  <div class="subjects" data-t="lex1" role="group" aria-label="Session random part"><button type="button" data-s="lex1" aria-pressed="false">3 random chars (v0.5)</button><button type="button" data-s="lex16" aria-pressed="true">9 random chars (v0.6)</button></div>
   <div class="scroll cmp-t" data-t="lex1" data-s="lex1" data-r6s="lex16"><table class="exp">
     <thead><tr><th>What</th><th>Where it comes from</th><th>main (before)</th><th>DocNode</th><th><code>@lexical/y</code></th><th></th></tr></thead>
     <tbody><tr class="grp"><th colspan="6">Two people edit at the same time: does what both wanted stay?</th></tr></tbody>
@@ -439,7 +432,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <section>
   <h3>Lexical: what we look at, but does not decide </h3>
   <p class="note">Tab 3 of v0.5.0.</p>
-  <div class="subjects" data-t="lex2" role="group" aria-label="Session random part"><button type="button" data-s="lex2" aria-pressed="false">3 random chars (v0.5)</button><button type="button" data-s="lex26" aria-pressed="true">6 random chars</button></div>
+  <div class="subjects" data-t="lex2" role="group" aria-label="Session random part"><button type="button" data-s="lex2" aria-pressed="false">3 random chars (v0.5)</button><button type="button" data-s="lex26" aria-pressed="true">9 random chars (v0.6)</button></div>
   <div class="scroll cmp-t" data-t="lex2" data-s="lex2" data-r6s="lex26"><table class="exp">
     <thead><tr><th>What</th><th>Where it comes from</th><th>main (before)</th><th>DocNode</th><th><code>@lexical/y</code></th><th></th></tr></thead>
     <tbody><tr class="grp"><th colspan="6">Subjective cases: there is more than one reasonable answer, or they are very rare</th></tr></tbody>
@@ -473,42 +466,9 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 </div>
 
-<!-- 6 random chars: the DocNode byte cells with 6 random characters in the session of each id. k: [bytes with 6, best Yjs] per row and column (u = bytes per update, g = document gzip, r = document uncompressed). l: the Lexical rows, [raw, gzip] with 6, and @lexical/y as printed in the row. Measured on main with the size tests of tests/docnode/benchmarks/kevin and tests/docnode-lexical/benchmarks. Each table marked data-r6s gets a copy with these values; the marks are decided again from the numbers. -->
+<!-- 9 random chars (v0.6): the DocNode byte cells with sessions of 9 random characters and no milliseconds. k: [bytes with 9, best Yjs] per row and column (u = bytes per update, g = document gzip, r = document uncompressed). l: the Lexical rows, [raw, gzip] with 9, and @lexical/y as printed in the row. Each value is the earlier 6-character value plus the difference between the 6- and 9-character size tests of tests/docnode/benchmarks/kevin and tests/docnode-lexical/benchmarks (#245). Each table marked data-r6s gets a copy with these values; the marks are decided again from the numbers. -->
 <script type="application/json" id="r6-data">
-{"k":{
-"B1.8":{"u":[50.79,31.2],"g":[24211,29713],"r":[32092,35636]},
-"G1.8":{"u":[50.79,41.6],"g":[24211,30002],"r":[32092,83654]},
-"B1.9":{"u":[62950,35635.0],"g":[24211,29713],"r":[32092,35636]},
-"G1.9":{"u":[62950,83653.0],"g":[24211,30002],"r":[32092,83654]},
-"B1.10":{"u":[52.79,31.23],"g":[24210,29727],"r":[32094,35646]},
-"B1.11":{"u":[58.66,32.99],"g":[36533,51911],"r":[49586,59213]},
-"B3.1":{"u":[45.28,31.93],"g":[39,14099],"r":[19,32216]},
-"B3.2":{"u":[73.28,55.25],"g":[67,14200.0],"r":[47,32239]},
-"B3.3":{"u":[5094,5081.97],"g":[67,14200.0],"r":[6177,36836]},
-"B3.4":{"u":[40.28,34.23],"g":[13290,11608],"r":[22095,26586]},
-"B4":{"u":[28.89,29.12],"g":[43229,68754],"r":[132521,159929]},
-"B1.1":{"u":[26.31,26.29],"g":[3708,3673.95],"r":[6070,6031]},
-"B1.2":{"u":[6026,6030.0],"g":[3708,3673.95],"r":[6070,6031]},
-"B1.3":{"u":[30.31,26.28],"g":[3723,3693.45],"r":[6083,6037.75]},
-"B1.4":{"u":[34.17,28.0],"g":[16511,26466],"r":[23530,29602]},
-"B1.5":{"u":[37.01,34.88],"g":[51581,62746],"r":[82695,87493]},
-"B1.6":{"u":[3026.5,3025.5],"g":[31,56.18],"r":[11,35.78]},
-"B1.7":{"u":[31.66,29.76],"g":[6059,24204],"r":[8660,32939]},
-"B2.1":{"u":[4066,4062.3],"g":[7407,7382],"r":[12190,12152]},
-"B2.2":{"u":[54777.33,21981.7],"g":[32903,52593.4],"r":[47923,65900.0]},
-"B2.3":{"u":[63386.67,59549.7],"g":[104033,127000.0],"r":[164964,178783.15]},
-"B2.4":{"u":[134487.33,93035.3],"g":[105952,186948],"r":[170442,279300.0]},
-"B3.5":{"u":[29.28,31.25],"g":[12193,11945],"r":[17480,24306]},
-"explorer":{"g":[7804,12110],"r":[39703,60500]}
-},"l":{
-"keystroke":{"f":"bb","dn":[29,8.4],"ly":[28,11],"note":"@lexical/y is 28 / 11 B in the run shown on this page; in main's CI test it is 35 / 11.2 B, and DocNode wins both."},
-"session":{"f":"kk","dn":[379.68,91.54],"ly":[358,100]},
-"stored":{"f":"kk","dn":[2498.1,575.73],"ly":[2582,669]},
-"after":{"f":"kk","dn":[407.003,147.004],"ly":[894,271]},
-"march":{"f":"kb","dn":[11.366,4727],"ly":[11.8,5583]},
-"move":{"f":"b","dn":[38],"ly":[303]},
-"pastes":{"f":"kb","dn":[11.373,4734],"ly":[14.3,6425]}
-}}
+{"k": {"B1.8": {"u": [47.79, 31.2], "g": [24210.0, 29713], "r": [32089.0, 35636]}, "G1.8": {"u": [47.79, 41.6], "g": [24210.0, 30002], "r": [32089.0, 83654]}, "B1.9": {"u": [62947.0, 35635.0], "g": [24210.0, 29713], "r": [32089.0, 35636]}, "G1.9": {"u": [62947.0, 83653.0], "g": [24210.0, 30002], "r": [32089.0, 83654]}, "B1.10": {"u": [49.79, 31.23], "g": [24209.0, 29727], "r": [32091.0, 35646]}, "B1.11": {"u": [55.66, 32.99], "g": [36530.0, 51911], "r": [49583.0, 59213]}, "B3.1": {"u": [45.28, 31.93], "g": [39.0, 14099], "r": [19.0, 32216]}, "B3.2": {"u": [73.28, 55.25], "g": [67.0, 14200.0], "r": [47.0, 32239]}, "B3.3": {"u": [5094.0, 5081.97], "g": [67.0, 14200.0], "r": [6177.0, 36836]}, "B3.4": {"u": [37.28, 34.23], "g": [15718.0, 11608], "r": [25120.0, 26586]}, "B4": {"u": [25.89, 29.12], "g": [43228.0, 68754], "r": [132518.0, 159929]}, "B1.1": {"u": [23.31, 26.29], "g": [3701.0, 3673.95], "r": [6067.0, 6031]}, "B1.2": {"u": [6023.0, 6030.0], "g": [3701.0, 3673.95], "r": [6067.0, 6031]}, "B1.3": {"u": [27.31, 26.28], "g": [3718.0, 3693.45], "r": [6080.0, 6037.75]}, "B1.4": {"u": [31.17, 28.0], "g": [16508.0, 26466], "r": [23527.0, 29602]}, "B1.5": {"u": [34.01, 34.88], "g": [51579.0, 62746], "r": [82692.0, 87493]}, "B1.6": {"u": [3023.5, 3025.5], "g": [31.0, 56.18], "r": [11.0, 35.78]}, "B1.7": {"u": [28.66, 29.76], "g": [6057.0, 24204], "r": [8657.0, 32939]}, "B2.1": {"u": [4062.0, 4062.3], "g": [7405.0, 7382], "r": [12189.0, 12152]}, "B2.2": {"u": [53982.33, 21981.7], "g": [32903.0, 52593.4], "r": [47922.0, 65900.0]}, "B2.3": {"u": [63222.67, 59549.7], "g": [104032.0, 127000.0], "r": [164963.0, 178783.15]}, "B2.4": {"u": [134308.33, 93035.3], "g": [105950.0, 186948], "r": [170441.0, 279300.0]}, "B3.5": {"u": [26.28, 31.25], "g": [14663.0, 11945], "r": [20505.0, 24306]}, "explorer": {"g": [7806.0, 12110], "r": [39705.0, 60500]}}, "l": {"keystroke": {"f": "bb", "dn": [26.0, 8.05], "ly": [28, 11]}, "session": {"f": "kk", "dn": [350.4, 90.9], "ly": [358, 100]}, "stored": {"f": "kk", "dn": [2498.1, 575.72], "ly": [2582, 669]}, "after": {"f": "kk", "dn": [407.0, 147.002], "ly": [894, 271]}, "march": {"f": "kb", "dn": [11.363, 4722.0], "ly": [11.8, 5583]}, "move": {"f": "b", "dn": [35.0], "ly": [303]}, "pastes": {"f": "kb", "dn": [11.37, 4732.0], "ly": [14.3, 6425]}}}
 </script>
 <script>
 (() => {
@@ -608,7 +568,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 })();
 </script>
 <script>
-// Show the view each table starts with (6 random chars), once the copies exist.
+// Show the view each table starts with (9 random chars), once the copies exist.
 document.querySelectorAll('.subjects button[aria-pressed="true"]').forEach((b) => b.click());
 </script>
 </body></html>
