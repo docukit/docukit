@@ -172,7 +172,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>2</td><td><a href="https://github.com/docukit/docukit/pull/242">#242</a></td><td>The <code>crdt()</code> mode.</td><td>#241 · stack</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
 <tr><td>3</td><td><a href="https://github.com/docukit/docukit/pull/245">#245</a></td><td>A session is 9 random characters, without milliseconds. Also: the test server's session is never a replica's (seeds 47319, 6828, 8417).</td><td>#242 · stack</td><td>draft</td><td class="ck"></td><td class="ck">✅</td></tr>
 <tr><td>4</td><td><a href="https://github.com/docukit/docukit/pull/246">#246</a></td><td>A stored document writes each session whole: random sessions share no first characters. B3.4 −1.5 KB raw, −0.8 KB gzip. <code>fromV05Json</code> in <code>/compat</code>.</td><td>#245</td><td>draft</td><td class="ck"></td><td class="ck">✅</td></tr>
-<tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/247">#247</a></td><td>One <code>TextMethods</code> for both modes. A refactor: no operation or stored byte changes. Bundle: <code>ordered()</code> +139 B gzip, <code>crdt()</code> −271 B.</td><td>#245</td><td>draft, <span class="pill mid">needs a yes</span></td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/247">#247</a></td><td>One <code>TextMethods</code> for both modes. A refactor: no operation or stored byte changes. Bundle: <code>ordered()</code> +139 B gzip, <code>crdt()</code> −271 B.</td><td>#245</td><td>draft, cost accepted</td><td class="ck">✅</td><td class="ck"></td></tr>
 <tr><td>6</td><td><a href="https://github.com/docukit/docukit/pull/248">#248</a></td><td><code>crdt()</code>: a moved letter comes back in its place after undo and redo (seed 2905). A copied letter remembers the one it copies and ranks like it. No Kevin or Lexical row changes; fuzz with up to 100k seeds, no failures.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
 <tr><td>7</td><td>—</td><td>Only the root has a custom id. <code>extractTime</code> goes away. The converter keeps the old id in a state (<code>{ keepIdIn: "docId" }</code>).</td><td>—</td><td><span class="pill mid">to decide</span></td><td class="ck"></td><td class="ck">✅</td></tr>
 <tr><td>8</td><td>—</td><td><code>mergeOperations</code> per mode, which keeps the stamp of each change.</td><td>—</td><td><span class="pill mid">to decide</span></td><td class="ck">✅</td><td class="ck"></td></tr>
@@ -190,7 +190,6 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
       <tr><td>PR 7, only the root id is custom</td><td>Before 0.6.0, or it breaks code in 0.7.0. Fluski waits for it.</td></tr>
       <tr><td>PR 8, <code>mergeOperations</code></td><td>Today, in <code>crdt()</code> it loses changes between replicas. If PR 8 waits, 0.6.0 needs at least an error when <code>crdt()</code> uses it.</td></tr>
       <tr><td>Bundle of <code>ordered()</code></td><td>+0.9 kB against v0.5.0 (+0.3 kB with <code>text()</code>). Accept it, or a PR to make it smaller, which touches <code>ordered()</code>.</td></tr>
-      <tr><td>#247 in <code>ordered()</code></td><td>Sharing the text methods adds 139 B gzip to <code>ordered()</code> (0.6 %): the mode's code is called through an object whose names survive minifying. Accept it, or keep a class per mode (no cost, but the copy stays).</td></tr>
       <tr><td><code>put()</code> and <code>putSmall</code></td><td>Saving uses two ways to write a number. One PR to join them, or leave it.</td></tr>
     </tbody>
   </table></div>
@@ -205,6 +204,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
       <li>Dec 20: sessions are 9 random characters, no milliseconds (consensus of two agents). 10 would lose the Lexical session raw row (368,805 vs 365,683).</li>
       <li>Dec 20: the stack holds only #241 → #242 → #245; the others are loose drafts based on #245. PRs 7 and 8 go last and nothing depends on them.</li>
       <li>Dec 20: PR 7's converter takes <code>{ keepIdIn: "docId" }</code> (option A). Custom root ids stay; they are fine in <code>crdt()</code> (the root is never inserted, moved or deleted).</li>
+      <li>Dec 20: #247's +139 B gzip in <code>ordered()</code> is accepted.</li>
       <li>Dec 20: the redo fix is option 2 (copies keep the rank of their origin), not the heuristic of about 60 lines (it fails again after a history reload).</li>
       <li>The test harness fix: the replicas' random part was mocked ("0--"), the server's was not; with the same millisecond, 1 run in about 250k gave a replica the server's session, and the mocked <code>renew()</code> gave it the same one again.</li>
       <li>#246: a 0.5 document throws, it is never read wrong: the lengths column is followed by a dot, not a comma.</li>
