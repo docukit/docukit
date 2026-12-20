@@ -140,16 +140,85 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <div class="wrap">
 <header>
-  <div class="eyebrow">DocNode · stack #243 (#241, #242, #245) · Dec 20, 2026</div>
+  <div class="eyebrow">DocNode · stack #243 (#241, #242, #245) and #246–#248 on top · Dec 20, 2026</div>
   <h1>v0.6.0 (crdt, longer ids)</h1>
   <nav class="tabs" role="tablist" aria-label="Tabs">
+    <button role="tab" id="ti" aria-controls="pi">Intro</button>
     <button role="tab" id="t0" aria-controls="p0"><code>crdt()</code></button>
     <button role="tab" id="t1" aria-controls="p1">Longer ids</button>
   </nav>
 </header>
 
+<!-- ============================== INTRO ============================== -->
+<div class="page" role="tabpanel" id="pi" aria-labelledby="ti">
+<section>
+  <h2>Goals</h2>
+  <ul>
+    <li><b><code>crdt()</code>, opt-in:</b> a new mode next to <code>ordered()</code>. Batches can arrive in any order and more than once, with or without a server. <code>ordered()</code> stays v0.5 as it was.</li>
+    <li><b>Convergence:</b> not negotiable, in both modes.</li>
+    <li><b>Ahead of Yjs 13 and 14</b> in the important rows.</li>
+    <li><b>Short PRs.</b> Only PRs that need each other go in the stack.</li>
+    <li><b>Version 0.6.0</b>, a minor: <code>mode</code> is required, which breaks every config. Converters of old data go only in <code>/compat</code>.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>The PRs</h2>
+  <p class="note">The stack holds the three PRs that need each other. The others are drafts based on #245, reviewed in any order: when #245 is merged, GitHub moves them to <code>main</code>. The last ones wait for a decision.</p>
+  <div class="scroll"><table class="prs">
+    <thead><tr><th>#</th><th>PR</th><th>What it does</th><th>Based on</th><th>State</th><th class="ck"><code>crdt()</code></th><th class="ck">Longer ids</th></tr></thead>
+    <tbody>
+<tr><td>1</td><td><a href="https://github.com/docukit/docukit/pull/241">#241</a></td><td><code>mode: ordered()</code> is required. <code>text()</code> is shared; what differs per mode lives in the mode.</td><td>main · stack</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>2</td><td><a href="https://github.com/docukit/docukit/pull/242">#242</a></td><td>The <code>crdt()</code> mode.</td><td>#241 · stack</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>3</td><td><a href="https://github.com/docukit/docukit/pull/245">#245</a></td><td>A session is 9 random characters, without milliseconds. Also: the test server's session is never a replica's (seeds 47319, 6828, 8417).</td><td>#242 · stack</td><td>draft</td><td class="ck"></td><td class="ck">✅</td></tr>
+<tr><td>4</td><td><a href="https://github.com/docukit/docukit/pull/246">#246</a></td><td>A stored document writes each session whole: random sessions share no first characters. B3.4 −1.5 KB raw, −0.8 KB gzip. <code>fromV05Json</code> in <code>/compat</code>.</td><td>#245</td><td>draft</td><td class="ck"></td><td class="ck">✅</td></tr>
+<tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/247">#247</a></td><td>One <code>TextMethods</code> for both modes. A refactor: no operation or stored byte changes. Bundle: <code>ordered()</code> +139 B gzip, <code>crdt()</code> −271 B.</td><td>#245</td><td>draft, <span class="pill mid">needs a yes</span></td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>6</td><td><a href="https://github.com/docukit/docukit/pull/248">#248</a></td><td><code>crdt()</code>: a moved letter comes back in its place after undo and redo (seed 2905). A copied letter remembers the one it copies and ranks like it. No Kevin or Lexical row changes; fuzz with up to 100k seeds, no failures.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>7</td><td>—</td><td>Only the root has a custom id. <code>extractTime</code> goes away. The converter keeps the old id in a state (<code>{ keepIdIn: "docId" }</code>).</td><td>—</td><td><span class="pill mid">to decide</span></td><td class="ck"></td><td class="ck">✅</td></tr>
+<tr><td>8</td><td>—</td><td><code>mergeOperations</code> per mode, which keeps the stamp of each change.</td><td>—</td><td><span class="pill mid">to decide</span></td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>9</td><td>—</td><td><code>crdt()</code> faster and smaller: B1.8, B1.10, B1.11 take 6–7 s; March leaves 1.8 KB per paste. A PR only if the investigation finds something.</td><td>—</td><td>to investigate</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>10</td><td>—</td><td>Release 0.6.0 (<code>/release</code>).</td><td>all</td><td>last</td><td class="ck"></td><td class="ck"></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>To decide</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>What</th><th>Why it matters</th></tr></thead>
+    <tbody>
+      <tr><td>PR 7, only the root id is custom</td><td>Before 0.6.0, or it breaks code in 0.7.0. Fluski waits for it.</td></tr>
+      <tr><td>PR 8, <code>mergeOperations</code></td><td>Today, in <code>crdt()</code> it loses changes between replicas. If PR 8 waits, 0.6.0 needs at least an error when <code>crdt()</code> uses it.</td></tr>
+      <tr><td>Bundle of <code>ordered()</code></td><td>+0.9 kB against v0.5.0 (+0.3 kB with <code>text()</code>). Accept it, or a PR to make it smaller, which touches <code>ordered()</code>.</td></tr>
+      <tr><td>#247 in <code>ordered()</code></td><td>Sharing the text methods adds 139 B gzip to <code>ordered()</code> (0.6 %): the mode's code is called through an object whose names survive minifying. Accept it, or keep a class per mode (no cost, but the copy stays).</td></tr>
+      <tr><td><code>put()</code> and <code>putSmall</code></td><td>Saving uses two ways to write a number. One PR to join them, or leave it.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Outside the PRs: <a href="https://github.com/docukit/docukit/pull/244">#244</a> holds these reports; the <code>crdt()</code> tab still needs to be measured again with 9 random characters. Fluski's explorer moves its ULIDs to a state once PR 7 is in.</p>
+</section>
+
+<details class="ai">
+  <summary>Reference for the AI</summary>
+  <div class="inner">
+    <p><b>Decided, do not reopen</b></p>
+    <ul>
+      <li>Dec 20: sessions are 9 random characters, no milliseconds (consensus of two agents). 10 would lose the Lexical session raw row (368,805 vs 365,683).</li>
+      <li>Dec 20: the stack holds only #241 → #242 → #245; the others are loose drafts based on #245. PRs 7 and 8 go last and nothing depends on them.</li>
+      <li>Dec 20: PR 7's converter takes <code>{ keepIdIn: "docId" }</code> (option A). Custom root ids stay; they are fine in <code>crdt()</code> (the root is never inserted, moved or deleted).</li>
+      <li>Dec 20: the redo fix is option 2 (copies keep the rank of their origin), not the heuristic of about 60 lines (it fails again after a history reload).</li>
+      <li>The test harness fix: the replicas' random part was mocked ("0--"), the server's was not; with the same millisecond, 1 run in about 250k gave a replica the server's session, and the mocked <code>renew()</code> gave it the same one again.</li>
+      <li>#246: a 0.5 document throws, it is never read wrong: the lengths column is followed by a dot, not a comma.</li>
+    </ul>
+    <p><b>Depends on</b></p>
+    <ul>
+      <li>#246, #247, #248: only #245 (#247 and #248 only #242). Any two of them merge without conflicts (checked with <code>git merge-tree</code>). PR 7: #245. PR 8: #242. Fluski: PR 7.</li>
+    </ul>
+  </div>
+</details>
+</div>
+
 <!-- ============================== CRDT ============================== -->
-<div class="page" role="tabpanel" id="p0" aria-labelledby="t0">
+<div class="page" role="tabpanel" id="p0" aria-labelledby="t0" hidden>
 <section>
   <h2>Goal</h2>
   <ul>
@@ -157,7 +226,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <li>Only the 7 operations of v0.5, made to give the same result in any order.</li>
     <li>Ahead of Yjs 13 and 14 in the important rows. Convergence is not negotiable.</li>
   </ul>
-  <p class="note">PRs: <a href="https://github.com/docukit/docukit/pull/241">#241</a> (<code>ordered()</code>), <a href="https://github.com/docukit/docukit/pull/242">#242</a> (<code>crdt()</code>), <a href="https://github.com/docukit/docukit/pull/245">#245</a> (sessions of 9 random characters). Stack #243, drafts.</p>
+  <p class="note">PRs: <a href="https://github.com/docukit/docukit/pull/241">#241</a> (<code>ordered()</code>), <a href="https://github.com/docukit/docukit/pull/242">#242</a> (<code>crdt()</code>), <a href="https://github.com/docukit/docukit/pull/245">#245</a> (sessions of 9 random characters). Stack #243, drafts. The rest: see Intro.</p>
   <p class="note"><b>The sizes and times below were measured with sessions of milliseconds + 6 random characters</b>, before #245 changed them to 9 random characters: every update is now 3 B smaller, and stored documents with many sessions a little bigger. Not measured again yet.</p>
 </section>
 
@@ -269,7 +338,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   <div class="scroll"><table>
     <thead><tr><th>What</th><th>State</th></tr></thead>
     <tbody>
-      <tr><td>Redo, seed 2905</td><td>A moved letter comes back in the wrong place after undo and redo of copies. Fix to choose: copies keep the rank of their origin (format change, <code>crdt()</code> is not released) or a heuristic of about 60 lines.</td></tr>
+      <tr><td>Redo, seed 2905</td><td>Fixed in <a href="https://github.com/docukit/docukit/pull/248">#248</a>.</td></tr>
       <tr><td><code>mergeOperations</code></td><td>Writes one new stamp for two batches; in <code>crdt()</code> a replica that saw the first drops the second. To decide: one merge per mode.</td></tr>
       <tr><td>Bundle of <code>ordered()</code></td><td>+0.3 kB with <code>text()</code> against v0.5.0, +0.9 kB without. Changes <code>ordered()</code>, so it needs a yes.</td></tr>
       <tr><td>March residue</td><td>Each paste-and-replace leaves 1.8 KB raw; the Dec 18 prototype left 0.6 KB. Not investigated.</td></tr>
@@ -537,7 +606,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   });
   let saved = null;
   try { saved = localStorage.getItem('tab-v0.6.0'); } catch {}
-  show(tabs.some((t) => t.id === saved) ? saved : 't0');
+  show(tabs.some((t) => t.id === saved) ? saved : 'ti');
   document.querySelectorAll('.subjects button').forEach((b) => b.addEventListener('click', () => {
     const section = b.closest('section'), g = b.closest('.subjects');
     g.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
