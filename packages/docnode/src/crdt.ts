@@ -105,14 +105,6 @@ export class CrdtDoc {
    */
   oldLettersInto: Set<string> | undefined;
   /**
-   * The texts that an undo or a redo copied in the transaction, by
-   * `hiddenKey`: the slot of each piece, oldest first, with the last of its
-   * new ids (see `slotInCopy` in `crdtHidden.ts`).
-   */
-  copiedSlots:
-    | Map<string, { slot: { s: number; c: number }; last: string }[]>
-    | undefined;
-  /**
    * Where the inverse of the last delete of nodes starts: the letters that
    * its rows of deleted letters put back go there, after the nodes.
    */
@@ -235,7 +227,6 @@ export class CrdtDoc {
   reset() {
     this.hasHiddenChanges = false;
     this.oldLettersInto = undefined;
-    this.copiedSlots = undefined;
     this.buriedAt = 0;
     this.restoresAt = 0;
     this.restoresAfter = -1;

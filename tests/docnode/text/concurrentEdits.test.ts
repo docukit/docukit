@@ -140,13 +140,16 @@ describe.each([
   // Seed 2690: a node made and deleted in one edit, in a box deleted at the
   // same time, leaves its letters hidden where the box is deleted first.
   // Seeds 598 and 1667: an undo puts back letters of no node, and nodes in a
-  // box that is gone.
+  // box that is gone. Seed 11451: a Backspace of the last of the letters
+  // that an undo copied leaves a mark that copies it. Seed 13561: two copies
+  // of the same letter, which rank as it, hang from the same one (see
+  // `goesFirst`).
   [
     "without a server, with nodes",
     true,
     true,
     seedCount(500),
-    [2690, 598, 1667],
+    [2690, 598, 1667, 11451, 13561],
   ],
 ])("%s", (name, isCrdt, withNodes, seeds, named) => {
   // In parts of 500 seeds, so that each test stays short.

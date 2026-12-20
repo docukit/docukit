@@ -11,17 +11,16 @@ import {
   Run,
   TextState,
   buried,
+  copyAt,
   deleteLetters,
   find,
   firstRun,
-  goesFirst,
   headOrTail,
   hiddenKey,
   idOf,
   insertAt,
   insertRow,
   isBefore,
-  isNewer,
   isDeletedNew,
   isRestOf,
   isRestore,
@@ -46,7 +45,6 @@ import {
   textRef,
   type Letter,
   type Link,
-  type Rank,
 } from "./crdtText.js";
 
 // The letter code that only documents of `crdt()` use (see "Links" in
@@ -107,6 +105,7 @@ export function keepMarks(state: TextState, index: number, length: number) {
       mark.c--;
       mark.pc--;
       mark.gone++;
+      mark.copyOf = copyAt(run, offset);
       return taken;
     }
   }
@@ -314,13 +313,14 @@ export function copy(
       marks.add(other);
       parent = parentOfLetter(other);
     }
-  // The letters to copy in pieces, as they hang in their text.
+  // The letters to copy in pieces, as they hang in their text, each with
+  // the letter it copies, whose rank it takes (see `Run.copyOf`).
   type Piece = {
     s: number;
     c: number;
     text: string;
     isMark: boolean;
-    rank: Rank;
+    copyOf: Letter;
     parent: Letter | undefined;
     before: boolean;
   };
@@ -332,17 +332,19 @@ export function copy(
       const isMark = marks.has(id) || letters.get(id) === "";
       const char = isMark ? " " : letters.get(id);
       if (char === undefined) piece = undefined;
-      else if (piece?.isMark === isMark) piece.text += char;
+      else if (piece?.isMark === isMark && !(k === 1 && run.link?.slot))
+        piece.text += char;
       else {
-        const letter = { s: run.s, c: run.c + k };
         const isHead = k === 0;
+        // A moved letter ranks by its move: alone, since the ones after it
+        // rank as typed.
+        const { s, c } = isHead ? rankOf(run).slot : (run.copyOf ?? run);
         piece = {
-          ...letter,
+          s: run.s,
+          c: run.c + k,
           text: char,
           isMark,
-          rank: isHead
-            ? rankOf(run)
-            : { slot: letter, stamp: { ...letter, seq: 0 }, low: false },
+          copyOf: { s, c: isHead ? c : c + k },
           parent: parentOfLetter(id),
           before: isHead && isBefore(run),
         };
@@ -350,22 +352,13 @@ export function copy(
       }
     }
   }
-  // New ids in the order of their ranks: the pieces that hang from the
-  // same letter keep their order.
-  pieces.sort((a, b) => (goesFirst(doc, a.rank, b.rank) ? 1 : -1));
   const copied = new Map<string, string>();
   const pieceOf = new Map<string, Piece>();
   const made = new Map<Piece, Letter>();
   const s = ids["_index"];
-  const slots: { slot: Letter; last: string }[] = [];
-  (doc["_crdt"]!.copiedSlots ??= new Map()).set(hiddenKey(node.id, key), slots);
   for (const piece of pieces) {
-    // And one id more, which no letter takes: a slot between this piece
-    // and the next one (see `slotInCopy`).
-    const c = ids.take(piece.text.length + 1);
+    const c = ids.take(piece.text.length);
     made.set(piece, { s, c });
-    const last = letterId(doc, { s, c: c + piece.text.length });
-    slots.push({ slot: piece.rank.slot, last });
     for (let k = 0; k < piece.text.length; k++) {
       const old = letterId(doc, { s: piece.s, c: piece.c + k });
       copied.set(old, letterId(doc, { s, c: c + k }));
@@ -391,12 +384,13 @@ export function copy(
       to = copied.get(id) ?? mapped(id);
     }
     const start = letterId(doc, at);
+    const copyOf = letterId(doc, piece.copyOf);
     const row: CrdtInsertLetters =
       to === undefined
-        ? [7, start, piece.text, ref, 0, 0, 0]
+        ? [7, start, piece.text, ref, 0, 0, 0, copyOf]
         : before
-          ? [7, start, piece.text, ref, 0, to, 0]
-          : [7, start, piece.text, ref, to, 0, 0];
+          ? [7, start, piece.text, ref, 0, to, 0, copyOf]
+          : [7, start, piece.text, ref, to, 0, 0, copyOf];
     insertAt(doc, row, piece.text, at.s, at.c);
   };
   for (const piece of pieces) put(piece);
@@ -407,23 +401,6 @@ export function copy(
     deleteLetters(state, startOf(state, run) + offset, piece.text.length);
   }
   return copied;
-}
-
-/**
- * The slot that a move of an undo or a redo into `text`, a copy, gets for
- * `slot`, which is not a letter that a copy made again (a move's own id). If
- * the transaction copied `text`: right after the newest piece older than it
- * (see `copy`), so that it keeps its place among them. Else `0`, the newest.
- */
-export function slotInCopy(doc: Doc, [node, key]: TextRef, slot: string) {
-  const pieces = doc["_crdt"]!.copiedSlots?.get(hiddenKey(node, key));
-  if (!pieces) return 0;
-  const ids = doc["_crdt"]!.ids;
-  const at = { s: ids.split(slot), c: ids.splitClock };
-  let now = slot;
-  for (const piece of pieces)
-    if (isNewer(doc, at, piece.slot)) now = piece.last;
-  return now;
 }
 
 /**

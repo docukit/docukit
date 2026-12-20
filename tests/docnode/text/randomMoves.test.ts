@@ -201,6 +201,13 @@ describe.each([
       undoAndRedo(16870, isCrdt);
     });
 
+    // A redo moves letters into a copy of their node, made two redos before:
+    // the move keeps its place among the letters typed with it, which come
+    // back with their own ids.
+    test("a redo of a move into a node made again (seed 2905)", () => {
+      undoAndRedo(2905, isCrdt);
+    });
+
     // Its undo has a move whose letters all moved again since: only what
     // `keepMove` keeps is left of it.
     test("an undo of a move with nothing left to move (seed 20970)", () => {

@@ -20,7 +20,7 @@ import {
 import { parseStateKey, patchOf, stateKeyToJson } from "./operations.js";
 import { equalJson, freezeInDev } from "./utils.js";
 import { decodeCrdtOperations } from "./crdtWire.js";
-import { copy as copyText, leave, slotInCopy } from "./crdtHidden.js";
+import { copy as copyText, leave } from "./crdtHidden.js";
 import { applyMove, deleteRow, insertRow, textOfLetter } from "./crdtText.js";
 
 // ## Nodes in `crdt()`
@@ -1691,8 +1691,6 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
                 copyLetters(doc, copy, text[1], new Map([[link.parent, ""]]));
             }
             const parent = nowOfRef(doc, link.parent);
-            const slot = nowOfRef(doc, link.slot);
-            const isSame = parent === link.parent && text[0] === link.text[0];
             // Its letters as they are now: each run after the one before.
             const runs = runsNow(doc, link.letter, Math.max(link.length, 1));
             return runs.map((run, i): LetterLink => {
@@ -1715,14 +1713,8 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
                 letter: run.start,
                 length: runs.length > 1 ? run.length : link.length,
                 parent,
-                // In a copy: a letter made again has its new id, and another
-                // slot (a move's own id) keeps its place among the letters
-                // that the copy made (see `slotInCopy`).
-                slot: isSame
-                  ? link.slot
-                  : slot !== link.slot || slot === 0
-                    ? slot
-                    : slotInCopy(doc, text, slot),
+                // Its slot as it was: a letter made again ranks as the one
+                // it copies (see `Run.copyOf`).
                 real:
                   link.real === undefined
                     ? undefined

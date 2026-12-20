@@ -79,6 +79,8 @@ import {
 // - Letters that come back (an undo) say which life it is: `"N+life>|text"`
 //   where their marks are, `"N+life>next@node,key|text"` at the start of a
 //   text.
+// - Letters that an undo or a redo copies start with the letter that their
+//   first one copies, and `~`: `"copyOf~prev|text"`.
 // - Deletes (`5`) name their letters, and the life that they end.
 // - Moves of nodes, each right after the one before it (the first where the
 //   row says), are one row: `[2, [node, node, ...], parent, prev, next]`.
@@ -150,6 +152,7 @@ function letterRowOf(op: CrdtInsertLetters, batch: Batch) {
   } else if (next !== 0) row += `${refOf(next, batch)}@`;
   // Else they come back where their marks are.
   batch.next = idAfter(op[1], op[2].length);
+  if (op[7] !== undefined) row = `${refOf(op[7], batch)}~${row}`;
   return `${row}|${op[2]}`;
 }
 
@@ -317,6 +320,19 @@ function readLetters(
   // Its nodes are of a session (see `readRow`): none is quoted.
   const bar = row.indexOf("|");
   if (bar < 0) throw invalid(`its row ${index} is not an operation`);
+  // The letter that it copies, before a `~` (a key or a quoted node can
+  // have one, after a `@`), read after the rest.
+  const tilde = row.indexOf("~");
+  const copied = tilde < 0 || tilde > bar ? "" : row.slice(0, tilde);
+  if (/^[\w.-]+$/.test(copied)) {
+    const own = readLetters(row.slice(tilde + 1), index, batch);
+    if (own.length > 7) throw invalid(`its row ${index} is not an operation`);
+    const copyOf = refIn(copied, batch, index);
+    if (clockOf(copyOf) < 0)
+      throw invalid(`its row ${index} names a letter that is not valid`);
+    own.push(copyOf);
+    return own;
+  }
   const text = row.slice(bar + 1);
   const start = row.slice(0, bar).indexOf(">");
   const expected = nextId(batch);

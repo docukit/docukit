@@ -1,4 +1,4 @@
-import { Doc, type Operations, crdt } from "@docukit/docnode";
+import { Doc, type JsonDoc, type Operations, crdt } from "@docukit/docnode";
 import { _INTERNAL_decodeCrdtOperations as decode } from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import { readSignedColumn, signedColumn } from "../utils.js";
@@ -8,6 +8,7 @@ import {
   paragraph,
   paragraphs,
   textDoc,
+  texts,
 } from "./utils.js";
 
 // The rows of `crdt()` that `ordered()` does not have (see `crdtWire.ts`).
@@ -27,6 +28,8 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", "1+-1>|a"), "its row 1 is not an operation"],
     [batch("s.0", "a.1|"), "its row 1 does not insert letters of a session"],
     [batch("s.0", "a.|x"), "its row 1 names a letter that is not valid"],
+    [batch("s.0", "a.~a.1|x"), "its row 1 names a letter that is not valid"],
+    [batch("s.0", "a.4~a.5~a.1|x"), "its row 1 is not an operation"],
     [batch("s.0", "1+1>a.1^a.2|x"), "its row 1 is not an operation"],
     // Letters that come back are never after a letter (see `insertsOf`).
     [batch("s.0", "a.1+2>b.3|x"), "its row 1 is not an operation"],
@@ -63,6 +66,69 @@ describe("rows of letters of crdt()", () => {
   test("a text of the root is the node 0", () => {
     const [[insert]] = decode(["s.0", "@0,title|x"]);
     expect(insert).toStrictEqual([7, "s.0", "x", [0, "title"], 0, 0, 0]);
+  });
+
+  // Letters that an undo or a redo copies name the letter they copy first.
+  test("a copy names the letter it copies before a `~`, not a key", () => {
+    const [[copy]] = decode(["s.0", "a.4~@0,title|x"]);
+    expect(copy).toStrictEqual([7, "s.0", "x", [0, "title"], 0, 0, 0, "a.4"]);
+    const [[insert]] = decode(["s.0", "@0,a~b|x"]);
+    expect(insert).toStrictEqual([7, "s.0", "x", [0, "a~b"], 0, 0, 0]);
+  });
+});
+
+describe("a stored document of crdt() with copies that an undo made", () => {
+  /**
+   * A deletes "cab" ("c" typed after "ab") and undoes it: a copy of its
+   * paragraph, with copies of its two runs of letters. At the same time B
+   * moves those letters to "xy" (they come deleted, as A deleted them): A's
+   * deleted paragraph keeps none, and A stores no hidden texts.
+   */
+  function copied() {
+    const { replica, edit } = orderedServer((doc) => {
+      paragraph(doc, "ab").state.body.insert(0, "c");
+      paragraph(doc, "xy");
+    }, true);
+    const undoManager = { maxUndoSteps: 10, mergeInterval: 0 };
+    const [a, b] = [replica({ undoManager }), replica()];
+    edit(a, (doc) => paragraphs(doc)[0]!.delete());
+    edit(a, (doc) => doc.undoManager.undo());
+    const moved = edit(b, (doc) => {
+      const [from, to] = paragraphs(doc);
+      from!.state.body.moveTo(0, 3, to!.state.body, 2);
+    });
+    for (const batch of moved) a.applyOperations(batch);
+    a.forceCommit();
+    expect(texts(a)).toStrictEqual(["cab", "xy"]);
+    return { doc: a, json: a.toJSON() };
+  }
+  const load = (doc: Doc, json: JsonDoc) =>
+    Doc.fromJSON({ ...config, mode: crdt(), id: doc.root.id }, json);
+
+  test("loads with the letters that they copy", () => {
+    const { doc, json } = copied();
+    const loaded = load(doc, json);
+    loaded.forceCommit();
+    expect(loaded.toJSON()).toStrictEqual(json);
+  });
+
+  /** `json` with `copies` as the column of the letters that copies copy. */
+  const withCopies = (json: JsonDoc, copies: string) => {
+    const broken = structuredClone(json);
+    const letters = broken.length === 2 ? undefined : broken[12];
+    if (!letters) throw new Error("no links");
+    letters[4] = copies;
+    return broken;
+  };
+
+  test.each([
+    ["that are not columns", "2"],
+    ["of no session", "-,-,-"],
+  ])("with copies %s throws", (_, copies) => {
+    const { doc, json } = copied();
+    expect(() => load(doc, withCopies(json, copies))).toThrowError(
+      "Invalid stored document: its links are not valid",
+    );
   });
 });
 

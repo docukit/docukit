@@ -4,7 +4,7 @@ import type {
   CrdtInsertLetters,
   CrdtMoveLetters,
   LetterLink,
-  StoredHidden,
+  StoredLinks,
 } from "./crdtTypes.js";
 import type { TextEngine } from "./types.js";
 import { MAX_CLOCK, clockAt, numberToBase64 } from "./idGenerator.js";
@@ -110,6 +110,13 @@ export class Run {
   befores: Run[] | undefined = undefined;
   /** The run whose `befores` has it, while it goes before one. */
   target: Run | undefined = undefined;
+  /**
+   * The letter that its first one copies, if an undo or a redo made it again
+   * (see `copy` in `crdtHidden.ts`): each other letter copies the one after
+   * that. It ranks as that letter (see `rankOf`). A copy of a moved letter
+   * has the slot of its move, alone in its run.
+   */
+  copyOf: Letter | undefined = undefined;
 
   constructor(s: number, c: number, text: string, owner: TextState) {
     this.s = s;
@@ -231,7 +238,18 @@ export const isRestOf = (run: Run, prev: Run) =>
   run.ps === run.s &&
   run.pc === run.c - 1 &&
   !run.before &&
-  !run.link;
+  !run.link &&
+  copiesGoOn(prev, sizeOf(prev), run.copyOf);
+
+/**
+ * Whether letters that copy `copyOf` (none if undefined) can go on right
+ * after the first `size` letters of `run`: they copy the letters right after
+ * the ones that those copy, or neither copies.
+ */
+const copiesGoOn = (run: Run, size: number, copyOf: Letter | undefined) =>
+  run.copyOf
+    ? copyOf?.s === run.copyOf.s && copyOf.c === run.copyOf.c + size
+    : !copyOf;
 
 /** The text of a node's key: its runs in order. */
 export class TextState {
@@ -485,6 +503,7 @@ export function split(state: TextState, run: Run, offset: number) {
   right.life = run.life;
   right.ps = run.s;
   right.pc = run.c + offset - 1;
+  right.copyOf = copyAt(run, offset);
   if (run.gone) {
     right.gone = run.gone - offset;
     run.gone = offset;
@@ -496,6 +515,10 @@ export function split(state: TextState, run: Run, offset: number) {
   state.node.doc["_crdt"]!.letters?.add(right);
   return right;
 }
+
+/** The letter that the letter `offset` of `run` copies, if any. */
+export const copyAt = ({ copyOf }: Run, offset: number): Letter | undefined =>
+  copyOf && { s: copyOf.s, c: copyOf.c + offset };
 
 /** Where an insert puts letters: after `left`, hanging from a letter. */
 type Origin = {
@@ -545,6 +568,7 @@ function place(
   c: number,
   { left, ps, pc, before }: Origin,
   life: number,
+  copyOf: Letter | undefined,
 ) {
   const tree = state.tree;
   const offset =
@@ -554,7 +578,8 @@ function place(
     ps === s &&
     pc === c - 1 &&
     offset > 0 &&
-    offset === left.text.length
+    offset === left.text.length &&
+    copiesGoOn(left, offset, copyOf)
   ) {
     // Typing after the letter typed before, the most common edit: the cursor
     // stays on the run.
@@ -569,6 +594,7 @@ function place(
     run.ps = ps;
     run.pc = pc;
     run.before = before !== undefined;
+    run.copyOf = copyOf;
     tree.insert(left, run);
     state.node.doc["_crdt"]!.letters?.add(run);
     if (before) addBefore(state.node.doc, before, run);
@@ -744,13 +770,13 @@ function insertLetters(
   c: number,
   origin: Origin,
   life = 0,
+  copyOf?: Letter,
 ) {
+  const { doc } = state.node;
   const { ps, pc, before } = origin;
-  const from = ps < 0 ? 0 : letterId(state.node.doc, { s: ps, c: pc });
-  const start = letterId(state.node.doc, { s, c });
-  recordInsert(
-    state,
-    index,
+  const from = ps < 0 ? 0 : letterId(doc, { s: ps, c: pc });
+  const start = letterId(doc, { s, c });
+  const row: CrdtInsertLetters =
     from === 0
       ? [7, start, text, textRef(state), 0, 0, life]
       : before
@@ -772,9 +798,10 @@ function insertLetters(
               ? letterAt(state, index)
               : 0,
             life,
-          ],
-  );
-  place(state, index, text, s, c, origin, life);
+          ];
+  if (copyOf) row.push(letterId(doc, copyOf));
+  recordInsert(state, index, row);
+  place(state, index, text, s, c, origin, life, copyOf);
 }
 
 /** Records an insert (see `insertLetters`) before it is made. */
@@ -1201,7 +1228,7 @@ export const buried = new WeakMap<
 >();
 
 /** Whether letter (or stamp) `a` is newer than `b`. */
-export function isNewer(doc: Doc, a: Letter, b: Letter) {
+function isNewer(doc: Doc, a: Letter, b: Letter) {
   if (a.c !== b.c) return a.c > b.c;
   if (a.s === b.s) return false;
   const ids = doc["_crdt"]!.ids;
@@ -1268,7 +1295,7 @@ function insertMissing(
 /** Puts new letters where `operation` says, if what it names is here. */
 export function insertAt(
   doc: Doc,
-  [, , , parent, prev, next, life]: CrdtInsertLetters,
+  [, , , parent, prev, next, life, copied]: CrdtInsertLetters,
   text: string,
   s: number,
   c: number,
@@ -1284,11 +1311,19 @@ export function insertAt(
   else if (parent === 0) return;
   else state = textIn(doc, parent);
   if (!state) return;
-  const left = leftFor(doc, state, run, isBefore, {
-    slot: { s, c },
-    stamp: { s, c, seq: 0 },
-    low: false,
-  });
+  const ids = doc["_crdt"]!.ids;
+  const copyOf =
+    copied === undefined
+      ? undefined
+      : { s: ids.split(copied), c: ids.splitClock };
+  const own = { s, c };
+  const left = leftFor(
+    doc,
+    state,
+    run,
+    isBefore,
+    typedRank(copyOf ?? own, own),
+  );
   const origin = {
     left,
     ps: run ? run.s : -1,
@@ -1296,7 +1331,7 @@ export function insertAt(
     before: run && isBefore ? run : undefined,
   };
   const index = left ? endOf(state, left) : 0;
-  insertLetters(state, index, text, s, c, origin, life);
+  insertLetters(state, index, text, s, c, origin, life, copyOf);
 }
 
 /** The run that starts at a letter (`isHead`), or the one that ends at it. */
@@ -1374,8 +1409,11 @@ const invalidLetters = (what: string) =>
 /** A stamp of a link: `seq` is the index of its row in its move. */
 type Stamp = { s: number; c: number; seq: number };
 
-/** What says where a letter goes among the ones at the same place. */
-export type Rank = { slot: Letter; stamp: Stamp; low: boolean };
+/**
+ * What says where a letter goes among the ones at the same place, and its
+ * own first letter (see `goesFirst`).
+ */
+type Rank = { slot: Letter; stamp: Stamp; low: boolean; own: Letter };
 
 /** The stamp of a link: of its repair if it has one, as that came later. */
 const stampOf = ({ real, pin, seq }: Link): Stamp => ({
@@ -1394,16 +1432,40 @@ function isNewerStamp(doc: Doc, a: Stamp, b: Stamp) {
   return a.seq > b.seq;
 }
 
-export const rankOf = (run: Run): Rank =>
-  run.link?.slot
-    ? { slot: run.link.slot, stamp: stampOf(run.link), low: run.link.low }
-    : { slot: run, stamp: { s: run.s, c: run.c, seq: 0 }, low: false };
+/**
+ * The rank of `run`: its link's, or else its letter's, as typed. A copy (see
+ * `Run.copyOf`) ranks as the letter it copies, not by its new id: a move
+ * that an undo or a redo makes again keeps its slot, and its place among
+ * them, as among the letters they copy. Yjs gives a redone item a new id
+ * too, but puts it between the neighbors of the old one (`redoItem`, with a
+ * left and a right origin); a letter here names only the one it hangs from,
+ * so its rank keeps it in its place among the others there.
+ */
+export function rankOf(run: Run): Rank {
+  const { link } = run;
+  if (link?.slot)
+    return { slot: link.slot, stamp: stampOf(link), low: link.low, own: run };
+  return typedRank(run.copyOf ?? run, run);
+}
+
+/** The rank of letters `own` typed with the id of `letter`. */
+const typedRank = ({ s, c }: Letter, own: Letter): Rank => ({
+  slot: { s, c },
+  stamp: { s, c, seq: 0 },
+  low: false,
+  own,
+});
 
 /** Whether `a` goes before `b`, both hanging from the same letter. */
-export function goesFirst(doc: Doc, a: Rank, b: Rank) {
+function goesFirst(doc: Doc, a: Rank, b: Rank) {
   if (a.low !== b.low) return b.low;
   if (a.slot.c !== b.slot.c || a.slot.s !== b.slot.s)
     return isNewer(doc, a.slot, b.slot);
+  // Two that rank as the same letter, as typed: one copies it, or both do
+  // (see `Run.copyOf`). The newer one first, as typed.
+  const [x, y] = [a.stamp, b.stamp];
+  if (x.c === y.c && x.s === y.s && x.seq === y.seq)
+    return isNewer(doc, a.own, b.own);
   return isNewerStamp(doc, a.stamp, b.stamp);
 }
 
@@ -1823,7 +1885,7 @@ const linkOf = (
     run.link?.cut || run.ps < 0 ? 0 : letterId(doc, { s: run.ps, c: run.pc }),
   before: isBefore(run),
   low: run.link?.low ?? false,
-  slot: letterId(doc, run.link?.slot ?? run),
+  slot: letterId(doc, run.link?.slot ?? run.copyOf ?? run),
   real: isRepair
     ? run.link?.real
       ? letterId(doc, run.link.real)
@@ -2367,6 +2429,8 @@ export const crdtTexts: TextEngine = {
     const rows: number[] = [];
     const texts: TextRef[] = [];
     const lives: number[] = [];
+    const copies: number[] = [];
+    let lastCopy = 0;
     // The hidden texts (see `StoredLinks`).
     const hidden: number[] = [];
     const hiddenKeys: string[] = [];
@@ -2437,6 +2501,15 @@ export const crdtTexts: TextEngine = {
             lives.push(runs.length / 3 - lastLife, run.life);
             lastLife = runs.length / 3;
           }
+          if (run.copyOf) {
+            const { s: from, c } = run.copyOf;
+            copies.push(
+              runs.length / 3 - lastCopy,
+              sessionIndex(from) + 1,
+              c - run.c,
+            );
+            lastCopy = runs.length / 3;
+          }
           open.push(run);
           let next = end;
           if (run.s !== s) {
@@ -2464,11 +2537,13 @@ export const crdtTexts: TextEngine = {
       keeps: (value) =>
         value instanceof TextState && firstRun(value.tree) !== undefined,
       links: () => {
-        const parts: [string, TextRef[]?, string?, StoredHidden?] = [
+        const parts: StoredLinks = [
           rows.length > 0 ? writeColumns(rows, LINK_COLUMNS + 1) : "",
         ];
-        if (texts.length + lives.length + hidden.length > 0) parts.push(texts);
-        if (lives.length + hidden.length > 0)
+        const later = copies.length;
+        if (texts.length + lives.length + hidden.length + later > 0)
+          parts.push(texts);
+        if (lives.length + hidden.length + later > 0)
           parts.push(lives.length > 0 ? writeColumns(lives, 2) : "");
         if (hidden.length > 0) {
           const columns = writeColumns(hidden, 3);
@@ -2477,7 +2552,8 @@ export const crdtTexts: TextEngine = {
               ? [columns, hiddenKeys, hiddenTexts]
               : [columns, hiddenKeys],
           );
-        }
+        } else if (later > 0) parts.push(0);
+        if (later > 0) parts.push(writeColumns(copies, 3));
         return parts.length === 1 && parts[0] === "" ? undefined : parts;
       },
       hidden(doc) {
@@ -2528,9 +2604,15 @@ export const crdtTexts: TextEngine = {
     const livesText = list[2] === undefined || list[2] === "" ? "," : list[2];
     const lives = readColumns(livesText, 2, MAX_STORED_NODES);
     const hidden = list[3];
-    if (!lives) throw invalidLetters("its links are not valid");
+    const copies =
+      list[4] === undefined
+        ? [[], [], []]
+        : readColumns(list[4], 3, MAX_STORED_NODES);
+    if (!lives || !copies) throw invalidLetters("its links are not valid");
     let lifeRow = 0;
     let lifeRun = lives[0]![0] ?? -1;
+    let copyRow = 0;
+    let copyRun = copies[0]![0] ?? -1;
     let row = 0;
     let rowRun = links[0]?.[0] ?? -1;
     let ref = 0;
@@ -2566,6 +2648,13 @@ export const crdtTexts: TextEngine = {
         run.life = lives[1]![lifeRow]!;
         lifeRow++;
         lifeRun = lifeRow < lives[0]!.length ? at + lives[0]![lifeRow]! : -1;
+      }
+      if (copyRun === at) {
+        const s = sessions[copies[1]![copyRow]! - 1];
+        if (s === undefined) throw invalidLetters("its links are not valid");
+        run.copyOf = { s, c: run.c + copies[2]![copyRow]! };
+        copyRow++;
+        copyRun = copyRow < copies[0]!.length ? at + copies[0]![copyRow]! : -1;
       }
       const inferred = parentIn(doc, open, run);
       open.push(run);
