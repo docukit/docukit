@@ -14,7 +14,6 @@ import type {
   DefaultStateMethods,
   JsonDoc,
 } from "@docukit/docnode";
-import { ulid } from "ulid";
 import {
   checkUndoManager,
   DOCNODE_ID,
@@ -473,19 +472,6 @@ describe("createNode", () => {
     new DocNode(doc, "text");
   });
 
-  test("ids keep their time part when the root was created in the future", () => {
-    // The root comes from another device whose clock is one minute ahead.
-    const rootId = ulid(Date.now() + 60_000).toLowerCase();
-    const doc = new Doc({
-      type: "root",
-      id: rootId,
-      mode: ordered(),
-      extensions: [TextExtension],
-    });
-    const node = doc.createNode(Text);
-    doc.root.append(node);
-    expect(node.id).toMatch(DOCNODE_ID("[\\w-]+"));
-  });
   test("a node has no id until it is inserted", () => {
     const doc = new Doc({
       type: "root",

@@ -3,19 +3,19 @@
 exports[`documents that live long, DocNode > a text whose words are replaced 1`] = `
 [
   {
-    "bytes": 10070,
+    "bytes": 10067,
     "words": 0,
   },
   {
-    "bytes": 21756,
+    "bytes": 21826,
     "words": 10000,
   },
   {
-    "bytes": 22806,
+    "bytes": 22913,
     "words": 20000,
   },
   {
-    "bytes": 23009,
+    "bytes": 23113,
     "words": 30000,
   },
 ]
@@ -23,7 +23,7 @@ exports[`documents that live long, DocNode > a text whose words are replaced 1`]
 
 exports[`documents that live long, DocNode > the paper of B4 in many sessions 1`] = `
 {
-  "bytes": 133290,
+  "bytes": 133455,
   "emptied": 11,
 }
 `;

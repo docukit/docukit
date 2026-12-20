@@ -50,8 +50,8 @@ expect.addEqualityTesters([
  * session's (any length: a document loaded later has more), 3 random
  * characters, and the clock.
  */
-export const DOCNODE_ID = (sessionId = "[\\w-]+", clockId = "[\\w-]+") =>
-  new RegExp(`^${sessionId}[\\w-]{6}\\.${clockId}$`);
+export const DOCNODE_ID = (clockId = "[\\w-]+") =>
+  new RegExp(`^[\\w-]{9}\\.${clockId}$`);
 
 export const Text = defineNode({ type: "text", state: { value: string("") } });
 

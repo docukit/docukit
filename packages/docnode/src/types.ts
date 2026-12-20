@@ -365,10 +365,8 @@ export type NodeIdGenerator = {
   /** Returns true if the given string is a valid ID. */
   validate: (id: string) => boolean;
   /**
-   * Extracts the creation timestamp (in milliseconds) from an ID.
-   * If defined, non-root nodes will use an optimized compact ID system
-   * based on the elapsed time since the root node's creation.
-   * If omitted, `generate` is used for all nodes.
+   * If defined, non-root nodes use DocNode's compact ids (`session.clock`);
+   * its result is not used. If omitted, `generate` is used for all nodes.
    */
   extractTime?: ((id: string) => number) | undefined;
 };
@@ -411,8 +409,8 @@ export type DocConfig = {
    * If not provided, defaults to lowercase ULID generation with the optimized
    * Lamport Timestamp system for non-root nodes.
    *
-   * If `extractTime` is defined, non-root nodes will use an optimized compact ID
-   * system based on the root node's timestamp. If `extractTime` is omitted,
+   * If `extractTime` is defined, non-root nodes use DocNode's compact ids
+   * (`session.clock`). If `extractTime` is omitted,
    * `generate` will be used for all nodes (root and non-root).
    */
   nodeIdGenerator?: NodeIdGenerator;

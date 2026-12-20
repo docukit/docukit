@@ -15,7 +15,7 @@ When your domain data already has its own IDs (database rows, external entities,
 
 ## Default Behavior
 
-By default, DocNode uses **lowercase ULIDs** for root node IDs and a compact **base64 Lamport Timestamp** for all other nodes. The compact IDs encode the elapsed time since the document was created, 6 random characters, and a monotonic clock — making them short and collision-resistant.
+By default, DocNode uses **lowercase ULIDs** for root node IDs and a compact **base64 Lamport Timestamp** for all other nodes. The compact IDs are 9 random characters and a monotonic clock — making them short and collision-resistant.
 
 ```ts
 const doc = new Doc({
@@ -45,13 +45,11 @@ import { type NodeIdGenerator } from "@docukit/docnode";
 | ------------- | ------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `generate`    | `() => string`            | Yes      | Produces a new ID string.                                                                                                              |
 | `validate`    | `(id: string) => boolean` | Yes      | Returns `true` if the given string is a valid ID. Used when creating a doc with a specific `id` and when importing via `Doc.fromJSON`. |
-| `extractTime` | `(id: string) => number`  | No       | Extracts the creation timestamp (ms) from an ID. Controls how non-root nodes are generated (see below).                                |
+| `extractTime` | `(id: string) => number`  | No       | If present, non-root nodes use the compact IDs (see below). Its result is not used.                                                    |
 
 ### With `extractTime`
 
-When `extractTime` is defined, only the **root node** uses `generate`. All other nodes use the optimized compact ID system, which derives a session offset from the root node's timestamp.
-
-This is the recommended approach when your ID format encodes a timestamp (e.g., ULID, UUID v7, etc.).
+When `extractTime` is defined, only the **root node** uses `generate`. All other nodes use the optimized compact ID system.
 
 ```ts
 import { ulid, decodeTime } from "ulid";

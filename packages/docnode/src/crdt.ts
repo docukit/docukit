@@ -609,12 +609,11 @@ const engine = {
   },
   text: crdtTexts,
   init: (doc: Doc) => {
-    const extractTime = doc["_idGen"].extractTime;
-    if (!extractTime)
+    if (!doc["_compactIds"])
       throw new Error(
         "A document of crdt() needs node ids of the form session.clock: give its nodeIdGenerator an extractTime.",
       );
-    const ids = new CrdtIds(doc, extractTime);
+    const ids = new CrdtIds();
     doc["_nodeIds"] = ids;
     doc["_crdt"] = new CrdtDoc(doc, ids);
   },
