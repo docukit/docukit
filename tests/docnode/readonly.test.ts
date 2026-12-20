@@ -22,7 +22,7 @@ import {
 describe("accessors & getters", () => {
   init(({ doc, root, node1, node2, node4 }) => {
     test("id", () => {
-      expect(node1.id.length).toBe(6); // can be greater than 6 in other conditions
+      expect(node1.id.length).toBe(9); // can be greater than 9 in other conditions
       expect(node1.id).toMatch(DOCNODE_ID());
       const ULID = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/;
       expect(root.id).toMatch(ULID);

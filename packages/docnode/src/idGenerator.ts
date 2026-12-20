@@ -172,7 +172,7 @@ export class NodeIds {
   renew() {
     // Absolute: a root clock ahead of this device would leave the time part empty.
     const milisecondsPassed = Math.abs(Date.now() - this._createdAt);
-    this._session = numberToBase64(milisecondsPassed) + randomStringBase64(3);
+    this._session = numberToBase64(milisecondsPassed) + randomStringBase64(6);
     this._clock = FIRST_CHAR;
     this._made = 0;
     this._index = this.register(this._session);
