@@ -51,7 +51,8 @@ import {
 } from "./idGenerator.js";
 import { ulid } from "ulid";
 import { UndoManager } from "./undoManager.js";
-import type { Letters, Splice } from "./text.js";
+import type { Letters } from "./text.js";
+import type { Splice } from "./textMethods.js";
 import type { ModeEngine } from "./mode.js";
 import type { CrdtDoc } from "./crdt.js";
 
