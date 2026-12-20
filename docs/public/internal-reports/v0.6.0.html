@@ -316,6 +316,18 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <section>
   <h2>Cost</h2>
+  <p>A session has two parts: the milliseconds since the document was created (more letters as the document gets older), then the random letters.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Document age</th><th>Milliseconds</th><th>Session before (3 random)</th><th>Session after (6 random)</th></tr></thead>
+    <tbody>
+      <tr><td>1 second</td><td>2 letters</td><td>5</td><td>8</td></tr>
+      <tr><td>1 hour</td><td>4 letters</td><td>7</td><td>10</td></tr>
+      <tr><td>1 day</td><td>5 letters</td><td>8</td><td>11</td></tr>
+      <tr><td><b>11 months: every benchmark here</b></td><td><b>6 letters</b></td><td><b>9</b></td><td><b>12</b></td></tr>
+      <tr><td>2.2 years</td><td>7 letters</td><td>10</td><td>13</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The benchmarks (Kevin and Lexical) create their document with a root id from Dec 10, 2025 and edit it 325–375 days later. For a new document each session would be 4 letters shorter, for a 1-day-old document 1 letter shorter.</p>
   <p>+3 B in each update that creates ids (nodes or letters), and +3 B per session in a stored document. An update that only changes values does not carry the session, so it does not change.</p>
   <p>Rows whose verdict against the best Yjs changes (<code>ordered()</code>, from the tables below):</p>
   <div class="scroll"><table>
