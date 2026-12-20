@@ -309,19 +309,19 @@ export function orderedServer(setup: (doc: Doc) => void, isCrdt = false) {
     const own = { ...config, ...options };
     return isCrdt ? { ...own, mode: crdt() } : own;
   };
-  // Without a server, the server's session is the oldest one too: what its
-  // setup made loses every tie, whatever the random part of the sessions.
-  const random = isCrdt ? sameRandom(0) : undefined;
+  // The server's session is the lowest one, and each replica's is after it:
+  // no replica gets the server's session, and without a server what its
+  // setup made loses every tie.
+  const random = sameRandom(0);
   const server = new Doc(configOf({}));
-  random?.mockRestore();
+  random.mockRestore();
   const log: Operations[] = [];
   server.forceCommit();
   log.push(...batchesOf(server, () => setup(server)));
   let replicas = 0;
   // Each replica's session is after the one of the replica made before it:
   // when two concurrent edits tie on their clocks, the one of the replica
-  // made later is the newer one (see `NodeIds.renew`), whatever the random
-  // part of the sessions.
+  // made later is the newer one.
   const replica = (options?: Partial<DocConfig>) => {
     const random = sameRandom(++replicas);
     try {
