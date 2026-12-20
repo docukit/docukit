@@ -86,11 +86,6 @@ details.ai, details.ai li, details.ai p { font-size: 13px; color: var(--muted); 
 .subjects button { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
 .subjects button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); border-color: var(--accent); }
 .subjects button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.sw { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--muted); }
-.sw span { margin-right: 4px; }
-.sw button { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
-.sw button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); border-color: var(--accent); }
-.sw button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 table.pct th, table.pct td { text-align: right; white-space: nowrap; }
 table.pct th:first-child, table.pct td:first-child { text-align: left; }
 table.pct th:nth-child(2), table.pct td:nth-child(2) { text-align: left; }
@@ -146,8 +141,6 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <header>
   <div class="eyebrow">DocNode · branch exp/docnode-clean-room · since Nov 24, 2026</div>
   <h1>DocNode from scratch</h1>
-  <div class="sw" role="group" aria-label="Session random part"><span>Session random part</span><button type="button" data-n="3" aria-pressed="true">3 characters (v0.5)</button><button type="button" data-n="6" aria-pressed="false">6 characters</button></div>
-  <p class="note">Session ids: 3 random characters (18 bits, v0.5) or 6 (36 bits; Yjs 13 has 32, Yjs 14 has 53). 6 changes only the DocNode byte cells of the current tables; times, prose and older views stay.</p>
   <nav class="tabs" role="tablist" aria-label="Tabs">
     <button role="tab" id="t0" aria-controls="p0">Intro</button>
     <button role="tab" id="t1" aria-controls="p1">1 · Tree</button>
@@ -319,9 +312,10 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <section>
   <h2>Where DocNode stands <span class="info" tabindex="0" role="button" aria-label="More information">i<span class="info-body" hidden><p><b>Kevin, N = 6000.</b> % against the best of Yjs 13.6.11 (the upstream one) and Yjs 14. Base adapter; in B2/B3 the DocNode time includes the rebase.</p><p><b>After</b> = #206 (<code>8422a58b</code>, Dec 7). <b>Before</b> = main <code>918f3ac0</code> (Dec 1). Full method: 2 warm-up passes and 30 + 30 rounds, with Yjs in the same ones; it wins or loses only if the whole margin is beyond ±2 %. Load and save = mean of up to 50 repetitions. Memory = the loaded document, with a clean heap. Measured with <code>benchmarks/kevin-fair</code>.</p></span></span></h2>
   <p class="note">% against the best of Yjs 13 and 14 · green wins, red loses, gray tie or not conclusive · dimmed = low relevance · hover to see values and margin.</p>
+  <p class="note"><b>6 random chars</b> (a view of each table with DocNode byte cells): session ids with 6 random characters (36 bits; Yjs 13 has 32, Yjs 14 has 53) instead of 3 (18 bits, v0.5). Only the DocNode byte cells change; times are not re-measured.</p>
   <p class="note">B1.8 and B1.9 are not comparable (Yjs stores the list in a single piece): the fair ones are G1.8 and G1.9.</p>
-<div class="subjects" role="group" aria-label="DocNode version"><button type="button" data-s="antes" aria-pressed="false">before milestone 1</button><button type="button" data-s="hoy" aria-pressed="true">after milestone 1</button></div>
-<div class="scroll cmp-t" data-s="hoy"><table class="pct"><thead><tr><th>Row</th><th>bytes per update<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>document<br><small>gzip</small><br><span class="pill hi">high</span></th><th>document<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>load<br><small>mean of up to 50 repetitions</small><br><span class="pill hi">high</span></th><th>memory<br><span class="pill mid">medium</span></th><th>time<br><span class="pill mid">medium</span></th><th>save<br><small>mean of up to 50 repetitions</small><br><span class="pill lo">low</span></th></tr></thead><tbody>
+<div class="subjects" role="group" aria-label="DocNode version"><button type="button" data-s="antes" aria-pressed="false">before milestone 1</button><button type="button" data-s="hoy" aria-pressed="true">after milestone 1</button><button type="button" data-s="hoy6" aria-pressed="false" title="Session ids with 6 random characters (36 bits) instead of 3 (18 bits). Only the DocNode byte cells change; times are not re-measured.">after milestone 1 · 6 random chars</button></div>
+<div class="scroll cmp-t" data-s="hoy" data-r6s="hoy6"><table class="pct"><thead><tr><th>Row</th><th>bytes per update<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>document<br><small>gzip</small><br><span class="pill hi">high</span></th><th>document<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>load<br><small>mean of up to 50 repetitions</small><br><span class="pill hi">high</span></th><th>memory<br><span class="pill mid">medium</span></th><th>time<br><span class="pill mid">medium</span></th><th>save<br><small>mean of up to 50 repetitions</small><br><span class="pill lo">low</span></th></tr></thead><tbody>
 <tr><td><b>B1.8</b> <span class="sub">add numbers at the end</span> <span class="pill lo">low</span></td><td data-r6="B1.8:u" class="pc bad dim" data-tip="DocNode 47.8 B · Yjs 13 31.2 B · Yjs 14 35.2 B · loses · exact" tabindex="0">+53 %</td><td data-r6="B1.8:g" class="pc good dim" data-tip="DocNode 24.2 KB · Yjs 13 29.7 KB · Yjs 14 29.7 KB · wins · exact" tabindex="0">−19 %</td><td data-r6="B1.8:r" class="pc good dim" data-tip="DocNode 32.1 KB · Yjs 13 35.6 KB · Yjs 14 35.6 KB · wins · exact" tabindex="0">−10.0 %</td><td class="pc bad dim" data-tip="DocNode 3.25 ms · Yjs 13 0.83 ms · Yjs 14 0.87 ms · loses · margin [+288 %, +298 %] · load once (shown only): +342 %" tabindex="0">+293 %</td><td class="pc bad dim" data-tip="DocNode 1.39 MB · Yjs 13 65.2 kB · Yjs 14 66.2 kB · loses · margin [+2,001 %, +2,068 %] · fragile (one round moves the result)" tabindex="0">+2,033 %</td><td class="pc good dim" data-tip="DocNode 30.89 ms · Yjs 13 91.97 ms · Yjs 14 102.91 ms · wins · margin [−67 %, −65 %]" tabindex="0">−66 %</td><td class="pc bad dim" data-tip="DocNode 0.31 ms · Yjs 13 0.15 ms · Yjs 14 0.15 ms · loses · margin [+100 %, +110 %] · save once (shown only): +111 %" tabindex="0">+105 %</td></tr>
 <tr><td><b>G1.8</b> <span class="sub">add numbers at the end, fair</span> <span class="pill lo">low</span></td><td data-r6="G1.8:u" class="pc bad dim" data-tip="DocNode 47.8 B · Yjs 13 XmlElement 41.6 B · Yjs 14 Node 45.6 B · loses · exact" tabindex="0">+15 %</td><td data-r6="G1.8:g" class="pc good dim" data-tip="DocNode 24.2 KB · Yjs 13 XmlElement 30.0 KB · Yjs 14 Node 30.0 KB · wins · exact" tabindex="0">−19 %</td><td data-r6="G1.8:r" class="pc good dim" data-tip="DocNode 32.1 KB · Yjs 13 XmlElement 83.7 KB · Yjs 14 Node 83.7 KB · wins · exact" tabindex="0">−62 %</td><td class="pc good dim" data-tip="DocNode 2.88 ms · Yjs 13 XmlElement 4.32 ms · Yjs 14 Node 5.67 ms · wins · margin [−35 %, −32 %] · load once (shown only): −20 %" tabindex="0">−33 %</td><td class="pc good dim" data-tip="DocNode 1.33 MB · Yjs 13 XmlElement 6.12 MB · Yjs 14 Node 7.79 MB · wins · margin [−79 %, −78 %]" tabindex="0">−78 %</td><td class="pc good dim" data-tip="DocNode 32.93 ms · Yjs 13 XmlElement 192.02 ms · Yjs 14 Node 215.21 ms · wins · margin [−83 %, −83 %]" tabindex="0">−83 %</td><td class="pc good dim" data-tip="DocNode 0.26 ms · Yjs 13 XmlElement 0.63 ms · Yjs 14 Node 0.83 ms · wins · margin [−60 %, −59 %] · save once (shown only): −35 %" tabindex="0">−59 %</td></tr>
 <tr><td><b>B1.9</b> <span class="sub">paste a list</span> <span class="pill lo">low</span></td><td data-r6="B1.9:u" class="pc bad dim" data-tip="DocNode 62,947.0 B · Yjs 13 35,635.0 B · Yjs 14 35,639.0 B · loses · exact" tabindex="0">+77 %</td><td data-r6="B1.9:g" class="pc good dim" data-tip="DocNode 24.2 KB · Yjs 13 29.7 KB · Yjs 14 29.7 KB · wins · exact" tabindex="0">−19 %</td><td data-r6="B1.9:r" class="pc good dim" data-tip="DocNode 32.1 KB · Yjs 13 35.6 KB · Yjs 14 35.6 KB · wins · exact" tabindex="0">−10.0 %</td><td class="pc bad dim" data-tip="DocNode 2.84 ms · Yjs 13 0.82 ms · Yjs 14 0.87 ms · loses · margin [+244 %, +252 %] · load once (shown only): +230 %" tabindex="0">+248 %</td><td class="pc bad dim" data-tip="DocNode 1.32 MB · Yjs 13 65.3 kB · Yjs 14 74.6 kB · loses · margin [+1,901 %, +1,983 %] · fragile (one round moves the result)" tabindex="0">+1,928 %</td><td class="pc nv dim" data-tip="DocNode 9.41 ms · Yjs 13 0.99 ms · Yjs 14 1.16 ms · no verdict · margin [+824 %, +884 %] · fragile (one round moves the result) · margin above ±5 points · ⚠ No verdict · margin ±30 points" tabindex="0">+854 % <span class="nvmark">⚠</span></td><td class="pc bad dim" data-tip="DocNode 0.23 ms · Yjs 13 0.14 ms · Yjs 14 0.15 ms · loses · margin [+57 %, +60 %] · save once (shown only): +77 %" tabindex="0">+59 %</td></tr>
@@ -378,12 +372,12 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <section>
   <h2>Real documents <span class="info" tabindex="0" role="button" aria-label="More information">i<span class="info-body" hidden><p>% against the best of Yjs 13 and 14 with the same structure: one <code>Y.XmlElement</code> (Yjs 13) or <code>Y.Node</code> (Yjs 14) per node, with its states as attributes; save and load with V2 updates, like Kevin's adapter. With DocNode ids (own ids such as ULID are not fair: Yjs does not store them).</p><p>main: 15 rounds × 2 runs (Nov 27), each process loads and saves 2 times before measuring; memory on a second load. Prototype: same run against #152, 10 rounds (Nov 29).</p></span></span></h2>
   <p class="note">The same document built in Yjs, one element per node. The Lexical documents are in tab 3.</p>
-<div class="subjects" role="group" aria-label="DocNode version"><button type="button" data-s="dantes" aria-pressed="false">before milestone 1</button><button type="button" data-s="ddespues" aria-pressed="true">after milestone 1</button></div>
+<div class="subjects" role="group" aria-label="DocNode version"><button type="button" data-s="dantes" aria-pressed="false">before milestone 1</button><button type="button" data-s="ddespues" aria-pressed="true">after milestone 1</button><button type="button" data-s="ddespues6" aria-pressed="false" title="Session ids with 6 random characters (36 bits) instead of 3 (18 bits). Only the DocNode byte cells change; times are not re-measured.">after milestone 1 · 6 random chars</button></div>
 <div class="scroll cmp-t" data-s="dantes" hidden><table class="pct"><thead><tr><th>Document</th><th>Relev.</th><th>document<br><small>gzip</small><br><span class="pill hi">high</span></th><th>document<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>load<br><span class="pill hi">high</span></th><th>memory<br><small>per node</small><br><span class="pill mid">medium</span></th><th>save<br><span class="pill lo">low</span></th></tr></thead><tbody>
 <tr><td><b>Fluski-style explorer</b> <span class="sub">2,003 nodes</span></td><td><span class="pill hi">high</span></td><td class="pc bad" data-tip="DocNode 13.3 KB · Yjs 13 12.1 KB · Yjs 14 12.1 KB · loses · exact" tabindex="0">+9.4 %</td><td class="pc bad" data-tip="DocNode 105.2 KB · Yjs 13 60.5 KB · Yjs 14 60.5 KB · loses · exact" tabindex="0">+74 %</td><td class="pc good" data-tip="DocNode 1.87 ms · Yjs 13 2.69 ms · Yjs 14 3.37 ms · wins · margin [−39 %, −24 %]" tabindex="0">−30 %</td><td class="pc good" data-tip="DocNode 211 B · Yjs 13 1090 B · Yjs 14 1366 B · wins · margin [−81 %, −81 %]" tabindex="0">−81 %</td><td class="pc good dim" data-tip="DocNode 0.47 ms · Yjs 13 0.90 ms · Yjs 14 1.66 ms · wins · margin [−54 %, −44 %]" tabindex="0">−48 %</td></tr>
 </tbody></table></div>
-<div class="scroll cmp-t" data-s="ddespues"><table class="pct"><thead><tr><th>Document</th><th>Relev.</th><th>document<br><small>gzip</small><br><span class="pill hi">high</span></th><th>document<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>load<br><span class="pill hi">high</span></th><th>memory<br><small>per node</small><br><span class="pill mid">medium</span></th><th>save<br><span class="pill lo">low</span></th></tr></thead><tbody>
-<tr><td><b>Fluski-style explorer</b> <span class="sub">2,003 nodes</span></td><td><span class="pill hi">high</span></td><td class="pc good" data-tip="DocNode 7.8 KB · Yjs 13 12.1 KB · Yjs 14 12.1 KB · wins · exact" tabindex="0">−36 %</td><td class="pc good" data-tip="DocNode 39.7 KB · Yjs 13 60.5 KB · Yjs 14 60.5 KB · wins · exact" tabindex="0">−34 %</td><td class="pc good" data-tip="DocNode 0.95 ms · Yjs 13 2.69 ms · Yjs 14 3.37 ms · wins · margin [−69 %, −61 %]" tabindex="0">−65 %</td><td class="pc good" data-tip="DocNode 201 B · Yjs 13 1090 B · Yjs 14 1366 B · wins · margin [−82 %, −81 %]" tabindex="0">−82 %</td><td class="pc good dim" data-tip="DocNode 0.18 ms · Yjs 13 0.90 ms · Yjs 14 1.66 ms · wins · margin [−83 %, −79 %]" tabindex="0">−80 %</td></tr>
+<div class="scroll cmp-t" data-s="ddespues" data-r6s="ddespues6"><table class="pct"><thead><tr><th>Document</th><th>Relev.</th><th>document<br><small>gzip</small><br><span class="pill hi">high</span></th><th>document<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>load<br><span class="pill hi">high</span></th><th>memory<br><small>per node</small><br><span class="pill mid">medium</span></th><th>save<br><span class="pill lo">low</span></th></tr></thead><tbody>
+<tr><td><b>Fluski-style explorer</b> <span class="sub">2,003 nodes</span></td><td><span class="pill hi">high</span></td><td data-r6="explorer:g" class="pc good" data-tip="DocNode 7.8 KB · Yjs 13 12.1 KB · Yjs 14 12.1 KB · wins · exact" tabindex="0">−36 %</td><td data-r6="explorer:r" class="pc good" data-tip="DocNode 39.7 KB · Yjs 13 60.5 KB · Yjs 14 60.5 KB · wins · exact" tabindex="0">−34 %</td><td class="pc good" data-tip="DocNode 0.95 ms · Yjs 13 2.69 ms · Yjs 14 3.37 ms · wins · margin [−69 %, −61 %]" tabindex="0">−65 %</td><td class="pc good" data-tip="DocNode 201 B · Yjs 13 1090 B · Yjs 14 1366 B · wins · margin [−82 %, −81 %]" tabindex="0">−82 %</td><td class="pc good dim" data-tip="DocNode 0.18 ms · Yjs 13 0.90 ms · Yjs 14 1.66 ms · wins · margin [−83 %, −79 %]" tabindex="0">−80 %</td></tr>
 </tbody></table></div>
 </section>
 <details>
@@ -503,7 +497,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <section>
   <h2>Where DocNode stands <span class="info" tabindex="0" role="button" aria-label="More information">i<span class="info-body" hidden><p><b>Rows (Kevin, N = 6000):</b> B4 = one person writes a real paper (260,000 edits, one replica). B1 = one person writes and another reads. B2 = two write at the same time. B3 = 465 clients at the same time.</p><p><b>Version:</b> #206 (<code>8422a58b</code>, Dec 7). Full method: 30 + 30 rounds with Yjs 13 and 14 in the same ones, exact bytes and sizes. Load and save = mean of up to 50 repetitions. Measured with <code>benchmarks/kevin-fair</code>.</p></span></span></h2>
   <p class="note">% against the best of Yjs 13 and 14 · green wins, red loses, gray tie or not conclusive · dimmed = low relevance. The tree rows are in tab 1.</p>
-  <div class="scroll"><table class="pct"><thead><tr><th>Row</th><th>bytes per update<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>document<br><small>gzip</small><br><span class="pill hi">high</span></th><th>document<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>load<br><small>mean of up to 50 repetitions</small><br><span class="pill hi">high</span></th><th>memory<br><span class="pill mid">medium</span></th><th>time<br><span class="pill mid">medium</span></th><th>save<br><small>mean of up to 50 repetitions</small><br><span class="pill lo">low</span></th></tr></thead><tbody>
+  <div class="subjects" role="group" aria-label="Session random part"><button type="button" data-s="m2" aria-pressed="true">v0.5 · 3 random chars</button><button type="button" data-s="m26" aria-pressed="false" title="Session ids with 6 random characters (36 bits) instead of 3 (18 bits). Only the DocNode byte cells change; times are not re-measured.">6 random chars</button></div>
+  <div class="scroll cmp-t" data-s="m2" data-r6s="m26"><table class="pct"><thead><tr><th>Row</th><th>bytes per update<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>document<br><small>gzip</small><br><span class="pill hi">high</span></th><th>document<br><small>uncompressed</small><br><span class="pill hi">high</span></th><th>load<br><small>mean of up to 50 repetitions</small><br><span class="pill hi">high</span></th><th>memory<br><span class="pill mid">medium</span></th><th>time<br><span class="pill mid">medium</span></th><th>save<br><small>mean of up to 50 repetitions</small><br><span class="pill lo">low</span></th></tr></thead><tbody>
 <tr><td><b>B4</b> <span class="sub">edit a real paper (260,000 edits)</span> <span class="pill hi">high</span></td><td data-r6="B4:u" class="pc good" data-tip="DocNode 25.9 B · Yjs 13 29.1 B · Yjs 14 32.1 B · wins · exact" tabindex="0">−11 %</td><td data-r6="B4:g" class="pc good" data-tip="DocNode 43.2 KB · Yjs 13 68.8 KB · Yjs 14 68.8 KB · wins · exact" tabindex="0">−37 %</td><td data-r6="B4:r" class="pc good" data-tip="DocNode 132.5 KB · Yjs 13 159.9 KB · Yjs 14 159.9 KB · wins · exact" tabindex="0">−17 %</td><td class="pc good" data-tip="DocNode 0.49 ms · Yjs 13 5.58 ms · Yjs 14 6.89 ms · wins · margin [−92 %, −91 %] · load once (shown only): −85 %" tabindex="0">−91 %</td><td class="pc good" data-tip="DocNode 653.8 kB · Yjs 13 3.14 MB · Yjs 14 3.60 MB · wins · margin [−81 %, −77 %] · low precision" tabindex="0">−79 %</td><td class="pc good" data-tip="DocNode 552.98 ms · Yjs 13 1,964.39 ms · Yjs 14 7,589.42 ms · wins · margin [−72 %, −72 %]" tabindex="0">−72 %</td><td class="pc good dim" data-tip="DocNode 0.38 ms · Yjs 13 0.79 ms · Yjs 14 0.95 ms · wins · margin [−54 %, −48 %] · low precision · save once (shown only): −21 %" tabindex="0">−52 %</td></tr>
 <tr><td><b>B1.1</b> <span class="sub">type at the end</span> <span class="pill mid">medium</span></td><td data-r6="B1.1:u" class="pc good" data-tip="DocNode 23.3 B · Yjs 13 26.3 B · Yjs 14 30.3 B · wins · exact" tabindex="0">−11 %</td><td data-r6="B1.1:g" class="pc eq" data-tip="DocNode 3.7 KB · Yjs 13 3.7 KB · Yjs 14 3.7 KB · tie · exact" tabindex="0">+0.9 %</td><td data-r6="B1.1:r" class="pc eq" data-tip="DocNode 6.1 KB · Yjs 13 6.0 KB · Yjs 14 6.0 KB · tie · exact" tabindex="0">+0.6 %</td><td class="na" data-tip="DocNode 0.02 ms · no verdict: both means under 0.1 ms" tabindex="0">—</td><td class="pc bad" data-tip="DocNode 23.3 kB · Yjs 13 18.2 kB · Yjs 14 24.5 kB · loses · margin [+23 %, +30 %]" tabindex="0">+28 %</td><td class="pc good" data-tip="DocNode 26.77 ms · Yjs 13 78.15 ms · Yjs 14 90.80 ms · wins · margin [−67 %, −65 %]" tabindex="0">−66 %</td><td class="na" data-tip="DocNode 0.01 ms · no verdict: both means under 0.1 ms" tabindex="0">—</td></tr>
 <tr><td><b>B1.2</b> <span class="sub">paste a text</span> <span class="pill mid">medium</span></td><td data-r6="B1.2:u" class="pc eq" data-tip="DocNode 6,023.0 B · Yjs 13 6,030.0 B · Yjs 14 6,034.0 B · tie · exact" tabindex="0">−0.1 %</td><td data-r6="B1.2:g" class="pc eq" data-tip="DocNode 3.7 KB · Yjs 13 3.7 KB · Yjs 14 3.7 KB · tie · exact" tabindex="0">+0.9 %</td><td data-r6="B1.2:r" class="pc eq" data-tip="DocNode 6.1 KB · Yjs 13 6.0 KB · Yjs 14 6.0 KB · tie · exact" tabindex="0">+0.6 %</td><td class="na" data-tip="DocNode 0.02 ms · no verdict: both means under 0.1 ms" tabindex="0">—</td><td class="pc good" data-tip="DocNode 13.9 kB · Yjs 13 18.8 kB · Yjs 14 17.7 kB · wins · margin [−21 %, −21 %]" tabindex="0">−21 %</td><td class="pc good" data-tip="DocNode 0.07 ms · Yjs 13 0.11 ms · Yjs 14 0.10 ms · wins · margin [−36 %, −27 %] · low precision" tabindex="0">−31 %</td><td class="na" data-tip="DocNode 0.01 ms · no verdict: both means under 0.1 ms" tabindex="0">—</td></tr>
@@ -592,7 +587,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   <h2>DocNode against <code>@lexical/y</code></h2>
   <p><b>"Gerard"</b>: it is on Gerard's page. <b>"Us"</b>: we added it in DocNode. Open a row to see what it is.</p>
   <h3>What counts: here we cannot lose</h3>
-  <div class="scroll"><table class="exp">
+  <div class="subjects" data-t="lex1" role="group" aria-label="Session random part"><button type="button" data-s="lex1" aria-pressed="true">v0.5 · 3 random chars</button><button type="button" data-s="lex16" aria-pressed="false" title="Session ids with 6 random characters (36 bits) instead of 3 (18 bits). Only the DocNode byte cells change; times are not re-measured.">6 random chars</button></div>
+  <div class="scroll cmp-t" data-t="lex1" data-s="lex1" data-r6s="lex16"><table class="exp">
     <thead><tr><th>What</th><th>Where it comes from</th><th>main (before)</th><th>DocNode</th><th><code>@lexical/y</code></th><th></th></tr></thead>
     <tbody><tr class="grp"><th colspan="6">Two people edit at the same time: does what both wanted stay?</th></tr></tbody>
     <tbody class="x"><tr><td><button class="tw" aria-expanded="false">Races (21)</button></td><td>Gerard</td><td>4</td><td><b>20</b></td><td>19</td><td class="pc good">wins</td></tr>
@@ -633,7 +629,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   <details>
   <summary>What we look at, but does not decide</summary>
   <div class="inner">
-  <div class="scroll"><table class="exp">
+  <div class="subjects" data-t="lex2" role="group" aria-label="Session random part"><button type="button" data-s="lex2" aria-pressed="true">v0.5 · 3 random chars</button><button type="button" data-s="lex26" aria-pressed="false" title="Session ids with 6 random characters (36 bits) instead of 3 (18 bits). Only the DocNode byte cells change; times are not re-measured.">6 random chars</button></div>
+  <div class="scroll cmp-t" data-t="lex2" data-s="lex2" data-r6s="lex26"><table class="exp">
     <thead><tr><th>What</th><th>Where it comes from</th><th>main (before)</th><th>DocNode</th><th><code>@lexical/y</code></th><th></th></tr></thead>
     <tbody><tr class="grp"><th colspan="6">Subjective cases: there is more than one reasonable answer, or they are very rare</th></tr></tbody>
     <tbody class="x"><tr><td><button class="tw" aria-expanded="false">Subjective races (5)</button></td><td>Gerard</td><td>3</td><td>4</td><td>3</td><td class="pc eq"></td></tr>
@@ -754,6 +751,87 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 </div>
 </div>
 
+<!-- 6 random chars: the DocNode byte cells with 6 random characters in the session of each id. k: [bytes with 6, best Yjs] per row and column (u = bytes per update, g = document gzip, r = document uncompressed). l: the Lexical rows, [raw, gzip] with 6, and @lexical/y as printed in the row. Measured on main with the size tests of tests/docnode/benchmarks/kevin and tests/docnode-lexical/benchmarks. Each table marked data-r6s gets a copy with these values; the marks are decided again from the numbers. -->
+<script type="application/json" id="r6-data">
+{"k":{
+"B1.8":{"u":[50.79,31.2],"g":[24211,29713],"r":[32092,35636]},
+"G1.8":{"u":[50.79,41.6],"g":[24211,30002],"r":[32092,83654]},
+"B1.9":{"u":[62950,35635.0],"g":[24211,29713],"r":[32092,35636]},
+"G1.9":{"u":[62950,83653.0],"g":[24211,30002],"r":[32092,83654]},
+"B1.10":{"u":[52.79,31.23],"g":[24210,29727],"r":[32094,35646]},
+"B1.11":{"u":[58.66,32.99],"g":[36533,51911],"r":[49586,59213]},
+"B3.1":{"u":[45.28,31.93],"g":[39,14099],"r":[19,32216]},
+"B3.2":{"u":[73.28,55.25],"g":[67,14200.0],"r":[47,32239]},
+"B3.3":{"u":[5094,5081.97],"g":[67,14200.0],"r":[6177,36836]},
+"B3.4":{"u":[40.28,34.23],"g":[13290,11608],"r":[22095,26586]},
+"B4":{"u":[28.89,29.12],"g":[43229,68754],"r":[132521,159929]},
+"B1.1":{"u":[26.31,26.29],"g":[3708,3673.95],"r":[6070,6031]},
+"B1.2":{"u":[6026,6030.0],"g":[3708,3673.95],"r":[6070,6031]},
+"B1.3":{"u":[30.31,26.28],"g":[3723,3693.45],"r":[6083,6037.75]},
+"B1.4":{"u":[34.17,28.0],"g":[16511,26466],"r":[23530,29602]},
+"B1.5":{"u":[37.01,34.88],"g":[51581,62746],"r":[82695,87493]},
+"B1.6":{"u":[3026.5,3025.5],"g":[31,56.18],"r":[11,35.78]},
+"B1.7":{"u":[31.66,29.76],"g":[6059,24204],"r":[8660,32939]},
+"B2.1":{"u":[4066,4062.3],"g":[7407,7382],"r":[12190,12152]},
+"B2.2":{"u":[54777.33,21981.7],"g":[32903,52593.4],"r":[47923,65900.0]},
+"B2.3":{"u":[63386.67,59549.7],"g":[104033,127000.0],"r":[164964,178783.15]},
+"B2.4":{"u":[134487.33,93035.3],"g":[105952,186948],"r":[170442,279300.0]},
+"B3.5":{"u":[29.28,31.25],"g":[12193,11945],"r":[17480,24306]},
+"explorer":{"g":[7804,12110],"r":[39703,60500]}
+},"l":{
+"keystroke":{"f":"bb","dn":[29,8.4],"ly":[28,11],"note":"@lexical/y is 28 / 11 B in the run shown on this page; in main's CI test it is 35 / 11.2 B, and DocNode wins both."},
+"session":{"f":"kk","dn":[379.68,91.54],"ly":[358,100]},
+"stored":{"f":"kk","dn":[2498.1,575.73],"ly":[2582,669]},
+"after":{"f":"kk","dn":[407.003,147.004],"ly":[894,271]},
+"march":{"f":"kb","dn":[11.366,4727],"ly":[11.8,5583]},
+"move":{"f":"b","dn":[38],"ly":[303]},
+"pastes":{"f":"kb","dn":[11.373,4734],"ly":[14.3,6425]}
+}}
+</script>
+<script>
+(() => {
+  const data = JSON.parse(document.getElementById('r6-data').textContent);
+  const num = (n, d) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const pct = (p) => `${p > 0.05 ? '+' : p < -0.05 ? '−' : ''}${num(Math.abs(p), Math.abs(p) < 10 ? 1 : 0)} %`;
+  const exact = (p) => (p < -2 ? ['wins', 'good'] : p > 2 ? ['loses', 'bad'] : ['tie', 'eq']);
+  const bytes = (c, v) => (c === 'u' ? `${num(v, 1)} B` : v >= 1000 ? `${num(v / 1000, 1)} KB` : `${num(v, 0)} B`);
+  const lexText = {
+    bb: ([r, g]) => `${num(r, 0)} / ${num(g, 0)} B`,
+    kk: ([r, g]) => `${num(r, 0)} / ${num(g, 0)} KB`,
+    kb: ([k, b]) => `${num(k, 1)} KB / ${num(b, 0)} B`,
+    b: ([r]) => `${num(r, 0)} B`,
+  };
+  const cols = ['raw', 'gzip'];
+  const six = (root) => {
+    for (const td of root.querySelectorAll('td[data-r6]')) {
+      const [id, c] = td.dataset.r6.split(':');
+      const [dn, best] = data.k[id][c];
+      const p = (dn / best - 1) * 100, [w, cl] = exact(p);
+      td.dataset.tip = td.dataset.tip.replace(/^DocNode .*? · /, `DocNode ${bytes(c, dn)} · `).replace(/· (wins|loses|tie) · exact$/, `· ${w} · exact`);
+      td.textContent = pct(p);
+      td.className = td.className.replace(/\b(good|bad|eq)\b/, cl);
+    }
+    for (const tr of root.querySelectorAll('tr[data-r6l]')) {
+      const d = data.l[tr.dataset.r6l], dn = tr.children[3], v = tr.children[5];
+      const win = d.dn.map((x, i) => x < d.ly[i]);
+      const all = win.every(Boolean);
+      const text = lexText[d.f](d.dn);
+      dn.innerHTML = dn.innerHTML.startsWith('<b>') && all ? `<b>${text}</b>` : text;
+      v.textContent = all ? 'wins' : win.some(Boolean) ? `loses ${cols.filter((_, i) => !win[i]).join(' and ')}` : 'loses';
+      v.className = `pc ${all ? 'good' : 'bad'}`;
+      if (d.note) { v.dataset.tip = d.note; v.tabIndex = 0; }
+    }
+  };
+  for (const src of document.querySelectorAll('[data-r6s]')) {
+    const copy = src.cloneNode(true);
+    copy.dataset.s = src.dataset.r6s;
+    copy.removeAttribute('data-r6s');
+    copy.hidden = true;
+    src.after(copy);
+    six(copy);
+  }
+})();
+</script>
 <script>
 (() => {
   const tabs = [...document.querySelectorAll('[role="tab"]')];
@@ -779,9 +857,9 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   try { saved = localStorage.getItem('pestana'); } catch {}
   show(tabs.some((t) => t.id === saved) ? saved : 't0');
   document.querySelectorAll('.subjects button').forEach((b) => b.addEventListener('click', () => {
-    const section = b.closest('section');
-    section.querySelectorAll('.subjects button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-    section.querySelectorAll('.cmp-t').forEach((d) => { d.hidden = d.dataset.s !== b.dataset.s; });
+    const section = b.closest('section'), g = b.closest('.subjects');
+    g.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    section.querySelectorAll('.cmp-t').forEach((d) => { if ((d.dataset.t ?? '') === (g.dataset.t ?? '')) d.hidden = d.dataset.s !== b.dataset.s; });
   }));
   const setOpen = (b, open) => { b.classList.toggle('open', open); b.querySelector('button.tw').setAttribute('aria-expanded', String(open)); };
   document.querySelectorAll('table.exp tbody.x').forEach((b) => b.rows[0].addEventListener('click', (e) => { if (!e.target.closest('a, .info')) setOpen(b, !b.classList.contains('open')); }));
@@ -805,89 +883,6 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   document.addEventListener('focusin', (e) => { const td = e.target.closest?.('.info, td[data-tip]'); td ? showTip(td) : hideTip(); });
   document.addEventListener('click', (e) => { const td = e.target.closest?.('.info, td[data-tip]'); td ? showTip(td) : hideTip(); });
   addEventListener('scroll', hideTip, true);
-})();
-</script>
-
-<!-- Session random part: DocNode values with 6 random characters. k: [bytes with 6, best Yjs] per row and column (u = bytes per update, g = document gzip, r = document uncompressed). l: the Lexical rows, [raw, gzip] with 6, and @lexical/y as printed in the row. Measured on main with the size tests of tests/docnode/benchmarks/kevin and tests/docnode-lexical/benchmarks. -->
-<script type="application/json" id="r6-data">
-{"k":{
-"B1.8":{"u":[50.79,31.2],"g":[24211,29713],"r":[32092,35636]},
-"G1.8":{"u":[50.79,41.6],"g":[24211,30002],"r":[32092,83654]},
-"B1.9":{"u":[62950,35635.0],"g":[24211,29713],"r":[32092,35636]},
-"G1.9":{"u":[62950,83653.0],"g":[24211,30002],"r":[32092,83654]},
-"B1.10":{"u":[52.79,31.23],"g":[24210,29727],"r":[32094,35646]},
-"B1.11":{"u":[58.66,32.99],"g":[36533,51911],"r":[49586,59213]},
-"B3.1":{"u":[45.28,31.93],"g":[39,14099],"r":[19,32216]},
-"B3.2":{"u":[73.28,55.25],"g":[67,14200.0],"r":[47,32239]},
-"B3.3":{"u":[5094,5081.97],"g":[67,14200.0],"r":[6177,36836]},
-"B3.4":{"u":[40.28,34.23],"g":[13290,11608],"r":[22095,26586]},
-"B4":{"u":[28.89,29.12],"g":[43229,68754],"r":[132521,159929]},
-"B1.1":{"u":[26.31,26.29],"g":[3708,3673.95],"r":[6070,6031]},
-"B1.2":{"u":[6026,6030.0],"g":[3708,3673.95],"r":[6070,6031]},
-"B1.3":{"u":[30.31,26.28],"g":[3723,3693.45],"r":[6083,6037.75]},
-"B1.4":{"u":[34.17,28.0],"g":[16511,26466],"r":[23530,29602]},
-"B1.5":{"u":[37.01,34.88],"g":[51581,62746],"r":[82695,87493]},
-"B1.6":{"u":[3026.5,3025.5],"g":[31,56.18],"r":[11,35.78]},
-"B1.7":{"u":[31.66,29.76],"g":[6059,24204],"r":[8660,32939]},
-"B2.1":{"u":[4066,4062.3],"g":[7407,7382],"r":[12190,12152]},
-"B2.2":{"u":[54777.33,21981.7],"g":[32903,52593.4],"r":[47923,65900.0]},
-"B2.3":{"u":[63386.67,59549.7],"g":[104033,127000.0],"r":[164964,178783.15]},
-"B2.4":{"u":[134487.33,93035.3],"g":[105952,186948],"r":[170442,279300.0]},
-"B3.5":{"u":[29.28,31.25],"g":[12193,11945],"r":[17480,24306]}
-},"l":{
-"keystroke":{"f":"bb","dn":[29,8.4],"ly":[28,11],"note":"@lexical/y is 28 / 11 B in the run shown on this page; in main's CI test it is 35 / 11.2 B, and DocNode wins both."},
-"session":{"f":"kk","dn":[379.68,91.54],"ly":[358,100]},
-"stored":{"f":"kk","dn":[2498.1,575.73],"ly":[2582,669]},
-"after":{"f":"kk","dn":[407.003,147.004],"ly":[894,271]},
-"march":{"f":"kb","dn":[11.366,4727],"ly":[11.8,5583]},
-"move":{"f":"b","dn":[38],"ly":[303]},
-"pastes":{"f":"kb","dn":[11.373,4734],"ly":[14.3,6425]}
-}}
-</script>
-<script>
-(() => {
-  const data = JSON.parse(document.getElementById('r6-data').textContent);
-  const num = (n, d) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
-  const pct = (p) => `${p > 0.05 ? '+' : p < -0.05 ? '−' : ''}${num(Math.abs(p), Math.abs(p) < 10 ? 1 : 0)} %`;
-  const exact = (p) => (p < -2 ? ['wins', 'good'] : p > 2 ? ['loses', 'bad'] : ['tie', 'eq']);
-  const bytes = (c, v) => (c === 'u' ? `${num(v, 1)} B` : v >= 1000 ? `${num(v / 1000, 1)} KB` : `${num(v, 0)} B`);
-  const lexText = {
-    bb: ([r, g]) => `${num(r, 0)} / ${num(g, 0)} B`,
-    kk: ([r, g]) => `${num(r, 0)} / ${num(g, 0)} KB`,
-    kb: ([k, b]) => `${num(k, 1)} KB / ${num(b, 0)} B`,
-    b: ([r]) => `${num(r, 0)} B`,
-  };
-  const cols = ['raw', 'gzip'];
-  const kevin = [...document.querySelectorAll('td[data-r6]')].map((td) => ({ td, tip: td.dataset.tip, text: td.textContent, cls: td.className }));
-  const lexical = [...document.querySelectorAll('tr[data-r6l]')].map((tr) => ({ tr, dn: tr.children[3], v: tr.children[5], html: tr.children[3].innerHTML, text: tr.children[5].textContent, cls: tr.children[5].className }));
-  const set = (six) => {
-    for (const k of kevin) {
-      if (!six) { k.td.dataset.tip = k.tip; k.td.textContent = k.text; k.td.className = k.cls; continue; }
-      const [id, c] = k.td.dataset.r6.split(':');
-      const [dn, best] = data.k[id][c];
-      const p = (dn / best - 1) * 100, [w, cl] = exact(p);
-      k.td.dataset.tip = k.tip.replace(/^DocNode .*? · /, `DocNode ${bytes(c, dn)} · `).replace(/· (wins|loses|tie) · exact$/, `· ${w} · exact`);
-      k.td.textContent = pct(p);
-      k.td.className = k.cls.replace(/\b(good|bad|eq)\b/, cl);
-    }
-    for (const r of lexical) {
-      r.v.removeAttribute('data-tip'); r.v.removeAttribute('tabindex');
-      if (!six) { r.dn.innerHTML = r.html; r.v.textContent = r.text; r.v.className = r.cls; continue; }
-      const d = data.l[r.tr.dataset.r6l];
-      const win = d.dn.map((x, i) => x < d.ly[i]);
-      const all = win.every(Boolean);
-      const text = lexText[d.f](d.dn);
-      r.dn.innerHTML = r.html.startsWith('<b>') && all ? `<b>${text}</b>` : text;
-      r.v.textContent = all ? 'wins' : win.some(Boolean) ? `loses ${cols.filter((_, i) => !win[i]).join(' and ')}` : 'loses';
-      r.v.className = `pc ${all ? 'good' : 'bad'}`;
-      if (d.note) { r.v.dataset.tip = d.note; r.v.tabIndex = 0; }
-    }
-  };
-  const buttons = [...document.querySelectorAll('.sw button')];
-  buttons.forEach((b) => b.addEventListener('click', () => {
-    buttons.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-    set(b.dataset.n === '6');
-  }));
 })();
 </script>
 
