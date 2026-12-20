@@ -1,4 +1,3 @@
-import type { Doc } from "./main.js";
 import { ownId } from "./utils.js";
 
 // RFC 4648 §5 alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
