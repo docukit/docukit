@@ -1,0 +1,363 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>v0.6.0 (crdt, longer ids)</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column; tables with their own scroll; the AI part collapsed at the end. */
+:root {
+  --bg: #f5f7f6;
+  --surface: #ffffff;
+  --fg: #17211d;
+  --muted: #5a6a63;
+  --line: #d9e1dd;
+  --accent: #23705a;
+  --accent-soft: #e2f1eb;
+  --hi: #1d5c2e; --hi-bg: #dff1e3;
+  --mid: #8a5a00; --mid-bg: #fbf1dc;
+  --lo: #6b7470; --lo-bg: #eceeed;
+  --bad: #a23a2a; --bad-bg: #f8e3df;
+  --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #101614; --surface: #17201d; --fg: #e3ebe7; --muted: #93a49c; --line: #2a3632;
+    --accent: #6fd0b0; --accent-soft: #1a332b;
+    --hi: #9ad8a8; --hi-bg: #1c3524; --mid: #e3b55c; --mid-bg: #2e2512; --lo: #a3aca8; --lo-bg: #242c29; --bad: #f08a78; --bad-bg: #3a1f1a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #101614; --surface: #17201d; --fg: #e3ebe7; --muted: #93a49c; --line: #2a3632;
+  --accent: #6fd0b0; --accent-soft: #1a332b;
+  --hi: #9ad8a8; --hi-bg: #1c3524; --mid: #e3b55c; --mid-bg: #2e2512; --lo: #a3aca8; --lo-bg: #242c29; --bad: #f08a78; --bad-bg: #3a1f1a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 15px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 32px 64px;
+}
+.wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+header { display: flex; flex-direction: column; gap: 8px; }
+.eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+h1, h2, h3 { font-family: var(--font-display); margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
+h1 { font-size: clamp(28px, 4vw, 38px); line-height: 1.1; }
+h2 { font-size: 21px; }
+h3 { font-size: 15.5px; margin-top: 4px; }
+p { margin: 0; max-width: 74ch; }
+a { color: var(--accent); text-underline-offset: 2px; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+section { display: flex; flex-direction: column; gap: 12px; }
+.note { font-size: 13.5px; color: var(--muted); max-width: 84ch; }
+ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; max-width: 84ch; }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+thead th { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+tbody tr:last-child td { border-bottom: 0; }
+td:first-child { white-space: nowrap; }
+.pill { display: inline-block; font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.pill.hi { color: var(--hi); background: var(--hi-bg); }
+.pill.mid { color: var(--mid); background: var(--mid-bg); }
+.pill.lo { color: var(--lo); background: var(--lo-bg); }
+code { font-family: var(--font-mono); font-size: 0.9em; }
+pre.ex { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; font-family: var(--font-mono); font-size: 13px; line-height: 1.6; }
+pre.ex .lb { color: var(--muted); }
+pre.ex .k { color: var(--accent); font-weight: 600; }
+details { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 10px 14px; }
+details > summary { cursor: pointer; font-weight: 500; font-size: 14px; color: var(--accent); }
+details[open] > summary { margin-bottom: 10px; }
+details.ai { border-style: dashed; background: transparent; }
+details.ai > summary { color: var(--muted); font-weight: 400; font-size: 13px; }
+details.ai, details.ai li, details.ai p { font-size: 13px; color: var(--muted); }
+.inner { display: flex; flex-direction: column; gap: 10px; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.tabs button { font: inherit; font-size: 14.5px; font-weight: 500; color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; cursor: pointer; }
+.tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.page { display: flex; flex-direction: column; gap: 32px; }
+.subjects { display: flex; gap: 6px; flex-wrap: wrap; }
+.subjects button { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+.subjects button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); border-color: var(--accent); }
+.subjects button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+table.pct th, table.pct td { text-align: right; white-space: nowrap; }
+table.pct th:first-child, table.pct td:first-child { text-align: left; }
+table.pct th:nth-child(2), table.pct td:nth-child(2) { text-align: left; }
+table.pct .sub { color: var(--muted); font-size: 12.5px; }
+td.pc { font-family: var(--font-mono); font-size: 13px; font-weight: 500; }
+td.pc.good { color: var(--hi); background: var(--hi-bg); }
+td.pc.bad { color: var(--bad); background: var(--bad-bg); }
+td.pc.eq { color: var(--muted); }
+td.pc.dim { opacity: .45; }
+td[data-tip] { cursor: help; }
+.info { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 4px; border: 1px solid var(--muted); border-radius: 50%; color: var(--muted); font: 600 11px/1 var(--font-mono); font-style: normal; cursor: help; vertical-align: middle; }
+.info:hover, .info:focus-visible { color: var(--fg); border-color: var(--fg); outline: none; }
+.tip p { margin: 0 0 6px; } .tip p:last-child { margin: 0; }
+.tip table { font-size: 11px; border-collapse: collapse; margin-top: 4px; } .tip td, .tip th { padding: 2px 4px; border-top: 1px solid rgba(127,127,127,.4); text-align: left; }
+.tip code { font-size: 11px; color: inherit; background: transparent; }
+.tip .scroll, .tip table, .tip thead, .tip tbody, .tip tr, .tip th, .tip td { color: inherit !important; background: transparent !important; border-color: rgba(127,127,127,.45) !important; box-shadow: none !important; }
+.tip th { font-weight: 600; }
+.tip { position: fixed; z-index: 10; max-width: min(420px, calc(100vw - 32px)); max-height: 70vh; overflow: hidden; background: var(--fg); color: var(--bg); font-size: 12px; line-height: 1.4; padding: 6px 10px; border-radius: 8px; pointer-events: none; box-shadow: 0 4px 16px rgba(0,0,0,.2); }
+td.na { color: var(--muted); text-align: right; }
+table.ops code { white-space: nowrap; }
+table.ops tr.op td { border-top: 2px solid var(--line); }
+table.ops tr.op b { white-space: normal; }
+table.ops tr.fmt td { color: var(--muted); font-size: 13px; padding-block: 5px; }
+#p3 td.pc, #p7 td.pc { font-family: inherit; }
+table.exp tbody + tbody > tr:first-child > * { border-top: 1px solid var(--line); }
+table.exp tr.more { display: none; }
+table.exp tbody.open tr.more { display: table-row; }
+table.exp tbody.x > tr:first-child { cursor: pointer; }
+table.exp tbody.x > tr:first-child:hover > td { background: var(--accent-soft); }
+table.exp button.tw { font: inherit; color: inherit; background: none; border: 0; padding: 0 0 0 1.2em; text-indent: -1.2em; text-align: left; cursor: pointer; white-space: normal; }
+table.ops.exp button.tw { white-space: nowrap; }
+table.exp button.tw::before { content: "▸"; display: inline-block; width: 1.2em; text-indent: 0; color: var(--accent); }
+table.exp tbody.open button.tw::before { content: "▾"; }
+table.exp button.tw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+table.exp tr.grp > th { text-align: left; font-size: 13px; font-weight: 600; color: var(--muted); padding: 14px 12px 6px; }
+table.exp tr.more.why td { white-space: normal; color: var(--muted); font-size: 13.5px; padding-left: calc(12px + 1.1em); }
+.rule { border: 2px solid var(--accent); border-radius: 10px; background: var(--accent-soft); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.rule p { margin: 0; }
+.allx { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; align-self: flex-start; }
+.allx:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pill.bad { color: var(--bad); background: var(--bad-bg); }
+table.lev th:nth-child(2), table.lev td:nth-child(2) { text-align: right; }
+table.ops.flat tr.grp > th { text-align: left; font-size: 13px; font-weight: 600; padding: 14px 12px 6px; }
+table.ops.flat td:nth-child(4) { min-width: 200px; }
+table.ops.flat td:nth-child(5) { min-width: 130px; }
+table.prs td, table.prs th { padding-block: 5px; }
+table.prs .ck { text-align: center; white-space: nowrap; }
+.nvmark { font-size: 11px; color: var(--muted); }
+h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
+</style>
+
+<div class="wrap">
+<header>
+  <div class="eyebrow">DocNode · stack #243 (#241, #242, #245) · Dec 20, 2026</div>
+  <h1>v0.6.0 (crdt, longer ids)</h1>
+  <nav class="tabs" role="tablist" aria-label="Tabs">
+    <button role="tab" id="t0" aria-controls="p0"><code>crdt()</code></button>
+    <button role="tab" id="t1" aria-controls="p1">Longer ids</button>
+  </nav>
+</header>
+
+<!-- ============================== CRDT ============================== -->
+<div class="page" role="tabpanel" id="p0" aria-labelledby="t0">
+<section>
+  <h2>Goal</h2>
+  <ul>
+    <li><code>new Doc({ ...config, mode: crdt() })</code>: batches can arrive in any order and more than once, with or without a server, and everyone ends with the same document. <code>mode: ordered()</code> is v0.5 as it was. An app downloads only its mode.</li>
+    <li>Only the 7 operations of v0.5, made to give the same result in any order.</li>
+    <li>Ahead of Yjs 13 and 14 in the important rows. Convergence is not negotiable.</li>
+  </ul>
+  <p class="note">PRs: <a href="https://github.com/docukit/docukit/pull/241">#241</a> (<code>ordered()</code>), <a href="https://github.com/docukit/docukit/pull/242">#242</a> (<code>crdt()</code>), <a href="https://github.com/docukit/docukit/pull/245">#245</a> (6 random characters). Stack #243, drafts.</p>
+</section>
+
+<section>
+  <h2>Does everyone end with the same document?</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Check</th><th>Histories</th><th>Failures</th></tr></thead>
+    <tbody>
+      <tr><td>Every history of 3 edits, 2–3 people, every order, duplicates, early arrival</td><td>459,125</td><td class="pc good">0</td></tr>
+      <tr><td>Random trees edited at the same time</td><td>50,000</td><td class="pc good">0</td></tr>
+      <tr><td>Random edits, with edits cancelled halfway</td><td>50,000</td><td class="pc good">0</td></tr>
+      <tr><td>Concurrent edits of text and paragraphs</td><td>50,000</td><td class="pc good">0</td></tr>
+      <tr><td>Engine vs a separate model of the rules</td><td>50,000</td><td class="pc good">0</td></tr>
+      <tr><td>Random letter moves with undo and redo</td><td>50,000</td><td class="pc bad">1 (not a divergence)</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Nothing here is a formal proof. "Same" means every replica saves byte-equal JSON. Measured at 99da1c67, before the 6 random characters. The one failure is seed 2905: one person, undo ×3 then redo ×3, and a moved letter comes back in the wrong place ("azxybc" instead of "axyzbc"). Everyone agrees on the wrong result.</p>
+</section>
+
+<section>
+  <h2>Sizes, Lexical</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Row</th><th>Unit, raw / gzip</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>Yjs 14</th><th>Yjs 13</th></tr></thead>
+    <tbody>
+      <tr><td>Sent per key, 2,000 letters</td><td>B</td><td>31 / 9</td><td class="pc eq">31 / 8.95</td><td>37 / 12.85</td><td>30 / 12.35</td></tr>
+      <tr><td>Move a paragraph, sent</td><td>B</td><td>38 / 14.6</td><td class="pc good">62 / 20.3</td><td>317 / 111.8</td><td>559 / 156</td></tr>
+      <tr><td>Stored, 10,000 paragraphs</td><td>KB</td><td>2,558 / 589.5</td><td class="pc good">2,558 / 589.6</td><td>2,643 / 685.4</td><td>5,404 / 1,277</td></tr>
+      <tr><td>Session of 10,000 edits, sent</td><td>KB</td><td>388.8 / 93.7</td><td class="pc bad">394.4 / 97.7</td><td>365.7 / 102.1</td><td>839.0 / 264.4</td></tr>
+      <tr><td>Stored after the session</td><td>KB</td><td>360.0 / 136.1</td><td class="pc good">411.2 / 162.8</td><td>674.3 / 224.9</td><td>1,058 / 332.4</td></tr>
+      <tr><td>March document, stored</td><td>KB</td><td>11.64 / 4.23</td><td class="pc good">11.65 / 4.24</td><td>13.89 / 5.19</td><td>34.94 / 9.33</td></tr>
+      <tr><td>March after 25 paste-and-replace</td><td>KB</td><td>11.65 / 4.24</td><td class="pc good">55.8 / 5.40</td><td>74.0 / 18.2</td><td>60.3 / 18.6</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Green: <code>crdt()</code> beats both Yjs in raw and gzip. Red: it loses raw (the session: +7.8 % against Yjs 14; gzip still wins). Grey: it loses raw by 1 B to Yjs 13 and wins gzip. Without a server a deleted item keeps its place, as in Yjs; each paste-and-replace of the March document leaves about 1.8 KB raw, 0.05 KB gzip.</p>
+</section>
+
+<section>
+  <h2>Sizes, Kevin</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Row</th><th>Unit, raw / gzip</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>Yjs 14</th><th>Yjs 13</th></tr></thead>
+    <tbody>
+      <tr><td>B4, stored</td><td>KB</td><td>132.5 / 43.2</td><td class="pc good">154.9 / 58.2</td><td>159.9 / 68.8</td><td>159.9 / 68.8</td></tr>
+      <tr><td>B4, bytes per update</td><td>B</td><td>28.89</td><td class="pc good">25.03</td><td>32.12</td><td>29.12</td></tr>
+      <tr><td>B1.3, stored</td><td>B</td><td>6,083 / 3,723</td><td class="pc eq">6,154 / 3,753</td><td>6,044 / 3,710</td><td>6,041 / 3,699</td></tr>
+      <tr><td>B1.6, stored (empty text after 6,000 deletes)</td><td>B</td><td>11 / 31</td><td class="pc bad">85 / 93</td><td>44 / 67</td><td>38 / 59</td></tr>
+    </tbody>
+  </table></div>
+  <details>
+    <summary>Every Kevin row: <code>crdt()</code> against the best Yjs (30 wins, 20 losses, 13 ties)</summary>
+    <div class="scroll"><table>
+      <thead><tr><th>Row</th><th>Bytes per update</th><th>Stored raw</th><th>Stored gzip</th><th>Best Yjs (same 3)</th></tr></thead>
+      <tbody>
+<tr><td>B1.1</td><td class="pc good">26.31 <span class="sub">−3.6 %</span></td><td class="pc eq">6,083 <span class="sub">+0.9 %</span></td><td class="pc eq">3,723 <span class="sub">+1.1 %</span></td><td class="sub">27.29 / 6,031 / 3,681</td></tr>
+<tr><td>B1.2</td><td class="pc eq">6,026 <span class="sub">−0.1 %</span></td><td class="pc eq">6,083 <span class="sub">+0.9 %</span></td><td class="pc eq">3,723 <span class="sub">+1.1 %</span></td><td class="sub">6,031 / 6,031 / 3,681</td></tr>
+<tr><td>B1.3</td><td class="pc bad">30.31 <span class="sub">+11 %</span></td><td class="pc eq">6,154 <span class="sub">+1.9 %</span></td><td class="pc eq">3,753 <span class="sub">+1.5 %</span></td><td class="sub">27.29 / 6,041 / 3,699</td></tr>
+<tr><td>B1.4</td><td class="pc bad">31.84 <span class="sub">+9.7 %</span></td><td class="pc good">26,263 <span class="sub">−11 %</span></td><td class="pc good">17,945 <span class="sub">−32 %</span></td><td class="sub">29.02 / 29,602 / 26,466</td></tr>
+<tr><td>B1.5</td><td class="pc eq">36.21 <span class="sub">+0.9 %</span></td><td class="pc good">84,083 <span class="sub">−3.9 %</span></td><td class="pc good">52,480 <span class="sub">−16 %</span></td><td class="sub">35.87 / 87,493 / 62,746</td></tr>
+<tr><td>B1.6</td><td class="pc eq">3,026 <span class="sub">0.0 %</span></td><td class="pc bad">85 <span class="sub">+124 %</span></td><td class="pc bad">93 <span class="sub">+58 %</span></td><td class="sub">3,026 / 38 / 59</td></tr>
+<tr><td>B1.7</td><td class="pc bad">38.66 <span class="sub">+26 %</span></td><td class="pc good">25,459 <span class="sub">−23 %</span></td><td class="pc good">17,171 <span class="sub">−29 %</span></td><td class="sub">30.78 / 32,939 / 24,204</td></tr>
+<tr><td>B1.8</td><td class="pc bad">50.79 <span class="sub">+58 %</span></td><td class="pc good">32,111 <span class="sub">−9.9 %</span></td><td class="pc good">24,234 <span class="sub">−18 %</span></td><td class="sub">32.23 / 35,636 / 29,713</td></tr>
+<tr><td>B1.9</td><td class="pc bad">62,950 <span class="sub">+77 %</span></td><td class="pc good">32,111 <span class="sub">−9.9 %</span></td><td class="pc good">24,234 <span class="sub">−18 %</span></td><td class="sub">35,636 / 35,636 / 29,713</td></tr>
+<tr><td>B1.10</td><td class="pc bad">52.79 <span class="sub">+64 %</span></td><td class="pc good">32,169 <span class="sub">−9.8 %</span></td><td class="pc good">24,260 <span class="sub">−18 %</span></td><td class="sub">32.23 / 35,646 / 29,727</td></tr>
+<tr><td>B1.11</td><td class="pc bad">55.08 <span class="sub">+62 %</span></td><td class="pc bad">67,719 <span class="sub">+14 %</span></td><td class="pc good">48,382 <span class="sub">−6.8 %</span></td><td class="sub">33.96 / 59,213 / 51,911</td></tr>
+<tr><td>B2.1</td><td class="pc eq">4,067 <span class="sub">+0.1 %</span></td><td class="pc eq">12,248 <span class="sub">+0.8 %</span></td><td class="pc eq">7,445 <span class="sub">+0.9 %</span></td><td class="sub">4,063 / 12,152 / 7,382</td></tr>
+<tr><td>B2.2</td><td class="pc bad">46,856 <span class="sub">+111 %</span></td><td class="pc good">53,354 <span class="sub">−20 %</span></td><td class="pc good">35,665 <span class="sub">−32 %</span></td><td class="sub">22,180 / 66,512 / 52,647</td></tr>
+<tr><td>B2.3</td><td class="pc bad">61,033 <span class="sub">+2.3 %</span></td><td class="pc good">167,663 <span class="sub">−6.4 %</span></td><td class="pc good">105,531 <span class="sub">−17 %</span></td><td class="sub">59,665 / 179,140 / 127,060</td></tr>
+<tr><td>B2.4</td><td class="pc bad">135,181 <span class="sub">+45 %</span></td><td class="pc good">209,902 <span class="sub">−25 %</span></td><td class="pc good">131,501 <span class="sub">−30 %</span></td><td class="sub">93,105 / 279,476 / 186,948</td></tr>
+<tr><td>B3.1</td><td class="pc bad">59.28 <span class="sub">+86 %</span></td><td class="pc good">21,180 <span class="sub">−34 %</span></td><td class="pc good">11,851 <span class="sub">−16 %</span></td><td class="sub">31.93 / 32,216 / 14,099</td></tr>
+<tr><td>B3.2</td><td class="pc bad">87.28 <span class="sub">+58 %</span></td><td class="pc good">21,208 <span class="sub">−34 %</span></td><td class="pc good">11,880 <span class="sub">−16 %</span></td><td class="sub">55.25 / 32,239 / 14,135</td></tr>
+<tr><td>B3.3</td><td class="pc eq">5,108 <span class="sub">+0.5 %</span></td><td class="pc good">27,338 <span class="sub">−26 %</span></td><td class="pc good">11,905 <span class="sub">−16 %</span></td><td class="sub">5,082 / 36,836 / 14,138</td></tr>
+<tr><td>B3.4</td><td class="pc bad">40.28 <span class="sub">+18 %</span></td><td class="pc bad">35,255 <span class="sub">+33 %</span></td><td class="pc bad">18,783 <span class="sub">+62 %</span></td><td class="sub">34.25 / 26,586 / 11,608</td></tr>
+<tr><td>B3.5</td><td class="pc good">29.28 <span class="sub">−6.3 %</span></td><td class="pc bad">26,225 <span class="sub">+7.9 %</span></td><td class="pc bad">14,411 <span class="sub">+21 %</span></td><td class="sub">31.25 / 24,306 / 11,945</td></tr>
+<tr><td>B4</td><td class="pc good">25.03 <span class="sub">−14 %</span></td><td class="pc good">154,850 <span class="sub">−3.2 %</span></td><td class="pc good">58,196 <span class="sub">−15 %</span></td><td class="sub">29.12 / 159,929 / 68,754</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">±2 % is a tie. Yjs as saved in the repo for CI. Most losses are bytes per update in tree rows, which <code>ordered()</code> also loses: each <code>crdt()</code> batch carries its stamp.</p>
+  </details>
+</section>
+
+<section>
+  <h2>Speed</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Row (ms)</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>Yjs 14</th><th>Yjs 13</th><th><code>crdt()</code> vs Yjs 14</th></tr></thead>
+    <tbody>
+      <tr><td>Keystroke p50, 1,000 paragraphs</td><td>0.07</td><td>0.06</td><td>0.10</td><td>0.66</td><td class="pc good">−40 %</td></tr>
+      <tr><td>Keystroke p50, 10,000 paragraphs, opened from storage</td><td>0.57</td><td>0.58</td><td>0.60</td><td>6.82</td><td class="pc eq">no verdict</td></tr>
+      <tr><td>Load 10,000 paragraphs</td><td>43.1</td><td>52.8</td><td>60.0</td><td>214</td><td class="pc eq">no verdict</td></tr>
+      <tr><td>Load the March document</td><td>0.47</td><td>0.58</td><td>0.82</td><td>1.15</td><td class="pc good">−29 %</td></tr>
+      <tr><td>Save after the session</td><td>1.73</td><td>5.93</td><td>22.5</td><td>49.7</td><td class="pc good">−74 %</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note"><code>benchmarks/lexical-fair</code>, 11 rounds, a verdict only when the 95 % intervals do not overlap. The machine was somewhat busy (load 3.4–5.0); the intervals stayed narrow.</p>
+</section>
+
+<section>
+  <h2>Bundle</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>min + gzip</th><th><code>ordered()</code></th><th><code>crdt()</code></th></tr></thead>
+    <tbody>
+      <tr><td><code>Doc</code> + mode + <code>text()</code></td><td>23.6 kB</td><td>44.8 kB</td></tr>
+      <tr><td><code>Doc</code> + mode</td><td>19.2 kB</td><td>42.6 kB</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">esbuild, gzip level 9, <code>ulid</code> included. v0.5.0 was 23.3 kB with <code>text()</code>. For reference (Dec 18): Yjs 14 45.0 kB, Yjs 13 28.7 kB.</p>
+</section>
+
+<section>
+  <h2>Open</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>What</th><th>State</th></tr></thead>
+    <tbody>
+      <tr><td>Redo, seed 2905</td><td>A moved letter comes back in the wrong place after undo and redo of copies. Fix to choose: copies keep the rank of their origin (format change, <code>crdt()</code> is not released) or a heuristic of about 60 lines.</td></tr>
+      <tr><td><code>mergeOperations</code></td><td>Writes one new stamp for two batches; in <code>crdt()</code> a replica that saw the first drops the second. To decide: one merge per mode.</td></tr>
+      <tr><td>Bundle of <code>ordered()</code></td><td>+0.3 kB with <code>text()</code> against v0.5.0, +0.9 kB without. Changes <code>ordered()</code>, so it needs a yes.</td></tr>
+      <tr><td>March residue</td><td>Each paste-and-replace leaves 1.8 KB raw; the Dec 18 prototype left 0.6 KB. Not investigated.</td></tr>
+      <tr><td>B1.6, B1.3, the session raw</td><td>Lost against Yjs (see the tables).</td></tr>
+      <tr><td>Slow rows</td><td>B1.8, B1.10 and B1.11 take 6–7 s each in <code>crdt()</code> (0.06–0.23 s in <code>ordered()</code>), close to the 8 s limit of a test file.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+</div>
+
+<!-- ============================== LONGER IDS ============================== -->
+<div class="page" role="tabpanel" id="p1" aria-labelledby="t1" hidden>
+<section>
+  <h2>Decision</h2>
+  <p>Every session id gets <b>6 random characters (36 bits)</b> instead of 3 (18 bits), in both modes. A session is the milliseconds since the root was created, then the random characters. <a href="https://github.com/docukit/docukit/pull/245">#245</a>.</p>
+  <p>Two replicas with the same session write the same ids. Then operations are lost and replicas can end with different documents, in <code>ordered()</code> and in <code>crdt()</code>. DocNode cannot see it happen: it keeps no log of operations.</p>
+</section>
+
+<section>
+  <h2>Chance that two clients share a session</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Clients that start in the same millisecond</th><th>3 characters</th><th>6 characters</th></tr></thead>
+    <tbody>
+      <tr><td>100</td><td class="pc bad">1.9 %</td><td class="pc good">7.2 × 10⁻⁸</td></tr>
+      <tr><td>1,000</td><td class="pc bad">85 %</td><td class="pc good">7.3 × 10⁻⁶</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The worst case. Clients that start at different times are safer: spread over 1 second the milliseconds add about 10 bits, over 1 hour about 22.</p>
+</section>
+
+<section>
+  <h2>What the others do</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Library</th><th>Random id</th><th>When two clients get the same id</th></tr></thead>
+    <tbody>
+      <tr><td>DocNode v0.6</td><td>36 bits + milliseconds</td><td>Takes a new session when it sees its own in a remote update. What was already written is not protected.</td></tr>
+      <tr><td>Yjs 13</td><td>32 bits</td><td>The same. Its FAQ says the document can be "permanently corrupted".</td></tr>
+      <tr><td>Yjs 14</td><td>53 bits</td><td>The same.</td></tr>
+      <tr><td>Loro</td><td>64 bits</td><td>Refuses the import: it keeps every operation.</td></tr>
+      <tr><td>Automerge</td><td>128 bits</td><td>Finds it with the hashes of its changes.</td></tr>
+      <tr><td>diamond-types</td><td>a name the app chooses</td><td>Its docs say the replicas diverge.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>Cost</h2>
+  <p>+3 B in each update that creates ids (nodes or letters), and +3 B per session in a stored document. An update that only changes values does not carry the session, so it does not change.</p>
+  <p>Rows whose verdict against the best Yjs changes (<code>ordered()</code>, exact bytes; Yjs as saved in the repo for CI):</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Row</th><th>Best Yjs</th><th>3 characters</th><th>6 characters</th></tr></thead>
+    <tbody>
+      <tr><td>B4, bytes per update</td><td>29.12</td><td class="pc good">25.89 (−11 %)</td><td class="pc eq">28.89 (−0.8 %)</td></tr>
+      <tr><td>B1.5, bytes per update</td><td>35.87</td><td class="pc good">34.01 (−5.2 %)</td><td class="pc bad">37.01 (+3.2 %)</td></tr>
+      <tr><td>B1.7, bytes per update</td><td>30.78</td><td class="pc good">28.66 (−6.9 %)</td><td class="pc bad">31.66 (+2.9 %)</td></tr>
+      <tr><td>B1.3, bytes per update</td><td>27.29</td><td class="pc eq">27.31 (+0.1 %)</td><td class="pc bad">30.31 (+11 %)</td></tr>
+      <tr><td>B3.4, stored gzip (1,540 sessions)</td><td>11,608</td><td class="pc good">9,544 (−18 %)</td><td class="pc bad">13,290 (+14 %)</td></tr>
+      <tr><td>B3.5, stored gzip (1,540 sessions)</td><td>11,945</td><td class="pc good">8,449 (−29 %)</td><td class="pc bad">12,193 (+2.1 %)</td></tr>
+      <tr><td>Lexical, 10,000-edit session, sent raw</td><td>365,683</td><td class="pc good">358,810 (−1.9 %)</td><td class="pc bad">388,795 (+6.3 %)</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Every other row keeps its verdict. Random characters do not compress, so B3.4 and B3.5 grow almost as much gzip as raw. The v0.5.0 report has a "6 random chars" view in each table with all the cells; some of its Yjs numbers are older than the repo's.</p>
+</section>
+</div>
+
+</div>
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const show = (id) => {
+    for (const t of tabs) {
+      const on = t.id === id;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    }
+    try { localStorage.setItem('tab-v0.6.0', id); } catch {}
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(t.id));
+    t.addEventListener('keydown', (e) => {
+      const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!d) return;
+      const n = tabs[(i + d + tabs.length) % tabs.length];
+      show(n.id); n.focus();
+    });
+  });
+  let saved = null;
+  try { saved = localStorage.getItem('tab-v0.6.0'); } catch {}
+  show(tabs.some((t) => t.id === saved) ? saved : 't0');
+})();
+</script>
+</body></html>
