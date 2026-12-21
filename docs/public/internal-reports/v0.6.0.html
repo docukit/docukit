@@ -180,7 +180,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>10</td><td><a href="https://github.com/docukit/docukit/pull/252">#252</a></td><td><code>ordered()</code> throws on a document of <code>crdt()</code> (it lost its links without a word). A document of <code>crdt()</code> is stored the same after a load.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
 <tr><td>11</td><td><a href="https://github.com/docukit/docukit/pull/253">#253</a></td><td><code>crdt()</code>: new nodes no longer take quadratic time. 6,000 changes of others: 13 s → 0.04 s.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
 <tr><td>12</td><td><a href="https://github.com/docukit/docukit/pull/254">#254</a></td><td><code>crdt()</code>: shorter links of deleted nodes. March after 25 pastes: 55.8 → 34.9 KB.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>13</td><td>—</td><td><code>crdt()</code>: undo and redo by one person must give back every earlier state. Today an undo can lose letters and a redo can leave a node in its old place.</td><td>#248</td><td><b>in progress, blocks the release</b></td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>13</td><td><a href="https://github.com/docukit/docukit/pull/255">#255</a></td><td><code>crdt()</code>: undo and redo by one person give back every earlier state (they could lose letters or leave a node in its old place). Random edits: 121 failures in 12,000 histories → 0 in 60,000. Bundle +0.6 kB.</td><td>#248</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
 <tr><td>14</td><td>—</td><td>Release 0.6.0 (<code>/release</code>).</td><td>all</td><td>last</td><td class="ck"></td><td class="ck"></td></tr>
     </tbody>
   </table></div>
@@ -213,7 +213,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     </ul>
     <p><b>Depends on</b></p>
     <ul>
-      <li>#246 to #254: only #245 (#247 and #248 only #242). Any two of them merge without conflicts (checked with <code>git merge-tree</code>).</li>
+      <li>#246 to #254: only #245 (#247 and #248 only #242). #255: #248. Any two of them merge without conflicts (checked with <code>git merge-tree</code>).</li>
     </ul>
   </div>
 </details>
@@ -344,7 +344,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
       <tr><td><code>mergeOperations</code></td><td>Writes one new stamp for two batches; in <code>crdt()</code> a replica that saw the first drops the second, and the values of the second count as older. Internal since <a href="https://github.com/docukit/docukit/pull/249">#249</a>; the plan for a joined batch is in its comment.</td></tr>
       <tr><td>March residue</td><td>Each paste left 1.8 KB raw; 0.97 KB with <a href="https://github.com/docukit/docukit/pull/254">#254</a>. The Dec 18 prototype left less, but it did not converge (seed 19730).</td></tr>
       <tr><td>B1.6, stored</td><td>Lost against Yjs (see the tables).</td></tr>
-      <tr><td>Slow rows</td><td>B1.8, B1.10 and B1.11 took 7–8.5 s; under 0.5 s with <a href="https://github.com/docukit/docukit/pull/253">#253</a>. The tables of this tab are from before #253 and #254.</td></tr>
+      <tr><td>Slow rows</td><td>B1.8, B1.10 and B1.11 took 7–8.5 s; under 0.5 s with <a href="https://github.com/docukit/docukit/pull/253">#253</a>. The tables of this tab are from before #253, #254 and #255.</td></tr>
     </tbody>
   </table></div>
 </section>
