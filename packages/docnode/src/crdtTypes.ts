@@ -22,9 +22,7 @@ import type { Json } from "./types.js";
  * start of the text `parent`. A new letter typed after `prev` names the one
  * after it too, `next`, which only a replica with a server would read.
  * Letters with a `life` over 0 were deleted, and come back where their marks
- * are: they need none of the three. Letters that an undo or a redo copies
- * (see `copy` in `crdtHidden.ts`) name in `copyOf` the letter that their
- * first one copies: they rank as those among the letters at their place.
+ * are: they need none of the three.
  */
 export type CrdtInsertLetters = [
   operation: 7,
@@ -35,7 +33,6 @@ export type CrdtInsertLetters = [
     | [parent: TextRef, prev: string | 0, next: 0]
     | [parent: TextRef, prev: 0, next: string | 0],
   life: number,
-  copyOf?: string,
 ];
 
 /**
@@ -80,11 +77,21 @@ export type CrdtMoveLetters = [
   stamp: string,
 ];
 
-/** A row of letters of `crdt()`. */
+/**
+ * The lives that the values of a batch were set in (see `crdtNodes.ts`), of
+ * its nodes that are not in life 0: a value does nothing in a later one.
+ */
+export type CrdtValueLives = [
+  operation: 3,
+  lives: [node: string, life: number][],
+];
+
+/** A row that only `crdt()` has. */
 export type CrdtLetterRow =
   | CrdtInsertLetters
   | CrdtDeleteLetters
-  | CrdtMoveLetters;
+  | CrdtMoveLetters
+  | CrdtValueLives;
 
 /** An operation of `crdt()`, as the document records it. */
 export type CrdtOperation =
@@ -104,6 +111,15 @@ export type LinkRow = readonly (TextRefRow | NodeRef)[];
 
 /** The rows of `crdt()` that `ordered()` does not have (see `crdtWire.ts`). */
 export type CrdtRow =
+  /** Nodes that come back, and which life it is. */
+  | readonly [
+      op: 0,
+      life: number,
+      nodes: readonly (readonly [node: NodeRef, type: string])[],
+    ]
+  | readonly [op: 1, start: NodeRef, end?: NodeRef, life?: number]
+  /** The lives of the values of the state patch: `node, life, …`. */
+  | readonly [op: 3, ...lives: NodeRef[]]
   | readonly [op: 5, start: NodeRef, end?: NodeRef, life?: number]
   | readonly [op: 6, links: readonly LinkRow[], stamp?: NodeRef]
   /** A move with one link, and its stamp not left out only if it is "". */
@@ -120,18 +136,13 @@ export type CrdtRow =
 /**
  * What the letters of the texts hang from (see "Links" in `crdtText.ts`),
  * where the order of the letters does not say it: a row for each run, and
- * the texts of the links that go to another one if they are cut. And the
- * letters that the copies of an undo or a redo copy (see `Run.copyOf`): for
- * each run that has them, how many runs after the one before it, and its
- * letter (the index of its session plus 1, and its clock from the run's).
- * `hidden` is `0` if there are copies but no hidden texts.
+ * the texts of the links that go to another one if they are cut.
  */
 export type StoredLinks = [
   rows: string,
   texts?: TextRef[],
   lives?: string,
-  hidden?: StoredHidden | 0,
-  copies?: string,
+  hidden?: StoredHidden,
 ];
 
 /**
@@ -162,7 +173,10 @@ export type StoredHidden = [columns: string, keys: string[], texts?: string[]];
  * - `ghosts`: the type and values of each ghost, in the order of its rows.
  * - `stamps` and `keys`: the stamps of values set after their node's insert:
  *   the node's id (the root as session 0), the index of the key in `keys`,
- *   and the stamp.
+ *   the tick of the stamp from the node's clock, its session plus 1, and 0.
+ *   And the lives of the nodes that came back (see `crdtNodes.ts`): the same,
+ *   with the life at the end, and the stamp of what gave it (session 0 if the
+ *   node is deleted).
  * - `pending`: the batches that wait.
  */
 export type JsonNodeLinks = [

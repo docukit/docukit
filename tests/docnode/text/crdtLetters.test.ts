@@ -107,9 +107,9 @@ describe("crdt(), a deleted node appended again", () => {
     ]);
   });
 
-  // Out of the document, a node is the app's: A appends it with the letters
-  // it had, as a new one. "a" stays where B took it.
-  test("is a new one with its letters as the app has them", () => {
+  // A appends the node it deleted with the letters it had. "a" stays where B
+  // took it: no letter is twice.
+  test("has its letters again, but the ones that others took", () => {
     let deleted: DocNode | undefined;
     const texts = exchangeRounds(
       (doc) => {
@@ -131,7 +131,7 @@ describe("crdt(), a deleted node appended again", () => {
       ],
       [(a) => a.root.append(deleted!), () => undefined],
     );
-    expect(texts).toStrictEqual(["a", "abc"]);
+    expect(texts).toStrictEqual(["a", "bc"]);
   });
 });
 
@@ -402,6 +402,8 @@ describe("crdt(), an undo puts letters back as they were", () => {
       },
     );
     expect(textsOf(a)).toStrictEqual(textsOf(b));
-    expect(textsOf(a)).toStrictEqual(["", "", "", "", "dez", "c"]);
+    // The box of A comes back with what B made in it, and "de" to its
+    // paragraph, which B deleted and appended again.
+    expect(textsOf(a)).toStrictEqual(["", "", "", "cdefg", "", "", "cdez"]);
   });
 });

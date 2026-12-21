@@ -124,7 +124,7 @@ function authorAndReplica(random: Random, isCrdt: boolean) {
  * Six steps of random moves and changes, then every undo gives the first
  * texts and every redo the last ones, with the replica equal all along.
  */
-function undoAndRedo(seed: number, isCrdt: boolean) {
+function undoAndRedo(seed: number, isCrdt: boolean, isExported = false) {
   const random = randomOf(seed);
   const { author, expectEqual } = authorAndReplica(random, isCrdt);
   const values = () => textsOf(author).map((text) => text.get());
@@ -136,6 +136,9 @@ function undoAndRedo(seed: number, isCrdt: boolean) {
     author.forceCommit();
     states.push(values());
   }
+  // The history keeps the steps as batches.
+  if (isExported)
+    author.undoManager.importHistory(author.undoManager.exportHistory());
   while (author.undoManager.canUndo()) {
     author.undoManager.undo();
     expectEqual();
@@ -195,16 +198,16 @@ describe.each([
       },
     );
 
-    // A redo moves letters into a copy of their node (it was undone): they
-    // keep their place among the letters that the copy made.
-    test("a redo of a move into a copy of its node (seed 16870)", () => {
+    // A redo moves letters into their node, which came back (its insert was
+    // undone): they keep their place among the letters that came with it.
+    test("a redo of a move into a node that came back (seed 16870)", () => {
       undoAndRedo(16870, isCrdt);
     });
 
-    // A redo moves letters into a copy of their node, made two redos before:
+    // A redo moves letters into a node that came back two redos before:
     // the move keeps its place among the letters typed with it, which come
     // back with their own ids.
-    test("a redo of a move into a node made again (seed 2905)", () => {
+    test("a redo of a move into a node back for longer (seed 2905)", () => {
       undoAndRedo(2905, isCrdt);
     });
 
@@ -212,6 +215,7 @@ describe.each([
     // `keepMove` keeps is left of it.
     test("an undo of a move with nothing left to move (seed 20970)", () => {
       undoAndRedo(20970, isCrdt);
+      undoAndRedo(20970, isCrdt, true);
     });
   },
 );

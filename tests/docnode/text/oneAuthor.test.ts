@@ -18,13 +18,13 @@ import {
 
 // One person alone edits a document, then undoes everything and redoes
 // everything. Each step must give back exactly the state recorded there: the
-// same nodes and letters, in the same order and places. Ids can be new in
-// `crdt()`: there a deleted node never comes back, an undo makes a copy of it.
+// same nodes, with their ids, and the same letters, in the same order and
+// places.
 
 type Random = ReturnType<typeof randomBelow>;
 type Step = (doc: Doc) => void;
 
-/** All that a person sees of `node`: its type, its values and its children. */
+/** `node` as it is: its id, its type, its values and its children. */
 function seen(node: DocNode): unknown[] {
   const values = node.is(Paragraph)
     ? [node.state.body.get(), node.state.bold.get(), node.state.title.get()]
@@ -35,7 +35,7 @@ function seen(node: DocNode): unknown[] {
         : [];
   const children: unknown[] = [];
   node.children().forEach((child) => children.push(seen(child)));
-  return [node.type, ...values, children];
+  return [node.id, node.type, ...values, children];
 }
 
 /** An empty document whose root has a text, with undo. */
@@ -298,9 +298,11 @@ function edit(doc: Doc, random: Random) {
     const length = 1 + random(source.length - start);
     const left = target === source ? source.length - length : target.length;
     source.moveTo(start, length, target, random(left + 1));
-  } else if (kind < 5 || nodes.length === 0) {
+  } else if (kind < 5) {
     const text = pick(texts);
     text.insert(random(text.length + 1), "xyz".slice(random(3)));
+  } else if (nodes.length === 0) {
+    doc.root.append(newNode(doc, random));
   } else if (kind < 7 && full.length > 0) {
     const text = pick(full);
     const start = random(text.length);

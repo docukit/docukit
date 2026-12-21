@@ -152,8 +152,8 @@ describe("crdt()", () => {
     expect(b).toStrictEqual(a);
   });
 
-  // An undo of a delete puts back copies of the nodes; later undos and redos
-  // move the copies, and what hung from the nodes they copy.
+  // An undo of a delete puts back the nodes where they were; later undos and
+  // redos move them, and what hangs from them.
   test.each<[string, ((doc: Doc) => void)[]]>([
     [
       "a range deleted, then a node moved",
@@ -273,7 +273,7 @@ describe("crdt()", () => {
         },
       ],
     ],
-  ])("undo and redo of copies: %s", (_, edits) => {
+  ])("undo and redo of nodes that come back: %s", (_, edits) => {
     const { seen, expected } = undoneAndRedone(edits);
     expect(seen).toStrictEqual(expected);
   });
@@ -1368,8 +1368,8 @@ describe("crdt(), an undo", () => {
     });
     exchange([a, byB], [b, byA]);
     exchange([a, edit(b, (doc) => doc.undoManager.undo())]);
-    // The letters that A joined went into the node that B deleted.
-    expect(texts(a)).toStrictEqual(["", "bef"]);
+    // The letters that A joined are in the node that B brought back.
+    expect(texts(a)).toStrictEqual(["", "bcdefabcdef"]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 
@@ -1526,7 +1526,7 @@ describe("crdt(), a node that others deleted, inserted again", () => {
     return { edit, author, other, third, node, moved, deleted };
   };
 
-  test("is a new one: what others change in the old one stays there", () => {
+  test("has the values that the app has: what others set before is dropped", () => {
     const { edit, author, other, third, node, moved, deleted } =
       hiddenAndBack();
     const bold = edit(third, (doc) => byText(doc, "a").state.bold.set(true));
