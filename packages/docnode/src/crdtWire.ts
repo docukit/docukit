@@ -61,15 +61,22 @@ import {
 // | Nº | Operation      | What it carries                |
 // | -- | -------------- | ------------------------------ |
 // |  0 | insert nodes   | nodes, parent, prev, next      |
-// |  1 | delete nodes   | start, end                     |
+// |  1 | delete nodes   | start, end, life               |
 // |  2 | move nodes     | start, end, parent, prev, next |
 // |  3 | set state      | node, key, value, …            |
 // |  4 | insert letters | letters, parent, prev, next    |
 // |  5 | delete letters | start, end, life               |
 // |  6 | move letters   | links, stamp                   |
 //
-// The rows of nodes and the state patch are as in `wire.ts`. The others:
+// The rows of nodes and the state patch are as in `wire.ts`, but for nodes
+// that came back (see "Nodes" in `crdtNodes.ts`). The others:
 //
+// - Nodes that come back (an undo) say which life it is, not where: they are
+//   where they were. `[0, life, nodes]`, with `nodes` as `[node, type]`: their
+//   values are in the state patch, and their letters in rows of their own.
+// - Deletes of nodes (`1`) name the life that they end, if it is not 0. So
+//   does the state patch, for its nodes that were there before the batch: a
+//   row before it, `[3, node, life, ...]`.
 // - An insert of letters is a string row, as in `wire.ts`. New letters after
 //   `prev` write it, and the letter after them, `next` (`0` the end):
 //   `"prev^next|text"` leaves it out if it is the letter made right after
@@ -104,6 +111,13 @@ import {
 //   the head's letter alone `[head]`.
 
 /**
+ * Whether `op` moves nothing: what an undo keeps of a move whose letters all
+ * moved again since. It is only for an abort (see `keptBy` in
+ * `crdtHidden.ts`), and is not written.
+ */
+const isEmptyMove = (op: CrdtOperation) => op[0] === 9 && op[1].length === 0;
+
+/**
  * The first node or letter that a draft inserts, where the count starts (see
  * `wire.ts`), or else the first one that it names. A draft of a transaction
  * has its own head (see `commit` in `crdt.ts`): this is for the inverses that
@@ -115,7 +129,12 @@ function headOf(draft: CrdtDraft) {
   for (const op of draft[0]) {
     if (op[0] === 7) return op[1];
     if (op[0] === 0) return op[1][0]![0];
-    named ||= op[0] === 9 ? op[1][0]!.letter : op[1];
+    // A move can be empty (see `isEmptyMove`). The lives of values are only in
+    // batches of transactions, which have their head.
+    const [first] = op[1];
+    if (typeof op[1] === "string") named ||= op[1];
+    else if (typeof first === "object" && "letter" in first)
+      named ||= first.letter;
   }
   if (named) return named;
   // The root can have an id of its own.
@@ -169,6 +188,7 @@ function rowOf(
   switch (op[0]) {
     case 0: {
       const list = op[1];
+      if (op[5]) return [0, op[5], nodesOf(list, batch)];
       const counted = isCounted(list, nextId(batch));
       const nodes = counted ? typesOf(list) : nodesOf(list, batch);
       const row: [0, typeof nodes, NodeRef?, NodeRef?, NodeRef?] = [
@@ -183,13 +203,16 @@ function rowOf(
       return trimmed(row);
     }
     case 1: {
-      const row: [1, NodeRef, NodeRef?] = [
+      const row: [1, NodeRef, NodeRef?, number?] = [
         1,
         refOf(op[1], batch),
         refOf(op[2], batch),
+        op[3] ?? 0,
       ];
       return trimmed(row);
     }
+    case 3:
+      return [3, ...op[1].flatMap(([id, life]) => [refOf(id, batch), life])];
     case 8: {
       const row: [5, NodeRef, NodeRef?, number?] = [
         5,
@@ -263,12 +286,12 @@ export function encodeCrdtOperations(
   gaps = false,
 ): Operations {
   const batch = batchOf(head);
-  const ordered = draft[0];
+  const ordered = draft[0].filter((op) => !isEmptyMove(op));
   const patch = patchRowOf(draft[1], batch);
   const only = ordered.length === 1 && !patch ? ordered[0]! : undefined;
   // One row without its brackets (see the format).
   if (only && only[0] !== 7) {
-    const isDelete = only[0] === 1 || (only[0] === 8 && only[3] === 0);
+    const isDelete = (only[0] === 1 || only[0] === 8) && !only[3];
     if (isDelete && only[1] === head && only[2] === 0)
       return only[0] === 1 ? [head, 1] : [head];
     return [head, ...rowOf(only, batch, gaps)];
@@ -390,7 +413,34 @@ function readRow(
   let op: CrdtOperation;
   // How many items the row may have.
   let length: number;
-  if (tag === 0) {
+  /** The life at `i`, `0` if it is left out. */
+  const lifeAt = (i: number) => {
+    const life = row[i] ?? 0;
+    if (typeof life !== "number" || !Number.isSafeInteger(life) || life < 0)
+      throw invalid(`its row ${index} is not an operation`);
+    return life;
+  };
+  if (tag === 0 && typeof second === "number") {
+    // Nodes that come back.
+    const list = row[at + 2];
+    const life = lifeAt(at + 1);
+    if (life === 0 || !isList(list) || list.length === 0)
+      throw invalid(`its row ${index} is not an operation`);
+    op = [0, readNodes(list, index, batch), 0, 0, 0, life];
+    length = 3;
+  } else if (tag === 3) {
+    // The lives of the values of the state patch.
+    const lives: [string, number][] = [];
+    for (let i = at + 1; i < row.length; i += 2) {
+      const id = nodeOf(row[i], batch);
+      const life = lifeAt(i + 1);
+      if (clockOf(id) < 0 || life === 0)
+        throw invalid(`its row ${index} is not an operation`);
+      lives.push([id, life]);
+    }
+    op = [3, lives];
+    length = row.length - at;
+  } else if (tag === 0) {
     if (isList(second) && second.length === 0)
       throw invalid(`its row ${index} is not an operation`);
     const isTypes = !isList(second) || typeof second[0] === "string";
@@ -408,16 +458,12 @@ function readRow(
     if (isTypes) batch.counted = nodes[nodes.length - 1]![0];
     length = 5;
   } else if (tag === 1) {
-    op = [1, nodeOf(second, batch), idOf(row[at + 2], batch)];
-    length = 3;
+    op = [1, nodeOf(second, batch), idOf(row[at + 2], batch), lifeAt(at + 3)];
+    length = 4;
   } else if (tag === 5) {
     const start = nodeOf(second, batch);
     const end = idOf(row[at + 2], batch);
-    // The life of the letters.
-    const life = row[at + 3] ?? 0;
-    if (typeof life !== "number" || !Number.isInteger(life) || life < 0)
-      throw invalid(`its row ${index} is not an operation`);
-    op = [8, start, end, life];
+    op = [8, start, end, lifeAt(at + 3)];
     length = 4;
   } else if (tag === 2 && isList(second)) {
     // Moves of nodes one after the other (see the format above).

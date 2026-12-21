@@ -2,6 +2,7 @@ import {
   Doc,
   type DocConfig,
   type DocNode,
+  type JsonDoc,
   type Operations,
   boolean,
   defineNode,
@@ -287,9 +288,70 @@ export function failingNormalize() {
   };
 }
 
-/** The paragraph of `doc` with the text `text`. */
-export const byText = (doc: Doc, text: string) =>
-  paragraphs(doc).find((node) => node.state.body.get() === text)!;
+/** The paragraph of `doc` with the text `text`, in the root or in a box. */
+export function byText(doc: Doc, text: string) {
+  const found: DocNode<typeof Paragraph>[] = [];
+  doc.root.descendants().forEach((node) => {
+    if (node.is(Paragraph) && node.state.body.get() === text) found.push(node);
+  });
+  return found[0]!;
+}
+
+/**
+ * The nodes of `doc` by the text that each one had in `start`: `box(a b=bx)
+ * c*` is a box with "a" and "b", whose text is "bx" now, and then "c", in
+ * bold. A node that `start` does not have is `new`.
+ */
+export function namesOf(doc: Doc, start: Doc) {
+  const names = new Map<string, string>();
+  start.root.descendants().forEach((node) => {
+    names.set(node.id, node.is(Paragraph) ? node.state.body.get() : node.type);
+  });
+  const of = (node: DocNode): string => {
+    const kids: string[] = [];
+    node.children().forEach((kid) => kids.push(of(kid)));
+    const inside = kids.length > 0 ? `(${kids.join(" ")})` : "";
+    const name = names.get(node.id) ?? "new";
+    if (!node.is(Paragraph)) return name + inside;
+    const text = node.state.body.get();
+    const now = text === name ? name : `${name}=${text}`;
+    return `${now}${node.state.bold.get() ? "*" : ""}${inside}`;
+  };
+  const tops: string[] = [];
+  doc.root.children().forEach((node) => tops.push(of(node)));
+  return tops.join(" ");
+}
+
+/** Every order of `items`. */
+function ordersOf<T>(items: T[]): T[][] {
+  if (items.length <= 1) return [items];
+  return items.flatMap((item, i) =>
+    ordersOf(items.toSpliced(i, 1)).map((rest) => [item, ...rest]),
+  );
+}
+
+/**
+ * The documents, without repeats, of replicas of `server` that get `batches`
+ * in every order, and all of them again at the end. Each one is saved and
+ * loaded once, after a batch that is not the same in all the orders. One if
+ * they converge.
+ */
+export function inEveryOrder(server: Doc, batches: Operations[]) {
+  const ends = new Map<string, JsonDoc>();
+  const load = (json: JsonDoc) =>
+    Doc.fromJSON({ ...config, mode: crdt(), id: server.root.id }, json);
+  const start = server.toJSON();
+  for (const [at, order] of ordersOf(batches).entries()) {
+    let doc = load(start);
+    for (const [i, batch] of [...order, ...order].entries()) {
+      doc.applyOperations(batch);
+      if (i === at % batches.length) doc = load(doc.toJSON());
+    }
+    const json = doc.toJSON();
+    ends.set(JSON.stringify(json), json);
+  }
+  return [...ends.values()];
+}
 
 /** Random values of `value` only, until `mockRestore`. */
 const sameRandom = (value: number) =>
