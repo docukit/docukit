@@ -37,18 +37,18 @@ import { type NodeIdGenerator } from "@docukit/docnode";
 
 ### Properties
 
-| Property      | Type                      | Required | Description                                                                                                                            |
-| ------------- | ------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `generate`    | `() => string`            | Yes      | Produces a new ID string.                                                                                                              |
-| `validate`    | `(id: string) => boolean` | Yes      | Returns `true` if the given string is a valid ID. Used when creating a doc with a specific `id` and when importing via `Doc.fromJSON`. |
-| `extractTime` | `(id: string) => number`  | No       | If present, non-root nodes use the compact IDs (see below). Its result is not used.                                                    |
+| Property   | Type                      | Required | Description                                                                                                                            |
+| ---------- | ------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `generate` | `() => string`            | Yes      | Produces a new ID string.                                                                                                              |
+| `validate` | `(id: string) => boolean` | Yes      | Returns `true` if the given string is a valid ID. Used when creating a doc with a specific `id` and when importing via `Doc.fromJSON`. |
+| `rootOnly` | `boolean`                 | No       | If `true`, only the root uses this generator, and the other nodes use the compact IDs (see below). `false` by default.                 |
 
-### With `extractTime`
+### With `rootOnly: true`
 
-When `extractTime` is defined, only the **root node** uses `generate`. All other nodes use the optimized compact ID system.
+Only the **root node** uses `generate`. All other nodes use the optimized compact ID system. Documents of `crdt()` need this.
 
 ```ts
-import { ulid, decodeTime } from "ulid";
+import { ulid } from "ulid";
 
 const doc = new Doc({
   type: "editor",
@@ -56,7 +56,7 @@ const doc = new Doc({
   nodeIdGenerator: {
     generate: () => ulid().toLowerCase(),
     validate: (id) => /^[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(id),
-    extractTime: (id) => decodeTime(id.toUpperCase()),
+    rootOnly: true,
   },
 });
 ```
@@ -66,9 +66,9 @@ const doc = new Doc({
   `nodeIdGenerator` if you want to use a different ID format.
 </Callout>
 
-### Without `extractTime`
+### Without `rootOnly`
 
-When `extractTime` is omitted, `generate` is used for **all nodes** — both root and non-root. `validate` is also applied to all node IDs during `Doc.fromJSON`.
+`generate` is used for **all nodes** — both root and non-root. `validate` is also applied to all node IDs during `Doc.fromJSON`.
 
 ```ts
 import { v4 as uuidv4, validate } from "uuid";
@@ -84,8 +84,8 @@ const doc = new Doc({
 
 When importing a document from JSON, DocNode validates node IDs using `nodeIdGenerator.validate`:
 
-- **With `extractTime`**: only the document ID (`config.id`) is validated (non-root nodes use the compact format).
-- **Without `extractTime`**: all node IDs are validated.
+- **With `rootOnly: true`**: only the document ID (`config.id`) is validated (non-root nodes use the compact format).
+- **Without `rootOnly`**: all node IDs are validated.
 
 The stored JSON does not have the document ID, so `Doc.fromJSON` requires `config.id`: store the ID next to the JSON, for example as its key.
 

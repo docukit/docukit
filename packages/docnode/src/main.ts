@@ -741,7 +741,7 @@ export class Doc {
   protected _reinserted: Map<string, DocNode> | undefined;
   /**
    * The ids `session.clock` of this document's session: of its nodes, unless
-   * a generator without `extractTime` makes them, and of the letters of its
+   * a generator without `rootOnly` makes them, and of the letters of its
    * texts.
    */
   protected _nodeIds: NodeIds | undefined;
@@ -864,8 +864,7 @@ export class Doc {
     this.root = new DocNode(this, config.type, id);
     this._nodeMap.set(id, this.root);
     // Letters have ids `session.clock` even when the nodes do not.
-    this._compactIds =
-      !config.nodeIdGenerator || idGen.extractTime !== undefined;
+    this._compactIds = !config.nodeIdGenerator || idGen.rootOnly === true;
     if (this._compactIds || this._textEngine) this._nodeIds = new NodeIds();
 
     this._lifeCycleStage = "init";
@@ -1889,7 +1888,7 @@ export class Doc {
 
   /**
    * Throws if `id` is not valid for the document's generator. Only for a
-   * custom generator without `extractTime`: `NodeIds` reads the others.
+   * custom generator without `rootOnly`: `NodeIds` reads the others.
    */
   private _validateNodeId(id: string) {
     if (!this._idGen.validate(ownId(id)))

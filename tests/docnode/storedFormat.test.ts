@@ -571,7 +571,7 @@ describe("texts keep the ids of their letters in a column", () => {
     expect(loadAndSave(a)).toStrictEqual(a.toJSON());
   });
 
-  test("with a node id generator without extractTime, letters keep their ids too", () => {
+  test("with a node id generator without rootOnly, letters keep their ids too", () => {
     const nodeIdGenerator = () => {
       let count = 0;
       return { generate: () => `user ${count++}`, validate: () => true };
