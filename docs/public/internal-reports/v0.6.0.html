@@ -174,8 +174,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>4</td><td><a href="https://github.com/docukit/docukit/pull/246">#246</a></td><td>A stored document writes each session whole: random sessions share no first characters. B3.4 −1.5 KB raw, −0.8 KB gzip. <code>fromV05Json</code> in <code>/compat</code>.</td><td>#245</td><td>draft</td><td class="ck"></td><td class="ck">✅</td></tr>
 <tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/247">#247</a></td><td>One <code>TextMethods</code> for both modes. A refactor: no operation or stored byte changes. Bundle: <code>ordered()</code> +139 B gzip, <code>crdt()</code> −271 B.</td><td>#245</td><td>draft, cost accepted</td><td class="ck">✅</td><td class="ck"></td></tr>
 <tr><td>6</td><td><a href="https://github.com/docukit/docukit/pull/248">#248</a></td><td><code>crdt()</code>: a moved letter comes back in its place after undo and redo (seed 2905). A copied letter remembers the one it copies and ranks like it. No Kevin or Lexical row changes; fuzz with up to 100k seeds, no failures.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>7</td><td>—</td><td>Only the root has a custom id. <code>extractTime</code> goes away. The converter keeps the old id in a state (<code>{ keepIdIn: "docId" }</code>).</td><td>—</td><td><span class="pill mid">to decide</span></td><td class="ck"></td><td class="ck">✅</td></tr>
-<tr><td>8</td><td>—</td><td><code>mergeOperations</code> per mode, which keeps the stamp of each change.</td><td>—</td><td><span class="pill mid">to decide</span></td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>7</td><td><a href="https://github.com/docukit/docukit/pull/249">#249</a></td><td><code>mergeOperations</code> is not public any more: nothing used it, and in <code>crdt()</code> it made replicas end different.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>8</td><td>—</td><td>Only the root has a custom id. <code>extractTime</code> goes away. The converter keeps the old id in a state (<code>{ keepIdIn: "docId" }</code>).</td><td>—</td><td><span class="pill mid">to decide</span></td><td class="ck"></td><td class="ck">✅</td></tr>
 <tr><td>9</td><td>—</td><td><code>crdt()</code> faster and smaller: B1.8, B1.10, B1.11 take 6–7 s; March leaves 1.8 KB per paste. A PR only if the investigation finds something.</td><td>—</td><td>to investigate</td><td class="ck">✅</td><td class="ck"></td></tr>
 <tr><td>10</td><td>—</td><td>Release 0.6.0 (<code>/release</code>).</td><td>all</td><td>last</td><td class="ck"></td><td class="ck"></td></tr>
     </tbody>
@@ -187,13 +187,12 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   <div class="scroll"><table>
     <thead><tr><th>What</th><th>Why it matters</th></tr></thead>
     <tbody>
-      <tr><td>PR 7, only the root id is custom</td><td>Before 0.6.0, or it breaks code in 0.7.0. Fluski waits for it.</td></tr>
-      <tr><td>PR 8, <code>mergeOperations</code></td><td>Today, in <code>crdt()</code> it loses changes between replicas. If PR 8 waits, 0.6.0 needs at least an error when <code>crdt()</code> uses it.</td></tr>
+      <tr><td>PR 8, only the root id is custom</td><td>Before 0.6.0, or it breaks code in 0.7.0. Fluski waits for it.</td></tr>
       <tr><td>Bundle of <code>ordered()</code></td><td>+0.9 kB against v0.5.0 (+0.3 kB with <code>text()</code>). Accept it, or a PR to make it smaller, which touches <code>ordered()</code>.</td></tr>
       <tr><td><code>put()</code> and <code>putSmall</code></td><td>Saving uses two ways to write a number. One PR to join them, or leave it.</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Outside the PRs: <a href="https://github.com/docukit/docukit/pull/244">#244</a> holds these reports; the <code>crdt()</code> tab still needs to be measured again with 9 random characters. Fluski's explorer moves its ULIDs to a state once PR 7 is in.</p>
+  <p class="note">Outside the PRs: <a href="https://github.com/docukit/docukit/pull/244">#244</a> holds these reports; the <code>crdt()</code> tab still needs to be measured again with 9 random characters. Fluski's explorer moves its ULIDs to a state once PR 8 is in.</p>
 </section>
 
 <details class="ai">
@@ -339,7 +338,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <thead><tr><th>What</th><th>State</th></tr></thead>
     <tbody>
       <tr><td>Redo, seed 2905</td><td>Fixed in <a href="https://github.com/docukit/docukit/pull/248">#248</a>.</td></tr>
-      <tr><td><code>mergeOperations</code></td><td>Writes one new stamp for two batches; in <code>crdt()</code> a replica that saw the first drops the second. To decide: one merge per mode.</td></tr>
+      <tr><td><code>mergeOperations</code></td><td>Writes one new stamp for two batches; in <code>crdt()</code> a replica that saw the first drops the second, and the values of the second count as older. Internal since <a href="https://github.com/docukit/docukit/pull/249">#249</a>; the plan for a joined batch is in its comment.</td></tr>
       <tr><td>Bundle of <code>ordered()</code></td><td>+0.3 kB with <code>text()</code> against v0.5.0, +0.9 kB without. Changes <code>ordered()</code>, so it needs a yes.</td></tr>
       <tr><td>March residue</td><td>Each paste-and-replace leaves 1.8 KB raw; the Dec 18 prototype left 0.6 KB. Not investigated.</td></tr>
       <tr><td>B1.6, B1.3, the session raw</td><td>Lost against Yjs (see the tables).</td></tr>
