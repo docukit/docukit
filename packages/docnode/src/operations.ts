@@ -8,6 +8,7 @@ import {
 } from "./types.js";
 import { detachRange, equalJson, freezeInDev, isObjectEmpty } from "./utils.js";
 import { decodeOperations, encodeOperations } from "./wire.js";
+import type { CrdtLetterRow, CrdtRow } from "./crdtTypes.js";
 
 /**
  * The JSON of a node's state value, as its definition's `toJSON` writes it,
@@ -108,6 +109,7 @@ export const onSetState = {
       if (!doc["_diff"].inserted.has(node.id))
         doc["_diff"].updated.add(node.id);
     }
+    doc["_crdt"]?.set(node, key);
   },
   inverseOps: (node: DocNode, key: string) => {
     const { doc } = node;
@@ -165,7 +167,8 @@ export const onInsertRange = (
       newParent = target.parent!;
       break;
   }
-  insertRows(doc, nodes, newParent, newPrev, newNext);
+  if (doc["_crdt"]) doc["_crdt"].insert(nodes, newParent, newNext);
+  else insertRows(doc, nodes, newParent, newPrev, newNext);
 };
 
 /**
@@ -241,7 +244,7 @@ function insertRows(
   }
 }
 
-function copyInsertedToDiff(node: DocNode) {
+export function copyInsertedToDiff(node: DocNode) {
   const doc = node.doc;
   const diff = doc["_diff"];
   const deleted = diff.deleted.get(node.id);
@@ -269,9 +272,10 @@ export const onDeleteRange = (
   startNode: DocNode,
   endNode: DocNode,
 ) => {
+  if (doc["_crdt"]) return doc["_crdt"].delete(startNode, endNode);
   const operations = doc["_operations"][0];
   const inverseOperations = doc["_inverseOperations"][0];
-  const tempInverseOperations: OrderedOperation[] = [];
+  const tempInverseOperations: DocOperation[] = [];
   const parent = startNode.parent!;
 
   operations.push([1, startNode.id, startNode !== endNode ? endNode.id : 0]);
@@ -294,7 +298,7 @@ export const onDeleteRange = (
 
   detachRange(startNode, endNode);
   // The inserts that put the texts' letters back, after the nodes.
-  const textInserts: OrderedOperation[] = [];
+  const textInserts: DocOperation[] = [];
   const definitions = doc["_resolvedNodeDefs"];
   startNode.to(endNode).forEach((node) => {
     node.descendants({ includeSelf: true }).forEach((node) => {
@@ -338,7 +342,11 @@ export const onMoveRange = (
   newParent: DocNode,
   newPrev: DocNode | undefined,
   newNext: DocNode | undefined,
+  position: "append" | "prepend" | "before" | "after",
+  target: DocNode,
 ) => {
+  if (doc["_crdt"])
+    return doc["_crdt"].move(startNode, endNode, newParent, position, target);
   const endId = endNode.id === startNode.id ? 0 : endNode.id;
   doc["_operations"][0].push([
     2,
@@ -368,7 +376,8 @@ export const onMoveRange = (
 };
 
 /** Applies the operations of a batch: its rows in order, then its state patch. */
-export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
+export const onApplyOperations = (doc: Doc, operations: DocDraft) => {
+  if (doc["_crdt"]?.applyLocal(operations)) return;
   doc["_mode"].applyRows(doc, operations[0]);
   // Apply state patch
   const toApplyStatePatch = operations[1];
@@ -410,7 +419,8 @@ const hasChanges = (doc: Doc) => {
     diff.deleted.size > 0 ||
     diff.moved.size > 0 ||
     diff.updated.size > 0 ||
-    doc["_operations"][1].size > 0
+    doc["_operations"][1].size > 0 ||
+    doc["_crdt"]?.hasHiddenChanges
   );
 };
 
@@ -450,7 +460,7 @@ const changeEvent = (doc: Doc): ChangeEvent => {
 
 /** We trigger listeners at the end of each update if there were operations (i.e. something changed) */
 export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
-  if (!ignoreEmptyDiff && !hasChanges(doc)) return;
+  if (!ignoreEmptyDiff && !hasChanges(doc)) return doc["_crdt"]?.discard();
   try {
     doc["_lifeCycleStage"] = "normalize";
     normalize(doc);
@@ -464,11 +474,12 @@ export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
     doc.abort();
     throw error;
   }
-  if (!hasChanges(doc)) return;
+  if (!hasChanges(doc)) return doc["_crdt"]?.discard();
   // Inverses are recorded in order, normalize listeners included, and undo
   // the transaction in the reverse order (push + reverse is faster than
   // unshift): `abort` before this reverses a copy.
   doc["_inverseOperations"][0].reverse();
+  doc["_crdt"]?.commit();
   doc["_lifeCycleStage"] = "change";
   // The undo manager first: change listeners may ask it what it can undo.
   doc["_undoListener"]?.(doc["_transactionFlags"]);
@@ -514,7 +525,8 @@ const copyDeletedToDiff = (node: DocNode) => {
 
 /**
  * An insert of nodes into `parent`, right after `prev`, or if it is gone
- * right before `next`.
+ * right before `next`. In `crdt()`, the `life` it gives to deleted nodes, if
+ * any: they come back where they were.
  */
 export type InsertNodes = [
   operation: 0,
@@ -522,10 +534,16 @@ export type InsertNodes = [
   parent: string | 0,
   prev: string | 0,
   next: string | 0,
+  life?: number,
 ];
 
-/** A delete of the nodes from `start` to `end`. */
-type DeleteNodes = [operation: 1, start: string, end: string | 0];
+/** A delete of the nodes from `start` to `end`: in `crdt()`, of a `life`. */
+export type DeleteNodes = [
+  operation: 1,
+  start: string,
+  end: string | 0,
+  life?: number,
+];
 
 /** A move of the nodes from `start` to `end`, to a place as `InsertNodes`. */
 export type MoveNodes = [
@@ -625,6 +643,15 @@ export function patchOf(patch: StatePatch, id: string) {
 export type DraftOperations = readonly [OrderedOperation[], StatePatch];
 
 /**
+ * An operation as a document records it, of either mode: its rows of
+ * letters have numbers of their own (see `crdtTypes.ts`).
+ */
+export type DocOperation = OrderedOperation | CrdtLetterRow;
+
+/** The operations of a transaction, of either mode (see `DraftOperations`). */
+export type DocDraft = readonly [DocOperation[], StatePatch];
+
+/**
  * A node in a batch: a number is a node of the head's session, by its
  * clock's distance from the head's (see `wire.ts`); a string is a whole node
  * id. `0` is none: the root as a parent, or no sibling.
@@ -639,10 +666,11 @@ export type Operations =
   | readonly [head: string, ...rows: OperationsRow[]]
   /** A batch of one row that is not a state patch, without its brackets. */
   | readonly [head: string, ...row: OrderedRow]
+  | readonly [head: string, ...row: CrdtRow]
   /** A batch that only deletes the head's node. */
   | readonly [head: string, op: 1];
 
-export type OperationsRow = OrderedRow | PatchRow | LetterRow;
+export type OperationsRow = OrderedRow | CrdtRow | PatchRow | LetterRow;
 
 /**
  * An insert of letters (see `wire.ts`): `"prev,next|text"`, `"prev|text"`
@@ -703,8 +731,10 @@ export type TextRefRow =
 export type PatchRow = readonly [op: 3, ...entries: Json[]];
 
 /** Concatenates drafts (see `mergeOperations`). */
-export function mergeDrafts(...drafts: DraftOperations[]): DraftOperations {
-  const orderedOperations: OrderedOperation[] = [];
+export function mergeDrafts<O>(
+  ...drafts: (readonly [O[], StatePatch])[]
+): readonly [O[], StatePatch] {
+  const orderedOperations: O[] = [];
   const statePatch: StatePatch = new Map();
   for (const [ordered, patch] of drafts) {
     // One by one: `push(...list)` throws if the list is very long.

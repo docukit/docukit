@@ -21,14 +21,14 @@ type Inner<R> = {
   length: number;
   parent: Inner<R> | undefined;
 };
-type Branch<R> = Leaf<R> | Inner<R>;
+export type Branch<R> = Leaf<R> | Inner<R>;
 
 /** Runs per leaf, at most twice this many before a leaf is cut in two. */
 const LEAF = 16;
 /** Children per inner node, at most, before it is cut in two. */
 const FANOUT = 16;
 
-const isLeaf = <R>(node: Branch<R>): node is Leaf<R> => "items" in node;
+export const isLeaf = <R>(node: Branch<R>): node is Leaf<R> => "items" in node;
 
 /** Adds `length` letters to `node` and to the nodes above it. */
 function grow<R>(node: Branch<R> | undefined, length: number) {

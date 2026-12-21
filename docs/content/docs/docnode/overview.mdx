@@ -162,3 +162,37 @@ here they are not. Each change applies directly to the document. That is why
 the mode is now called `ordered`.
 
 Have a better name in mind? [Tell us](https://github.com/docukit/docukit/issues), we'd love to hear it.
+
+### `crdt()`
+
+```ts
+import { Doc, crdt } from "@docukit/docnode";
+
+const doc = new Doc({
+  type: "root",
+  mode: crdt(),
+  extensions: [{ nodes: [MyNodeDef] }],
+});
+```
+
+Copies sync without anyone putting the changes in one order. Each copy
+applies the changes of the others in any order, even twice, and all copies
+end the same. It works with a server or without one (peer to peer, or
+offline for a long time).
+
+Pick `crdt()` when there is no central server, or when copies may stay apart
+for long. Pick `ordered()` when a server orders the changes: its stored
+documents and its download are smaller.
+
+Node ids must be the compact ones (the default ids are; a custom
+`nodeIdGenerator` needs `rootOnly: true`).
+
+A document stored with `ordered()` does not load in `crdt()`: pick the mode
+before you store documents.
+
+A change that names a node or a letter that has not arrived yet waits, and
+applies when it arrives: until then it fires no `onChange`, and `toJSON` keeps
+it.
+
+Known limits: text typed inside a range that someone else deletes at the same
+time is lost.

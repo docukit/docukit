@@ -303,3 +303,42 @@ export function readSessions(text: unknown) {
 }
 
 const COMMA = ",".charCodeAt(0);
+
+/**
+ * `width` columns of numbers of any sign, as `writeIdColumns` writes three
+ * (see `putSignedColumn`).
+ */
+export function writeColumns(numbers: readonly number[], width: number) {
+  for (let column = 0; column < width; column++) {
+    if (column > 0) {
+      reserve(1);
+      bytes[length++] = COMMA;
+    }
+    for (let at = column; at < numbers.length; ) {
+      const value = numbers[at]!;
+      let end = at + width;
+      while (end < numbers.length && numbers[end] === value) end += width;
+      const twice = 2 * value;
+      if (end === at + width) put(twice < 0 ? -2 * twice - 1 : 2 * twice);
+      else {
+        put(twice < 0 ? -2 * twice - 3 : 2 * twice + 2);
+        put(2 * ((end - at) / width - 1));
+      }
+      at = end;
+    }
+  }
+  return written();
+}
+
+/** The columns of `writeColumns`, at most `max` numbers each, or `undefined`. */
+export function readColumns(text: unknown, width: number, max: number) {
+  if (typeof text !== "string") return undefined;
+  const parts = text.split(",", width + 1);
+  const columns = parts.map((part) =>
+    readSignedColumn(part, 0, part.length, max),
+  );
+  const size = columns[0]!.length;
+  return columns.length === width && columns.every((c) => c.length === size)
+    ? columns
+    : undefined;
+}

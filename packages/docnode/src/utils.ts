@@ -111,6 +111,7 @@ export function withTransaction(
     queueMicrotask(doc["_commitTask"]);
   }
 
+  doc["_crdt"]?.begin(isNewTx);
   try {
     return fn();
   } catch (errorInUpdate) {

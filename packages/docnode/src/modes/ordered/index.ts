@@ -115,8 +115,9 @@ function applyRows(doc: Doc, ordered: readonly OrderedOperation[]) {
       case 4:
       case 5:
       case 6:
-        // With `text()` only: see `letters.ts`.
-        text?.applyLetters(doc, operation);
+        // With `text()` only: see `letters.ts`. Its engine, not that of a
+        // mode with texts of its own, which never applies these rows.
+        text?.applyLetters!(doc, operation);
         break;
     }
   }

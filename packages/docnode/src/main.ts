@@ -54,6 +54,7 @@ import { UndoManager } from "./undoManager.js";
 import type { Letters } from "./modes/ordered/text.js";
 import type { Splice } from "./text/methods.js";
 import type { ModeEngine } from "./modes/mode.js";
+import type { CrdtDoc } from "./crdt.js";
 
 /** Where a node keeps its document (see `DocNode.doc`). */
 const DOC: unique symbol = Symbol("doc");
@@ -463,7 +464,16 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
           detachRange(this, laterSibling);
 
           // PART 3: Insert the range
-          ops.onMoveRange(doc, this, laterSibling, newParent, newPrev, newNext);
+          ops.onMoveRange(
+            doc,
+            this,
+            laterSibling,
+            newParent,
+            newPrev,
+            newNext,
+            position,
+            target,
+          );
 
           this["_set"]("prev", newPrev);
           if (newPrev) newPrev["_set"]("next", this);
@@ -731,8 +741,8 @@ export class Doc {
     | "normalize2"
     | "change"
     | "disposed" = "idle";
-  protected _operations: ops.DraftOperations = [[], new Map()];
-  protected _inverseOperations: ops.DraftOperations = [[], new Map()];
+  protected _operations: ops.DocDraft = [[], new Map()];
+  protected _inverseOperations: ops.DocDraft = [[], new Map()];
   protected _transactionFlags: TransactionFlags;
   private _isForceCommitCallback = false;
   /**
@@ -776,6 +786,8 @@ export class Doc {
   protected _compactIds = false;
   /** How operations travel and are applied (see `DocConfig.mode`). */
   protected readonly _mode: ModeEngine;
+  /** What a document of `crdt()` keeps (see `crdt.ts`). */
+  protected _crdt: CrdtDoc | undefined;
   readonly root: DocNode;
   readonly undoManager: UndoManager;
 
@@ -833,7 +845,7 @@ export class Doc {
                 `The text key '${key}' of node type '${nodeDef.type}' cannot contain ',', '|' or '>'.`,
               );
             (resolvedNodeDef.textKeys ??= []).push(key);
-            this._textEngine = textEngine;
+            this._textEngine = this._mode.text ?? textEngine;
           }
         }
       }
@@ -867,7 +879,7 @@ export class Doc {
       }
       for (const key in resolvedNodeDef.state) {
         const definition = resolvedNodeDef.state[key]!;
-        const textEngine = textEngines.get(definition);
+        const textEngine = textEngines.get(definition) && this._textEngine;
         const methodsOf = textEngine
           ? (node: DocNode) => textEngine.methods(node, key)
           : stateKeyMethods(key, definition, resolvedNodeDef.defaultState[key]);
@@ -901,6 +913,7 @@ export class Doc {
     // Letters have ids `session.clock` even when the nodes do not.
     this._compactIds = idGen.allNodes !== true;
     if (this._compactIds || this._textEngine) this._nodeIds = new NodeIds();
+    this._mode.init?.(this);
 
     this._lifeCycleStage = "init";
     config.extensions.forEach((extension) => {
@@ -1051,6 +1064,7 @@ export class Doc {
           break;
         }
         case "prepend": {
+          this._crdt?.after(target, true);
           if (target.first) this._insertRange(target.first, "before", nodes);
           else this._insertRange(target, "append", nodes);
           break;
@@ -1071,6 +1085,7 @@ export class Doc {
           break;
         }
         case "after": {
+          this._crdt?.after(target, false);
           if (target.next) this._insertRange(target.next, "before", nodes);
           else this._insertRange(target.parent!, "append", nodes);
           break;
@@ -1189,14 +1204,12 @@ export class Doc {
   }
 
   applyOperations(operations: ops.Operations, flags?: TransactionFlags) {
+    if (this._crdt) return this._crdt.apply(operations, flags);
     this._applyDraft(this._mode.decode(operations), flags);
   }
 
   /** `applyOperations` of operations as this document records them. */
-  private _applyDraft(
-    operations: ops.DraftOperations,
-    flags?: TransactionFlags,
-  ) {
+  private _applyDraft(operations: ops.DocDraft, flags?: TransactionFlags) {
     const hasOperations = operations[0].length > 0 || operations[1].size > 0;
     if (!hasOperations) {
       if (
@@ -1277,6 +1290,7 @@ export class Doc {
     this._movedInto = undefined;
     this._deletedNew = undefined;
     this._reinserted = undefined;
+    this._crdt?.reset();
     this._diff = {
       deleted: new Map(),
       inserted: new Set(),
@@ -1293,14 +1307,15 @@ export class Doc {
     // A copy, in the order that undoes them (see `maybeTriggerListeners`):
     // applying them records new inverses, which must not change what it reads.
     const [ordered, patch] = this._inverseOperations;
-    const inverseOps: ops.DraftOperations = [
+    const inverseOps: ops.DocDraft = [
       ordered.slice().reverse(),
       new Map(patch),
     ];
     withTransaction(
       this,
       () => {
-        ops.onApplyOperations(this, inverseOps);
+        if (this._crdt) this._crdt.abort(inverseOps);
+        else ops.onApplyOperations(this, inverseOps);
       },
       true,
     );
@@ -1380,7 +1395,8 @@ export class Doc {
       )
         if ((mask & 1) === 1) rootState[rootType.keys[k]!] = values[at++]!;
     // The letters of a text of the root are in a column of the long form.
-    if (!root.first && !letters?.runs.length) return [root.type, rootState];
+    if (!root.first && !letters?.runs.length && !this._crdt?.stores())
+      return [root.type, rootState];
     values.length = 0;
     const ints: Ints = { list: [], bits: 0 };
     const types: StoredType[] = [];
@@ -1441,6 +1457,7 @@ export class Doc {
       node = node === root ? undefined : node.next;
     }
     ids.flush();
+    const end = this._crdt?.write(letters, ids);
     const json: JsonDoc = [
       root.type,
       rootState,
@@ -1459,6 +1476,7 @@ export class Doc {
     else if (custom.length > 0 || letterRuns.length > 0) json.push("");
     if (custom.length > 0 || letterRuns.length > 0) json.push(custom);
     if (letterRuns.length > 0) json.push(writeIdColumns(letterRuns));
+    end?.(json);
     return json;
   }
 
@@ -1584,6 +1602,11 @@ export class Doc {
     const [rootType, rootState] = json;
     const root = this._storedNode(id, rootType, -1, 0);
     const nodes = json.length === 2 ? undefined : json;
+    // `crdt()` always writes this column, which `ordered()` would lose.
+    if (!this._crdt && nodes?.[13] !== undefined)
+      throw new Error(
+        "A stored document of crdt() does not load in ordered(): every copy of a document must use the same mode.",
+      );
     const sessions = nodes ? readStoredSessions(nodes[7]) : [];
     // The index in `NodeIds` of each stored session.
     const nodeIds = this._nodeIds;
@@ -1594,6 +1617,7 @@ export class Doc {
     const letters = this._textEngine?.lettersReader(
       nodes?.[11],
       sessionIndexes,
+      nodes?.[12],
     );
     const rootDefinition = this._resolvedNodeDefs.get(rootType)!;
     for (const key in rootState)
@@ -1615,6 +1639,7 @@ export class Doc {
     // @ts-expect-error - read-only property
     this.root = root;
     this._nodeMap = map;
+    this._crdt?.read(nodes?.[13], sessionIndexes, letters);
   }
 
   /**
@@ -2113,7 +2138,7 @@ function storedValue(
   if (
     letters &&
     typeof value === "string" &&
-    value !== "" &&
+    (value !== "" || letters.empty) &&
     textKeys?.includes(key)
   )
     return letters.read(node, key, value);
@@ -2177,7 +2202,7 @@ function writeMask(
     );
     const fallback = defaults[k];
     // Most values are primitives: compared without a call.
-    if (json === fallback) continue;
+    if (json === fallback && !letters?.keeps?.(state[key])) continue;
     if (typeof json === "object" && equalJson(json, fallback)) continue;
     if (ints && typeof json === "number" && (json | 0) === json) {
       values.push(0);

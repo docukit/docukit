@@ -1,9 +1,6 @@
 import type { Doc } from "../main.js";
-import type {
-  DraftOperations,
-  Operations,
-  OrderedOperation,
-} from "../operations.js";
+import type { DocDraft, DocOperation, Operations } from "../operations.js";
+import type { TextEngine } from "../types.js";
 
 /**
  * How the operations of a mode travel and are applied (see `Mode`). The rest
@@ -11,15 +8,22 @@ import type {
  * mode.
  */
 export type ModeEngine = {
-  /** Writes a batch as it travels (see `ChangeEvent.operations`). */
-  encode(draft: DraftOperations): Operations;
+  /**
+   * Writes a batch as it travels (see `ChangeEvent.operations`): `doc` is
+   * there for the batch of a transaction, not for its inverse.
+   */
+  encode(draft: DocDraft, doc?: Doc): Operations;
   /** Reads a batch that `encode` wrote. Throws if it is not valid. */
-  decode(operations: Operations): DraftOperations;
+  decode(operations: Operations): DocDraft;
   /**
    * Applies the ordered operations of a batch, of another replica, of an
    * undo, or of an abort. Its state patch is applied after them.
    */
-  applyRows(doc: Doc, ordered: readonly OrderedOperation[]): void;
+  applyRows(doc: Doc, ordered: readonly DocOperation[]): void;
+  /** What the texts of a document of this mode use, if not `text()`'s. */
+  readonly text?: TextEngine;
+  /** Sets up a new document of this mode. */
+  init?(doc: Doc): void;
 };
 
 /**
