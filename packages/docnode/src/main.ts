@@ -1545,6 +1545,11 @@ export class Doc {
     const [rootType, rootState] = json;
     const root = this._storedNode(id, rootType, -1, 0);
     const nodes = json.length === 2 ? undefined : json;
+    // `crdt()` always writes this column, which `ordered()` would lose.
+    if (!this._crdt && nodes?.[13] !== undefined)
+      throw new Error(
+        "A stored document of crdt() does not load in ordered(): every copy of a document must use the same mode.",
+      );
     const sessions = nodes ? readStoredSessions(nodes[7]) : [];
     // The index in `NodeIds` of each stored session.
     const nodeIds = this._nodeIds;
