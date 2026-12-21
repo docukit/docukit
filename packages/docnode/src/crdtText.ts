@@ -662,8 +662,8 @@ function takesPlaceOf(run: Run) {
 }
 
 /**
- * The text `state` as an operation names it. By id: while a stored document
- * loads, its root is not yet `doc.root`.
+ * The text `state` as an operation names it. The root is known by its id: a
+ * document that is being loaded does not have its new root yet.
  */
 export const textRef = ({ node, key }: TextState): TextRef => [
   node.id === node.doc.root.id ? 0 : node.id,
