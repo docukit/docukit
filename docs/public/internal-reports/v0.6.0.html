@@ -225,7 +225,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <li>Ahead of Yjs 13 and 14 in the important rows. Convergence is not negotiable.</li>
   </ul>
   <p class="note">PRs: <a href="https://github.com/docukit/docukit/pull/241">#241</a> (<code>ordered()</code>), <a href="https://github.com/docukit/docukit/pull/242">#242</a> (<code>crdt()</code>), <a href="https://github.com/docukit/docukit/pull/245">#245</a> (sessions of 9 random characters). Stack #243, drafts. The rest: see Intro.</p>
-  <p class="note">Sizes, speed and bundle: measured on Dec 20 with all the open PRs together (#241, #242, #245 to #250), sessions of 9 random characters.</p>
+  <p class="note">Sizes, speed and bundle: measured on Dec 21 at the top of the final stack (#246, <code>29346909</code>), which has all 11 PRs. Yjs columns from Dec 20.</p>
 </section>
 
 <section>
@@ -241,7 +241,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
       <tr><td>Random letter moves with undo and redo</td><td>100,000</td><td class="pc good">0</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Nothing here is a formal proof. "Same" means every replica saves byte-equal JSON. The letter moves were measured at <a href="https://github.com/docukit/docukit/pull/248">#248</a>, which fixed the one failure (seed 2905, a wrong place after redo); the others at 99da1c67. On Dec 20, with all the open PRs together: 20,000 histories of each random check, 0 failures.</p>
+  <p class="note">Dec 21, final stack: all 459,125 histories of 3 edits again, and 20,000 seeds of each random test, 0 failures. Nothing here is a formal proof. "Same" means every replica saves byte-equal JSON. The letter moves were measured at <a href="https://github.com/docukit/docukit/pull/248">#248</a>, which fixed the one failure (seed 2905, a wrong place after redo); the others at 99da1c67. On Dec 20, with all the open PRs together: 20,000 histories of each random check, 0 failures.</p>
 </section>
 
 <section>
@@ -253,12 +253,12 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
       <tr><td>Move a paragraph, sent</td><td>B</td><td>35 / 14.1</td><td class="pc good">59 / 19.5</td><td>317 / 111.8</td><td>559 / 156</td></tr>
       <tr><td>Stored, 10,000 paragraphs</td><td>KB</td><td>2,558 / 589.5</td><td class="pc good">2,558 / 589.6</td><td>2,643 / 685.4</td><td>5,404 / 1,277</td></tr>
       <tr><td>Session of 10,000 edits, sent</td><td>KB</td><td>358.8 / 93.1</td><td class="pc good">364.4 / 96.9</td><td>365.7 / 102.1</td><td>839.0 / 264.4</td></tr>
-      <tr><td>Stored after the session</td><td>KB</td><td>360.0 / 136.1</td><td class="pc good">410.6 / 162.8</td><td>674.3 / 224.9</td><td>1,058 / 332.4</td></tr>
+      <tr><td>Stored after the session</td><td>KB</td><td>360.0 / 136.1</td><td class="pc good">409.0 / 162.1</td><td>674.3 / 224.9</td><td>1,058 / 332.4</td></tr>
       <tr><td>March document, stored</td><td>KB</td><td>11.64 / 4.23</td><td class="pc good">11.65 / 4.24</td><td>13.89 / 5.19</td><td>34.94 / 9.33</td></tr>
-      <tr><td>March after 25 pastes</td><td>KB</td><td>11.64 / 4.24</td><td class="pc good">55.8 / 5.39</td><td>74.0 / 18.2</td><td>60.3 / 18.6</td></tr>
+      <tr><td>March after 25 pastes</td><td>KB</td><td>11.64 / 4.24</td><td class="pc good">34.9 / 5.03</td><td>74.0 / 18.2</td><td>60.3 / 18.6</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Green: <code>crdt()</code> beats both Yjs in raw and gzip. The session is close: 0.4 % smaller than Yjs 14 raw. Without a server a deleted item keeps its place, as in Yjs; each paste-and-replace of the March document leaves about 1.8 KB raw, 0.02 KB gzip.</p>
+  <p class="note">Green: <code>crdt()</code> beats both Yjs in raw and gzip. The session is close: 0.4 % smaller than Yjs 14 raw. Without a server a deleted item keeps its place, as in Yjs; each paste-and-replace of the March document leaves about 0.97 KB raw, 0.03 KB gzip (1.8 KB before #254).</p>
 </section>
 
 <section>
@@ -287,7 +287,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>B1.8</td><td class="pc bad">47.79 <span class="sub">+48 %</span></td><td class="pc good">32,107 <span class="sub">−9.9 %</span></td><td class="pc good">24,230 <span class="sub">−18 %</span></td><td class="sub">32.23 / 35,636 / 29,713</td></tr>
 <tr><td>B1.9</td><td class="pc bad">62,947 <span class="sub">+77 %</span></td><td class="pc good">32,107 <span class="sub">−9.9 %</span></td><td class="pc good">24,230 <span class="sub">−18 %</span></td><td class="sub">35,636 / 35,636 / 29,713</td></tr>
 <tr><td>B1.10</td><td class="pc bad">49.79 <span class="sub">+54 %</span></td><td class="pc good">32,165 <span class="sub">−9.8 %</span></td><td class="pc good">24,257 <span class="sub">−18 %</span></td><td class="sub">32.23 / 35,646 / 29,727</td></tr>
-<tr><td>B1.11</td><td class="pc bad">52.08 <span class="sub">+53 %</span></td><td class="pc bad">67,715 <span class="sub">+14 %</span></td><td class="pc good">48,379 <span class="sub">−6.8 %</span></td><td class="sub">33.96 / 59,213 / 51,911</td></tr>
+<tr><td>B1.11</td><td class="pc bad">52.08 <span class="sub">+53 %</span></td><td class="pc bad">67,715 <span class="sub">+14 %</span></td><td class="pc good">48,382 <span class="sub">−6.8 %</span></td><td class="sub">33.96 / 59,213 / 51,911</td></tr>
 <tr><td>B2.1</td><td class="pc eq">4,063 <span class="sub">0.0 %</span></td><td class="pc eq">12,245 <span class="sub">+0.8 %</span></td><td class="pc eq">7,444 <span class="sub">+0.8 %</span></td><td class="sub">4,063 / 12,152 / 7,382</td></tr>
 <tr><td>B2.2</td><td class="pc bad">46,415 <span class="sub">+109 %</span></td><td class="pc good">53,351 <span class="sub">−20 %</span></td><td class="pc good">35,664 <span class="sub">−32 %</span></td><td class="sub">22,180 / 66,512 / 52,647</td></tr>
 <tr><td>B2.3</td><td class="pc bad">60,915 <span class="sub">+2.1 %</span></td><td class="pc good">167,660 <span class="sub">−6.4 %</span></td><td class="pc good">105,528 <span class="sub">−17 %</span></td><td class="sub">59,665 / 179,140 / 127,060</td></tr>
@@ -295,7 +295,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>B3.1</td><td class="pc bad">56.28 <span class="sub">+76 %</span></td><td class="pc good">22,663 <span class="sub">−30 %</span></td><td class="pc good">13,298 <span class="sub">−5.7 %</span></td><td class="sub">31.93 / 32,216 / 14,099</td></tr>
 <tr><td>B3.2</td><td class="pc bad">84.28 <span class="sub">+53 %</span></td><td class="pc good">22,691 <span class="sub">−30 %</span></td><td class="pc good">13,321 <span class="sub">−5.8 %</span></td><td class="sub">55.25 / 32,239 / 14,135</td></tr>
 <tr><td>B3.3</td><td class="pc eq">5,105 <span class="sub">+0.5 %</span></td><td class="pc good">27,282 <span class="sub">−26 %</span></td><td class="pc good">13,336 <span class="sub">−5.7 %</span></td><td class="sub">5,082 / 36,836 / 14,138</td></tr>
-<tr><td>B3.4</td><td class="pc bad">37.28 <span class="sub">+8.8 %</span></td><td class="pc bad">36,741 <span class="sub">+38 %</span></td><td class="pc bad">19,934 <span class="sub">+72 %</span></td><td class="sub">34.25 / 26,586 / 11,608</td></tr>
+<tr><td>B3.4</td><td class="pc bad">37.28 <span class="sub">+8.8 %</span></td><td class="pc bad">36,743 <span class="sub">+38 %</span></td><td class="pc bad">19,937 <span class="sub">+72 %</span></td><td class="sub">34.25 / 26,586 / 11,608</td></tr>
 <tr><td>B3.5</td><td class="pc good">26.28 <span class="sub">−16 %</span></td><td class="pc bad">28,857 <span class="sub">+19 %</span></td><td class="pc bad">17,005 <span class="sub">+42 %</span></td><td class="sub">31.25 / 24,306 / 11,945</td></tr>
 <tr><td>B4</td><td class="pc good">22.03 <span class="sub">−24 %</span></td><td class="pc good">154,846 <span class="sub">−3.2 %</span></td><td class="pc good">58,197 <span class="sub">−15 %</span></td><td class="sub">29.12 / 159,929 / 68,754</td></tr>
       </tbody>
@@ -309,14 +309,14 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   <div class="scroll"><table>
     <thead><tr><th>Row (ms)</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>Yjs 14</th><th>Yjs 13</th><th><code>crdt()</code> vs Yjs 14</th></tr></thead>
     <tbody>
-      <tr><td>Keystroke p50, 1,000 paragraphs</td><td>0.07</td><td>0.06</td><td>0.10</td><td>0.69</td><td class="pc good">−35 %</td></tr>
-      <tr><td>Keystroke p50, 10,000 paragraphs, opened from storage</td><td>0.57</td><td>0.60</td><td>0.60</td><td>7.70</td><td class="pc eq">no verdict</td></tr>
-      <tr><td>Load 10,000 paragraphs</td><td>43.3</td><td>56.0</td><td>59.0</td><td>210</td><td class="pc eq">no verdict</td></tr>
-      <tr><td>Load the March document</td><td>0.50</td><td>0.61</td><td>0.85</td><td>1.18</td><td class="pc good">−29 %</td></tr>
-      <tr><td>Save after the session</td><td>1.78</td><td>6.50</td><td>23.3</td><td>52.4</td><td class="pc good">−72 %</td></tr>
+      <tr><td>Keystroke p50, 1,000 paragraphs</td><td>0.07</td><td>0.06</td><td>0.10</td><td>0.66</td><td class="pc good">−35 %</td></tr>
+      <tr><td>Keystroke p50, 10,000 paragraphs, opened from storage</td><td>0.57</td><td>0.58</td><td>0.59</td><td>7.03</td><td class="pc eq">no verdict</td></tr>
+      <tr><td>Load 10,000 paragraphs</td><td>43.0</td><td>49.5</td><td>56.7</td><td>203</td><td class="pc good">−13 %</td></tr>
+      <tr><td>Load the March document</td><td>0.49</td><td>0.59</td><td>0.88</td><td>1.21</td><td class="pc good">−32 %</td></tr>
+      <tr><td>Save after the session</td><td>1.81</td><td>5.13</td><td>22.1</td><td>51.9</td><td class="pc good">−77 %</td></tr>
     </tbody>
   </table></div>
-  <p class="note"><code>benchmarks/lexical-fair</code>, Dec 20. Three runs: <code>crdt()</code> with Yjs 14 (15 rounds), with Yjs 13 (11) and <code>ordered()</code> (11). A verdict only when the whole 95 % interval is on one side. Load of the machine: 3.8–5.6.</p>
+  <p class="note"><code>benchmarks/lexical-fair</code>, Dec 21. Three runs: <code>crdt()</code> with Yjs 14 (15 rounds), with Yjs 13 (11) and <code>ordered()</code> (11). A verdict only when the whole 95 % interval is on one side. Load of the machine: 3.0–4.0. Since Dec 20, <code>crdt()</code> loads 12 % faster (probably #253 and #254) and saves 21 % faster (probably #251); not checked one by one.</p>
 </section>
 
 <section>
@@ -324,8 +324,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   <div class="scroll"><table>
     <thead><tr><th>min + gzip</th><th>v0.5.1</th><th><code>ordered()</code></th><th><code>crdt()</code></th></tr></thead>
     <tbody>
-      <tr><td><code>Doc</code> + mode + <code>text()</code></td><td>23.3 kB</td><td>23.3 kB</td><td>44.4 kB</td></tr>
-      <tr><td><code>Doc</code> + mode</td><td>18.3 kB</td><td>18.7 kB</td><td>42.6 kB</td></tr>
+      <tr><td><code>Doc</code> + mode + <code>text()</code></td><td>23.3 kB</td><td>23.4 kB</td><td>43.6 kB</td></tr>
+      <tr><td><code>Doc</code> + mode</td><td>18.3 kB</td><td>18.7 kB</td><td>41.9 kB</td></tr>
     </tbody>
   </table></div>
   <p class="note">esbuild, gzip level 9, <code>ulid</code> included. The same app for the three. For reference (Dec 18): Yjs 14 45.0 kB, Yjs 13 28.7 kB.</p>
@@ -338,9 +338,9 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <tbody>
       <tr><td>Redo, seed 2905</td><td>Fixed in <a href="https://github.com/docukit/docukit/pull/248">#248</a>.</td></tr>
       <tr><td><code>mergeOperations</code></td><td>Writes one new stamp for two batches; in <code>crdt()</code> a replica that saw the first drops the second, and the values of the second count as older. Internal since <a href="https://github.com/docukit/docukit/pull/249">#249</a>; the plan for a joined batch is in its comment.</td></tr>
-      <tr><td>March residue</td><td>Each paste left 1.8 KB raw; 0.97 KB with <a href="https://github.com/docukit/docukit/pull/254">#254</a>. The Dec 18 prototype left less, but it did not converge (seed 19730).</td></tr>
+      <tr><td>March residue</td><td>Each paste leaves 0.97 KB raw (1.8 KB before <a href="https://github.com/docukit/docukit/pull/254">#254</a>). The Dec 18 prototype left less, but it did not converge (seed 19730).</td></tr>
       <tr><td>B1.6, stored</td><td>Lost against Yjs (see the tables).</td></tr>
-      <tr><td>Slow rows</td><td>B1.8, B1.10 and B1.11 took 7–8.5 s; under 0.5 s with <a href="https://github.com/docukit/docukit/pull/253">#253</a>. The tables of this tab are from before #253, #254, #255 and #256.</td></tr>
+      <tr><td>Slow rows</td><td>B1.8, B1.10 and B1.11 took 7–8.5 s; under 0.5 s with <a href="https://github.com/docukit/docukit/pull/253">#253</a>.</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -578,8 +578,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <tbody>
 <tr><td>The 9 changes above, sent</td><td>291 B</td><td>355 B</td></tr>
 <tr><td>The stored document after them</td><td>115 B</td><td>243 B</td></tr>
-<tr><td>B4, stored (Kevin, Dec 20)</td><td>132.5 KB</td><td>154.8 KB</td></tr>
-<tr><td>Bundle, Doc + mode + text() (Dec 20)</td><td>23.3 kB</td><td>44.4 kB</td></tr>
+<tr><td>B4, stored (Kevin)</td><td>132.5 KB</td><td>154.8 KB</td></tr>
+<tr><td>Bundle, Doc + mode + text()</td><td>23.4 kB</td><td>43.6 kB</td></tr>
     </tbody>
   </table></div>
   <p class="note">An app downloads only its mode. The stored overhead of <code>crdt()</code> is what lets a replica take a change from anyone, at any time.</p>
