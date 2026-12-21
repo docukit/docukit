@@ -1,0 +1,391 @@
+import type { DocNode } from "./main.js";
+import { withTransaction } from "./utils.js";
+
+// What `node.state[key]` gives for a `text()` key, the same in every mode.
+// What depends on how a mode keeps its letters, its `TextParts`, comes from
+// the mode: `text.ts` for `ordered()`.
+
+/**
+ * The change of a text in a transaction, as Quill's `Delta` (Yjs and Loro
+ * give the change of a text this way too): from its start, letters kept
+ * (`retain`), inserted and deleted.
+ */
+export type TextDelta = (
+  | { retain: number }
+  | { insert: string }
+  | { delete: number }
+)[];
+
+/** A change as the transaction keeps it, with the letters it deleted. */
+export type Splice = [index: number, deleted: string, inserted: string];
+
+/** What every mode's text has: `S` of `TextParts`. */
+type TextLike = { readonly length: number };
+
+/**
+ * What `TextMethods` asks of the texts of a mode, whose text is `S` (its
+ * `TextState`). Its members are methods, not function properties:
+ * TypeScript checks the parameters of methods both ways, so the parts of a
+ * mode fit in `TextParts<TextLike>`, as `TextMethods` keeps them. That is
+ * safe: a text and its parts come from the same document, never two modes.
+ */
+export type TextParts<S extends TextLike> = {
+  /** Whether a state value is a text of the mode, not a string yet. */
+  isState(value: unknown): value is S;
+  /** The text of the node's key, which becomes `S` the first time. */
+  stateOf(node: DocNode, key: string): S;
+  /** The string of a text. */
+  textOf(state: S): string;
+  /** The code unit of the letter at `index` of the text. */
+  codeAt(state: S, index: number): number;
+  /** The id of the letter at `index` of the text. */
+  letterAt(state: S, index: number): string;
+  /**
+   * Inserts `text` at `index` with new ids of the document's session; none
+   * if it is empty.
+   */
+  insert(state: S, index: number, text: string): void;
+  /** Deletes `length` letters from `index`. */
+  delete(state: S, index: number, length: number): void;
+  /**
+   * Moves `length` letters from `index` of `source` to `target`, where they
+   * start at `to` after the move: at `at` of `target` as it is now.
+   */
+  move(
+    source: S,
+    index: number,
+    length: number,
+    target: S,
+    to: number,
+    at: number,
+  ): void;
+  /**
+   * The changes of a transaction as one delta over its first text. Its own
+   * in each mode.
+   */
+  delta(splices: readonly Splice[]): TextDelta;
+};
+
+type Parts = TextParts<TextLike>;
+
+/** The state value of the node's key. */
+export function valueAt(node: DocNode, key: string) {
+  const state: Record<string, unknown> = node["_state"];
+  return state[key];
+}
+
+/** Whether the node is in its document. */
+export function isAttached(node: DocNode) {
+  const id = node["_id"];
+  return id !== undefined && node.doc["_nodeMap"].get(id) === node;
+}
+
+/** The first index of `runs` whose clock is `c` or more. */
+export function lowerBound(runs: readonly { readonly c: number }[], c: number) {
+  let low = 0;
+  let high = runs.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (runs[mid]!.c < c) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** The error of a `letters` column that does not fit its texts. */
+export const invalidLetters = (what: string) =>
+  new Error(`Invalid stored document: ${what}.`);
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+/** Whether `index` falls between the two halves of a surrogate pair. */
+const splitsPair = (text: string, index: number) =>
+  isHighSurrogate(text.charCodeAt(index - 1)) &&
+  isLowSurrogate(text.charCodeAt(index));
+
+const outOfRange = (what: string, index: number, length: number) =>
+  new RangeError(
+    `The ${what} ${index} is out of the range of a text of length ${length}.`,
+  );
+const splitPair = (what: string, index: number) =>
+  new RangeError(
+    `The ${what} ${index} splits a surrogate pair: a letter written with two code units.`,
+  );
+
+/** Throws unless `length` letters from `index` are letters of the text. */
+function checkRange(
+  parts: Parts,
+  state: TextLike,
+  index: number,
+  length: number,
+  what: "delete" | "move",
+) {
+  checkIndex(parts, state, index, "index");
+  checkLength(length, what);
+  checkIndex(parts, state, index + length, "end");
+}
+
+/** Throws unless `index` is a place of the text that splits no letter pair. */
+function checkIndex(
+  parts: Parts,
+  state: TextLike,
+  index: number,
+  what: string,
+) {
+  if (!Number.isInteger(index) || index < 0 || index > state.length)
+    throw outOfRange(what, index, state.length);
+  if (index === 0 || index === state.length) return;
+  const high = parts.codeAt(state, index - 1);
+  const low = parts.codeAt(state, index);
+  if (isHighSurrogate(high) && isLowSurrogate(low))
+    throw splitPair(what, index);
+}
+
+/** `checkIndex` for the string of a text. */
+function checkPlace(text: string, index: number, what: string) {
+  if (!Number.isInteger(index) || index < 0 || index > text.length)
+    throw outOfRange(what, index, text.length);
+  if (splitsPair(text, index)) throw splitPair(what, index);
+}
+
+/** Throws unless `length` letters can be deleted or moved. */
+function checkLength(length: number, what: "delete" | "move") {
+  if (!Number.isInteger(length) || length < 0)
+    throw new RangeError(`Cannot ${what} ${length} letters.`);
+}
+
+/**
+ * The string of a text that may not be a mode's text yet: one never edited
+ * of a node in a document is empty (see `stateOf`), and one of a node not
+ * inserted yet is a string (see `editLoose`).
+ */
+function valueOf(parts: Parts, node: DocNode, key: string) {
+  const value = valueAt(node, key);
+  if (parts.isState(value)) return parts.textOf(value);
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * Replaces `length` letters from `index` with `text` in the text of a node
+ * that is not in the document. It stays a string: its letters take their ids
+ * when the node is inserted (see `attach`), after the ids of the nodes.
+ */
+function editLoose(
+  parts: Parts,
+  node: DocNode,
+  key: string,
+  index: number,
+  length: number,
+  text: string,
+) {
+  withTransaction(node.doc, () => {
+    const value = valueOf(parts, node, key);
+    checkPlace(value, index, "index");
+    checkLength(length, "delete");
+    checkPlace(value, index + length, "end");
+    node["_values"]()[key] =
+      value.slice(0, index) + text + value.slice(index + length);
+  });
+}
+
+/**
+ * Replaces the text with `next` (see `TextMethods.set`). Ported from the
+ * closed #113 (`defineText.ts`, `_replaceDiff`).
+ */
+function replace(parts: Parts, state: TextLike, next: string) {
+  const current = parts.textOf(state);
+  const max = Math.min(current.length, next.length);
+  let prefix = 0;
+  while (prefix < max && current.charCodeAt(prefix) === next.charCodeAt(prefix))
+    prefix++;
+  if (prefix > 0 && isHighSurrogate(current.charCodeAt(prefix - 1))) prefix--;
+  let suffix = 0;
+  while (
+    suffix < max - prefix &&
+    current.charCodeAt(current.length - 1 - suffix) ===
+      next.charCodeAt(next.length - 1 - suffix)
+  )
+    suffix++;
+  if (suffix > 0 && isLowSurrogate(next.charCodeAt(next.length - suffix)))
+    suffix--;
+  const removed = current.length - prefix - suffix;
+  const inserted = next.slice(prefix, next.length - suffix);
+  // Inserting first keeps the new letters after the one at `prefix - 1`,
+  // even when the deleted ones start right there.
+  parts.insert(state, prefix, inserted);
+  if (removed > 0) parts.delete(state, prefix + inserted.length, removed);
+}
+
+// One string, not a join: the minifier keeps it as one.
+const getPrevError =
+  "getPrev cannot be used on nodes that are not attached or that " +
+  "have been inserted in the current transaction. Usually, you " +
+  "will want to use getPrev with nodes from diff.updated.";
+
+/** The changes of the node's key in this transaction. */
+const splicesOf = (node: DocNode, key: string): readonly Splice[] =>
+  node.doc["_textChanges"]?.get(node)?.get(key) ?? [];
+
+/**
+ * What `node.state[key]` gives for a `text()` key. Exported as a type: it
+ * names the type of a text in declarations, and `moveTo` takes only a text.
+ */
+export class TextMethods {
+  protected readonly _node: DocNode;
+  protected readonly _key: string;
+  /** What depends on the document's mode (see `TextParts`). */
+  protected readonly _parts: Parts;
+
+  constructor(node: DocNode, key: string, parts: Parts) {
+    this._node = node;
+    this._key = key;
+    this._parts = parts;
+  }
+
+  /** The text. */
+  readonly get = () => valueOf(this._parts, this._node, this._key);
+
+  /**
+   * The text at the start of the transaction, rebuilt from `changes`, and
+   * whether it differs. Like `getPrev` of other states, only for nodes in
+   * `diff.updated`.
+   */
+  readonly getPrev = (): [changed: boolean, value: string] => {
+    const node = this._node;
+    const id = node["_id"];
+    if (id === undefined || !node.doc["_diff"].updated.has(id))
+      throw new Error(getPrevError);
+    const current = valueOf(this._parts, node, this._key);
+    let prev = current;
+    const splices = splicesOf(node, this._key);
+    for (let i = splices.length - 1; i >= 0; i--) {
+      const [index, deleted, inserted] = splices[i]!;
+      prev =
+        prev.slice(0, index) + deleted + prev.slice(index + inserted.length);
+    }
+    return [prev !== current, prev];
+  };
+
+  /**
+   * Replaces the text with `value`, keeping the common prefix and suffix:
+   * the smallest edit. With repeated letters, several places give the same
+   * text (typing "a" in "aa"): the edit goes after the common prefix. An
+   * editor that knows where the edit was can call `insert` and `delete`.
+   */
+  readonly set = (value: string | ((prev: string) => string)) => {
+    const { _node: node, _key: key, _parts: parts } = this;
+    withTransaction(node.doc, () => {
+      if (!isAttached(node)) {
+        const current = valueOf(parts, node, key);
+        const next = typeof value === "function" ? value(current) : value;
+        if (next !== current) node["_values"]()[key] = next;
+        return;
+      }
+      const state = parts.stateOf(node, key);
+      const next =
+        typeof value === "function" ? value(parts.textOf(state)) : value;
+      if (next !== parts.textOf(state)) replace(parts, state, next);
+    });
+  };
+
+  /** Inserts `text` at `index` (in UTF-16 code units, like `string.length`). */
+  // The checks run in the transaction, as those of the tree's methods: an
+  // error rolls back the whole transaction, not only this edit.
+  readonly insert = (index: number, text: string) => {
+    const { _node: node, _key: key, _parts: parts } = this;
+    if (!isAttached(node)) return editLoose(parts, node, key, index, 0, text);
+    withTransaction(node.doc, () => {
+      const state = parts.stateOf(node, key);
+      checkIndex(parts, state, index, "index");
+      parts.insert(state, index, text);
+    });
+  };
+
+  /** Deletes `length` letters from `index`. */
+  readonly delete = (index: number, length: number) => {
+    const { _node: node, _key: key, _parts: parts } = this;
+    if (!isAttached(node))
+      return editLoose(parts, node, key, index, length, "");
+    withTransaction(node.doc, () => {
+      const state = parts.stateOf(node, key);
+      checkRange(parts, state, index, length, "delete");
+      if (length > 0) parts.delete(state, index, length);
+    });
+  };
+
+  /**
+   * Moves `length` letters from `index` to `target`, a text of a node of the
+   * same document (or this text), where they start at `targetIndex` after
+   * the move, as in Loro's `MovableList.move`. The letters keep their ids,
+   * so what other replicas do to them follows them. Enter moves the letters
+   * after the cursor into the empty text of a new paragraph; Backspace at the
+   * start of a paragraph moves all of its letters to the end of the one
+   * before. Both nodes must be in the document.
+   */
+  readonly moveTo = (
+    index: number,
+    length: number,
+    target: TextMethods,
+    targetIndex: number,
+  ) => {
+    const { _node: node, _key: key, _parts: parts } = this;
+    const { _node: targetNode, _key: targetKey } = target;
+    // The checks run in the transaction, as those of `insert` and `delete`.
+    withTransaction(node.doc, () => {
+      if (
+        targetNode.doc !== node.doc ||
+        !isAttached(node) ||
+        !isAttached(targetNode)
+      )
+        throw new Error(
+          "Letters can only be moved between texts of nodes in the same document.",
+        );
+      const source = parts.stateOf(node, key);
+      checkRange(parts, source, index, length, "move");
+      const state = parts.stateOf(targetNode, targetKey);
+      // In this text, `targetIndex` is after the letters leave.
+      const at =
+        state === source && targetIndex > index
+          ? targetIndex + length
+          : targetIndex;
+      checkIndex(parts, state, at, "target index");
+      if (length === 0 || (state === source && targetIndex === index)) return;
+      parts.move(source, index, length, state, targetIndex, at);
+    });
+  };
+
+  /**
+   * The id of the letter at `index`. The letter keeps it when it moves to
+   * another text, and it is gone when the letter is deleted (there are no
+   * tombstones). `doc.getLetterById` finds it again: a place in the text
+   * kept by its letters, as a Yjs relative position, which edits of other
+   * people around it do not shift (a cursor). The node must be in the
+   * document.
+   */
+  readonly idAt = (index: number) => {
+    const { _node: node, _parts: parts } = this;
+    if (!isAttached(node))
+      throw new Error("Only the letters of a node in the document have ids.");
+    const state = valueAt(node, this._key);
+    if (
+      !parts.isState(state) ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= state.length
+    )
+      throw outOfRange("index", index, this.length);
+    return parts.letterAt(state, index);
+  };
+
+  /** The change of this transaction (local, remote or undo), as a delta. */
+  readonly changes = (): TextDelta =>
+    this._parts.delta(splicesOf(this._node, this._key));
+
+  /** The length of the text. */
+  get length() {
+    const value = valueAt(this._node, this._key);
+    if (this._parts.isState(value)) return value.length;
+    return typeof value === "string" ? value.length : 0;
+  }
+}

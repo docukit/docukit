@@ -18,7 +18,8 @@ export {
 } from "../types.js";
 export { defineNode } from "../utils.js";
 export { boolean, number, string, defineState } from "../stateDefinitions.js";
-export { text, type TextMethods } from "../text.js";
+export { text } from "../text.js";
+export type { TextMethods } from "../textMethods.js";
 export { ordered } from "../ordered.js";
 export type { Mode } from "../mode.js";
 export type { Operations } from "../operations.js";

@@ -51,7 +51,8 @@ import {
   ulid,
 } from "./idGenerator.js";
 import { UndoManager } from "./undoManager.js";
-import type { Letters, Splice } from "./text.js";
+import type { Letters } from "./text.js";
+import type { Splice } from "./textMethods.js";
 import type { ModeEngine } from "./mode.js";
 
 /** Where a node keeps its document (see `DocNode.doc`). */
