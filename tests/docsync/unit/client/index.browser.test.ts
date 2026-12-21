@@ -693,7 +693,7 @@ describe("DocSyncClient", () => {
         // BroadcastChannel name has the version and the user: "docsync/v{VERSION}:{userId}"
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         const channelName = constructorSpy.mock.calls[0]?.[0];
-        expect(channelName).toBe("docsync/v3:mock-user");
+        expect(channelName).toBe("docsync/v4:mock-user");
         expect(client).toBeInstanceOf(DocSyncClient);
       } finally {
         globalThis.BroadcastChannel = originalBroadcastChannel;

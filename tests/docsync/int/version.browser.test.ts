@@ -82,9 +82,9 @@ describe("version check", () => {
         });
 
         await reference.loadDoc();
-        commitEdits(reference, ["from version 3"]);
+        commitEdits(reference, ["from this version"]);
         await otherDevice.loadDoc();
-        await otherDevice.assertMemoryDoc(["from version 3"]);
+        await otherDevice.assertMemoryDoc(["from this version"]);
         await tab.assertMemoryDoc(["from version 2"]);
         expect(versionMismatches()).toBe(1);
       },
@@ -101,8 +101,8 @@ describe("version check", () => {
       // The old tab's broadcast goes out first: if the channel were shared,
       // it would reach the other tabs before the new tab's one.
       commitEdits(tab, ["from version 2"]);
-      commitEdits(reference, ["from version 3"]);
-      await otherTab.assertMemoryDoc(["from version 3"]);
+      commitEdits(reference, ["from this version"]);
+      await otherTab.assertMemoryDoc(["from this version"]);
       await tab.assertMemoryDoc(["from version 2"]);
     });
   });
@@ -127,8 +127,8 @@ describe("version check", () => {
       const oldTab = openTestChannel(`docsync:v3:${userId}`);
       oldTab.postMessage(sent[0]);
 
-      commitEdits(reference, ["from version 3"]);
-      await otherTab.assertMemoryDoc(["from version 3"]);
+      commitEdits(reference, ["from this version"]);
+      await otherTab.assertMemoryDoc(["from this version"]);
       tabChannel.close();
       oldTab.close();
     });
