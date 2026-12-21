@@ -77,11 +77,21 @@ export type CrdtMoveLetters = [
   stamp: string,
 ];
 
-/** A row of letters of `crdt()`. */
+/**
+ * The lives that the values of a batch were set in (see `crdtNodes.ts`), of
+ * its nodes that are not in life 0: a value does nothing in a later one.
+ */
+export type CrdtValueLives = [
+  operation: 3,
+  lives: [node: string, life: number][],
+];
+
+/** A row that only `crdt()` has. */
 export type CrdtLetterRow =
   | CrdtInsertLetters
   | CrdtDeleteLetters
-  | CrdtMoveLetters;
+  | CrdtMoveLetters
+  | CrdtValueLives;
 
 /** An operation of `crdt()`, as the document records it. */
 export type CrdtOperation =
@@ -101,6 +111,15 @@ export type LinkRow = readonly (TextRefRow | NodeRef)[];
 
 /** The rows of `crdt()` that `ordered()` does not have (see `crdtWire.ts`). */
 export type CrdtRow =
+  /** Nodes that come back, and which life it is. */
+  | readonly [
+      op: 0,
+      life: number,
+      nodes: readonly (readonly [node: NodeRef, type: string])[],
+    ]
+  | readonly [op: 1, start: NodeRef, end?: NodeRef, life?: number]
+  /** The lives of the values of the state patch: `node, life, …`. */
+  | readonly [op: 3, ...lives: NodeRef[]]
   | readonly [op: 5, start: NodeRef, end?: NodeRef, life?: number]
   | readonly [op: 6, links: readonly LinkRow[], stamp?: NodeRef]
   /** A move with one link, and its stamp not left out only if it is "". */
@@ -154,7 +173,10 @@ export type StoredHidden = [columns: string, keys: string[], texts?: string[]];
  * - `ghosts`: the type and values of each ghost, in the order of its rows.
  * - `stamps` and `keys`: the stamps of values set after their node's insert:
  *   the node's id (the root as session 0), the index of the key in `keys`,
- *   and the stamp.
+ *   the tick of the stamp from the node's clock, its session plus 1, and 0.
+ *   And the lives of the nodes that came back (see `crdtNodes.ts`): the same,
+ *   with the life at the end, and the stamp of what gave it (session 0 if the
+ *   node is deleted).
  * - `pending`: the batches that wait.
  */
 export type JsonNodeLinks = [

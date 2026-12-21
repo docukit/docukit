@@ -11,42 +11,30 @@ import {
   Run,
   TextState,
   buried,
-  deleteLetters,
   find,
   firstRun,
-  goesFirst,
   headOrTail,
   hiddenKey,
-  idOf,
-  insertAt,
   insertRow,
-  isBefore,
-  isNewer,
   isDeletedNew,
   isRestOf,
   isRestore,
-  letterId,
   lettersOf,
   plus,
   pull,
   pushDeletes,
   put,
-  rankOf,
-  runAfter,
   recut,
   restoresOf,
+  replace,
   seek,
   setAside,
-  sizeOf,
   split,
-  startOf,
-  stateOf,
   textIn,
   textLinksOf,
-  textRef,
-  type Letter,
+  textOf,
+  valueOf,
   type Link,
-  type Rank,
 } from "./crdtText.js";
 
 // The letter code that only documents of `crdt()` use (see "Links" in
@@ -77,8 +65,9 @@ export const placeOf = new WeakMap<
 export const keptBy = new WeakMap<CrdtMoveLetters, Run[]>();
 
 /**
- * Deletes `length` letters from `index`, and a mark stays
- * in their place (see `erase`).
+ * Deletes `length` letters from `index`: a mark stays in their place (see
+ * `Run`), one for letters that follow in clock. Returns them as runs, in
+ * order, the ones that follow in clock joined.
  */
 export function keepMarks(state: TextState, index: number, length: number) {
   const tree = state.tree;
@@ -205,7 +194,10 @@ export function restorePlaces(doc: Doc, operation: CrdtMoveLetters) {
   const into = new Map<Run, TextState | undefined>();
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
-    const { link, ps, pc, before, text } = placeOf.get(row)!;
+    const place = placeOf.get(row);
+    // One that did not move (see `tiesOf` in `crdtText.ts`).
+    if (!place) continue;
+    const { link, ps, pc, before, text } = place;
     const run = headOrTail(find(doc, row.letter)!, true);
     const runs = pull(doc, run);
     run.link = link;
@@ -251,182 +243,6 @@ export function keepMove(
 }
 
 /**
- * The deleted node `id` is inserted again with a new id: its hidden texts
- * stay with `standIn`, which keeps the old one. Returns what undoes it.
- */
-export function leave(
-  node: DocNode,
-  id: string,
-  keys: string[],
-  standIn: DocNode,
-) {
-  const hidden = node.doc["_crdt"]!.hiddenTexts;
-  const states: TextState[] = [];
-  for (const key of keys) {
-    const state = hidden?.get(hiddenKey(id, key));
-    if (!state) continue;
-    state.node = standIn;
-    standIn["_values"]()[key] = state;
-    states.push(state);
-  }
-  return () => {
-    for (const state of states) state.node = node;
-  };
-}
-
-/**
- * Puts new letters for `letters` (their ids and characters, or "" for a
- * deleted one), of a deleted text, hanging as they hang there, from the
- * copies made here or the ones `mapped` gives, wherever they are, or else at
- * the start of the text of the node's key: their new ids, by old id.
- */
-export function copy(
-  doc: Doc,
-  letters: Map<string, string>,
-  node: DocNode,
-  key: string,
-  mapped: (id: string) => string | undefined,
-) {
-  const ids = doc["_crdt"]!.ids;
-  const source = find(doc, letters.keys().next().value!)!.run.owner;
-  const { tree } = source;
-  const target = stateOf(node, key);
-  // Where a letter of the document is now, if it is there.
-  const isThere = (id: string) => {
-    const to = mapped(id);
-    const owner = to === undefined ? undefined : find(doc, to)?.run.owner;
-    return owner !== undefined && !owner.isOut;
-  };
-  // The letter that `id` hangs from.
-  const parentOfLetter = (id: string): Letter | undefined => {
-    const { run, offset } = find(doc, id)!;
-    if (offset > 0) return { s: run.s, c: run.c + offset - 1 };
-    return run.ps < 0 || run.link?.cut ? undefined : { s: run.ps, c: run.pc };
-  };
-  // The letters there that they hang from (in the same text: a letter
-  // goes where the one it hangs from goes) are copied too, deleted (as
-  // marks): what comes back or moves later finds them.
-  const marks = new Set<string>();
-  for (const id of letters.keys())
-    for (let parent = parentOfLetter(id); parent; ) {
-      const other = letterId(doc, parent);
-      if (letters.has(other) || marks.has(other) || isThere(other)) break;
-      marks.add(other);
-      parent = parentOfLetter(other);
-    }
-  // The letters to copy in pieces, as they hang in their text.
-  type Piece = {
-    s: number;
-    c: number;
-    text: string;
-    isMark: boolean;
-    rank: Rank;
-    parent: Letter | undefined;
-    before: boolean;
-  };
-  const pieces: Piece[] = [];
-  for (let run = firstRun(tree); run; run = runAfter(tree, run)) {
-    let piece: Piece | undefined;
-    for (let k = 0; k < sizeOf(run); k++) {
-      const id = idOf(doc, run, k);
-      const isMark = marks.has(id) || letters.get(id) === "";
-      const char = isMark ? " " : letters.get(id);
-      if (char === undefined) piece = undefined;
-      else if (piece?.isMark === isMark) piece.text += char;
-      else {
-        const letter = { s: run.s, c: run.c + k };
-        const isHead = k === 0;
-        piece = {
-          ...letter,
-          text: char,
-          isMark,
-          rank: isHead
-            ? rankOf(run)
-            : { slot: letter, stamp: { ...letter, seq: 0 }, low: false },
-          parent: parentOfLetter(id),
-          before: isHead && isBefore(run),
-        };
-        pieces.push(piece);
-      }
-    }
-  }
-  // New ids in the order of their ranks: the pieces that hang from the
-  // same letter keep their order.
-  pieces.sort((a, b) => (goesFirst(doc, a.rank, b.rank) ? 1 : -1));
-  const copied = new Map<string, string>();
-  const pieceOf = new Map<string, Piece>();
-  const made = new Map<Piece, Letter>();
-  const s = ids["_index"];
-  const slots: { slot: Letter; last: string }[] = [];
-  (doc["_crdt"]!.copiedSlots ??= new Map()).set(hiddenKey(node.id, key), slots);
-  for (const piece of pieces) {
-    // And one id more, which no letter takes: a slot between this piece
-    // and the next one (see `slotInCopy`).
-    const c = ids.take(piece.text.length + 1);
-    made.set(piece, { s, c });
-    const last = letterId(doc, { s, c: c + piece.text.length });
-    slots.push({ slot: piece.rank.slot, last });
-    for (let k = 0; k < piece.text.length; k++) {
-      const old = letterId(doc, { s: piece.s, c: piece.c + k });
-      copied.set(old, letterId(doc, { s, c: c + k }));
-      pieceOf.set(old, piece);
-    }
-  }
-  // Each after the one it hangs from (a moved letter can be newer than
-  // the ones that hang from it).
-  const ref = textRef(target);
-  const put = (piece: Piece) => {
-    const at = made.get(piece);
-    if (!at) return;
-    made.delete(piece);
-    // The copy of the letter it hangs from, or that letter, wherever it is
-    // now in the document (as Yjs's origins): it is one of the two (see
-    // `marks`).
-    const { parent, before } = piece;
-    let to: string | undefined;
-    if (parent) {
-      const id = letterId(doc, parent);
-      const other = pieceOf.get(id);
-      if (other) put(other);
-      to = copied.get(id) ?? mapped(id);
-    }
-    const start = letterId(doc, at);
-    const row: CrdtInsertLetters =
-      to === undefined
-        ? [7, start, piece.text, ref, 0, 0, 0]
-        : before
-          ? [7, start, piece.text, ref, 0, to, 0]
-          : [7, start, piece.text, ref, to, 0, 0];
-    insertAt(doc, row, piece.text, at.s, at.c);
-  };
-  for (const piece of pieces) put(piece);
-  for (const piece of pieces) {
-    if (!piece.isMark) continue;
-    const { run, offset } = find(doc, copied.get(letterId(doc, piece))!)!;
-    const state = run.owner;
-    deleteLetters(state, startOf(state, run) + offset, piece.text.length);
-  }
-  return copied;
-}
-
-/**
- * The slot that a move of an undo or a redo into `text`, a copy, gets for
- * `slot`, which is not a letter that a copy made again (a move's own id). If
- * the transaction copied `text`: right after the newest piece older than it
- * (see `copy`), so that it keeps its place among them. Else `0`, the newest.
- */
-export function slotInCopy(doc: Doc, [node, key]: TextRef, slot: string) {
-  const pieces = doc["_crdt"]!.copiedSlots?.get(hiddenKey(node, key));
-  if (!pieces) return 0;
-  const ids = doc["_crdt"]!.ids;
-  const at = { s: ids.split(slot), c: ids.splitClock };
-  let now = slot;
-  for (const piece of pieces)
-    if (isNewer(doc, at, piece.slot)) now = piece.last;
-  return now;
-}
-
-/**
  * The letters `taken` that a delete took from `state`,
  * whose rows start at `before`, come back with an undo (see
  * `deleteLetters`).
@@ -454,6 +270,7 @@ export function putBackDeleted(
     if (before !== doc["_crdt"]!.restoresAfter)
       doc["_crdt"]!.restoresAt = inverse.length;
     putBack(doc, taken, doc["_crdt"]!.restoresAt);
+    doc["_crdt"]!.restoresAfter = doc["_operations"][0].length;
   }
 }
 
@@ -466,7 +283,7 @@ export function putBackDeleted(
 export function hide(state: TextState, text: string) {
   const { node } = state;
   const doc = node.doc;
-  let inserts: CrdtInsertLetters[] | undefined;
+  let inserts: CrdtInsertLetters[] = [];
   if (!doc["_crdt"]!.isRemote && text !== "") {
     const taken = keepMarks(state, 0, state.length);
     pushDeletes(doc, taken, doc["_operations"][0]);
@@ -489,8 +306,8 @@ export function show(node: DocNode, key: string, back: TextState) {
   const { doc } = node;
   // The index of the letters has to have the hidden ones.
   lettersOf(doc);
-  // Its own delete took them: an abort puts them back. Not what the app
-  // wrote in the node while it was out, in the same transaction.
+  const value = valueOf(node, key);
+  // Its own delete took them: they come back with it.
   const before = buried.get(node)?.get(key);
   doc["_crdt"]!.hiddenTexts!.delete(hiddenKey(node.id, key));
   back.node = node;
@@ -502,4 +319,9 @@ export function show(node: DocNode, key: string, back: TextState) {
   // typed in it meanwhile.
   doc["_crdt"]!.hasHiddenChanges = true;
   for (const operation of before?.inserts ?? []) insertRow(doc, operation);
+  // The app inserts it again: with what it wrote in it while it was out, or
+  // with the letters that others deleted with it.
+  const isEmptied = value !== "" && textOf(back) === "";
+  if (!doc["_crdt"]!.isRemote && (value !== (before?.text ?? "") || isEmptied))
+    replace(back, value);
 }

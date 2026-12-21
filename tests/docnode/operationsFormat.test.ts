@@ -2,11 +2,13 @@ import {
   Doc,
   defineNode,
   defineState,
-  mergeOperations,
   type Operations,
   ordered,
 } from "@docukit/docnode";
-import { _INTERNAL_decodeOperations as decode } from "@docukit/docnode/internal";
+import {
+  _INTERNAL_decodeOperations as decode,
+  _INTERNAL_mergeOperations as mergeOperations,
+} from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import {
   TestExtension,

@@ -1,13 +1,16 @@
 import type { Doc, DocNode, Operations } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { seedCount, seedTimeout } from "../../utils/seeds.js";
+import { loadAndSave } from "../utils.js";
 import { Box, Paragraph, orderedServer, randomBelow, treeOf } from "./utils.js";
 
 // Three people edit the same tree at once, without a server: they move
 // nodes into each other's boxes, insert, delete and join them, move, type
 // and delete letters, undo, redo and abort. After each round each one gets
 // some of the others' batches, in any order; after the last, all of them.
-// They must end with the same tree (one seed is one document).
+// They must end with the same tree (one seed is one document). Once per
+// seed, a replica must have the tree that a load makes: a load reads the order
+// of all the nodes, and a new node of others is only put in its place.
 
 /** A paragraph with some of "abcdef", not in the document yet. */
 function paragraphOf(doc: Doc, random: (n: number) => number) {
@@ -104,6 +107,8 @@ function edits(seed: number) {
       if (random(2) === 0) batches.reverse();
       for (const batch of batches) doc.applyOperations(batch);
       doc.forceCommit();
+      if (round === seed % 5 && j === seed % 3)
+        expect(loadAndSave(doc), `seed ${seed}`).toStrictEqual(doc.toJSON());
     });
   }
   for (const doc of docs.slice(1))

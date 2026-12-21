@@ -13,13 +13,13 @@ import {
   type Json,
   type JsonDoc,
   type DocConfig,
-  mergeOperations,
   ordered,
   crdt,
 } from "@docukit/docnode";
 import {
   _INTERNAL_decodeCrdtOperations as decodeCrdt,
   _INTERNAL_decodeOperations as decode,
+  _INTERNAL_mergeOperations as mergeOperations,
 } from "@docukit/docnode/internal";
 import { ULID_REGEX } from "valibot";
 import { expect, vi } from "vitest";

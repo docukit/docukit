@@ -365,10 +365,12 @@ export type NodeIdGenerator = {
   /** Returns true if the given string is a valid ID. */
   validate: (id: string) => boolean;
   /**
-   * If defined, non-root nodes use DocNode's compact ids (`session.clock`);
-   * its result is not used. If omitted, `generate` is used for all nodes.
+   * If true, only the root (the document id) uses this generator, and the
+   * other nodes use DocNode's compact ids (`session.clock`). `crdt()` needs
+   * it. If false, all nodes use this generator.
+   * @default false
    */
-  extractTime?: ((id: string) => number) | undefined;
+  rootOnly?: boolean | undefined;
 };
 
 export type UndoManagerConfig = {
@@ -409,9 +411,8 @@ export type DocConfig = {
    * If not provided, defaults to lowercase ULID generation with the optimized
    * Lamport Timestamp system for non-root nodes.
    *
-   * If `extractTime` is defined, non-root nodes use DocNode's compact ids
-   * (`session.clock`). If `extractTime` is omitted,
-   * `generate` will be used for all nodes (root and non-root).
+   * A custom generator makes the ids of all nodes, or only the root's if it
+   * has `rootOnly: true`.
    */
   nodeIdGenerator?: NodeIdGenerator;
   /**
