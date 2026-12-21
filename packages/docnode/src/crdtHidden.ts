@@ -204,7 +204,10 @@ export function restorePlaces(doc: Doc, operation: CrdtMoveLetters) {
   const into = new Map<Run, TextState | undefined>();
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
-    const { link, ps, pc, before, text } = placeOf.get(row)!;
+    const place = placeOf.get(row);
+    // One that did not move (see `tiesOf` in `crdtText.ts`).
+    if (!place) continue;
+    const { link, ps, pc, before, text } = place;
     const run = headOrTail(find(doc, row.letter)!, true);
     const runs = pull(doc, run);
     run.link = link;
@@ -273,46 +276,114 @@ export function leave(
   };
 }
 
+/** The letter that the letter `id` hangs from, if any. */
+function parentOfLetter(doc: Doc, id: string): Letter | undefined {
+  const { run, offset } = find(doc, id)!;
+  if (offset > 0) return { s: run.s, c: run.c + offset - 1 };
+  return run.ps < 0 || run.link?.cut ? undefined : { s: run.ps, c: run.pc };
+}
+
+/** Whether the letter `id` is in the text of a node that is there. */
+export const isShown = (doc: Doc, id: string) =>
+  find(doc, id)?.run.owner.isOut === false;
+
+/** The id that a node or a letter has now (see `nowOf` in `crdtNodes.ts`). */
+type NowOf = (id: string) => string;
+
+/** The text that took the place of the hidden one `state`, if it is there. */
+function textNow({ node, key }: TextState, nowOf: NowOf) {
+  const now = node.doc.getNodeById(nowOf(node.id));
+  return now && stateOf(now, key);
+}
+
+/**
+ * Whether each of the hidden letters `ids` has a text where a copy of it
+ * goes: the one of the letter that it hangs from, wherever that one is now,
+ * or the one that took the place of its own.
+ */
+export function haveHomes(doc: Doc, ids: Iterable<string>, nowOf: NowOf) {
+  const homes = new Map<string, boolean>();
+  for (const id of ids) {
+    const path = new Set<string>();
+    let has: boolean | undefined;
+    for (let at = nowOf(id); has === undefined; ) {
+      has = homes.get(at);
+      if (has !== undefined) break;
+      path.add(at);
+      const { owner } = find(doc, at)!.run;
+      const parent = owner.isOut ? parentOfLetter(doc, at) : undefined;
+      if (parent) at = nowOf(letterId(doc, parent));
+      // Its own text, also if it comes back to a letter it passed.
+      if (!parent || path.has(at))
+        has = !owner.isOut || textNow(owner, nowOf) !== undefined;
+    }
+    if (!has) return false;
+    for (const at of path) homes.set(at, has);
+  }
+  return true;
+}
+
+/** The place of `run` and the letter that it ranks as (see `rankOf`). */
+function tieOf(run: Run) {
+  const { slot } = rankOf(run);
+  return [run.ps, run.pc, run.before, slot.s, slot.c].join();
+}
+
+/** The first letters of the runs of `state`, by `tieOf`, where it has several. */
+function tiesIn(
+  doc: Doc,
+  state: TextState,
+  known: Map<TextState, Map<string, string[]>>,
+) {
+  let ties = known.get(state);
+  if (!ties) {
+    known.set(state, (ties = new Map<string, string[]>()));
+    for (const run of state.tree.runs()) {
+      const name = tieOf(run);
+      const tie = ties.get(name);
+      if (tie) tie.push(idOf(doc, run, 0));
+      else ties.set(name, [idOf(doc, run, 0)]);
+    }
+  }
+  return ties;
+}
+
 /**
  * Puts new letters for `letters` (their ids and characters, or "" for a
  * deleted one), of a deleted text, hanging as they hang there, from the
- * copies made here or the ones `mapped` gives, wherever they are, or else at
- * the start of the text of the node's key: their new ids, by old id.
+ * copies made here or the ones that `nowOf` gives, wherever they are, or else
+ * at the start of the text that took the place of theirs (see `haveHomes`):
+ * their new ids, by old id.
  */
-export function copy(
-  doc: Doc,
-  letters: Map<string, string>,
-  node: DocNode,
-  key: string,
-  mapped: (id: string) => string | undefined,
-) {
+export function copy(doc: Doc, letters: Map<string, string>, nowOf: NowOf) {
   const ids = doc["_crdt"]!.ids;
-  const source = find(doc, letters.keys().next().value!)!.run.owner;
-  const { tree } = source;
-  const target = stateOf(node, key);
-  // Where a letter of the document is now, if it is there.
-  const isThere = (id: string) => {
-    const to = mapped(id);
-    const owner = to === undefined ? undefined : find(doc, to)?.run.owner;
-    return owner !== undefined && !owner.isOut;
+  // The letter that `id` hangs from, as it is now.
+  const parentOf = (id: string) => {
+    const parent = parentOfLetter(doc, id);
+    return parent && nowOf(letterId(doc, parent));
   };
-  // The letter that `id` hangs from.
-  const parentOfLetter = (id: string): Letter | undefined => {
-    const { run, offset } = find(doc, id)!;
-    if (offset > 0) return { s: run.s, c: run.c + offset - 1 };
-    return run.ps < 0 || run.link?.cut ? undefined : { s: run.ps, c: run.pc };
-  };
-  // The letters there that they hang from (in the same text: a letter
-  // goes where the one it hangs from goes) are copied too, deleted (as
-  // marks): what comes back or moves later finds them.
+  // The letters that they hang from which are hidden too are copied with
+  // them, deleted (as marks): what comes back or moves later finds them. And
+  // the ones that rank as them at the same place: the order they are made in
+  // says which goes first (see `goesFirst` in `crdtText.ts`).
   const marks = new Set<string>();
-  for (const id of letters.keys())
-    for (let parent = parentOfLetter(id); parent; ) {
-      const other = letterId(doc, parent);
-      if (letters.has(other) || marks.has(other) || isThere(other)) break;
+  const ties = new Map<TextState, Map<string, string[]>>();
+  const queue = [...letters.keys()];
+  for (const id of queue) {
+    const parent = parentOf(id);
+    const { run, offset } = find(doc, id)!;
+    const others =
+      offset > 0 ? [] : tiesIn(doc, run.owner, ties).get(tieOf(run))!;
+    for (const other of parent === undefined ? others : [parent, ...others]) {
+      if (letters.has(other) || marks.has(other)) continue;
+      if (isShown(doc, nowOf(other)) || nowOf(other) !== other) continue;
       marks.add(other);
-      parent = parentOfLetter(other);
+      queue.push(other);
     }
+  }
+  const sources = new Set(
+    [...letters.keys(), ...marks].map((id) => find(doc, id)!.run.owner.tree),
+  );
   // The letters to copy in pieces, as they hang in their text, each with
   // the letter it copies, whose rank it takes (see `Run.copyOf`).
   type Piece = {
@@ -321,11 +392,11 @@ export function copy(
     text: string;
     isMark: boolean;
     copyOf: Letter;
-    parent: Letter | undefined;
+    parent: string | undefined;
     before: boolean;
   };
   const pieces: Piece[] = [];
-  for (let run = firstRun(tree); run; run = runAfter(tree, run)) {
+  for (const run of [...sources].flatMap((tree) => tree.runs())) {
     let piece: Piece | undefined;
     for (let k = 0; k < sizeOf(run); k++) {
       const id = idOf(doc, run, k);
@@ -345,7 +416,7 @@ export function copy(
           text: char,
           isMark,
           copyOf: { s, c: isHead ? c : c + k },
-          parent: parentOfLetter(id),
+          parent: parentOf(id),
           before: isHead && isBefore(run),
         };
         pieces.push(piece);
@@ -356,7 +427,17 @@ export function copy(
   const pieceOf = new Map<string, Piece>();
   const made = new Map<Piece, Letter>();
   const s = ids["_index"];
-  for (const piece of pieces) {
+  // Of the ones that rank as the same letter at the same place, the first
+  // one is the newest.
+  const order = [...pieces];
+  const tied = new Map<string, number[]>();
+  for (const [i, { parent, before, copyOf }] of pieces.entries()) {
+    const name = [parent, before, copyOf.s, copyOf.c].join();
+    tied.set(name, [...(tied.get(name) ?? []), i]);
+  }
+  for (const at of tied.values())
+    for (const [k, i] of at.entries()) order[i] = pieces[at.at(-1 - k)!]!;
+  for (const piece of order) {
     const c = ids.take(piece.text.length);
     made.set(piece, { s, c });
     for (let k = 0; k < piece.text.length; k++) {
@@ -367,7 +448,6 @@ export function copy(
   }
   // Each after the one it hangs from (a moved letter can be newer than
   // the ones that hang from it).
-  const ref = textRef(target);
   const put = (piece: Piece) => {
     const at = made.get(piece);
     if (!at) return;
@@ -376,15 +456,13 @@ export function copy(
     // now in the document (as Yjs's origins): it is one of the two (see
     // `marks`).
     const { parent, before } = piece;
-    let to: string | undefined;
-    if (parent) {
-      const id = letterId(doc, parent);
-      const other = pieceOf.get(id);
-      if (other) put(other);
-      to = copied.get(id) ?? mapped(id);
-    }
+    const other = parent === undefined ? undefined : pieceOf.get(parent);
+    if (other) put(other);
+    const to = parent === undefined ? parent : (copied.get(parent) ?? parent);
     const start = letterId(doc, at);
     const copyOf = letterId(doc, piece.copyOf);
+    const { owner } = find(doc, letterId(doc, piece))!.run;
+    const ref = textRef(textNow(owner, nowOf) ?? owner);
     const row: CrdtInsertLetters =
       to === undefined
         ? [7, start, piece.text, ref, 0, 0, 0, copyOf]
@@ -431,6 +509,7 @@ export function putBackDeleted(
     if (before !== doc["_crdt"]!.restoresAfter)
       doc["_crdt"]!.restoresAt = inverse.length;
     putBack(doc, taken, doc["_crdt"]!.restoresAt);
+    doc["_crdt"]!.restoresAfter = doc["_operations"][0].length;
   }
 }
 

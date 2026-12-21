@@ -687,9 +687,12 @@ function takesPlaceOf(run: Run) {
     : undefined;
 }
 
-/** The text `state` as an operation names it. */
+/**
+ * The text `state` as an operation names it. The root is known by its id: a
+ * document that is being loaded does not have its new root yet.
+ */
 export const textRef = ({ node, key }: TextState): TextRef => [
-  node === node.doc.root ? 0 : node.id,
+  node.id === node.doc.root.id ? 0 : node.id,
   key,
 ];
 
@@ -848,7 +851,6 @@ export function deleteLetters(state: TextState, index: number, length: number) {
   // Nothing to put back if the node or the text is new.
   if (!isAllNew(node) && !isDeletedNew(state))
     putBackDeleted(state, taken, before);
-  doc["_crdt"]!.restoresAfter = rows.length;
   addUpdated(state);
   addChange(state, [index, deleted, ""]);
 }
@@ -1947,7 +1949,8 @@ export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
     doc["_crdt"]!.ids.saw(last.c + 1);
   }
   const applied: LetterLink[] = [];
-  const inverse: LetterLink[] = [];
+  let inverse: LetterLink[] = [];
+  const ties = isNew ? tiesOf(doc, rows) : [];
   /** The runs that `keepMove` gave a link. */
   const kept: Run[] = [];
   rows.forEach((row, i) => {
@@ -2032,9 +2035,67 @@ export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
   // An inverse can have no links, only what `keepMove` keeps.
   else if (applied.length > 0) ordered.push([9, applied, letterId(doc, first)]);
   if (inverse.length === 0 && kept.length === 0) return;
+  for (const tie of ties) inverse = withTie(inverse, tie);
   const back: CrdtMoveLetters = [9, inverse, ""];
   if (kept.length > 0) keptBy.set(back, kept);
   doc["_inverseOperations"][0].push(back);
+}
+
+/**
+ * The run right before the piece of `run` that hangs from the same place, if
+ * any.
+ */
+function siblingBefore(doc: Doc, run: Run) {
+  const parent = parentOf(doc, run);
+  if (parent && run.before) {
+    const befores = parent.befores!;
+    return befores[befores.indexOf(run) - 1];
+  }
+  let at = runBefore(run.owner.tree, firstOfPiece(run));
+  while (at && at !== parent && (isBefore(at) || !isAfter(at, parent)))
+    at = parentOf(doc, at);
+  return at === parent ? undefined : at;
+}
+
+/**
+ * The runs that `rows` move whose slot others at their place have too (a
+ * letter that stays takes the slot of the one that leaves, see `linksOf`):
+ * each with the ones that go before it, as their stamps say, in order, as
+ * the links that keep them there.
+ */
+function tiesOf(doc: Doc, rows: readonly LetterLink[]) {
+  const ties: LetterLink[][] = [];
+  for (const { letter, length } of rows)
+    for (let k = 0; k < Math.max(length, 1); ) {
+      const { run, offset } = find(doc, plus(letter, k))!;
+      k += sizeOf(run) - offset;
+      if (offset > 0) continue;
+      const { slot, low } = rankOf(run);
+      const tie = [linkOf(doc, run, true, 1)];
+      for (
+        let at = siblingBefore(doc, run);
+        at && rankOf(at).low === low && sameLetter(rankOf(at).slot, slot);
+        at = siblingBefore(doc, at)
+      )
+        tie.unshift(linkOf(doc, at, true, 1));
+      if (tie.length > 1) ties.push(tie);
+    }
+  return ties;
+}
+
+/**
+ * The links `inverse`, which put back what a move took, with the ones of
+ * `tie` in their order: the newest stamp goes first (see `goesFirst`), and
+ * the last link has it. The ones that did not move are linked again.
+ */
+function withTie(inverse: LetterLink[], tie: readonly LetterLink[]) {
+  const isTied = ({ letter }: LetterLink) =>
+    tie.some((link) => link.letter === letter);
+  const moved = new Map(inverse.map((link) => [link.letter, link]));
+  return [
+    ...inverse.filter((link) => !isTied(link)),
+    ...tie.map((link) => moved.get(link.letter) ?? link).reverse(),
+  ];
 }
 
 /**

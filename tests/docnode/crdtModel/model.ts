@@ -98,9 +98,15 @@ const sees = (k: { op: Ref; deps: number[] }, r: Ref) =>
   r.n <= k.deps[r.peer]! || (r.peer === k.op.peer && r.n === k.op.n);
 
 type UndoEntry =
-  | { kind: "del"; op: string; place: string; snapshot: Snapshot }
+  | { kind: "del"; op: string; place: Place; snapshot: Snapshot }
   | { kind: "delL"; op: string; ids: string[] }
-  | { kind: "move"; op: string; prev: Link[] };
+  | { kind: "move"; op: string; place: Place };
+/** A paragraph, and the ones its author saw right before and after it. */
+type Place = {
+  id: string;
+  left: string | undefined;
+  right: string | undefined;
+};
 /** The text nodes of a deleted paragraph: their letters that were seen. */
 type Snapshot = { node: string; bold: boolean; letters: string[] }[];
 /** What an edit did to letters and nodes, for the loss check (see `lossesOf`). */
@@ -416,6 +422,11 @@ class View {
   }
   paras() {
     return this.N.list(ROOT).filter((p) => this.visibleNode(p));
+  }
+  place(id: string): Place {
+    const paras = this.paras();
+    const at = paras.indexOf(id);
+    return { id, left: paras[at - 1], right: paras[at + 1] };
   }
   texts(p: string) {
     return this.N.list(p).filter((t) => this.visibleNode(t));
@@ -841,7 +852,6 @@ export class Replica {
     const under = new Set(all.filter(reach));
     const prev = all[all.findIndex((x) => under.has(x)) - 1] ?? "";
     const stays = all.filter((x) => x !== n && T.eff.get(x)!.anchor === n);
-    const before = [n, ...stays].map((x) => T.eff.get(x)!);
     // First the nodes that stay, as a chain where `n` was; then `n`.
     let at = this._between(T, box0, prev, under);
     for (const s of stays) {
@@ -858,7 +868,6 @@ export class Replica {
       "";
     this._link("N", n, this._between(T2, box, L, new Set([n])));
     this._notes.moves.push(n);
-    return before;
   }
   private _setBold(t: string, val: boolean) {
     this._put({
@@ -905,7 +914,7 @@ export class Replica {
       this._cur!.meta.undo = {
         kind: "del",
         op: rk(this._ref),
-        place: p,
+        place: v.place(p),
         snapshot,
       };
   }
@@ -1001,8 +1010,9 @@ export class Replica {
   }
   moveParagraph(p: string, left: string) {
     return this._edit(() => {
-      const prev = this._moveNode(p, ROOT, left);
-      this._cur!.meta.undo = { kind: "move", op: rk(this._ref), prev };
+      const place = this.view().place(p);
+      this._moveNode(p, ROOT, left);
+      this._cur!.meta.undo = { kind: "move", op: rk(this._ref), place };
     });
   }
   pasteReplace(paras: string[]) {
@@ -1021,22 +1031,40 @@ export class Replica {
     return this._edit(() => {
       this._cur!.meta.undoes = u.op;
       if (u.kind === "move") {
-        for (const { child, anchor, before, box } of u.prev)
-          this._link("N", child, { anchor, before, box });
+        // Between the paragraphs that were around it, not on its old link:
+        // that one can name others that moved since.
+        const { id, left, right } = u.place;
+        const list = this.view()
+          .N.list(ROOT)
+          .filter((x) => x !== id);
+        const last = right ? list[list.indexOf(right) - 1] : list.at(-1);
+        this._moveNode(id, ROOT, left ?? last ?? "");
         return;
       }
       if (u.kind === "del") {
         // The paragraph comes back with new ids, right before the dead one,
-        // as Yjs puts back an item: it goes where the dead one goes. Its
-        // letters that are elsewhere now (moved out at the same time) come
-        // back there instead.
+        // as Yjs puts back an item, if that one is still between the
+        // paragraphs that were around it; or else between those. Its letters
+        // that are elsewhere now (moved out at the same time) come back there
+        // instead.
         const v = this.view();
         const nodes = new Set(u.snapshot.map((s) => s.node));
-        const q = this._insertNode(ROOT, "", {
-          anchor: u.place,
-          before: true,
-          box: ROOT,
-        });
+        const { id, left: prev, right: next } = u.place;
+        const list = v.N.list(ROOT);
+        const at = list.indexOf(id);
+        const start = prev ? list.indexOf(prev) : -1;
+        const end = next ? list.indexOf(next) : list.length;
+        const q =
+          at > start && at < end
+            ? this._insertNode(ROOT, "", {
+                anchor: id,
+                before: true,
+                box: ROOT,
+              })
+            : this._insertNode(
+                ROOT,
+                prev ?? (next ? (list[end - 1] ?? "") : ""),
+              );
         let left = "";
         for (const s of u.snapshot) {
           const t = this._insertNode(q, left);

@@ -111,7 +111,7 @@ export class CrdtDoc {
   buriedAt = 0;
   /**
    * Where the inserts that undo the deletes of letters right before go, and
-   * how many rows the transaction had after them (see `deleteLetters`).
+   * how many rows the transaction had after them (see `putBackDeleted`).
    */
   restoresAt = 0;
   restoresAfter = -1;

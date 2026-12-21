@@ -17,10 +17,15 @@ import {
   writeColumn,
   writeColumns,
 } from "./columns.js";
-import { parseStateKey, patchOf, stateKeyToJson } from "./operations.js";
+import {
+  addMovedInto,
+  parseStateKey,
+  patchOf,
+  stateKeyToJson,
+} from "./operations.js";
 import { equalJson, freezeInDev } from "./utils.js";
 import { decodeCrdtOperations } from "./crdtWire.js";
-import { copy as copyText, leave } from "./crdtHidden.js";
+import { copy as copyText, haveHomes, isShown, leave } from "./crdtHidden.js";
 import { applyMove, deleteRow, insertRow, textOfLetter } from "./crdtText.js";
 
 // ## Nodes in `crdt()`
@@ -554,13 +559,17 @@ export class NodeLinks {
       if (
         anchor !== "" &&
         this.links.get(next)!.before &&
-        !this._before
-          .get(next)
-          ?.some((id) => !skip?.has(id) && this.relinked.has(id))
+        !this.linkedBefore(next, skip)
       )
         return { anchor: next, before: true };
     }
     return { anchor: left, before: false };
+  }
+
+  /** Whether the transaction linked a node, not of `skip`, right before `id`. */
+  linkedBefore(id: string, skip?: ReadonlySet<string>) {
+    const kids = this._before.get(id) ?? [];
+    return kids.some((kid) => !skip?.has(kid) && this.relinked.has(kid));
   }
 
   // ### Deletes
@@ -691,12 +700,6 @@ function moveStamp(doc: Doc, id: string): Stamp {
   return { t: doc["_crdt"]!.txMade, s: ids["_index"], q: ordinal + 1 };
 }
 
-/** A link as a row: `[2, id, 0, box, prev, next]`. */
-function linkRow(doc: Doc, id: string, box: string, place: Place): MoveNodes {
-  const [prev, next] = rowPlace(place);
-  return [2, id, 0, box === doc.root.id ? 0 : box, prev, next];
-}
-
 /** The place of a row's `prev` and `next` (see `rowPlace`). */
 const placeOfRow = (prev: string | 0, next: string | 0): Place => ({
   anchor: prev || next || "",
@@ -746,22 +749,18 @@ function reacher(links: NodeLinks, id: string) {
   return reach;
 }
 
-/**
- * Gives node `id` a new link at `place` in `box`: a row for the others.
- * Returns the row that puts back the link it had.
- */
+/** Gives node `id` a new link at `place` in `box`: a row for the others. */
 function relink(doc: Doc, id: string, box: string, place: Place) {
   const links = linksOf(doc);
-  const old = links.links.get(id)!;
   // Only the last move of a node in an edit counts: an earlier one leaves
   // the batch (Lexical moves a node twice when it joins paragraphs).
   const earlier = links.moveRows.get(id);
   if (earlier) dropMove(doc, earlier);
-  const row = linkRow(doc, id, box, place);
+  const parent = box === doc.root.id ? 0 : box;
+  const row: MoveNodes = [2, id, 0, parent, ...rowPlace(place)];
   doc["_operations"][0].push(row);
   links.moveRows.set(id, row);
   links.put(id, { ...place, box, stamp: moveStamp(doc, id), moved: true });
-  return linkRow(doc, id, old.box, old);
 }
 
 /**
@@ -878,12 +877,11 @@ export function linkInserted(
 }
 
 /**
- * Links a move of `nodes` into `parent`, as the tree has it already, one
- * node after the other. Each one first pins where they are the nodes that
- * hang from it (see `pinStays`), then goes where `position` says: after
- * `target`, at the start of `parent`, or right before `target` or at the end
- * of `parent`, after their deleted nodes too. The inverse puts back the link
- * of each node, then the ones of the nodes it pinned.
+ * Links a move of `nodes` into `parent`, one after the other: after `target`,
+ * at the start of `parent`, or right before `target` or at the end of
+ * `parent`, after their deleted nodes too. The inverse puts each one back
+ * where it is seen now, not its link: it says so for any later state too,
+ * where a copy can have taken the place of a node (see `applyLocal`).
  */
 export function linkMoved(
   doc: Doc,
@@ -892,43 +890,68 @@ export function linkMoved(
   position: "append" | "prepend" | "before" | "after",
   target: DocNode,
 ) {
-  const links = linksOf(doc);
-  const box = parent.id;
   const inverse = doc["_inverseOperations"][0];
-  let left: string | undefined =
+  // From the last one: the undo reverses them, and puts back each one after
+  // the one before it.
+  const next = nodes.at(-1)!.next;
+  for (let i = nodes.length - 1; i >= 0; i--)
+    inverse.push(rowBack(nodes[i]!, next));
+  let left =
     position === "after" ? target.id : position === "prepend" ? "" : undefined;
-  for (const node of nodes) {
-    const id = node.id;
-    const undo = pinStays(doc, id);
-    if (left === undefined) {
-      const list = links.orderOf(box).filter((x) => x !== id);
-      const at = position === "append" ? list.length : list.indexOf(target.id);
-      left = list[at - 1] ?? "";
-    }
-    const place = links.between(box, left, new Set([id]));
-    undo.unshift(relink(doc, id, box, place));
-    for (let i = undo.length - 1; i >= 0; i--) inverse.push(undo[i]!);
+  const right = position === "before" ? target.id : undefined;
+  for (const { id } of nodes) {
+    linkBetween(doc, id, parent.id, left, right);
     left = id;
   }
+}
+
+/** The row that puts `node` back where it is seen now, before `next`. */
+const rowBack = (node: DocNode, next = node.next): MoveNodes => {
+  const parent = node.parent!;
+  return [
+    2,
+    node.id,
+    0,
+    parent === node.doc.root ? 0 : parent.id,
+    node.prev?.id ?? 0,
+    next?.id ?? 0,
+  ];
+};
+
+/**
+ * Links a move of node `id` into `box`: right after `left` ("" for its
+ * start), or else right before `right`, or else at its end. The nodes that
+ * hang from it stay where they are seen (see `pinStays`).
+ */
+function linkBetween(
+  doc: Doc,
+  id: string,
+  box: string,
+  left: string | undefined,
+  right: string | undefined,
+) {
+  const links = linksOf(doc);
+  pinStays(doc, id);
+  if (left === undefined) {
+    const list = links.orderOf(box).filter((x) => x !== id);
+    left = list[(right ? list.indexOf(right) : list.length) - 1] ?? "";
+  }
+  relink(doc, id, box, links.between(box, left, new Set([id])));
 }
 
 /**
  * Pins where they are seen the nodes that hang from `id`, which moves: the
  * ones right on it go one after the other where it was, and those whose cut
- * link hangs from it go where they are. Returns the rows that put back the
- * links of the first ones.
+ * link hangs from it go where they are.
  */
-function pinStays(doc: Doc, id: string, only?: (id: string) => boolean) {
+function pinStays(doc: Doc, id: string) {
   settleCuts(doc);
   const links = linksOf(doc);
   const box = links.boxOf(id)!;
   const all = links.orderOf(box);
   const under = new Set(all.filter(reacher(links, id)));
   const prev = all[all.findIndex((x) => under.has(x)) - 1] ?? "";
-  const stays = all.filter(
-    (x) => x !== id && links.anchorOf(x) === id && (only?.(x) ?? true),
-  );
-  const undo: MoveNodes[] = [];
+  const stays = all.filter((x) => x !== id && links.anchorOf(x) === id);
   const seen = all.filter((x) => x !== id);
   for (const [i, stay] of stays.entries()) {
     // Right after what is seen before it: after the one before, also what
@@ -942,9 +965,8 @@ function pinStays(doc: Doc, id: string, only?: (id: string) => boolean) {
             seen[first - 1]!,
             new Set(all.filter(reacher(links, id))),
           );
-    undo.push(relink(doc, stay, box, at));
+    relink(doc, stay, box, at);
   }
-  return undo;
 }
 
 /**
@@ -1442,39 +1464,6 @@ function nowOf(doc: Doc, id: string) {
   return id;
 }
 
-/** Whether node `copy` hangs right before `id`, the node it copies. */
-function isWith(doc: Doc, copy: string, id: string) {
-  const link = linksOf(doc).links.get(copy);
-  return link?.anchor === id && link.before;
-}
-
-/**
- * The node that holds the place of node `id` now: `id`, with the copies
- * that an undo or a redo made of it right before it (see `applyLocal`), or
- * the first of those that moved on its own. As with a server, where the
- * node itself comes back, what hangs from it goes with it.
- */
-function holderOf(doc: Doc, id: string) {
-  const redone = doc["_crdt"]!.redone;
-  for (let next = redone.get(id); next !== undefined; next = redone.get(id)) {
-    if (isWith(doc, next, id)) break;
-    id = next;
-  }
-  return id;
-}
-
-/** The first node of the place of `id`: its last copy right before it. */
-function frontOf(doc: Doc, id: string) {
-  const redone = doc["_crdt"]!.redone;
-  for (
-    let next = redone.get(id);
-    next !== undefined && isWith(doc, next, id);
-    next = redone.get(id)
-  )
-    id = next;
-  return id;
-}
-
 /** `nowOf` of a node of a row, where `0` is the root or none. */
 const nowOfRef = (doc: Doc, id: string | 0) => (id === 0 ? 0 : nowOf(doc, id));
 
@@ -1541,10 +1530,13 @@ function lengthOf(doc: Doc, start: string, end: string | 0) {
 /**
  * Applies operations of this replica that are not made through the API: an
  * undo or a redo. A node that it inserts again is deleted, so a new one takes
- * its place, right after it, with its values and texts (a copy), and the
+ * its place (see `insertCopies`), with its values and texts (a copy), and the
  * letters it puts back there are the ones of the copy: the rows after it,
- * and later undos, name the new ones (see `nowOf`). A move puts back the link
- * a node had. Letters that it puts back in a deleted node stay there.
+ * and later undos, name the new ones (see `nowOf`). A move puts a node back
+ * between the nodes that were around it, as they are now (see `rowBack`).
+ * Letters of a deleted node that it puts back come back as copies where the
+ * letter they hang from is now, or in the copy of their node, and stay hidden
+ * if there is neither (see `copyLetters`).
  */
 export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
   const root = doc.root;
@@ -1575,16 +1567,7 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
           copies.set(id, copy);
           nodes.push(copy);
         }
-        // Each right before the node it copies, as Yjs puts back an item
-        // between the deleted one and the one before it: that one keeps the
-        // place, with what hangs from it, and the copy goes with it (see
-        // `holderOf`). In a copy of their box, one after the other where the
-        // row says (see `leftOfCopies`).
-        const links = linksOf(doc);
-        if (list.every(([old]) => links.boxOf(now(old)) === box.id))
-          for (const [i, [old]] of list.entries())
-            insertBefore(doc, box, now(old), nodes[i]!);
-        else insertAfter(doc, box, leftOfCopies(doc, op, box.id), nodes);
+        insertCopies(doc, op, box, nodes);
         for (const [old] of list) {
           const id = now(old);
           const copy = copies.get(id)!;
@@ -1608,35 +1591,20 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
         break;
       }
       case 2: {
-        const [, old, , parent, prev, next] = op;
-        // The nodes it names, as the ones that hold their places now: what
-        // goes before one goes before its copies too.
-        const id = holderOf(doc, old);
-        const box = parent === 0 ? root.id : now(parent);
-        const place = placeOfRow(
-          prev === 0 ? 0 : holderOf(doc, prev),
-          next === 0 ? 0 : frontOf(doc, holderOf(doc, next)),
-        );
-        // What hangs from it that the row does not know of, copies made
-        // since, where they were made, stays where it is, as in a move of
-        // the API (see `linkMoved`); not the ones that go with the node they
-        // copy.
+        const id = now(op[1]);
         const links = linksOf(doc);
-        const copied = new Map([...redone].map(([from, to]) => [to, from]));
-        const undo = pinStays(doc, id, (x) => {
-          const from = copied.get(x);
-          return (
-            from !== undefined &&
-            !links.links.get(x)!.moved &&
-            !isWith(doc, x, from)
-          );
-        });
-        undo.unshift(relink(doc, id, box, place));
-        // The copy that is shown moves with it.
-        const shown = now(old);
-        if (shown !== id && doc.getNodeById(shown)) links.relinked.add(shown);
-        const inverse = doc["_inverseOperations"][0];
-        for (let i = undo.length - 1; i >= 0; i--) inverse.push(undo[i]!);
+        // Another replica deleted it: it does not come back.
+        if (links.dead.has(id)) break;
+        const box = op[3] === 0 ? root.id : now(op[3]);
+        const node = doc.getNodeById(id);
+        // One in a deleted box goes back to that box.
+        doc["_inverseOperations"][0].push(
+          node ? rowBack(node) : [2, id, 0, links.links.get(id)!.box, 0, 0],
+        );
+        const parent = doc.getNodeById(box);
+        if (node && parent) addMovedInto(parent, node.parent!);
+        const [left, right] = neighborsNow(doc, op, box);
+        linkBetween(doc, id, box, left, right);
         sync(doc);
         break;
       }
@@ -1649,18 +1617,8 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
           // In a node that a copy made here took the place of: the copy has
           // them (see `fillCopy`).
           if (where && restored.has(`${where[0]} ${where[1]}`)) continue;
-          // In a node that a copy took the place of before: in the copy.
-          const copy = where && doc.getNodeById(now(where[0]));
-          if (copy && copy.id !== where[0]) {
-            const ids = doc["_crdt"]!.ids;
-            const s = ids.split(run.start);
-            const c = ids.splitClock;
-            const letters = new Map<string, string>();
-            for (let k = 0; k < part.length; k++)
-              letters.set(idOf(doc, s, c + k), part[k]!);
-            copyLetters(doc, copy, where[1], letters);
-            continue;
-          }
+          // In a node that is deleted: a copy of them, where they go now.
+          if (copyLetters(doc, lettersIn(doc, run.start, part))) continue;
           const isSame = run.start === start && part === text;
           insertRow(doc, isSame ? op : [7, run.start, part, 0, 0, 0, life]);
         }
@@ -1682,14 +1640,10 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
           9,
           op[1].flatMap((link) => {
             const text: TextRef = [nowOfRef(doc, link.text[0]), link.text[1]];
-            // After a letter of a node that a copy took the place of: the
-            // copy gets it, deleted.
-            const copy = text[0] === 0 ? undefined : doc.getNodeById(text[0]);
-            if (copy && text[0] !== link.text[0] && link.parent !== 0) {
-              const where = textOfLetter(doc, now(link.parent));
-              if (where?.[0] === link.text[0] && where[1] === link.text[1])
-                copyLetters(doc, copy, text[1], new Map([[link.parent, ""]]));
-            }
+            // After a letter of a node that is deleted: a copy of it,
+            // deleted too.
+            const parentNow = nowOfRef(doc, link.parent);
+            if (parentNow !== 0) copyLetters(doc, new Map([[parentNow, ""]]));
             const parent = nowOfRef(doc, link.parent);
             // Its letters as they are now: each run after the one before.
             const runs = runsNow(doc, link.letter, Math.max(link.length, 1));
@@ -1734,17 +1688,49 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
 }
 
 /**
- * Where copies of the nodes of the row `op` go in `box`, a copy of their box:
- * where the row says (see `nowOf`).
+ * The nodes that the row `op` of an undo or a redo says are right before and
+ * after its nodes, as they are now (see `nowOf`), if they are in `box`.
  */
-function leftOfCopies(doc: Doc, op: InsertNodes, box: string) {
+function neighborsNow(doc: Doc, op: InsertNodes | MoveNodes, box: string) {
   const links = linksOf(doc);
-  const prev = nowOfRef(doc, op[3]);
-  const next = nowOfRef(doc, op[4]);
-  if (prev !== 0 && links.boxOf(prev) === box) return prev;
-  if (next === 0 || links.boxOf(next) !== box) return "";
-  const order = links.orderOf(box);
-  return order[order.indexOf(next) - 1] ?? "";
+  const [prev, next] = op[0] === 0 ? [op[3], op[4]] : [op[4], op[5]];
+  return [prev, next].map((ref) => {
+    const id = nowOfRef(doc, ref);
+    return id !== 0 && links.boxOf(id) === box ? id : undefined;
+  });
+}
+
+/**
+ * Inserts into `box` the copies `nodes` of the nodes of the row `op`: each
+ * right before the node it copies, as Yjs puts back an item between the
+ * deleted one and the one before it: that one keeps the place, with what
+ * hangs from it. Or, where that is not between the nodes that the row says
+ * (those moved since, or the box is a copy too), one after the other there.
+ */
+function insertCopies(
+  doc: Doc,
+  op: InsertNodes,
+  box: DocNode,
+  nodes: DocNode[],
+) {
+  const order = linksOf(doc).orderOf(box.id);
+  const [left, right] = neighborsNow(doc, op, box.id);
+  const start = left === undefined ? -1 : order.indexOf(left);
+  const end = right === undefined ? order.length : order.indexOf(right);
+  const places = op[1].map(([old]) => order.indexOf(nowOf(doc, old)));
+  if (
+    places.every((at, i) => at > (places[i - 1] ?? start) && at < end) &&
+    places[0]! >= 0
+  )
+    for (const [i, [old]] of op[1].entries())
+      insertBefore(doc, box, nowOf(doc, old), nodes[i]!);
+  else
+    insertAfter(
+      doc,
+      box,
+      left ?? order[(right === undefined ? 0 : end) - 1] ?? "",
+      nodes,
+    );
 }
 
 /**
@@ -1752,7 +1738,6 @@ function leftOfCopies(doc: Doc, op: InsertNodes, box: string) {
  * a copy takes the place of: by text, the character of each letter.
  */
 function restoredInCopies(doc: Doc, ordered: DocDraft[0]) {
-  const ids = doc["_crdt"]!.ids;
   const copied = new Set<string>();
   for (const op of ordered)
     if (op[0] === 0) for (const [old] of op[1]) copied.add(nowOf(doc, old));
@@ -1766,10 +1751,9 @@ function restoredInCopies(doc: Doc, ordered: DocDraft[0]) {
       const name = `${where[0]} ${where[1]}`;
       const letters = restored.get(name) ?? new Map<string, string>();
       restored.set(name, letters);
-      const s = ids.split(run.start);
-      const c = ids.splitClock;
-      for (let k = 0; k < run.length; k++)
-        letters.set(idOf(doc, s, c + k), op[2][run.from + k]!);
+      const part = op[2].slice(run.from, run.from + run.length);
+      for (const [id, char] of lettersIn(doc, run.start, part))
+        letters.set(id, char);
     }
   }
   return restored;
@@ -1791,26 +1775,30 @@ function fillCopy(
   const textKeys = doc["_resolvedNodeDefs"].get(copy.type)!.textKeys ?? [];
   for (const key of textKeys) {
     const letters = restored.get(`${id} ${key}`);
-    if (letters) copyLetters(doc, copy, key, letters);
+    if (letters) copyLetters(doc, letters);
   }
 }
 
+/** The letters of `text` from the letter `start` on, by id. */
+function lettersIn(doc: Doc, start: string, text: string) {
+  const letters = new Map<string, string>();
+  for (let k = 0; k < text.length; k++)
+    letters.set(plusOf(doc, start, k), text[k]!);
+  return letters;
+}
+
 /**
- * Puts in the text `key` of `copy` new letters for `letters` (by id, their
- * characters) of the node it took the place of (see `fillCopy`).
+ * Puts new letters for the hidden `letters` (by id, their characters, or ""
+ * for a deleted one) where they go (see `haveHomes`): whether it did.
  */
-function copyLetters(
-  doc: Doc,
-  copy: DocNode,
-  key: string,
-  letters: Map<string, string>,
-) {
-  const mapped = (id: string) => {
-    const now = nowOf(doc, id);
-    return now === id ? undefined : now;
-  };
-  const copied = copyText(doc, letters, copy, key, mapped);
-  for (const [old, id] of copied) doc["_crdt"]!.redone.set(old, id);
+function copyLetters(doc: Doc, letters: Map<string, string>) {
+  const now = (id: string) => nowOf(doc, id);
+  const [first] = letters.keys();
+  if (!textOfLetter(doc, first!) || isShown(doc, first!)) return false;
+  if (!haveHomes(doc, letters.keys(), now)) return false;
+  for (const [old, id] of copyText(doc, letters, now))
+    doc["_crdt"]!.redone.set(old, id);
+  return true;
 }
 
 /** The id `count` clocks after `id`. */
@@ -1825,10 +1813,15 @@ function plusOf(doc: Doc, id: string, count: number) {
  * the tree, after the node shown before that place.
  */
 function insertBefore(doc: Doc, box: DocNode, next: string, node: DocNode) {
-  const list = linksOf(doc).orderOf(box.id);
+  const links = linksOf(doc);
+  const list = links.orderOf(box.id);
   let i = list.indexOf(next) - 1;
+  // Not from `next` after one that this transaction moved right before it:
+  // the stamp of an insert is its id, which can be older (see `between`).
+  doc["_crdt"]!.place = links.linkedBefore(next)
+    ? links.between(box.id, list[i]!)
+    : { anchor: next, before: true };
   while (i >= 0 && !doc.getNodeById(list[i]!)) i--;
-  doc["_crdt"]!.place = { anchor: next, before: true };
   if (i >= 0) doc.getNodeById(list[i]!)!.insertAfter(node);
   else box.prepend(node);
 }

@@ -3,10 +3,12 @@ import { _INTERNAL_decodeCrdtOperations as decode } from "@docukit/docnode/inter
 import { describe, expect, test } from "vitest";
 import { readSignedColumn, signedColumn } from "../utils.js";
 import {
+  RootWithText,
   config,
   orderedServer,
   paragraph,
   paragraphs,
+  rootTextDoc,
   textDoc,
   texts,
 } from "./utils.js";
@@ -130,6 +132,28 @@ describe("a stored document of crdt() with copies that an undo made", () => {
       "Invalid stored document: its links are not valid",
     );
   });
+});
+
+test("a crdt() document with letters moved in the root saves the same after a load", () => {
+  const doc = rootTextDoc(true);
+  if (!doc.root.is(RootWithText)) throw new Error("not the root with a text");
+  const { title } = doc.root.state;
+  title.insert(0, "abcd");
+  doc.forceCommit();
+  title.moveTo(0, 1, title, 2);
+  doc.forceCommit();
+  const json = doc.toJSON();
+  const loaded = Doc.fromJSON(
+    {
+      type: "root",
+      mode: crdt(),
+      id: doc.root.id,
+      extensions: [{ nodes: [RootWithText] }],
+    },
+    json,
+  );
+  loaded.forceCommit();
+  expect(loaded.toJSON()).toStrictEqual(json);
 });
 
 describe("a stored document of crdt() that is not valid", () => {
