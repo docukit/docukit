@@ -164,7 +164,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <section>
   <h2>The PRs</h2>
-  <p class="note">The stack holds the three PRs that need each other. The others are drafts based on #245, reviewed in any order: when #245 is merged, GitHub moves them to <code>main</code>. The last ones wait for a decision.</p>
+  <p class="note">The stack holds the three PRs that need each other. The others are drafts based on #245, reviewed in any order: when #245 is merged, GitHub moves them to <code>main</code>.</p>
   <div class="scroll"><table class="prs">
     <thead><tr><th>#</th><th>PR</th><th>What it does</th><th>Based on</th><th>State</th><th class="ck"><code>crdt()</code></th><th class="ck">Longer ids</th></tr></thead>
     <tbody>
@@ -175,7 +175,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/247">#247</a></td><td>One <code>TextMethods</code> for both modes. A refactor: no operation or stored byte changes. Bundle: <code>ordered()</code> +139 B gzip, <code>crdt()</code> −271 B.</td><td>#245</td><td>draft, cost accepted</td><td class="ck">✅</td><td class="ck"></td></tr>
 <tr><td>6</td><td><a href="https://github.com/docukit/docukit/pull/248">#248</a></td><td><code>crdt()</code>: a moved letter comes back in its place after undo and redo (seed 2905). A copied letter remembers the one it copies and ranks like it. No Kevin or Lexical row changes; fuzz with up to 100k seeds, no failures.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
 <tr><td>7</td><td><a href="https://github.com/docukit/docukit/pull/249">#249</a></td><td><code>mergeOperations</code> is not public any more: nothing used it, and in <code>crdt()</code> it made replicas end different.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>8</td><td>—</td><td>Only the root has a custom id. <code>extractTime</code> goes away. The converter keeps the old id in a state (<code>{ keepIdIn: "docId" }</code>).</td><td>—</td><td><span class="pill mid">to decide</span></td><td class="ck"></td><td class="ck">✅</td></tr>
+<tr><td>8</td><td><a href="https://github.com/docukit/docukit/pull/250">#250</a></td><td><code>nodeIdGenerator</code> takes <code>rootOnly: true</code> in place of <code>extractTime</code>, which nothing called. Custom ids stay in <code>ordered()</code>. No stored document changes.</td><td>#245</td><td>draft</td><td class="ck"></td><td class="ck">✅</td></tr>
 <tr><td>9</td><td>—</td><td><code>crdt()</code> faster and smaller: B1.8, B1.10, B1.11 take 6–7 s; March leaves 1.8 KB per paste. A PR only if the investigation finds something.</td><td>—</td><td>to investigate</td><td class="ck">✅</td><td class="ck"></td></tr>
 <tr><td>10</td><td>—</td><td>Release 0.6.0 (<code>/release</code>).</td><td>all</td><td>last</td><td class="ck"></td><td class="ck"></td></tr>
     </tbody>
@@ -187,12 +187,11 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   <div class="scroll"><table>
     <thead><tr><th>What</th><th>Why it matters</th></tr></thead>
     <tbody>
-      <tr><td>PR 8, only the root id is custom</td><td>Before 0.6.0, or it breaks code in 0.7.0. Fluski waits for it.</td></tr>
       <tr><td>Bundle of <code>ordered()</code></td><td>+0.9 kB against v0.5.0 (+0.3 kB with <code>text()</code>). Accept it, or a PR to make it smaller, which touches <code>ordered()</code>.</td></tr>
       <tr><td><code>put()</code> and <code>putSmall</code></td><td>Saving uses two ways to write a number. One PR to join them, or leave it.</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Outside the PRs: <a href="https://github.com/docukit/docukit/pull/244">#244</a> holds these reports; the <code>crdt()</code> tab still needs to be measured again with 9 random characters. Fluski's explorer moves its ULIDs to a state once PR 8 is in.</p>
+  <p class="note">Outside the PRs: <a href="https://github.com/docukit/docukit/pull/244">#244</a> holds these reports; the <code>crdt()</code> tab still needs to be measured again with 9 random characters. Fluski keeps its ULIDs: its editor changes one line of config with PR 8.</p>
 </section>
 
 <details class="ai">
@@ -201,8 +200,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <p><b>Decided, do not reopen</b></p>
     <ul>
       <li>Dec 20: sessions are 9 random characters, no milliseconds (consensus of two agents). 10 would lose the Lexical session raw row (368,805 vs 365,683).</li>
-      <li>Dec 20: the stack holds only #241 → #242 → #245; the others are loose drafts based on #245. PRs 7 and 8 go last and nothing depends on them.</li>
-      <li>Dec 20: PR 8's converter takes <code>{ keepIdIn: "docId" }</code> (option A). Custom root ids stay; they are fine in <code>crdt()</code> (the root is never inserted, moved or deleted).</li>
+      <li>Dec 20: the stack holds only #241 → #242 → #245; the others are loose drafts based on #245. Nothing depends on PRs 7 and 8.</li>
+      <li>Dec 20: custom ids stay, in <code>ordered()</code> only; <code>crdt()</code> needs ids it can count and that are newer than all it saw. Rejected: only the root custom (Fluski would convert its data and lose <code>getNodeById</code>), <code>ordered({ customNodeIds })</code>, a public name over a compact id, two generators. <code>rootOnly</code> is optional, <code>false</code> by default, as <code>extractTime</code> was.</li>
       <li>Dec 20: #247's +139 B gzip in <code>ordered()</code> is accepted.</li>
       <li>Dec 20: the redo fix is option 2 (copies keep the rank of their origin), not the heuristic of about 60 lines (it fails again after a history reload).</li>
       <li>The test harness fix: the replicas' random part was mocked ("0--"), the server's was not; with the same millisecond, 1 run in about 250k gave a replica the server's session, and the mocked <code>renew()</code> gave it the same one again.</li>
@@ -210,7 +209,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     </ul>
     <p><b>Depends on</b></p>
     <ul>
-      <li>#246, #247, #248, #249: only #245 (#247 and #248 only #242). Any two of them merge without conflicts (checked with <code>git merge-tree</code>). PR 8: #245. Fluski: PR 8.</li>
+      <li>#246 to #250: only #245 (#247 and #248 only #242). Any two of them merge without conflicts (checked with <code>git merge-tree</code>).</li>
     </ul>
   </div>
 </details>
