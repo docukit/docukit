@@ -22,5 +22,5 @@ export { text, type TextMethods } from "../text.js";
 export { ordered } from "../ordered.js";
 export { crdt } from "../crdt.js";
 export type { Mode } from "../mode.js";
-export { mergeOperations, type Operations } from "../operations.js";
+export type { Operations } from "../operations.js";
 export type { UndoHistory } from "../undoManager.js";

@@ -1,4 +1,5 @@
-import { mergeOperations, type Operations } from "@docukit/docnode";
+import { type Operations } from "@docukit/docnode";
+import { _INTERNAL_mergeOperations as mergeOperations } from "@docukit/docnode/internal";
 import { expect, test } from "vitest";
 import { bodies, docWithParagraph } from "./text/utils.js";
 
