@@ -49,13 +49,10 @@ import { applyMove, deleteRow, insertRow, textOfLetter } from "./crdtText.js";
 // - Two moves can make a circle (A after B and B after A): it is cut at its
 //   newest link, whose node goes to the start of its box.
 // - A delete kills the nodes its author saw, for good: an undo makes new ones
-//   (see `applyLocal`). A deleted node keeps its link, so that what hangs from
-//   it keeps its place, unless it never moved and its box is deleted too:
-//   then nothing can reach it, and the link is dropped, as Yjs drops the
-//   content of a deleted type.
-// - A node that is not deleted but has no place in the tree (it hangs from a
-//   node whose link was dropped, or it is in a deleted box) waits out of the
-//   tree, as a ghost, until it has one.
+//   (see `applyLocal`). A deleted node keeps its link, also when its box is
+//   deleted too, so that what hangs from it keeps its place.
+// - A node that is not deleted but is in a deleted box waits out of the tree,
+//   as a ghost, until it moves out of it.
 // - A batch that names something this replica does not have yet waits, as
 //   the pending structs of Yjs: it applies once what it names is here.
 //   `covered` has the clocks of the batches applied, by session, like the
@@ -2027,17 +2024,20 @@ export function hasLinks(doc: Doc) {
 }
 
 /**
- * The bits of the code of a stored link (see `JsonNodeLinks`): it goes
- * before its anchor, its node is deleted, it is a ghost, it hangs from the
- * start of its box, its anchor is the node of the row before, its box is the
- * root.
+ * The bits of the code of a stored link (see `JsonNodeLinks`), where it is
+ * not a deleted node of the root that hangs after the last row before it in
+ * its box, or from its start if there is none: its box is the node of the
+ * row before, its box is in its columns, it hangs from the start of its box,
+ * its anchor is in its columns, it goes before its anchor, its node is not
+ * deleted, it is a ghost.
  */
-const BEFORE = 1;
-const DEAD = 2;
-const GHOST = 4;
-const AT_START = 8;
-const AFTER_ROW = 16;
-const IN_ROOT = 32;
+const IN_ROW = 1;
+const HAS_BOX = 2;
+const AT_START = 4;
+const HAS_ANCHOR = 8;
+const BEFORE = 16;
+const ALIVE = 32;
+const GHOST = 64;
 
 /** The numbers of a row of links (see `JsonNodeLinks`). */
 const LINK_WIDTH = 10;
@@ -2091,26 +2091,30 @@ export function writeLinks(
   let lastId = "";
   let lastS = 0;
   let lastC = 0;
+  const lastIn = new Map<string, string>();
   for (const { id, s: own, c } of byId(kept)) {
     const link = links.links.get(id)!;
     const ghost = links.ghosts.get(id);
     const s = sessionIndex(own) + 1;
     const { anchor, box } = link;
     const code =
+      (box === root ? 0 : box === lastId ? IN_ROW : HAS_BOX) |
+      (anchor === (lastIn.get(box) ?? "")
+        ? 0
+        : anchor === ""
+          ? AT_START
+          : HAS_ANCHOR) |
       (link.before ? BEFORE : 0) |
-      (links.dead.has(id) ? DEAD : 0) |
-      (ghost ? GHOST : 0) |
-      (anchor === "" ? AT_START : anchor === lastId ? AFTER_ROW : 0) |
-      (box === root ? IN_ROOT : 0);
+      (links.dead.has(id) ? 0 : ALIVE) |
+      (ghost ? GHOST : 0);
+    lastIn.set(box, id);
     const { t, s: by, q } = link.stamp;
     rows.push(
       s,
       s === lastS ? c - lastC : c,
       code,
-      ...((code & (AT_START | AFTER_ROW)) === 0
-        ? idColumns(anchor, s, c)
-        : [0, 0]),
-      ...(box === root ? [0, 0] : idColumns(box, s, c)),
+      ...((code & HAS_ANCHOR) !== 0 ? idColumns(anchor, s, c) : [0, 0]),
+      ...((code & HAS_BOX) !== 0 ? idColumns(box, s, c) : [0, 0]),
       ...(link.moved ? [t - c, sessionIndex(by) + 1, q] : [0, 0, 0]),
     );
     if (ghost) ghosts.push([ghost.type, ghost["_stateJson"](false)]);
@@ -2214,19 +2218,26 @@ export function readLinks(
     // New ids and stamps come after all of these (see `CrdtIds`).
     let seen = 0;
     let lastId = "";
+    const lastIn = new Map<string, string>();
     let lastS = 0;
     let lastC = 0;
     let ghost = 0;
     for (const [s, dc, code, as, ac, bs, bc, t, by, q] of rows) {
       const c = s === lastS ? lastC + dc! : dc!;
       const id = idOfColumns(s!, c);
-      const anchor =
-        (code! & AT_START) !== 0
-          ? ""
-          : (code! & AFTER_ROW) !== 0
+      const box =
+        (code! & HAS_BOX) !== 0
+          ? idAt(bs!, bc!, s!, c)
+          : (code! & IN_ROW) !== 0
             ? lastId
-            : idAt(as!, ac!, s!, c);
-      const box = (code! & IN_ROOT) !== 0 ? root.id : idAt(bs!, bc!, s!, c);
+            : root.id;
+      const anchor =
+        (code! & HAS_ANCHOR) !== 0
+          ? idAt(as!, ac!, s!, c)
+          : (code! & AT_START) !== 0
+            ? ""
+            : (lastIn.get(box) ?? "");
+      lastIn.set(box, id);
       const stamp =
         by === 0
           ? { t: c, s: sessionOf(s!), q: 0 }
@@ -2239,7 +2250,7 @@ export function readLinks(
         moved: by !== 0,
       };
       seen = Math.max(seen, c + 1, stamp.t + 1);
-      rowLinks.push([id, link, (code! & DEAD) !== 0]);
+      rowLinks.push([id, link, (code! & ALIVE) === 0]);
       if ((code! & GHOST) !== 0) {
         const entry = ghosts[ghost++];
         if (!entry) throw invalidLinks();
