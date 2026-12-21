@@ -193,5 +193,9 @@ before you store documents.
 Send and apply the changes of `crdt()` one by one: do not join them with
 `mergeOperations`.
 
+A change that names a node or a letter that has not arrived yet waits, and
+applies when it arrives: until then it fires no `onChange`, and `toJSON` keeps
+it.
+
 Known limits: text typed inside a range that someone else deletes at the same
-time is lost, and an undo of a delete loses what others typed in it meanwhile.
+time is lost.
