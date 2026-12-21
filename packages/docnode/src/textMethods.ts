@@ -160,7 +160,7 @@ function checkLength(length: number, what: "delete" | "move") {
  * of a node in a document is empty (see `stateOf`), and one of a node not
  * inserted yet is a string (see `editLoose`).
  */
-function valueOf(parts: Parts, node: DocNode, key: string) {
+export function valueOf(parts: Parts, node: DocNode, key: string) {
   const value = valueAt(node, key);
   if (parts.isState(value)) return parts.textOf(value);
   return typeof value === "string" ? value : "";
@@ -193,7 +193,7 @@ function editLoose(
  * Replaces the text with `next` (see `TextMethods.set`). Ported from the
  * closed #113 (`defineText.ts`, `_replaceDiff`).
  */
-function replace(parts: Parts, state: TextLike, next: string) {
+export function replace(parts: Parts, state: TextLike, next: string) {
   const current = parts.textOf(state);
   const max = Math.min(current.length, next.length);
   let prefix = 0;

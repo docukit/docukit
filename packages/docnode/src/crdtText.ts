@@ -4,7 +4,7 @@ import type {
   CrdtInsertLetters,
   CrdtMoveLetters,
   LetterLink,
-  StoredHidden,
+  StoredLinks,
 } from "./crdtTypes.js";
 import type { TextEngine } from "./types.js";
 import { MAX_CLOCK, clockAt, numberToBase64 } from "./idGenerator.js";
@@ -34,7 +34,9 @@ import {
   invalidLetters,
   isAttached,
   lowerBound,
+  replace as replaceText,
   valueAt,
+  valueOf as textValueOf,
   type Splice,
   type TextDelta,
   type TextParts,
@@ -135,7 +137,7 @@ function lastOf<R>(node: Branch<R>): R | undefined {
 }
 
 /** The run right after `run` in `tree`, in its leaf or the next that has any. */
-export function runAfter(tree: TextTree<Run>, run: Run): Run | undefined {
+function runAfter(tree: TextTree<Run>, run: Run): Run | undefined {
   tree["_rootOf"]();
   const { items } = run.leaf!;
   const next = items[items.indexOf(run) + 1];
@@ -176,7 +178,7 @@ export function runBefore(tree: TextTree<Run>, run: Run): Run | undefined {
 export const firstRun = (tree: TextTree<Run>) => firstOf(tree["_rootOf"]());
 
 /** The letter `c` of session `s`. */
-export type Letter = { readonly s: number; readonly c: number };
+type Letter = { readonly s: number; readonly c: number };
 
 /**
  * A move of a letter. Like the rest of what texts keep, the newest one wins,
@@ -213,7 +215,7 @@ export type Link = {
 };
 
 /** How many clocks a run has, also if it is a mark. */
-export const sizeOf = (run: Run) => run.text.length || run.gone;
+const sizeOf = (run: Run) => run.text.length || run.gone;
 
 /** Whether a run is letters, not a mark. */
 const isThere = (run: Run) => run.text !== "";
@@ -346,18 +348,11 @@ export class Letters {
   }
 }
 
-/**
- * Whether the delete being applied takes the letters away with no mark: an
- * abort of letters that its transaction made. No one saw
- * them, and a mark would be a letter that only this replica has.
- */
-let isDropping = false;
-
 export const lettersOf = (doc: Doc) =>
   (doc["_crdt"]!.letters ??= Letters.of(doc));
 
 /** The string of a text. */
-function textOf(state: TextState) {
+export function textOf(state: TextState) {
   if (state.cached !== undefined) return state.cached;
   let text = "";
   for (const run of state.tree.runs()) text += run.text;
@@ -429,7 +424,7 @@ export function plus(id: string, count: number) {
 }
 
 /** The id of a letter. */
-export const letterId = (doc: Doc, { s, c }: Letter) =>
+const letterId = (doc: Doc, { s, c }: Letter) =>
   `${doc["_crdt"]!.ids.session(s)}.${numberToBase64(c)}`;
 
 /** The letter of `id` in a text of the document: its run and offset. */
@@ -553,29 +548,18 @@ function place(
 }
 
 /**
- * Deletes `length` letters from `index`: a mark stays in their place (see
- * `Run`), one for letters that follow in clock. Returns them as runs, in
- * order, the ones that follow in clock joined.
+ * Takes the letters of `run` away with no mark: an abort of letters that its
+ * transaction made, deleted or not. No one saw them, and a mark would be a
+ * letter that only this replica has. The moves of the transaction went back
+ * first, so none has a link. The letters typed right after them hang where
+ * they did (see `takesPlaceOf`), and what went before them goes before those.
+ * What else hung from them stays where it is, hanging from a letter that is
+ * gone.
  */
-function erase(state: TextState, index: number, length: number) {
-  if (isDropping) return drop(state, index);
-  return keepMarks(state, index, length);
-}
-
-/**
- * Deletes the letters from `index` to the end of their run with no mark (see
- * `isDropping`): an abort deletes them run by run (see `deleteIds`), and puts
- * back the moves of its transaction first, so none has a link. The letters
- * typed right after them hang where they did (see `takesPlaceOf`), and what
- * went before them goes before those. What else hung from them stays where
- * it is, hanging from a letter that is gone. Returns them as `erase` does.
- */
-function drop(state: TextState, index: number) {
-  let run = seek(state, index);
-  const offset = index - state.before;
+function drop(run: Run) {
+  const state = run.owner;
   state.at = undefined;
   state.cached = undefined;
-  if (offset > 0) run = split(state, run, offset);
   const { target } = run;
   const next = takesPlaceOf(run);
   // What went before it goes before the run that takes its place, or before
@@ -609,10 +593,6 @@ function drop(state: TextState, index: number) {
     }
   state.tree.remove(run);
   state.node.doc["_crdt"]!.letters?.remove(run);
-  const copy = new Run(run.s, run.c, run.text, state);
-  copy.life = run.life;
-  [copy.ps, copy.pc, copy.before] = [run.ps, run.pc, run.before];
-  return [copy];
 }
 
 /**
@@ -635,9 +615,12 @@ function takesPlaceOf(run: Run) {
     : undefined;
 }
 
-/** The text `state` as an operation names it. */
+/**
+ * The text `state` as an operation names it. The root is known by its id: a
+ * document that is being loaded does not have its new root yet.
+ */
 export const textRef = ({ node, key }: TextState): TextRef => [
-  node === node.doc.root ? 0 : node.id,
+  node.id === node.doc.root.id ? 0 : node.id,
   key,
 ];
 
@@ -719,12 +702,11 @@ function insertLetters(
   origin: Origin,
   life = 0,
 ) {
+  const { doc } = state.node;
   const { ps, pc, before } = origin;
-  const from = ps < 0 ? 0 : letterId(state.node.doc, { s: ps, c: pc });
-  const start = letterId(state.node.doc, { s, c });
-  recordInsert(
-    state,
-    index,
+  const from = ps < 0 ? 0 : letterId(doc, { s: ps, c: pc });
+  const start = letterId(doc, { s, c });
+  const row: CrdtInsertLetters =
     from === 0
       ? [7, start, text, textRef(state), 0, 0, life]
       : before
@@ -746,8 +728,8 @@ function insertLetters(
               ? letterAt(state, index)
               : 0,
             life,
-          ],
-  );
+          ];
+  recordInsert(state, index, row);
   place(state, index, text, s, c, origin, life);
 }
 
@@ -786,7 +768,7 @@ function recordInsert(
 export function deleteLetters(state: TextState, index: number, length: number) {
   const node = state.node;
   const doc = node.doc;
-  const taken = erase(state, index, length);
+  const taken = keepMarks(state, index, length);
   const rows = doc["_operations"][0];
   const before = rows.length;
   pushDeletes(doc, taken, rows);
@@ -795,7 +777,6 @@ export function deleteLetters(state: TextState, index: number, length: number) {
   // Nothing to put back if the node or the text is new.
   if (!isAllNew(node) && !isDeletedNew(state))
     putBackDeleted(state, taken, before);
-  doc["_crdt"]!.restoresAfter = rows.length;
   addUpdated(state);
   addChange(state, [index, deleted, ""]);
 }
@@ -1042,14 +1023,14 @@ export function textIn(doc: Doc, [nodeId, key]: TextRef) {
 export const hiddenKey = (nodeId: string | 0, key: string) =>
   `${nodeId} ${key}`;
 
-/** What puts back the letters that the delete of a node deleted. */
+/** The texts of a deleted node, and what puts back the letters it deleted. */
 export const buried = new WeakMap<
   DocNode,
   Map<string, { text: string; inserts: CrdtInsertLetters[] }>
 >();
 
 /** Whether letter (or stamp) `a` is newer than `b`. */
-export function isNewer(doc: Doc, a: Letter, b: Letter) {
+function isNewer(doc: Doc, a: Letter, b: Letter) {
   if (a.c !== b.c) return a.c > b.c;
   if (a.s === b.s) return false;
   const ids = doc["_crdt"]!.ids;
@@ -1114,7 +1095,7 @@ function insertMissing(
 }
 
 /** Puts new letters where `operation` says, if what it names is here. */
-export function insertAt(
+function insertAt(
   doc: Doc,
   [, , , parent, prev, next, life]: CrdtInsertLetters,
   text: string,
@@ -1132,11 +1113,7 @@ export function insertAt(
   else if (parent === 0) return;
   else state = textIn(doc, parent);
   if (!state) return;
-  const left = leftFor(doc, state, run, isBefore, {
-    slot: { s, c },
-    stamp: { s, c, seq: 0 },
-    low: false,
-  });
+  const left = leftFor(doc, state, run, isBefore, typedRank({ s, c }));
   const origin = {
     left,
     ps: run ? run.s : -1,
@@ -1219,7 +1196,7 @@ function revive(
 type Stamp = { s: number; c: number; seq: number };
 
 /** What says where a letter goes among the ones at the same place. */
-export type Rank = { slot: Letter; stamp: Stamp; low: boolean };
+type Rank = { slot: Letter; stamp: Stamp; low: boolean };
 
 /** The stamp of a link: of its repair if it has one, as that came later. */
 const stampOf = ({ real, pin, seq }: Link): Stamp => ({
@@ -1238,13 +1215,23 @@ function isNewerStamp(doc: Doc, a: Stamp, b: Stamp) {
   return a.seq > b.seq;
 }
 
-export const rankOf = (run: Run): Rank =>
-  run.link?.slot
-    ? { slot: run.link.slot, stamp: stampOf(run.link), low: run.link.low }
-    : { slot: run, stamp: { s: run.s, c: run.c, seq: 0 }, low: false };
+/** The rank of `run`: its link's, or else its letter's, as typed. */
+function rankOf(run: Run): Rank {
+  const { link } = run;
+  if (link?.slot)
+    return { slot: link.slot, stamp: stampOf(link), low: link.low };
+  return typedRank(run);
+}
+
+/** The rank of letters typed with the id of `letter`. */
+const typedRank = ({ s, c }: Letter): Rank => ({
+  slot: { s, c },
+  stamp: { s, c, seq: 0 },
+  low: false,
+});
 
 /** Whether `a` goes before `b`, both hanging from the same letter. */
-export function goesFirst(doc: Doc, a: Rank, b: Rank) {
+function goesFirst(doc: Doc, a: Rank, b: Rank) {
   if (a.low !== b.low) return b.low;
   if (a.slot.c !== b.slot.c || a.slot.s !== b.slot.s)
     return isNewer(doc, a.slot, b.slot);
@@ -1281,7 +1268,7 @@ const isAfter = (run: Run, parent: Run | undefined) =>
     : run.ps < 0 || run.link?.cut === true;
 
 /** Whether `run` goes before the letter that it hangs from. */
-export const isBefore = (run: Run) => run.before && !run.link?.cut;
+const isBefore = (run: Run) => run.before && !run.link?.cut;
 
 /** The first run of the piece of `run`: what hangs from it, in order. */
 function firstOfPiece(run: Run) {
@@ -1729,7 +1716,8 @@ export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
     doc["_crdt"]!.ids.saw(last.c + 1);
   }
   const applied: LetterLink[] = [];
-  const inverse: LetterLink[] = [];
+  let inverse: LetterLink[] = [];
+  const ties = isNew ? tiesOf(doc, rows) : [];
   /** The runs that `keepMove` gave a link. */
   const kept: Run[] = [];
   rows.forEach((row, i) => {
@@ -1814,9 +1802,67 @@ export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
   // An inverse can have no links, only what `keepMove` keeps.
   else if (applied.length > 0) ordered.push([9, applied, letterId(doc, first)]);
   if (inverse.length === 0 && kept.length === 0) return;
+  for (const tie of ties) inverse = withTie(inverse, tie);
   const back: CrdtMoveLetters = [9, inverse, ""];
   if (kept.length > 0) keptBy.set(back, kept);
   doc["_inverseOperations"][0].push(back);
+}
+
+/**
+ * The run right before the piece of `run` that hangs from the same place, if
+ * any.
+ */
+function siblingBefore(doc: Doc, run: Run) {
+  const parent = parentOf(doc, run);
+  if (parent && run.before) {
+    const befores = parent.befores!;
+    return befores[befores.indexOf(run) - 1];
+  }
+  let at = runBefore(run.owner.tree, firstOfPiece(run));
+  while (at && at !== parent && (isBefore(at) || !isAfter(at, parent)))
+    at = parentOf(doc, at);
+  return at === parent ? undefined : at;
+}
+
+/**
+ * The runs that `rows` move whose slot others at their place have too (a
+ * letter that stays takes the slot of the one that leaves, see `linksOf`):
+ * each with the ones that go before it, as their stamps say, in order, as
+ * the links that keep them there.
+ */
+function tiesOf(doc: Doc, rows: readonly LetterLink[]) {
+  const ties: LetterLink[][] = [];
+  for (const { letter, length } of rows)
+    for (let k = 0; k < Math.max(length, 1); ) {
+      const { run, offset } = find(doc, plus(letter, k))!;
+      k += sizeOf(run) - offset;
+      if (offset > 0) continue;
+      const { slot, low } = rankOf(run);
+      const tie = [linkOf(doc, run, true, 1)];
+      for (
+        let at = siblingBefore(doc, run);
+        at && rankOf(at).low === low && sameLetter(rankOf(at).slot, slot);
+        at = siblingBefore(doc, at)
+      )
+        tie.unshift(linkOf(doc, at, true, 1));
+      if (tie.length > 1) ties.push(tie);
+    }
+  return ties;
+}
+
+/**
+ * The links `inverse`, which put back what a move took, with the ones of
+ * `tie` in their order: the newest stamp goes first (see `goesFirst`), and
+ * the last link has it. The ones that did not move are linked again.
+ */
+function withTie(inverse: LetterLink[], tie: readonly LetterLink[]) {
+  const isTied = ({ letter }: LetterLink) =>
+    tie.some((link) => link.letter === letter);
+  const moved = new Map(inverse.map((link) => [link.letter, link]));
+  return [
+    ...inverse.filter((link) => !isTied(link)),
+    ...tie.map((link) => moved.get(link.letter) ?? link).reverse(),
+  ];
 }
 
 /**
@@ -1945,10 +1991,18 @@ function deleteIds(
     if (!run || run.c > last) return;
     const from = Math.max(at, run.c);
     at = Math.min(last + 1, run.c + sizeOf(run));
-    // An undo made here ends the life that they have now.
-    const ended = doc["_crdt"]!.isRemote ? life : run.life;
-    if (ended < run.life) continue;
-    const part = ended > run.life ? partOf(run, from, at) : run;
+    const { isRemote, isAborting } = doc["_crdt"]!;
+    // Letters in their first life that an abort deletes: its transaction
+    // made them (an undo gives the next life to the ones it puts back).
+    if (isAborting && life === 0) {
+      drop(partOf(run, from, at));
+      continue;
+    }
+    // An abort takes back the life that its transaction gave. An undo made
+    // here ends the life that they have now.
+    const ended = isAborting ? life - 1 : isRemote ? life : run.life;
+    if (ended < run.life && !isAborting) continue;
+    const part = ended === run.life ? run : partOf(run, from, at);
     part.life = ended;
     if (!part.gone)
       deleteLetters(
@@ -1958,6 +2012,14 @@ function deleteIds(
       );
   }
 }
+
+/** The string of a text of `crdt()` (see `valueOf` in `textMethods.ts`). */
+export const valueOf = (node: DocNode, key: string) =>
+  textValueOf(parts, node, key);
+
+/** Replaces a text of `crdt()` with `next` (see `TextMethods.set`). */
+export const replace = (state: TextState, next: string) =>
+  replaceText(parts, state, next);
 
 /** What `TextMethods` asks of the texts of `crdt()`. */
 const parts: TextParts<TextState> = {
@@ -1986,6 +2048,9 @@ export const crdtTexts: TextEngine = {
     const { doc } = node;
     const isLoaded = isAttached(node);
     const hidden = isLoaded ? undefined : doc["_crdt"]!.hiddenTexts;
+    // The index is made now if one of these can need it (see `show`): the
+    // nodes of this insert are not in the document yet, for it to find them.
+    if (hidden && hidden.size > 0) lettersOf(doc);
     const letters = isLoaded ? undefined : doc["_crdt"]!.letters;
     for (const key of keys) {
       const name = hiddenKey(node.id, key);
@@ -2019,12 +2084,12 @@ export const crdtTexts: TextEngine = {
       node["_values"]()[key] = text;
       state.isOut = true;
       const inserts = hide(state, text);
-      if (inserts) {
-        restores.set(key, { text, inserts });
-        if (inverse) for (const insert of inserts) inverse.push(insert);
-      }
+      restores.set(key, { text, inserts });
+      // Not of a node that the edit made: no undo brings it back.
+      if (inverse && !isDeletedNew(state))
+        for (const insert of inserts) inverse.push(insert);
     }
-    if (restores.size > 0) buried.set(node, restores);
+    buried.set(node, restores);
   },
 
   letter: (doc, id) => {
@@ -2167,7 +2232,7 @@ export const crdtTexts: TextEngine = {
       keeps: (value) =>
         value instanceof TextState && firstRun(value.tree) !== undefined,
       links: () => {
-        const parts: [string, TextRef[]?, string?, StoredHidden?] = [
+        const parts: StoredLinks = [
           rows.length > 0 ? writeColumns(rows, LINK_COLUMNS + 1) : "",
         ];
         if (texts.length + lives.length + hidden.length > 0) parts.push(texts);
@@ -2539,21 +2604,9 @@ export function deleteRow(
   const at = ids.splitClock;
   const last = end === 0 ? at : ids.split(end) === s ? ids.splitClock : -1;
   rowsFrom = doc["_operations"][0].length;
-  // Letters in their first life that an abort deletes: its transaction
-  // made them (an undo gives the next life to the ones it puts back).
-  isDropping = life === 0 && doc["_crdt"]!.isAborting;
   try {
     deleteIds(doc, s, at, last, life);
   } finally {
     rowsFrom = Infinity;
-    isDropping = false;
   }
-}
-
-/** The node and key of the text that has the letter `id`, if any. */
-export function textOfLetter(doc: Doc, id: string) {
-  const owner = find(doc, id)?.run.owner;
-  if (!owner) return undefined;
-  const where: [node: string, key: string] = [owner.node.id, owner.key];
-  return where;
 }

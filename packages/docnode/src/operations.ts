@@ -524,7 +524,8 @@ const copyDeletedToDiff = (node: DocNode) => {
 
 /**
  * An insert of nodes into `parent`, right after `prev`, or if it is gone
- * right before `next`.
+ * right before `next`. In `crdt()`, the `life` it gives to deleted nodes, if
+ * any: they come back where they were.
  */
 export type InsertNodes = [
   operation: 0,
@@ -532,10 +533,16 @@ export type InsertNodes = [
   parent: string | 0,
   prev: string | 0,
   next: string | 0,
+  life?: number,
 ];
 
-/** A delete of the nodes from `start` to `end`. */
-export type DeleteNodes = [operation: 1, start: string, end: string | 0];
+/** A delete of the nodes from `start` to `end`: in `crdt()`, of a `life`. */
+export type DeleteNodes = [
+  operation: 1,
+  start: string,
+  end: string | 0,
+  life?: number,
+];
 
 /** A move of the nodes from `start` to `end`, to a place as `InsertNodes`. */
 export type MoveNodes = [
