@@ -152,8 +152,8 @@ describe("crdt()", () => {
     expect(b).toStrictEqual(a);
   });
 
-  // An undo of a delete puts back copies of the nodes; later undos and redos
-  // move the copies, and what hung from the nodes they copy.
+  // An undo of a delete puts back the nodes where they were; later undos and
+  // redos move them, and what hangs from them.
   test.each<[string, ((doc: Doc) => void)[]]>([
     [
       "a range deleted, then a node moved",
@@ -273,7 +273,7 @@ describe("crdt()", () => {
         },
       ],
     ],
-  ])("undo and redo of copies: %s", (_, edits) => {
+  ])("undo and redo of nodes that come back: %s", (_, edits) => {
     const { seen, expected } = undoneAndRedone(edits);
     expect(seen).toStrictEqual(expected);
   });
@@ -671,7 +671,7 @@ describe("crdt(), saved and loaded", () => {
     // A row of a link: not 10 columns.
     [[own, "-,-"]],
     // Of a node out of the tree (at the start of the root), without it.
-    [[own, row(1, 0, 4 + 8 + 32, 0, 0, 0, 0, 0, 0, 0)]],
+    [[own, row(1, 0, 4 + 32 + 64, 0, 0, 0, 0, 0, 0, 0)]],
     // The stamp of a value whose key is not there.
     [[own, "", [], row(1, 0, 3, 0, 1, 0), []]],
   ])("node links %j that do not fit throw", (links) => {
@@ -693,6 +693,18 @@ describe("crdt(), saved and loaded", () => {
     const loaded = reloaded(doc);
     expect(texts(loaded)).toStrictEqual(["", "acb"]);
     expect(loaded.toJSON()).toStrictEqual(doc.toJSON());
+  });
+
+  test("letters moved in the text of the root are stored the same after a reload", () => {
+    const doc = rootTextDoc(true);
+    const root = doc.root;
+    if (!root.is(RootWithText)) throw new Error("The root has no text");
+    root.state.title.insert(0, "abc");
+    doc.forceCommit();
+    root.state.title.moveTo(0, 1, root.state.title, 2);
+    doc.forceCommit();
+    expect(root.state.title.get()).toBe("bca");
+    expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
   });
 
   test("letters typed and moved at the same time come after a reload", () => {
@@ -1356,8 +1368,8 @@ describe("crdt(), an undo", () => {
     });
     exchange([a, byB], [b, byA]);
     exchange([a, edit(b, (doc) => doc.undoManager.undo())]);
-    // The letters that A joined went into the node that B deleted.
-    expect(texts(a)).toStrictEqual(["", "bef"]);
+    // The letters that A joined are in the node that B brought back.
+    expect(texts(a)).toStrictEqual(["", "bcdefabcdef"]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 
@@ -1514,7 +1526,7 @@ describe("crdt(), a node that others deleted, inserted again", () => {
     return { edit, author, other, third, node, moved, deleted };
   };
 
-  test("is a new one: what others change in the old one stays there", () => {
+  test("has the values that the app has: what others set before is dropped", () => {
     const { edit, author, other, third, node, moved, deleted } =
       hiddenAndBack();
     const bold = edit(third, (doc) => byText(doc, "a").state.bold.set(true));
@@ -1667,7 +1679,7 @@ describe("crdt(), a long text", () => {
 });
 
 describe("crdt(), a new document", () => {
-  test("needs ids with a time", () => {
+  test("needs a node id generator with rootOnly", () => {
     expect(
       () =>
         new Doc({
@@ -1677,7 +1689,7 @@ describe("crdt(), a new document", () => {
           nodeIdGenerator: { generate: () => "ok-456", validate: () => true },
         }),
     ).toThrowError(
-      "A document of crdt() needs node ids of the form session.clock: give its nodeIdGenerator an extractTime.",
+      "A document of crdt() needs node ids of the form session.clock: give its nodeIdGenerator `rootOnly: true`.",
     );
   });
 });

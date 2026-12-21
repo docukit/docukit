@@ -3,6 +3,7 @@ export {
   decodeOperations as _INTERNAL_decodeOperations,
   encodeOperations as _INTERNAL_encodeOperations,
 } from "../wire.js";
+export { mergeOperations as _INTERNAL_mergeOperations } from "../operations.js";
 export { isText as _INTERNAL_isText } from "../text.js";
 export { decodeCrdtOperations as _INTERNAL_decodeCrdtOperations } from "../crdtWire.js";
 export { readColumn as _INTERNAL_readColumn } from "../columns.js";

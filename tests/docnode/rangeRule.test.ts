@@ -1,4 +1,5 @@
-import { mergeOperations, type Doc, type DocNode } from "@docukit/docnode";
+import { type Doc, type DocNode } from "@docukit/docnode";
+import { _INTERNAL_mergeOperations as mergeOperations } from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import { Box, Pair, Paragraph, orderedServer } from "./text/utils.js";
 

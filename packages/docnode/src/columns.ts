@@ -66,16 +66,28 @@ function reserve(count: number) {
   bytes = more;
 }
 
+/**
+ * The largest number that `put` writes with operations on bits: 2^30 - 1, as
+ * a literal, which a bundler drops where `put` is not used.
+ */
+const MAX_SMALL = 0x3fffffff;
+
 /** Writes `value`, not negative (already zigzag), as digits. */
 function put(value: number) {
   reserve(11);
-  // Not `& 31` and `>>> 5`: a clock can take more than 32 bits.
-  while (value >= 32) {
+  // Not on bits: a clock can take more than 32 bits.
+  while (value > MAX_SMALL) {
     const digit = value % 32;
     bytes[length++] = CODES[32 + digit]!;
     value = (value - digit) / 32;
   }
-  bytes[length++] = CODES[value]!;
+  // On bits: twice as fast for a long column.
+  let rest = value | 0;
+  while (rest > 31) {
+    bytes[length++] = CODES[32 | (rest & 31)]!;
+    rest >>>= 5;
+  }
+  bytes[length++] = CODES[rest]!;
 }
 
 /** The column written, as text. */
@@ -293,27 +305,6 @@ export function readSessions(text: unknown) {
 const COMMA = ",".charCodeAt(0);
 
 /**
- * The largest number that `putSmall` writes with operations on bits: 2^30 - 1,
- * as a literal, which a bundler drops where `putSmall` is not used.
- */
-const MAX_SMALL = 0x3fffffff;
-
-/**
- * `put`, by operations on bits for a number of up to 30 bits: twice as fast
- * for a long column. Only `writeColumns` uses it, which `crdt()` writes with.
- */
-function putSmall(value: number) {
-  if (value > MAX_SMALL) return put(value);
-  reserve(7);
-  let rest = value | 0;
-  while (rest > 31) {
-    bytes[length++] = CODES[32 | (rest & 31)]!;
-    rest >>>= 5;
-  }
-  bytes[length++] = CODES[rest]!;
-}
-
-/**
  * `width` columns of numbers of any sign, as `writeIdColumns` writes three
  * (see `putSignedColumn`).
  */
@@ -328,10 +319,10 @@ export function writeColumns(numbers: readonly number[], width: number) {
       let end = at + width;
       while (end < numbers.length && numbers[end] === value) end += width;
       const twice = 2 * value;
-      if (end === at + width) putSmall(twice < 0 ? -2 * twice - 1 : 2 * twice);
+      if (end === at + width) put(twice < 0 ? -2 * twice - 1 : 2 * twice);
       else {
-        putSmall(twice < 0 ? -2 * twice - 3 : 2 * twice + 2);
-        putSmall(2 * ((end - at) / width - 1));
+        put(twice < 0 ? -2 * twice - 3 : 2 * twice + 2);
+        put(2 * ((end - at) / width - 1));
       }
       at = end;
     }

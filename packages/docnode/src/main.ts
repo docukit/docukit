@@ -51,7 +51,8 @@ import {
 } from "./idGenerator.js";
 import { ulid } from "ulid";
 import { UndoManager } from "./undoManager.js";
-import type { Letters, Splice } from "./text.js";
+import type { Letters } from "./text.js";
+import type { Splice } from "./textMethods.js";
 import type { ModeEngine } from "./mode.js";
 import type { CrdtDoc } from "./crdt.js";
 
@@ -751,7 +752,7 @@ export class Doc {
   protected _reinserted: Map<string, DocNode> | undefined;
   /**
    * The ids `session.clock` of this document's session: of its nodes, unless
-   * a generator without `extractTime` makes them, and of the letters of its
+   * a generator without `rootOnly` makes them, and of the letters of its
    * texts.
    */
   protected _nodeIds: NodeIds | undefined;
@@ -879,8 +880,7 @@ export class Doc {
     this.root = new DocNode(this, config.type, id);
     this._nodeMap.set(id, this.root);
     // Letters have ids `session.clock` even when the nodes do not.
-    this._compactIds =
-      !config.nodeIdGenerator || idGen.extractTime !== undefined;
+    this._compactIds = !config.nodeIdGenerator || idGen.rootOnly === true;
     if (this._compactIds || this._textEngine) this._nodeIds = new NodeIds();
     this._mode.init?.(this);
 
@@ -1545,6 +1545,11 @@ export class Doc {
     const [rootType, rootState] = json;
     const root = this._storedNode(id, rootType, -1, 0);
     const nodes = json.length === 2 ? undefined : json;
+    // `crdt()` always writes this column, which `ordered()` would lose.
+    if (!this._crdt && nodes?.[13] !== undefined)
+      throw new Error(
+        "A stored document of crdt() does not load in ordered(): every copy of a document must use the same mode.",
+      );
     const sessions = nodes ? readStoredSessions(nodes[7]) : [];
     // The index in `NodeIds` of each stored session.
     const nodeIds = this._nodeIds;
@@ -1912,7 +1917,7 @@ export class Doc {
 
   /**
    * Throws if `id` is not valid for the document's generator. Only for a
-   * custom generator without `extractTime`: `NodeIds` reads the others.
+   * custom generator without `rootOnly`: `NodeIds` reads the others.
    */
   private _validateNodeId(id: string) {
     if (!this._idGen.validate(ownId(id)))

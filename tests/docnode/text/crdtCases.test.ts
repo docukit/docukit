@@ -54,6 +54,35 @@ const withHistory = (doc: Doc) => {
 };
 
 describe("crdt(), nodes", () => {
+  test("a box filled before its insert goes where it says", () => {
+    const doc = crdtDoc();
+    checkUndoManager(1, doc, () => {
+      const box = doc.createNode(Box);
+      const inside = doc.createNode(Paragraph);
+      box.prepend(inside);
+      inside.insertAfter(doc.createNode(Paragraph));
+      const node = paragraph(doc, "a");
+      doc.root.append(box);
+      expect(doc.root.last).toBe(box);
+      expect(node.next).toBe(box);
+      expect(box.last!.prev).toBe(inside);
+    });
+  });
+
+  test("a node added at the start goes before what was there", () => {
+    const doc = crdtDoc();
+    checkUndoManager(3, doc, () => {
+      const [b, c] = [doc.createNode(Paragraph), doc.createNode(Paragraph)];
+      paragraph(doc, "a");
+      doc.forceCommit();
+      doc.root.prepend(b);
+      doc.forceCommit();
+      doc.root.prepend(c);
+      expect(doc.root.first).toBe(c);
+      expect(c.next).toBe(b);
+    });
+  });
+
   test("two nodes inserted at once are undone as one range", () => {
     const doc = crdtDoc();
     checkUndoManager(1, doc, () => {
@@ -290,6 +319,17 @@ describe("crdt(), a stored document", () => {
     );
   });
 
+  test("does not load in ordered(), which would lose its links", () => {
+    const doc = textDoc({}, true);
+    paragraph(doc, "ab");
+    doc.forceCommit();
+    expect(() =>
+      Doc.fromJSON({ ...config, id: doc.root.id }, doc.toJSON()),
+    ).toThrowError(
+      "A stored document of crdt() does not load in ordered(): every copy of a document must use the same mode.",
+    );
+  });
+
   test("of ordered() without nodes or letters loads", () => {
     const doc = textDoc();
     doc.forceCommit();
@@ -324,11 +364,7 @@ describe("crdt(), a stored document", () => {
     paragraph(doc, "ab");
     doc.forceCommit();
     // A generator that takes any id, with a time for the new ones.
-    const nodeIdGenerator = {
-      generate,
-      validate: () => true,
-      extractTime: () => 0,
-    };
+    const nodeIdGenerator = { generate, validate: () => true, rootOnly: true };
     const load = () =>
       Doc.fromJSON(
         { ...config, mode: crdt(), id: doc.root.id, nodeIdGenerator },
@@ -380,7 +416,7 @@ describe("crdt(), the history of the undo", () => {
     expect(loaded.root.is(Root) && loaded.root.state.name.get()).toBe("a");
   });
 
-  test("moved to another document keeps the copies an undo made", () => {
+  test("moved to another document undoes a value set before an undone delete", () => {
     const doc = crdtDoc();
     const node = paragraph(doc, "a");
     doc.forceCommit();
@@ -388,7 +424,6 @@ describe("crdt(), the history of the undo", () => {
     doc.forceCommit();
     node.delete();
     doc.forceCommit();
-    // The copy of the node that the undo makes takes its place.
     doc.undoManager.undo();
     doc.forceCommit();
     const history = doc.undoManager.exportHistory();
@@ -402,23 +437,6 @@ describe("crdt(), the history of the undo", () => {
     expect(titles(doc)).toStrictEqual([""]);
     expect(titles(other)).toStrictEqual(titles(doc));
     expect(texts(other)).toStrictEqual(texts(doc));
-  });
-
-  test("with copies that are not pairs of ids does not load", () => {
-    const doc = crdtDoc();
-    const history = doc.undoManager.exportHistory();
-    const load = (value: unknown) => () => doc.undoManager.importHistory(value);
-    expect(load({ ...history, crdtRedone: [["a"]] })).toThrowError(
-      "Invalid undo history",
-    );
-    expect(load("history")).toThrowError("Invalid undo history");
-  });
-
-  test("of ordered() has no copies an undo made", () => {
-    const doc = textDoc({ undoManager });
-    paragraph(doc, "a");
-    doc.forceCommit();
-    expect("crdtRedone" in doc.undoManager.exportHistory()).toBe(false);
   });
 
   test("of the delete of a text with letters that came back", () => {
@@ -449,8 +467,8 @@ describe("crdt(), a node in a box that others deleted", () => {
     );
     exchange([a, put], [b, deleted]);
     // The undo takes "y" out of the deleted box and deletes it: the others
-    // keep its text, and so does B. The redo puts a copy in the deleted box,
-    // which changes nothing: no one gets it, and B forgets it.
+    // keep its text, and so does B. The redo puts it back in the deleted box,
+    // where it is not seen.
     const undone = edit(b, (doc) => doc.undoManager.undo());
     const redone = edit(b, (doc) => doc.undoManager.redo());
     exchange([a, [...undone, ...redone]]);

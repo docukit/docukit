@@ -12,25 +12,25 @@ import {
 import { detachRange, withTransaction } from "./utils.js";
 import {
   NodeLinks,
+  adopt,
   applyLocal,
   applyReady,
   commit,
   dropBatch,
   forgetNew,
   hasLinks,
-  insertPlace,
+  insertLeft,
   killRows,
   linkInserted,
   linkMoved,
   readLinks,
+  putBack,
   readyBatch,
   receive,
-  renew,
   rollback,
   rowPlace,
   stampSet,
   writeLinks,
-  type Place,
 } from "./crdtNodes.js";
 import {
   applyMove,
@@ -42,7 +42,6 @@ import {
   type TextState,
 } from "./crdtText.js";
 import { decodeCrdtOperations, encodeCrdtOperations } from "./crdtWire.js";
-import { UndoManager, type UndoHistory } from "./undoManager.js";
 import type { CrdtDraft, CrdtOperation } from "./crdtTypes.js";
 
 // `crdt()`: documents that sync without a central order. Every replica
@@ -105,21 +104,13 @@ export class CrdtDoc {
    */
   oldLettersInto: Set<string> | undefined;
   /**
-   * The texts that an undo or a redo copied in the transaction, by
-   * `hiddenKey`: the slot of each piece, oldest first, with the last of its
-   * new ids (see `slotInCopy` in `crdtHidden.ts`).
-   */
-  copiedSlots:
-    | Map<string, { slot: { s: number; c: number }; last: string }[]>
-    | undefined;
-  /**
    * Where the inverse of the last delete of nodes starts: the letters that
    * its rows of deleted letters put back go there, after the nodes.
    */
   buriedAt = 0;
   /**
    * Where the inserts that undo the deletes of letters right before go, and
-   * how many rows the transaction had after them (see `deleteLetters`).
+   * how many rows the transaction had after them (see `putBackDeleted`).
    */
   restoresAt = 0;
   restoresAfter = -1;
@@ -127,12 +118,8 @@ export class CrdtDoc {
   txMade = 0;
   /** How many moves of nodes the transaction made. */
   moves = 0;
-  /**
-   * Where the next insert goes: after which node (`""` for the start), or
-   * exactly (see `insertPlace`).
-   */
+  /** After which node the next insert goes, `""` for the start. */
   left: string | undefined;
-  place: Place | undefined;
   /** Whether the transaction applies batches of others. */
   isRemoteTx = false;
   /** Whether `abort` is rolling the transaction back. */
@@ -142,23 +129,16 @@ export class CrdtDoc {
    * of this replica, and takes no tick.
    */
   isLoadOnly = false;
-  /**
-   * The id that an undo or a redo gave to each node or letter it made again
-   * (see `applyLocal`). Only this replica's undo needs it: the others get the
-   * new ones.
-   */
-  readonly redone = new Map<string, string>();
 
   constructor(doc: Doc, ids: CrdtIds) {
     this._doc = doc;
     this.ids = ids;
     this.links = new NodeLinks(doc);
-    keepRedoneInHistory();
   }
 
   /** An insert right after `target`, or at its start (`isStart`). */
   after(target: DocNode, isStart: boolean) {
-    if (target["_isAttached"]()) this.left ??= isStart ? "" : target.id;
+    if (target["_isAttached"]()) this.left = isStart ? "" : target.id;
   }
 
   /** A transaction starts (`isNew`), or goes on. */
@@ -212,6 +192,7 @@ export class CrdtDoc {
         this.txMade = this.ids["_made"];
         doc["_operations"] = [[], new Map()];
         this.links.created.clear();
+        this.links.revived.clear();
       }
     });
     if (doc["_lifeCycleStage"] === "update") doc.forceCommit();
@@ -235,7 +216,6 @@ export class CrdtDoc {
   reset() {
     this.hasHiddenChanges = false;
     this.oldLettersInto = undefined;
-    this.copiedSlots = undefined;
     this.buriedAt = 0;
     this.restoresAt = 0;
     this.restoresAfter = -1;
@@ -243,7 +223,6 @@ export class CrdtDoc {
     this.links.reset();
     this.moves = 0;
     this.left = undefined;
-    this.place = undefined;
     this.isRemoteTx = false;
   }
 
@@ -259,8 +238,10 @@ export class CrdtDoc {
     next: DocNode | undefined,
   ) {
     const doc = this._doc;
-    renew(nodes);
-    insertRows(doc, nodes, parent, insertPlace(doc, parent, next));
+    const left = insertLeft(doc, parent, next);
+    const prev = next ? next.prev : parent.last;
+    // A new parent is deleted as a whole: its children need no undo.
+    insertRows(doc, nodes, parent, left, prev, !isAllNew(parent));
   }
 
   /** The delete of the nodes from `startNode` to `endNode`. */
@@ -305,17 +286,10 @@ export class CrdtDoc {
    */
   discard() {
     if (this.isRemoteTx) return;
-    const { created } = this.links;
-    const hidden = this.hiddenTexts;
-    if (hidden && created.size > 0)
-      for (const name of hidden.keys())
-        if (created.has(name.slice(0, name.indexOf(" ")))) {
-          hidden.delete(name);
-          this.letters = undefined;
-        }
     // Not through `ready`: a commit of nothing after a load does not make
     // the links that it left for later.
     this.links.rollback();
+    if (this.links.created.size > 0) forgetNew(this._doc);
   }
 
   /**
@@ -396,190 +370,139 @@ export class CrdtDoc {
   }
 }
 
-/** The history of the undo of `crdt()`, with the copies its undos made. */
-type CrdtHistory = UndoHistory & { crdtRedone?: [string, string][] };
-
-/** Whether `value` is a list of pairs of ids, as `crdtRedone`. */
-const isRedone = (value: unknown): value is [string, string][] =>
-  Array.isArray(value) &&
-  value.every(
-    (pair) =>
-      Array.isArray(pair) &&
-      pair.length === 2 &&
-      typeof pair[0] === "string" &&
-      typeof pair[1] === "string",
-  );
-
-let isRedoneKept = false;
-
 /**
- * The history of the undo of a document of `crdt()` has the copies that its
- * undos and redos made (`CrdtDoc.redone`): another document that takes the
- * history needs them for its undos (see `nowOf` in `crdtNodes.ts`). It is
- * here, not in `UndoManager`: the histories of other modes do not change,
- * and their apps do not load it.
- */
-function keepRedoneInHistory() {
-  if (isRedoneKept) return;
-  isRedoneKept = true;
-  const proto = UndoManager.prototype;
-  // Called on the manager below, with `call`.
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const { exportHistory, importHistory } = proto;
-  proto.exportHistory = function (this: UndoManager) {
-    const history: CrdtHistory = exportHistory.call(this);
-    const redone = this["_doc"]["_crdt"]?.redone;
-    if (redone && redone.size > 0) history.crdtRedone = [...redone];
-    return history;
-  };
-  proto.importHistory = function (this: UndoManager, history: unknown) {
-    const redone =
-      typeof history === "object" && history !== null && "crdtRedone" in history
-        ? history.crdtRedone
-        : [];
-    if (!isRedone(redone)) throw new TypeError("Invalid undo history");
-    importHistory.call(this, history);
-    const crdt = this["_doc"]["_crdt"];
-    if (crdt) for (const [old, id] of redone) crdt.redone.set(old, id);
-  };
-}
-
-/**
- * Writes the insert of `nodes` into `parent`, at `place` (see `insertRows` in
- * `operations.ts`): each row with the links of its nodes.
+ * Writes the insert of `nodes` into `parent`, after the node `left` ("" for
+ * its start), right after `prev` in the tree: a row for the new ones that
+ * follow each other, with their links (see `insertRows` in `operations.ts`).
+ * The ones that the document had come back (see `putBack`). With `undo`, an
+ * undo deletes them.
  */
 function insertRows(
   doc: Doc,
   nodes: readonly DocNode[],
   parent: DocNode,
-  place: Place,
+  left: string,
+  prev: DocNode | undefined,
+  undo: boolean,
 ) {
-  // A node inserted again takes a new id (see `renew`): it is a new one.
-  // A new parent is deleted as a whole: its children need no undo.
-  const undo = !isAllNew(parent);
+  const { links } = doc["_crdt"]!;
+  /** Whether the document had `node`. Not the ones of an edit that aborted. */
+  const isBack = (node: DocNode) => {
+    if (node["_id"] !== undefined && !links.links.has(node["_id"]))
+      node["_id"] = undefined;
+    return node["_id"] !== undefined;
+  };
+  let place = links.between(parent.id, left);
   for (let start = 0; start < nodes.length; ) {
     let end = start;
-    while (end < nodes.length - 1 && !nodes[end]!.first) end++;
-    const written: [string, string][] = [];
-    for (let k = start; k <= end; k++) {
-      const node = nodes[k]!;
-      node["_takeId"]();
-      written.push([node.id, node.type]);
-    }
-    linkInserted(doc, nodes.slice(start, end + 1), parent.id, place);
-    doc["_operations"][0].push([
-      0,
-      written,
-      parent === doc.root ? 0 : parent.id,
-      ...rowPlace(place),
-    ]);
-    const last = nodes[end]!;
-    // A delete for each row, as a replica that applies the rows has.
-    if (undo)
-      doc["_inverseOperations"][0].push([
-        1,
-        nodes[start]!.id,
-        end > start ? last.id : 0,
+    const first = nodes[start]!;
+    if (isBack(first)) {
+      putBack(doc, first, parent.id, left, prev?.id, undo);
+      place = links.between(parent.id, first.id);
+      copyInsertedToDiff(first);
+      // What the edit changes in it needs an inverse (see `isAllNew`).
+      addMovedInto(first, doc.root);
+    } else {
+      while (
+        end < nodes.length - 1 &&
+        !nodes[end]!.first &&
+        !isBack(nodes[end + 1]!)
+      )
+        end++;
+      const written: [string, string][] = [];
+      for (let k = start; k <= end; k++) {
+        const node = nodes[k]!;
+        node["_takeId"]();
+        written.push([node.id, node.type]);
+      }
+      linkInserted(doc, nodes.slice(start, end + 1), parent.id, place);
+      doc["_operations"][0].push([
+        0,
+        written,
+        parent === doc.root ? 0 : parent.id,
+        ...rowPlace(place),
       ]);
-    // After the row: the inserts of its texts' letters follow it.
-    for (let k = start; k <= end; k++) copyInsertedToDiff(nodes[k]!);
+      // A delete for each row, as a replica that applies the rows has.
+      if (undo)
+        doc["_inverseOperations"][0].push([
+          1,
+          first.id,
+          end > start ? nodes[end]!.id : 0,
+        ]);
+      // After the row: the inserts of its texts' letters follow it.
+      for (let k = start; k <= end; k++) copyInsertedToDiff(nodes[k]!);
+      place = { anchor: nodes[end]!.id, before: false };
+    }
+    const last = nodes[end]!;
     if (last.first) {
       const children: DocNode[] = [];
-      for (
-        let child: DocNode | undefined = last.first;
-        child;
-        child = child.next
-      )
-        children.push(child);
-      insertRows(doc, children, last, { anchor: "", before: false });
+      last.children().forEach((child) => children.push(child));
+      insertRows(doc, children, last, "", undefined, false);
     }
-    place = { anchor: last.id, before: false };
+    if (links.revived.has(last.id)) adopt(doc, last);
+    left = last.id;
+    prev = last;
     start = end + 1;
   }
 }
 
 /**
  * Takes a node that the transaction deletes out of the diff, and keeps its
- * values for the undo, its texts too (see `copyDeletedToDiff` in
- * `operations.ts`).
+ * values for the undo (see `copyDeletedToDiff` in `operations.ts`).
  */
 function copyDeletedToDiff(node: DocNode) {
   const doc = node.doc;
+  const { id } = node;
   const diff = doc["_diff"];
-  const insertedInSameTransaction = diff.inserted.delete(node.id);
-  diff.moved.delete(node.id);
-  if (insertedInSameTransaction) {
-    // Made by the transaction: no one else saw it. Not one that it only
-    // showed (it came out of a deleted box): the others keep its texts.
-    if (doc["_crdt"]!.links.created.has(node.id))
-      (doc["_deletedNew"] ??= new Set()).add(node.id);
-    return;
+  const isShownNow = diff.inserted.delete(id);
+  diff.moved.delete(id);
+  // Not one that was in a deleted box or deleted before.
+  if (!isShownNow) diff.deleted.set(id, node);
+  // Made by the transaction: no one else saw it.
+  if (doc["_crdt"]!.links.created.has(id))
+    (doc["_deletedNew"] ??= new Set()).add(id);
+  // One that the transaction deleted before has the values it had then.
+  else if (!doc["_reinserted"]?.has(id)) {
+    const inversePatch = doc["_inverseOperations"][1];
+    const state = node["_stateJson"](false);
+    inversePatch.set(id, { ...state, ...inversePatch.get(id) });
   }
-  const inversePatch = doc["_inverseOperations"][1];
-  const currentState = node["_stateJson"](true);
-  inversePatch.set(node.id, { ...currentState, ...inversePatch.get(node.id) });
-  diff.deleted.set(node.id, node);
 }
 
 /**
  * Writes the delete of the nodes from `startNode` to `endNode` (see
  * `onDeleteRange` in `operations.ts`): its rows kill every node it saw (see
- * `killRows`).
+ * `killRows`). The undo brings back all that were there before the edit, in
+ * one row, where their links say, and then their letters.
  */
 function deleteRows(doc: Doc, startNode: DocNode, endNode: DocNode) {
   const operations = doc["_operations"][0];
   const inverseOperations = doc["_inverseOperations"][0];
-  const tempInverseOperations: DocOperation[] = [];
-  const parent = startNode.parent!;
+  // A new parent is deleted as a whole: its children need no undo.
+  const undo = !isAllNew(startNode.parent!);
   const tops: DocNode[] = [];
   startNode.to(endNode).forEach((node) => tops.push(node));
   for (const row of killRows(doc, tops)) operations.push(row);
-  const jsonNodes: [string, string][] = [];
-  startNode.to(endNode).forEach((node) => {
-    jsonNodes.push([node.id, node.type]);
-    copyDeletedToDiff(node);
-  });
-  // A new parent is deleted as a whole: its children need no undo.
-  const shouldAddToInverseOps = !isAllNew(parent);
-  if (shouldAddToInverseOps) {
-    tempInverseOperations.push([
-      0,
-      jsonNodes,
-      parent === doc.root ? 0 : parent.id,
-      startNode.prev?.id ?? 0,
-      endNode.next?.id ?? 0,
-    ]);
-  }
   detachRange(startNode, endNode);
-  // The inserts that put the texts' letters back, after the nodes.
+  const back: [string, string][] = [];
   const textInserts: DocOperation[] = [];
   const definitions = doc["_resolvedNodeDefs"];
-  startNode.to(endNode).forEach((node) => {
-    node.descendants({ includeSelf: true }).forEach((node) => {
-      doc["_operations"][1].delete(node.id);
-      doc["_diff"].updated.delete(node.id);
-      const textKeys = definitions.get(node.type)!.textKeys;
+  for (const top of tops)
+    top.descendants({ includeSelf: true }).forEach((node) => {
+      const { id, type } = node;
+      if (!doc["_crdt"]!.links.created.has(id)) back.push([id, type]);
+      copyDeletedToDiff(node);
+      doc["_operations"][1].delete(id);
+      doc["_diff"].updated.delete(id);
+      const textKeys = definitions.get(type)!.textKeys;
       if (textKeys)
-        crdtTexts.detach(
-          node,
-          textKeys,
-          shouldAddToInverseOps ? textInserts : undefined,
-        );
-      if (node.first) {
-        const jsonNodes: [string, string][] = [];
-        node.children().forEach((childNode) => {
-          copyDeletedToDiff(childNode);
-          jsonNodes.push([childNode.id, childNode.type]);
-        });
-        if (shouldAddToInverseOps)
-          tempInverseOperations.push([0, jsonNodes, node.id, 0, 0]);
-      }
+        crdtTexts.detach(node, textKeys, undo ? textInserts : undefined);
     });
-  });
   doc["_crdt"]!.buriedAt = inverseOperations.length;
   // From the last one: the undo reverses them (see `onDeleteRange`).
-  for (const list of [textInserts, tempInverseOperations])
-    for (let i = list.length - 1; i >= 0; i--) inverseOperations.push(list[i]!);
+  for (let i = textInserts.length - 1; i >= 0; i--)
+    inverseOperations.push(textInserts[i]!);
+  if (undo && back.length > 0) inverseOperations.push([0, back, 0, 0, 0]);
 }
 
 /**
@@ -611,7 +534,7 @@ const engine = {
   init: (doc: Doc) => {
     if (!doc["_compactIds"])
       throw new Error(
-        "A document of crdt() needs node ids of the form session.clock: give its nodeIdGenerator an extractTime.",
+        "A document of crdt() needs node ids of the form session.clock: give its nodeIdGenerator `rootOnly: true`.",
       );
     const ids = new CrdtIds();
     doc["_nodeIds"] = ids;
@@ -630,6 +553,6 @@ const engine = {
  *
  * Every replica of a document must use the same mode: a document saved with
  * `crdt()` is loaded with it. Its node ids must be of the form
- * `session.clock` (see `NodeIdGenerator.extractTime`).
+ * `session.clock` (see `NodeIdGenerator.rootOnly`).
  */
 export const crdt = () => new Mode(engine);
