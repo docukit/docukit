@@ -140,12 +140,13 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <div class="wrap">
 <header>
-  <div class="eyebrow">DocNode · stack #243 (#241, #242, #245) and #246–#248 on top · Dec 20, 2026</div>
+  <div class="eyebrow">DocNode · stack #243, 11 PRs, CI green · Dec 21, 2026</div>
   <h1>v0.6.0 (crdt, longer ids)</h1>
   <nav class="tabs" role="tablist" aria-label="Tabs">
     <button role="tab" id="ti" aria-controls="pi">Intro</button>
     <button role="tab" id="t0" aria-controls="p0"><code>crdt()</code></button>
     <button role="tab" id="t1" aria-controls="p1">Longer ids</button>
+    <button role="tab" id="t2" aria-controls="p2">Operations</button>
   </nav>
 </header>
 
@@ -164,38 +165,33 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <section>
   <h2>The PRs</h2>
-  <p class="note">The stack holds the three PRs that need each other. The others are drafts based on #245, reviewed in any order: when #245 is merged, GitHub moves them to <code>main</code>.</p>
+  <p class="note">One stack, #243, bottom to top. It merges whole with <code>gh stack merge 243 --squash</code>. CI green on all 11 (Dec 21). Closed: #252, #253 and #254 (inside #256).</p>
   <div class="scroll"><table class="prs">
-    <thead><tr><th>#</th><th>PR</th><th>What it does</th><th>Based on</th><th>State</th><th class="ck"><code>crdt()</code></th><th class="ck">Longer ids</th></tr></thead>
+    <thead><tr><th>#</th><th>PR</th><th>What it does</th><th>Kind</th><th class="ck"><code>crdt()</code></th><th class="ck">Longer ids</th></tr></thead>
     <tbody>
-<tr><td>1</td><td><a href="https://github.com/docukit/docukit/pull/241">#241</a></td><td><code>mode: ordered()</code> is required. <code>text()</code> is shared; what differs per mode lives in the mode.</td><td>main · stack</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>2</td><td><a href="https://github.com/docukit/docukit/pull/242">#242</a></td><td>The <code>crdt()</code> mode.</td><td>#241 · stack</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>3</td><td><a href="https://github.com/docukit/docukit/pull/245">#245</a></td><td>A session is 9 random characters, without milliseconds. Also: the test server's session is never a replica's (seeds 47319, 6828, 8417).</td><td>#242 · stack</td><td>draft</td><td class="ck"></td><td class="ck">✅</td></tr>
-<tr><td>4</td><td><a href="https://github.com/docukit/docukit/pull/246">#246</a></td><td>A stored document writes each session whole: random sessions share no first characters. B3.4 −1.5 KB raw, −0.8 KB gzip. <code>fromV05Json</code> in <code>/compat</code>.</td><td>#245</td><td>draft</td><td class="ck"></td><td class="ck">✅</td></tr>
-<tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/247">#247</a></td><td>One <code>TextMethods</code> for both modes. A refactor: no operation or stored byte changes. Bundle: <code>ordered()</code> +139 B gzip, <code>crdt()</code> −271 B.</td><td>#245</td><td>draft, cost accepted</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>6</td><td><a href="https://github.com/docukit/docukit/pull/248">#248</a></td><td><code>crdt()</code>: a moved letter comes back in its place after undo and redo (seed 2905). A copied letter remembers the one it copies and ranks like it. No Kevin or Lexical row changes; fuzz with up to 100k seeds, no failures.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>7</td><td><a href="https://github.com/docukit/docukit/pull/249">#249</a></td><td><code>mergeOperations</code> is not public any more: nothing used it, and in <code>crdt()</code> it made replicas end different.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>8</td><td><a href="https://github.com/docukit/docukit/pull/250">#250</a></td><td><code>nodeIdGenerator</code> takes <code>rootOnly: true</code> in place of <code>extractTime</code>, which nothing called. Custom ids stay in <code>ordered()</code>. No stored document changes.</td><td>#245</td><td>draft</td><td class="ck"></td><td class="ck">✅</td></tr>
-<tr><td>9</td><td><a href="https://github.com/docukit/docukit/pull/251">#251</a></td><td>One <code>put</code> writes the numbers of a stored document, not two. Same bytes. A text after 20,000 random edits saves 2 % faster in <code>ordered()</code> and 13 % in <code>crdt()</code>.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>10</td><td><a href="https://github.com/docukit/docukit/pull/252">#252</a></td><td><code>ordered()</code> throws on a document of <code>crdt()</code> (it lost its links without a word). A document of <code>crdt()</code> is stored the same after a load.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>11</td><td><a href="https://github.com/docukit/docukit/pull/253">#253</a></td><td><code>crdt()</code>: new nodes no longer take quadratic time. 6,000 changes of others: 13 s → 0.04 s.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>12</td><td><a href="https://github.com/docukit/docukit/pull/254">#254</a></td><td><code>crdt()</code>: shorter links of deleted nodes. March after 25 pastes: 55.8 → 34.9 KB.</td><td>#245</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>13</td><td><a href="https://github.com/docukit/docukit/pull/255">#255</a></td><td><code>crdt()</code>: undo and redo by one person give back every earlier state (they could lose letters or leave a node in its old place). Random edits: 121 failures in 12,000 histories → 0 in 60,000. Bundle +0.6 kB.</td><td>#248</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>14</td><td><a href="https://github.com/docukit/docukit/pull/256">#256</a></td><td><code>crdt()</code>: undo and redo bring a deleted node back with its <code>id</code>, as <code>ordered()</code> does: each node counts its lives, as letters do. Two people who undo the same delete get one node, not two, and what others typed in it meanwhile comes back. Stored after 10 deletes and undos of 20 paragraphs: 1,935 → 1,084 B. Bundle −1.7 kB. Includes #252, #253 and #254. After it, #247 needs a merge commit (both change <code>crdtText.ts</code>).</td><td>#255</td><td>draft</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>15</td><td>—</td><td>Release 0.6.0 (<code>/release</code>).</td><td>all</td><td>last</td><td class="ck"></td><td class="ck"></td></tr>
+<tr><td>1</td><td><a href="https://github.com/docukit/docukit/pull/241">#241</a></td><td><code>mode: ordered()</code> is required. <code>text()</code> is shared; what differs per mode lives in the mode.</td><td>new</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>2</td><td><a href="https://github.com/docukit/docukit/pull/242">#242</a></td><td>The <code>crdt()</code> mode.</td><td>new</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>3</td><td><a href="https://github.com/docukit/docukit/pull/245">#245</a></td><td>A session is 9 random characters, without milliseconds.</td><td>new</td><td class="ck"></td><td class="ck">✅</td></tr>
+<tr><td>4</td><td><a href="https://github.com/docukit/docukit/pull/248">#248</a></td><td><code>crdt()</code>: a moved letter comes back in its place after undo and redo (seed 2905).</td><td>fix of #242</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/255">#255</a></td><td><code>crdt()</code>: undo and redo by one person give back every earlier state. Random edits: 121 failures in 12,000 histories → 0 in 60,000.</td><td>fix of #242</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>6</td><td><a href="https://github.com/docukit/docukit/pull/256">#256</a></td><td><code>crdt()</code>: a deleted node comes back with its <code>id</code>: each node counts its lives, as letters do. Two people who undo the same delete get one node. Includes #252 (<code>ordered()</code> throws on a <code>crdt()</code> document), #253 (new nodes not quadratic: 13 s → 0.04 s) and #254 (shorter links of deleted nodes).</td><td>design change + fixes of #242</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>7</td><td><a href="https://github.com/docukit/docukit/pull/247">#247</a></td><td>One <code>TextMethods</code> for both modes. No operation or stored byte changes. <code>ordered()</code> +139 B gzip.</td><td>refactor</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>8</td><td><a href="https://github.com/docukit/docukit/pull/249">#249</a></td><td><code>mergeOperations</code> is not public any more.</td><td>API</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>9</td><td><a href="https://github.com/docukit/docukit/pull/250">#250</a></td><td><code>rootOnly: true</code> in place of <code>extractTime</code>.</td><td>API</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>10</td><td><a href="https://github.com/docukit/docukit/pull/251">#251</a></td><td>One <code>put</code> writes the numbers of a stored document. Same bytes.</td><td>refactor</td><td class="ck"></td><td class="ck"></td></tr>
+<tr><td>11</td><td><a href="https://github.com/docukit/docukit/pull/246">#246</a></td><td>A stored document writes each session whole. DocSync <code>VERSION</code> 4. 0.5 documents convert with <code>fromV05Json</code>.</td><td>format</td><td class="ck"></td><td class="ck">✅</td></tr>
+<tr><td>12</td><td>—</td><td>Release 0.6.0 (<code>/release</code>).</td><td>last</td><td class="ck"></td><td class="ck"></td></tr>
     </tbody>
   </table></div>
 </section>
 
 <section>
-  <h2>To decide</h2>
-  <div class="scroll"><table>
-    <thead><tr><th>Question</th><th>Options</th></tr></thead>
-    <tbody>
-      <tr><td>Does <a href="https://github.com/docukit/docukit/pull/246">#246</a> go in 0.6.0? Decided at the release. It is the only PR that changes the stored format of <code>ordered()</code>. It saves 1 byte per session.</td><td><b>A. Leave it for the next release that changes the format (recommended).</b> 0.6.0 opens the documents of 0.5 as they are, and 0.5 those of 0.6: 1,000 random histories each way, same bytes.<br>B. Merge it, with <code>VERSION = 4</code> in DocSync. The server's documents need <code>fromV05Json</code>, and changes not sent before the update stay in the old local database.</td></tr>
-          </tbody>
-  </table></div>
-  <p class="note">Outside the PRs: <a href="https://github.com/docukit/docukit/pull/244">#244</a> holds these reports. Fluski keeps its ULIDs: its editor changes one line of config with PR 8.</p>
+  <h2>Decided on Dec 21</h2>
+  <ul>
+    <li>#246 goes in 0.6.0: one release, DocSync <code>VERSION</code> 4.</li>
+    <li>In <code>crdt()</code>, an undo brings a node back with its <code>id</code> (#256).</li>
+  </ul>
+  <p class="note">#244 holds these reports.</p>
 </section>
 
 <details class="ai">
@@ -213,7 +209,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     </ul>
     <p><b>Depends on</b></p>
     <ul>
-      <li>#246 to #254: only #245 (#247 and #248 only #242). #255: #248. Any two of them merge without conflicts (checked with <code>git merge-tree</code>).</li>
+      <li>Dec 21: one stack, #243: 241 → 242 → 245 → 248 → 255 → 256 → 247 → 249 → 250 → 251 → 246, joined with forward merge commits. #247 resolves its conflict with #256 by exporting <code>valueOf</code> and <code>replace</code> from <code>textMethods.ts</code>. Top verified locally: build, check, 2,033 tests with docnode at 100 %, Playwright 68.</li>
     </ul>
   </div>
 </details>
@@ -534,6 +530,61 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 </section>
 </div>
 
+
+<!-- ============================== OPERATIONS ============================== -->
+<div class="page" role="tabpanel" id="p2" aria-labelledby="t2" hidden>
+<section>
+  <h2>Same 7 operations, other rules</h2>
+  <p>Both modes have the same operations. <code>ordered()</code> needs a server that puts all changes in one list. <code>crdt()</code> does not: each change carries what it needs to end the same in any order.</p>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th><code>ordered()</code></th><th><code>crdt()</code></th></tr></thead>
+    <tbody>
+<tr><td>Who decides the order of two changes made at the same time</td><td>The server: each change gets a place in one list.</td><td>The change itself: each batch has a stamp, an id newer than all its author saw. The newest wins.</td></tr>
+<tr><td>A change arrives twice</td><td>The server sends it once.</td><td>It does nothing the second time: the document keeps which batches it applied.</td></tr>
+<tr><td>A change arrives before one it needs</td><td>Never, with a server. If it did, it would be lost.</td><td>It waits, stored in the document, and applies when the other arrives. Until then, no <code>onChange</code>.</td></tr>
+<tr><td>Delete a range</td><td>The whole range or nothing (the range rule).</td><td>Exactly the letters and nodes its author saw.</td></tr>
+<tr><td>What a deleted letter or node leaves</td><td>Nothing.</td><td>A mark in its place, and its link: others can still name it. As Yjs.</td></tr>
+<tr><td>Undo of a delete</td><td>The same ids.</td><td>The same ids, in their next life.</td></tr>
+<tr><td>Stored document</td><td>Nodes, values, letters.</td><td>The same, plus links, lives, marks, the batches applied and the ones waiting.</td></tr>
+<tr><td>Operation numbers</td><td>7: insert, delete and move nodes; set a value; insert, delete and move letters.</td><td>The same 7.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>The same edits in both modes</h2>
+  <p class="note">Real batches, made by the top of the stack (#246). <code>S</code> is the session (9 characters in the real ones). A number names a node or letter by its distance from the head, as in <code>wire.ts</code>.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Edit</th><th><code>ordered()</code></th><th></th><th><code>crdt()</code></th><th></th><th>Why it differs</th></tr></thead>
+    <tbody>
+<tr><td>Insert 2 paragraphs with text</td><td><code>[&quot;S.-&quot;,[0,&quot;2p&quot;],&quot;@1,body|hola&quot;,&quot;@2|chau&quot;]</code></td><td>49 B</td><td><code>[&quot;S.-&quot;,[0,&quot;2p&quot;],&quot;@1,body|hola&quot;,&quot;@2|chau&quot;]</code></td><td>49 B</td><td>Same.</td></tr>
+<tr><td>Type a letter at the end</td><td><code>[&quot;S.9&quot;,&quot;-5,0|!&quot;]</code></td><td>24 B</td><td><code>[&quot;S.9&quot;,&quot;-5^0|!&quot;]</code></td><td>24 B</td><td>Same size: another separator.</td></tr>
+<tr><td>Type a letter in the middle</td><td><code>[&quot;S.A&quot;,&quot;-8|X&quot;]</code></td><td>22 B</td><td><code>[&quot;S.A&quot;,&quot;-8|X&quot;]</code></td><td>22 B</td><td>Same.</td></tr>
+<tr><td>Delete 2 letters, typed at different times</td><td><code>[&quot;S.2&quot;,5,1,9]</code></td><td>21 B</td><td><code>[&quot;S.2&quot;,[5,1],[5,9]]</code></td><td>27 B</td><td><code>ordered()</code> names a range: from the first to the last. <code>crdt()</code> names each run of letters it deletes, so a letter that someone else types in between at the same time is not taken.</td></tr>
+<tr><td>Set a value (bold)</td><td><code>[&quot;S.-&quot;,[3,&quot;bold&quot;,1]]</code></td><td>28 B</td><td><code>[&quot;S.B&quot;,[3,-12,&quot;bold&quot;,1]]</code></td><td>32 B</td><td>The head of a <code>crdt()</code> batch is a new id: its stamp. Of two values set at the same time, the newest stamp wins. In <code>ordered()</code>, the server's order decides.</td></tr>
+<tr><td>Move paragraph A after B</td><td><code>[&quot;S.-&quot;,2,1,0,0,2]</code></td><td>25 B</td><td><code>[&quot;S.C&quot;,[2,[-12,-13]]]</code></td><td>29 B</td><td>In <code>crdt()</code> each node hangs from a neighbour. A moves, and B, which hung after A, gets its own place too: two moves in one row.</td></tr>
+<tr><td>Move 2 letters to another text</td><td><code>[&quot;S.-&quot;,6,[1,&quot;body&quot;],0,5,[2],0,7]</code></td><td>40 B</td><td><code>[&quot;S.D&quot;,6,[[[-14,&quot;body&quot;],-9,0,-13,-12],[[-13],-12,0,2]]]</code></td><td>63 B</td><td><code>crdt()</code> names each run and where it hangs (a "link"), so that two moves of the same letters end the same in any order.</td></tr>
+<tr><td>Delete a paragraph</td><td><code>[&quot;S.-&quot;,1]</code></td><td>17 B</td><td><code>[&quot;S.F&quot;,[1,-16],[5,-11],[5,-6]]</code></td><td>38 B</td><td><code>crdt()</code> also deletes the letters it saw in it. A letter that someone else moves out of it at the same time stays where it went.</td></tr>
+<tr><td>Undo that delete</td><td><code>[&quot;S.-&quot;,[0,&quot;p&quot;,0,2],&quot;6&gt;@1,body|a&quot;,&quot;11&gt;6,0|!&quot;,[3,&quot;bold&quot;,1]]</code></td><td>65 B</td><td><code>[&quot;S.G&quot;,[0,1,[[-17,&quot;p&quot;]]],&quot;-12+1&gt;|a&quot;,&quot;-7+1&gt;|!&quot;,[3,-17,&quot;bold&quot;,1]]</code></td><td>71 B</td><td>Both bring back the same ids. <code>crdt()</code> adds the life (<code>1</code>): a delete that someone else made of the life before does not delete it again. Its letters need no place: they come back where their marks are.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Sizes are of the real batches, with a 9-character session. A batch that only deletes letters takes no stamp in <code>crdt()</code>: it does the same in any order.</p>
+</section>
+
+<section>
+  <h2>What it costs</h2>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th><code>ordered()</code></th><th><code>crdt()</code></th></tr></thead>
+    <tbody>
+<tr><td>The 9 changes above, sent</td><td>291 B</td><td>355 B</td></tr>
+<tr><td>The stored document after them</td><td>115 B</td><td>243 B</td></tr>
+<tr><td>B4, stored (Kevin, Dec 20)</td><td>132.5 KB</td><td>154.8 KB</td></tr>
+<tr><td>Bundle, Doc + mode + text() (Dec 20)</td><td>23.3 kB</td><td>44.4 kB</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">An app downloads only its mode. The stored overhead of <code>crdt()</code> is what lets a replica take a change from anyone, at any time.</p>
+</section>
+</div>
 </div>
 
 <!-- 9 random chars (v0.6): the DocNode byte cells with sessions of 9 random characters and no milliseconds. k: [bytes with 9, best Yjs] per row and column (u = bytes per update, g = document gzip, r = document uncompressed). l: the Lexical rows, [raw, gzip] with 9, and @lexical/y as printed in the row. Each value is the earlier 6-character value plus the difference between the 6- and 9-character size tests of tests/docnode/benchmarks/kevin and tests/docnode-lexical/benchmarks (#245). Each table marked data-r6s gets a copy with these values; the marks are decided again from the numbers. -->
