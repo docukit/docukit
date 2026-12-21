@@ -159,6 +159,12 @@ export class NodeLinks {
   private _journal: (() => void)[] = [];
   /** The boxes whose children in the tree may have to change (see `sync`). */
   readonly touched = new Set<string>();
+  /**
+   * The new nodes of a batch of others, and the ones it deletes, whose boxes
+   * need no more than them put in or taken out (see `sync`).
+   */
+  added: string[] = [];
+  killed: string[] = [];
   /** The nodes that the transaction gave a new link. */
   readonly relinked = new Set<string>();
   /** The nodes that the transaction inserted. */
@@ -229,8 +235,10 @@ export class NodeLinks {
     if (old) this._removeKid(id);
     this.links.set(id, link);
     this._addKid(id, link);
-    this._changedLink(id);
-    if (link.moved) this._moved.add(id);
+    if (old || link.moved || isLoad || !this._putNew(id, link)) {
+      this._changedLink(id);
+      if (link.moved) this._moved.add(id);
+    }
     if (isLoad) return;
     this.relinked.add(id);
     this._journal.push(() => {
@@ -242,6 +250,46 @@ export class NodeLinks {
       this._changedLink(id);
       this._moved.add(id);
     });
+  }
+
+  /**
+   * Puts the new node `id`, which nothing hangs from, in the order of its
+   * box, without reading the box again. Not if the orders are not read yet:
+   * then it returns `false`.
+   */
+  private _putNew(id: string, { anchor, before, box: start }: NodeLink) {
+    if (this._changed.size > 0 || this._dirty.size > 0 || this._moved.size > 0)
+      return false;
+    const box = anchor === "" ? start : this._boxOf.get(anchor)!;
+    let order = this._order.get(box);
+    if (!order) this._order.set(box, (order = []));
+    const kids = (
+      anchor === "" ? this._start : before ? this._before : this._after
+    ).get(anchor || box)!;
+    const at = kids.lastIndexOf(id);
+    // Right after the last of what hangs from the one before it there, or
+    // next to its anchor.
+    let left = kids[at - 1];
+    let index = 0;
+    if (left !== undefined) {
+      for (let next: string[] | undefined; (next = this._after.get(left)); )
+        left = next.at(-1)!;
+      index = order.lastIndexOf(left) + 1;
+    } else if (anchor !== "") {
+      // The first of the ones before it goes before what hangs before them.
+      let first = anchor;
+      if (before && at < kids.length - 1) {
+        first = kids[at + 1]!;
+        for (let next: string[] | undefined; (next = this._before.get(first)); )
+          first = next[0]!;
+      }
+      index = order.lastIndexOf(first) + (before ? 0 : 1);
+    }
+    order.splice(index, 0, id);
+    this._boxOf.set(id, box);
+    if (this._doc["_crdt"]!.isRemote) this.added.push(id);
+    else this.touched.add(box);
+    return true;
   }
 
   /** The anchor of `id` as the order reads it: none if its link is cut. */
@@ -547,7 +595,7 @@ export class NodeLinks {
    */
   between(box: string, left: string, skip?: ReadonlySet<string>): Place {
     const list = this.orderOf(box);
-    let i = left === "" ? 0 : list.indexOf(left) + 1;
+    let i = left === "" ? 0 : list.lastIndexOf(left) + 1;
     while (skip && i < list.length && skip.has(list[i]!)) i++;
     const next = list[i];
     if (next !== undefined) {
@@ -584,7 +632,8 @@ export class NodeLinks {
     this.stamps.delete(id);
     // It keeps its link: it has a box.
     const box = this.boxOf(id)!;
-    this.touched.add(box);
+    if (this._doc["_crdt"]!.isRemote) this.killed.push(id);
+    else this.touched.add(box);
     this._journal.push(() => {
       this.dead.delete(id);
       if (stamps) this.stamps.set(id, stamps);
@@ -675,6 +724,8 @@ export class NodeLinks {
   reset() {
     this._journal = [];
     this.touched.clear();
+    this.added = [];
+    this.killed = [];
     this.relinked.clear();
     this.created.clear();
     this.moveRows.clear();
@@ -802,7 +853,7 @@ export function insertPlace(
   const box = parent.id;
   if (left !== undefined) return links.between(box, left);
   const list = links.orderOf(box);
-  const before = next ? list[list.indexOf(next.id) - 1] : list.at(-1);
+  const before = next ? list[list.lastIndexOf(next.id) - 1] : list.at(-1);
   return links.between(box, before ?? "");
 }
 
@@ -1329,7 +1380,16 @@ export function sync(doc: Doc) {
     const box = map.get(id);
     if (box && links.isVisible(id)) queue.push(box);
   }
+  // The others only take their new nodes in, or their deleted ones out.
+  const only = (id: string) => {
+    const box = links.boxOf(id)!;
+    return !links.touched.has(box) && map.has(box) && links.isVisible(box);
+  };
+  const added = links.added.filter((id) => !links.dead.has(id) && only(id));
+  const killed = links.killed.filter((id) => map.has(id) && only(id));
   links.touched.clear();
+  links.added = [];
+  links.killed = [];
   const floating = new Map<DocNode, DocNode>();
   for (const box of queue) {
     for (let child = box.first; child; child = child.next)
@@ -1362,6 +1422,24 @@ export function sync(doc: Doc) {
   const isRemote = doc["_crdt"]!.isRemote;
   doc["_crdt"]!.isRemote = true;
   try {
+    for (const id of added) {
+      const node = links.ghosts.get(id)!;
+      const box = map.get(links.boxOf(id)!)!;
+      const order = links.orderOf(box.id);
+      let i = order.lastIndexOf(id) - 1;
+      while (i >= 0 && (links.dead.has(order[i]!) || !map.has(order[i]!))) i--;
+      const prev = i < 0 ? undefined : map.get(order[i]!);
+      show(doc, node);
+      queue.push(node);
+      const next = prev ? prev.next : box.first;
+      node["_set"]("parent", box);
+      node["_set"]("prev", prev);
+      node["_set"]("next", next);
+      if (prev) prev["_set"]("next", node);
+      else box["_set"]("first", node);
+      if (next) next["_set"]("prev", node);
+      else box["_set"]("last", node);
+    }
     // It grows as ghosts come back: the loop reaches the new ones too.
     for (const box of queue) {
       let prev: DocNode | undefined;
@@ -1394,6 +1472,11 @@ export function sync(doc: Doc) {
       box["_set"]("last", prev);
     }
     for (const node of floating.keys()) hide(doc, node);
+    for (const id of killed) {
+      const node = map.get(id)!;
+      takeOut(node);
+      hide(doc, node);
+    }
   } finally {
     doc["_crdt"]!.isRemote = isRemote;
   }
