@@ -695,6 +695,18 @@ describe("crdt(), saved and loaded", () => {
     expect(loaded.toJSON()).toStrictEqual(doc.toJSON());
   });
 
+  test("letters moved in the text of the root are stored the same after a reload", () => {
+    const doc = rootTextDoc(true);
+    const root = doc.root;
+    if (!root.is(RootWithText)) throw new Error("The root has no text");
+    root.state.title.insert(0, "abc");
+    doc.forceCommit();
+    root.state.title.moveTo(0, 1, root.state.title, 2);
+    doc.forceCommit();
+    expect(root.state.title.get()).toBe("bca");
+    expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
+  });
+
   test("letters typed and moved at the same time come after a reload", () => {
     const [a, b] = bothEditAndReload(
       (doc) => {

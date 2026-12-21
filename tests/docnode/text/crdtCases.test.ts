@@ -290,6 +290,17 @@ describe("crdt(), a stored document", () => {
     );
   });
 
+  test("does not load in ordered(), which would lose its links", () => {
+    const doc = textDoc({}, true);
+    paragraph(doc, "ab");
+    doc.forceCommit();
+    expect(() =>
+      Doc.fromJSON({ ...config, id: doc.root.id }, doc.toJSON()),
+    ).toThrowError(
+      "A stored document of crdt() does not load in ordered(): every copy of a document must use the same mode.",
+    );
+  });
+
   test("of ordered() without nodes or letters loads", () => {
     const doc = textDoc();
     doc.forceCommit();
