@@ -324,11 +324,7 @@ describe("crdt(), a stored document", () => {
     paragraph(doc, "ab");
     doc.forceCommit();
     // A generator that takes any id, with a time for the new ones.
-    const nodeIdGenerator = {
-      generate,
-      validate: () => true,
-      extractTime: () => 0,
-    };
+    const nodeIdGenerator = { generate, validate: () => true, rootOnly: true };
     const load = () =>
       Doc.fromJSON(
         { ...config, mode: crdt(), id: doc.root.id, nodeIdGenerator },

@@ -376,7 +376,7 @@ describe("text() in ordered()", () => {
     },
   );
 
-  test("with a generator without extractTime, nodes keep its ids and letters get session.clock", () => {
+  test("with a generator without rootOnly, nodes keep its ids and letters get session.clock", () => {
     // Ids without a time, as a database gives them.
     const nodeIdGenerator = () => {
       let count = 0;

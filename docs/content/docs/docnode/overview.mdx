@@ -185,7 +185,7 @@ for long. Pick `ordered()` when a server orders the changes: its stored
 documents and its download are smaller.
 
 Node ids must be the compact ones (the default ids are; a custom
-`nodeIdGenerator` needs `extractTime`).
+`nodeIdGenerator` needs `rootOnly: true`).
 
 A document stored with `ordered()` does not load in `crdt()`: pick the mode
 before you store documents.

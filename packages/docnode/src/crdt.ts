@@ -611,7 +611,7 @@ const engine = {
   init: (doc: Doc) => {
     if (!doc["_compactIds"])
       throw new Error(
-        "A document of crdt() needs node ids of the form session.clock: give its nodeIdGenerator an extractTime.",
+        "A document of crdt() needs node ids of the form session.clock: give its nodeIdGenerator `rootOnly: true`.",
       );
     const ids = new CrdtIds();
     doc["_nodeIds"] = ids;
@@ -630,6 +630,6 @@ const engine = {
  *
  * Every replica of a document must use the same mode: a document saved with
  * `crdt()` is loaded with it. Its node ids must be of the form
- * `session.clock` (see `NodeIdGenerator.extractTime`).
+ * `session.clock` (see `NodeIdGenerator.rootOnly`).
  */
 export const crdt = () => new Mode(engine);

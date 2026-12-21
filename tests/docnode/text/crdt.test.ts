@@ -1667,7 +1667,7 @@ describe("crdt(), a long text", () => {
 });
 
 describe("crdt(), a new document", () => {
-  test("needs ids with a time", () => {
+  test("needs a node id generator with rootOnly", () => {
     expect(
       () =>
         new Doc({
@@ -1677,7 +1677,7 @@ describe("crdt(), a new document", () => {
           nodeIdGenerator: { generate: () => "ok-456", validate: () => true },
         }),
     ).toThrowError(
-      "A document of crdt() needs node ids of the form session.clock: give its nodeIdGenerator an extractTime.",
+      "A document of crdt() needs node ids of the form session.clock: give its nodeIdGenerator `rootOnly: true`.",
     );
   });
 });
