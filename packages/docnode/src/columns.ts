@@ -66,16 +66,28 @@ function reserve(count: number) {
   bytes = more;
 }
 
+/**
+ * The largest number that `put` writes with operations on bits: 2^30 - 1, as
+ * a literal, which a bundler drops where `put` is not used.
+ */
+const MAX_SMALL = 0x3fffffff;
+
 /** Writes `value`, not negative (already zigzag), as digits. */
 function put(value: number) {
   reserve(11);
-  // Not `& 31` and `>>> 5`: a clock can take more than 32 bits.
-  while (value >= 32) {
+  // Not on bits: a clock can take more than 32 bits.
+  while (value > MAX_SMALL) {
     const digit = value % 32;
     bytes[length++] = CODES[32 + digit]!;
     value = (value - digit) / 32;
   }
-  bytes[length++] = CODES[value]!;
+  // On bits: twice as fast for a long column.
+  let rest = value | 0;
+  while (rest > 31) {
+    bytes[length++] = CODES[32 | (rest & 31)]!;
+    rest >>>= 5;
+  }
+  bytes[length++] = CODES[rest]!;
 }
 
 /** The column written, as text. */
