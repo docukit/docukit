@@ -1,12 +1,14 @@
 import {
   Doc,
-  mergeOperations,
   type DocNode,
   type JsonDoc,
   type JsonDocNode,
   type Operations,
 } from "@docukit/docnode";
-import { _INTERNAL_decodeOperations as decodeOperations } from "@docukit/docnode/internal";
+import {
+  _INTERNAL_decodeOperations as decodeOperations,
+  _INTERNAL_mergeOperations as mergeOperations,
+} from "@docukit/docnode/internal";
 import {
   LexicalDocNode,
   createLexicalDocNodeConfig,

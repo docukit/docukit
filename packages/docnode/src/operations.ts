@@ -830,7 +830,27 @@ export function mergeDrafts(...drafts: DraftOperations[]): DraftOperations {
   return [orderedOperations, statePatch];
 }
 
-/** Concatenates batches of operations into one. */
+/**
+ * Concatenates batches of operations into one, with one head.
+ *
+ * TODO: before something joins batches that are sent (see the TODO in the
+ * IndexedDB provider of DocSync), it needs a form for `crdt()`. There, the
+ * head has the number of the edit, which says whether a replica has it
+ * already and which of two values is newer. With one head for all, a replica
+ * that has the first batch drops the others, and the values of the others
+ * count as older than they are: the replicas end different.
+ *
+ * The plan: a number between the rows of two edits, how many clocks it skips
+ * (`0` if it goes on from the last one):
+ *
+ *   ["S.2","-1|!"] + ["S.3","-1|?"]  =>  ["S.2","-1|!",0,"1|?"]
+ *
+ * The one who gets it splits it there, and applies each part as a batch of
+ * its own. 100 keys take 2,239 characters apart, and would take about 904.
+ * It is a new format: a replica without it cannot read a joined batch.
+ *
+ * @internal Exported for tests as `_INTERNAL_mergeOperations`.
+ */
 export function mergeOperations(...operationsList: Operations[]): Operations {
   return encodeOperations(mergeDrafts(...operationsList.map(decodeOperations)));
 }
