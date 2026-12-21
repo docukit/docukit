@@ -671,7 +671,7 @@ describe("crdt(), saved and loaded", () => {
     // A row of a link: not 10 columns.
     [[own, "-,-"]],
     // Of a node out of the tree (at the start of the root), without it.
-    [[own, row(1, 0, 4 + 8 + 32, 0, 0, 0, 0, 0, 0, 0)]],
+    [[own, row(1, 0, 4 + 32 + 64, 0, 0, 0, 0, 0, 0, 0)]],
     // The stamp of a value whose key is not there.
     [[own, "", [], row(1, 0, 3, 0, 1, 0), []]],
   ])("node links %j that do not fit throw", (links) => {
