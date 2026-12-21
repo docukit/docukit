@@ -3,10 +3,12 @@ import { _INTERNAL_decodeCrdtOperations as decode } from "@docukit/docnode/inter
 import { describe, expect, test } from "vitest";
 import { readSignedColumn, signedColumn } from "../utils.js";
 import {
+  RootWithText,
   config,
   orderedServer,
   paragraph,
   paragraphs,
+  rootTextDoc,
   textDoc,
 } from "./utils.js";
 
@@ -43,7 +45,16 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", [6, 5], [1, 1]), "its row 1 is not an operation"],
     [batch("", [6, [[["n.1", "body"], "a.1"]], "x"]), "its row 1 has no stamp"],
     [batch("s.0", [7], [1, 1]), "its row 1 is not an operation"],
-    [batch("s.0", [1, 1, 0, 0], [1, 1]), "its row 1 has items after"],
+    [batch("s.0", [1, 1, 0, 0, 0], [1, 1]), "its row 1 has items after"],
+    // The life of a node: which one it gets, ends, or was given a value in.
+    [batch("s.0", [0, 0, [[1, "p"]]], [1, 1]), "its row 1 is not an operation"],
+    [batch("s.0", [0, 1, []], [1, 1]), "its row 1 is not an operation"],
+    [batch("s.0", [0, 1, "p"], [1, 1]), "its row 1 is not an operation"],
+    [batch("s.0", [0, 0.5, [[1, "p"]]]), "its row 1 is not an operation"],
+    [batch("s.0", [0, 1, [[1, "p"]], 0]), "its row 1 has items after"],
+    [batch("s.0", [1, 1, 0, -1], [1, 1]), "its row 1 is not an operation"],
+    [batch("s.0", [3, 1], [3, 1, "title", "x"]), "its row 1 is not an"],
+    [batch("s.0", [3, "x", 1], [3, 1, "title", "x"]), "its row 1 is not an"],
     [batch("s.0", "a.1|x", 5), "its row 2 is not an operation"],
     // Its links name nodes by session and clock (see `crdtNodes.ts`).
     [batch("", [0, [["a,b|c", "p"]]]), "inserts 'a,b|c', not a session.clock"],
@@ -64,6 +75,28 @@ describe("rows of letters of crdt()", () => {
     const [[insert]] = decode(["s.0", "@0,title|x"]);
     expect(insert).toStrictEqual([7, "s.0", "x", [0, "title"], 0, 0, 0]);
   });
+});
+
+test("a crdt() document with letters moved in the root saves the same after a load", () => {
+  const doc = rootTextDoc(true);
+  if (!doc.root.is(RootWithText)) throw new Error("not the root with a text");
+  const { title } = doc.root.state;
+  title.insert(0, "abcd");
+  doc.forceCommit();
+  title.moveTo(0, 1, title, 2);
+  doc.forceCommit();
+  const json = doc.toJSON();
+  const loaded = Doc.fromJSON(
+    {
+      type: "root",
+      mode: crdt(),
+      id: doc.root.id,
+      extensions: [{ nodes: [RootWithText] }],
+    },
+    json,
+  );
+  loaded.forceCommit();
+  expect(loaded.toJSON()).toStrictEqual(json);
 });
 
 describe("a stored document of crdt() that is not valid", () => {
@@ -196,6 +229,8 @@ describe("a crdt() insert of letters", () => {
     doc.applyOperations(["a.1", `@${node},title|x`]);
     doc.applyOperations(["a.2", "@0,body|x"]);
     doc.applyOperations(["a.3", "@b.1,body|x"]);
+    // After an id that is not of a letter.
+    doc.applyOperations(["a.4", `${node}|x`]);
     doc.forceCommit();
     expect(paragraphs(doc).map((p) => p.state.body.get())).toStrictEqual([
       "ab",

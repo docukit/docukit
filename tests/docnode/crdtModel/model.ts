@@ -5,8 +5,8 @@
 // Every edit adds facts with a unique key to a set that only grows, so
 // repeats and order cannot matter. The document is a fixed function of that
 // set: the newest link wins, the newest life wins, a cycle is cut at its
-// newest link. A delete (a "kill") drops the facts it makes useless, and
-// which ones is again a fixed function of the set, given causal delivery.
+// newest link. Nodes and letters die and come back by the same rule: a
+// delete names the life it ends, an undo gives the next one.
 //
 // Only the 7 operations exist: insert, delete and move nodes, set a state
 // value, insert, delete and move letters. Paragraphs live in the root, text
@@ -53,6 +53,7 @@ type Char = {
 /** A delete names the life it ends, an undo gives the next one. */
 type Life = {
   t: "life";
+  tree: "N" | "L";
   op: Ref;
   id: string;
   life: number;
@@ -67,40 +68,23 @@ type State = {
   node: string;
   key: string;
   val: boolean;
+  /** The life of the node it was set in: in a newer one it does nothing. */
+  life: number;
   st: St;
 };
-/** These ids are dead for good: positions its author saw are dropped, but the top node's. */
-type Kill = {
-  t: "kill";
-  op: Ref;
-  ids: string[];
-  top: string;
-  deps: number[];
-  st: St;
-};
-type Fact = Link | Char | Life | State | Kill;
+type Fact = Link | Char | Life | State;
 
 const fkey = (f: Fact) => {
   if (f.t === "link") return `l|${f.child}|${f.ins ? "i" : sk(f.st)}`;
   if (f.t === "char") return `c|${f.id}`;
   if (f.t === "life") return `f|${f.id}|${f.life}|${f.alive}`;
-  if (f.t === "state") return `s|${f.node}|${f.key}|${sk(f.st)}`;
-  return `k|${sk(f.st)}`;
+  return `s|${f.node}|${f.key}|${sk(f.st)}`;
 };
-const subject = (f: Fact) => {
-  if (f.t === "link") return f.child;
-  if (f.t === "char" || f.t === "life") return f.id;
-  return f.t === "state" ? f.node : "";
-};
-
-/** Did the author of `k`'s op see the op `r`? */
-const sees = (k: { op: Ref; deps: number[] }, r: Ref) =>
-  r.n <= k.deps[r.peer]! || (r.peer === k.op.peer && r.n === k.op.n);
 
 type UndoEntry =
-  | { kind: "del"; op: string; place: string; snapshot: Snapshot }
+  | { kind: "del"; op: string; id: string; snapshot: Snapshot }
   | { kind: "delL"; op: string; ids: string[] }
-  | { kind: "move"; op: string; prev: Link[] };
+  | { kind: "move"; op: string; id: string; left: string };
 /** The text nodes of a deleted paragraph: their letters that were seen. */
 type Snapshot = { node: string; bold: boolean; letters: string[] }[];
 /** What an edit did to letters and nodes, for the loss check (see `lossesOf`). */
@@ -119,7 +103,8 @@ type Meta = { undo?: UndoEntry; undoes?: string; notes: Notes };
 
 /** Whether an edit only deletes letters: it takes no clock. */
 const isOnlyLetterDeletes = (facts: readonly Fact[]) =>
-  facts.length > 0 && facts.every((f) => f.t === "life" && !f.alive);
+  facts.length > 0 &&
+  facts.every((f) => f.t === "life" && f.tree === "L" && !f.alive);
 
 /** An edit as it travels: `ticks` is how far it moves the clock. */
 export type Op = {
@@ -361,7 +346,6 @@ class View {
   lives = new Map<string, { life: number; dead: Set<number> }>();
   states = new Map<string, State>();
   chars = new Map<string, Char>();
-  killed = new Set<string>();
   N: Tree;
   L: Letters;
   private _vis = new Map<string, boolean>();
@@ -369,8 +353,7 @@ class View {
     const n: Link[] = [];
     const l: Link[] = [];
     for (const f of facts) {
-      if (f.t === "kill") for (const id of f.ids) this.killed.add(id);
-      else if (f.t === "link") (f.tree === "N" ? n : l).push(f);
+      if (f.t === "link") (f.tree === "N" ? n : l).push(f);
       else if (f.t === "char") this.chars.set(f.id, f);
       else if (f.t === "life") {
         let o = this.lives.get(f.id);
@@ -380,19 +363,18 @@ class View {
       } else {
         const k = `${f.node}|${f.key}`;
         const o = this.states.get(k);
-        if (!o || cmp(o.st, f.st) < 0) this.states.set(k, f);
+        if (!o || (o.life - f.life || cmp(o.st, f.st)) < 0)
+          this.states.set(k, f);
       }
     }
     this.N = new Tree(n, true);
     this.L = new Letters(l, this.chars);
   }
-  /** The life of letter `id`: how many times it came back. */
+  /** The life of `id`: how many times it came back. */
   life(id: string) {
     return this.lives.get(id)?.life ?? 0;
   }
   alive(id: string) {
-    // A letter's delete is its life (see `_deleteNode`); a node's is for good.
-    if (!this.chars.has(id) && this.killed.has(id)) return false;
     const o = this.lives.get(id);
     return !o?.dead.has(o.life);
   }
@@ -412,7 +394,8 @@ class View {
     return v;
   }
   bold(t: string) {
-    return this.states.get(`${t}|bold`)?.val ?? false;
+    const bold = this.states.get(`${t}|bold`);
+    return bold?.life === this.life(t) && bold.val;
   }
   paras() {
     return this.N.list(ROOT).filter((p) => this.visibleNode(p));
@@ -437,8 +420,6 @@ class View {
 /** A person (or a replica that only receives): their facts and what waits. */
 export class Replica {
   facts = new Map<string, Fact>();
-  byId = new Map<string, Set<string>>();
-  killed = new Map<string, Kill[]>();
   seen: number[] = new Array<number>(PEERS).fill(0);
   buffer: Op[] = [];
   clock = 1;
@@ -455,11 +436,7 @@ export class Replica {
       }
     | undefined;
   private _seq = 0;
-  /** `shadow`: a delete drops nothing, so that what each thing followed can be found (see `lossesOf`). */
-  constructor(
-    readonly peer: number,
-    readonly shadow = false,
-  ) {}
+  constructor(readonly peer: number) {}
   view() {
     return (this._view ??= new View(this.facts.values()));
   }
@@ -505,38 +482,8 @@ export class Replica {
   private _add(f: Fact) {
     const k = fkey(f);
     if (this.facts.has(k)) return;
-    if (f.t === "kill") {
-      this.facts.set(k, f);
-      for (const id of f.ids) {
-        const s = this.killed.get(id);
-        if (s) s.push(f);
-        else this.killed.set(id, [f]);
-      }
-      for (const id of f.ids)
-        for (const key of [...(this.byId.get(id) ?? [])]) {
-          const g = this.facts.get(key);
-          if (g && this._drops(g)) {
-            this.facts.delete(key);
-            this.byId.get(id)!.delete(key);
-          }
-        }
-    } else {
-      if (this._drops(f)) return;
-      this.facts.set(k, f);
-      const id = subject(f);
-      const s = this.byId.get(id);
-      if (s) s.add(k);
-      else this.byId.set(id, new Set([k]));
-    }
+    this.facts.set(k, f);
     this._view = undefined;
-  }
-  /** What a kill makes useless. A position is kept if the killer did not see it (a later move made it), or if it is the top node's. */
-  private _drops(f: Fact) {
-    const ks = this.killed.get(subject(f));
-    // What a letter is never changes: it stays.
-    if (!ks || f.t === "char" || f.t === "life" || this.shadow) return false;
-    if (f.t !== "link") return true;
-    return ks.some((K) => K.top !== f.child && sees(K, f.op));
   }
 
   // Authoring.
@@ -841,7 +788,6 @@ export class Replica {
     const under = new Set(all.filter(reach));
     const prev = all[all.findIndex((x) => under.has(x)) - 1] ?? "";
     const stays = all.filter((x) => x !== n && T.eff.get(x)!.anchor === n);
-    const before = [n, ...stays].map((x) => T.eff.get(x)!);
     // First the nodes that stay, as a chain where `n` was; then `n`.
     let at = this._between(T, box0, prev, under);
     for (const s of stays) {
@@ -858,7 +804,6 @@ export class Replica {
       "";
     this._link("N", n, this._between(T2, box, L, new Set([n])));
     this._notes.moves.push(n);
-    return before;
   }
   private _setBold(t: string, val: boolean) {
     this._put({
@@ -867,45 +812,41 @@ export class Replica {
       node: t,
       key: "bold",
       val,
+      life: this.view().life(t),
       st: this._stamp(),
     });
   }
+  /** `ids` get a life, or end the one they have. */
+  private _live(tree: "N" | "L", ids: readonly string[], alive: boolean) {
+    for (const id of ids)
+      this._put({
+        t: "life",
+        op: this._ref,
+        tree,
+        id,
+        life: this.view().life(id) + (alive ? 1 : 0),
+        alive,
+        st: this._stamp(),
+      });
+  }
+  /** Paragraph `p` with the text nodes and letters seen in it. */
   private _deleteNode(p: string, undoable: boolean) {
     const v = this.view();
-    const texts = v.N.list(p);
-    const letters = texts.flatMap((t) => v.L.list(t));
     const snapshot = v
       .texts(p)
       .map((t) => ({ node: t, bold: v.bold(t), letters: v.ids(t) }));
-    const ids = [p, ...texts, ...letters];
-    // Its letters are deleted as by a delete of letters, so that an undo
-    // can bring back the ones moved out of it at the same time.
-    for (const { letters } of snapshot)
-      for (const x of letters)
-        this._put({
-          t: "life",
-          op: this._ref,
-          id: x,
-          life: v.life(x),
-          alive: false,
-          st: this._stamp(),
-        });
-    this._notes.deleted.push(p, ...texts);
-    this._notes.removes.push(...letters);
-    const deps = [...this._cur!.deps];
-    this._put({
-      t: "kill",
-      op: this._ref,
-      ids,
-      top: p,
-      deps,
-      st: this._stamp(),
-    });
+    const nodes = [p, ...snapshot.map((s) => s.node)];
+    const letters = snapshot.flatMap((s) => s.letters);
+    this._live("L", letters, false);
+    this._live("N", nodes, false);
+    this._notes.deleted.push(...nodes);
+    // Also the ones deleted before: an undo of that delete leaves them here.
+    this._notes.removes.push(...nodes.flatMap((t) => v.L.list(t)));
     if (undoable)
       this._cur!.meta.undo = {
         kind: "del",
         op: rk(this._ref),
-        place: p,
+        id: p,
         snapshot,
       };
   }
@@ -927,16 +868,7 @@ export class Replica {
     return this._edit(() => {
       const v = this.view();
       const ids = v.ids(t).slice(i, j);
-      // It ends the life that they have now.
-      for (const x of ids)
-        this._put({
-          t: "life",
-          op: this._ref,
-          id: x,
-          life: v.life(x),
-          alive: false,
-          st: this._stamp(),
-        });
+      this._live("L", ids, false);
       this._notes.removes.push(...ids);
       this._cur!.meta.undo = { kind: "delL", op: rk(this._ref), ids };
     });
@@ -1001,8 +933,12 @@ export class Replica {
   }
   moveParagraph(p: string, left: string) {
     return this._edit(() => {
-      const prev = this._moveNode(p, ROOT, left);
-      this._cur!.meta.undo = { kind: "move", op: rk(this._ref), prev };
+      const paras = this.view().paras();
+      // The one before it is where it goes back, or the start ("").
+      const from = paras[paras.indexOf(p) - 1] ?? "";
+      this._moveNode(p, ROOT, left);
+      const op = rk(this._ref);
+      this._cur!.meta.undo = { kind: "move", op, id: p, left: from };
     });
   }
   pasteReplace(paras: string[]) {
@@ -1021,53 +957,31 @@ export class Replica {
     return this._edit(() => {
       this._cur!.meta.undoes = u.op;
       if (u.kind === "move") {
-        for (const { child, anchor, before, box } of u.prev)
-          this._link("N", child, { anchor, before, box });
+        // Right after the paragraph that was before it, wherever that one is
+        // now, not on its old link: that one can name others that moved since.
+        this._moveNode(u.id, ROOT, u.left);
         return;
       }
       if (u.kind === "del") {
-        // The paragraph comes back with new ids, right before the dead one,
-        // as Yjs puts back an item: it goes where the dead one goes. Its
-        // letters that are elsewhere now (moved out at the same time) come
-        // back there instead.
-        const v = this.view();
-        const nodes = new Set(u.snapshot.map((s) => s.node));
-        const q = this._insertNode(ROOT, "", {
-          anchor: u.place,
-          before: true,
-          box: ROOT,
-        });
-        let left = "";
-        for (const s of u.snapshot) {
-          const t = this._insertNode(q, left);
-          left = t;
-          if (s.bold) this._setBold(t, true);
-          let text = "";
-          for (const x of s.letters) {
-            const box = v.L.boxOf.get(x);
-            if (box === undefined || nodes.has(box)) text += v.chars.get(x)!.ch;
-            else if (!v.alive(x)) this._revive(x);
-          }
-          this._typeAt(t, 0, text);
-        }
+        // The same nodes and letters come back, where they are now, with the
+        // values they had. What is back already stays as it is.
+        const isDead = (id: string) => !this.view().alive(id);
+        const back = u.snapshot.filter((s) => isDead(s.node));
+        const nodes = [u.id, ...u.snapshot.map((s) => s.node)].filter(isDead);
+        this._live("N", nodes, true);
+        for (const s of back) this._setBold(s.node, s.bold);
+        this._revive(u.snapshot.flatMap((s) => s.letters));
         return;
       }
-      // The letters still deleted come back in their next life.
-      const v = this.view();
-      for (const id of u.ids) if (!v.alive(id)) this._revive(id);
+      this._revive(u.ids);
     });
   }
-  /** Letter `id` comes back: its next life. */
-  private _revive(id: string) {
-    this._notes.revives.push(id);
-    this._put({
-      t: "life",
-      op: this._ref,
-      id,
-      life: this.view().life(id) + 1,
-      alive: true,
-      st: this._stamp(),
-    });
+  /** The letters `ids` that are still deleted come back in their next life. */
+  private _revive(ids: string[]) {
+    const v = this.view();
+    const back = ids.filter((id) => !v.alive(id));
+    this._notes.revives.push(...back);
+    this._live("L", back, true);
   }
   /** Whether the last edit of this person can be undone (some edits cannot). */
   canUndoLast() {
@@ -1203,8 +1117,7 @@ const concurrent = (a: Op, b: Op) => !saw(a, b) && !saw(b, a);
 
 /**
  * Why a letter that nobody removed is not seen: the accepted losses are an
- * insert into a node deleted at the same time (also what an undo of that
- * delete does not bring back), and a move into a node deleted at the same
+ * insert into a node deleted at the same time, and a move into a node deleted at the same
  * time (Backspace into a deleted paragraph), with what follows the moved
  * letters.
  */
@@ -1218,13 +1131,8 @@ export type Loss = "insert-into-deleted" | "moved-into-deleted" | "other";
  */
 export function lossesOf(ops: Op[]) {
   const final = new Replica(7);
-  const shadow = new Replica(7, true);
-  for (const op of ops) {
-    final.receive(op);
-    shadow.receive(op);
-  }
+  for (const op of ops) final.receive(op);
   const v = final.view();
-  const sv = shadow.view();
   const removed = (x: string) =>
     ops.some(
       (r) =>
@@ -1249,9 +1157,9 @@ export function lossesOf(ops: Op[]) {
       const [isShown, isRemoved] = [v.visibleLetter(id), removed(id)];
       if (isShown && isRemoved) cameBack++;
       if (isShown || isRemoved) continue;
-      // Where it is without the deletes: its text node and paragraph.
-      const box = sv.L.boxOf.get(id) ?? "";
-      const para = sv.N.boxOf.get(box) ?? "";
+      // Where it is: its text node and paragraph.
+      const box = v.L.boxOf.get(id) ?? "";
+      const para = v.N.boxOf.get(box) ?? "";
       if (isDeletedWith(op, box, para)) {
         lost.push("insert-into-deleted");
         continue;
@@ -1267,15 +1175,15 @@ export function lossesOf(ops: Op[]) {
         )
           chain.push(x);
       };
-      follow(id, sv.L);
-      follow(box, sv.N);
+      follow(id, v.L);
+      follow(box, v.N);
       chain.push(para);
       // One of them moved at the same time as a delete of where it is now.
       const isMovedInto = ops.some((m) =>
         m.meta.notes.moves.some((x) => {
           if (!chain.includes(x)) return false;
-          const at = sv.L.boxOf.get(x) ?? sv.N.boxOf.get(x) ?? "";
-          return isDeletedWith(m, at, sv.N.boxOf.get(at) ?? "");
+          const at = v.L.boxOf.get(x) ?? v.N.boxOf.get(x) ?? "";
+          return isDeletedWith(m, at, v.N.boxOf.get(at) ?? "");
         }),
       );
       lost.push(isMovedInto ? "moved-into-deleted" : "other");
