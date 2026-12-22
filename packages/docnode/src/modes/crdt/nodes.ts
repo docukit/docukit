@@ -6,7 +6,7 @@ import type {
   MoveNodes,
   Operations,
 } from "../../operations.js";
-import type { JsonNodeLinks } from "./types.js";
+import type { CrdtDraft, JsonNodeLinks } from "./types.js";
 import type { Json } from "../../types.js";
 import { numberToBase64 } from "../../idGenerator.js";
 import {
@@ -65,6 +65,22 @@ import { applyMove, deleteRow, insertRow } from "./text.js";
 
 /** Which of two edits is newer (see above). */
 type Stamp = { t: number; s: number; q: number };
+
+/**
+ * What a batch that waits needs first: clock `c` of the session of index
+ * `key`, or a new life of the node `key` (`c` 0). See `NodeLinks.wait`.
+ */
+type Missing = [key: number | string, c: number];
+
+/** A batch that waits, decoded once (a stored one when first needed). */
+type Waiting = {
+  batch: Operations;
+  draft: CrdtDraft | undefined;
+  /** Its place in the order the batches came in. */
+  seq: number;
+  /** Whether it has all it names (see `readyBatch`). */
+  isReady: boolean;
+};
 
 /**
  * The life of a node that came back, and the stamp of what gave it: of each of
@@ -163,8 +179,13 @@ export class NodeLinks {
   readonly stamps = new Map<string, Map<string, Stamp>>();
   /** The clocks of the batches applied, by session: pairs `from, to`. */
   readonly covered = new Map<number, number[]>();
-  /** The batches that wait for what they name. */
-  pending: Operations[] = [];
+  /** The batches that wait for what they name, by head. */
+  readonly pending = new Map<string, Waiting[]>();
+  /** The batches that wait, by what they need (see `Missing`). */
+  private readonly _waits = new Map<number | string, Map<number, Waiting[]>>();
+  /** The batches that wait and may have now what they need. */
+  readonly woken = new Set<Waiting>();
+  private _seq = 0;
   /** What undoes each change of the transaction (see `rollback`). */
   private _journal: (() => void)[] = [];
   /** The boxes whose children in the tree may have to change (see `sync`). */
@@ -657,6 +678,7 @@ export class NodeLinks {
     const stamps = this.stamps.get(id);
     if (life) this.lives.set(id, life);
     this.stamps.delete(id);
+    this._wake(id, 0, 0);
     this._journal.push(() => {
       if (old) this.lives.set(id, old);
       else this.lives.delete(id);
@@ -745,10 +767,16 @@ export class NodeLinks {
 
   /** Whether the clocks `from` to `to` of session `s` were applied. */
   covers(s: number, from: number, to = from) {
+    return this.gap(s, from, to) < 0;
+  }
+
+  /** The first clock from `from` to `to` of session `s` not applied, or -1. */
+  gap(s: number, from: number, to: number) {
     const pairs = this.covered.get(s) ?? [];
     for (let i = 0; i < pairs.length && pairs[i]! <= from; i += 2)
-      if (to <= pairs[i + 1]!) return true;
-    return false;
+      if (from <= pairs[i + 1]!)
+        return to <= pairs[i + 1]! ? -1 : pairs[i + 1]! + 1;
+    return from;
   }
 
   /** Records that the clocks `from` to `to` of session `s` were applied. */
@@ -767,17 +795,66 @@ export class NodeLinks {
     }
     pairs.splice(i, j - i, start, end);
     this.covered.set(s, pairs);
+    this._wake(s, from, to);
     this._journal.push(() => {
       if (old) this.covered.set(s, old);
       else this.covered.delete(s);
     });
   }
 
-  /** Sets the batches that wait. */
-  setPending(pending: Operations[]) {
-    const old = this.pending;
-    this.pending = pending;
-    this._journal.push(() => (this.pending = old));
+  // ### Batches that wait
+
+  /**
+   * `batch` waits until `missing` is here, unless the same batch waits
+   * already. A stored one (without `missing`) is read when first needed.
+   * Not undone: a transaction that only keeps a batch changes nothing, and
+   * does not abort.
+   */
+  addPending(batch: Operations, draft?: CrdtDraft, missing?: Missing) {
+    const head = batch[0];
+    // Only batches without a tick can have the same head (see `isTickless`).
+    const list = this.pending.get(head) ?? [];
+    const json = list.length > 0 ? JSON.stringify(batch) : "";
+    if (list.some((entry) => JSON.stringify(entry.batch) === json)) return;
+    const entry = { batch, draft, seq: this._seq++, isReady: false };
+    this.pending.set(head, [...list, entry]);
+    if (missing) this.wait(entry, missing);
+    else this.woken.add(entry);
+  }
+
+  /**
+   * Takes `entry` out of the batches that wait. With `undo`, an abort puts
+   * it back.
+   */
+  removePending(entry: Waiting, undo: boolean) {
+    const head = entry.batch[0];
+    const old = this.pending.get(head)!;
+    const list = old.filter((other) => other !== entry);
+    if (list.length > 0) this.pending.set(head, list);
+    else this.pending.delete(head);
+    this.woken.delete(entry);
+    if (undo) this._journal.push(() => this.pending.set(head, old));
+  }
+
+  /**
+   * `entry` waits for `missing`: it is read again only when that is here, as
+   * Yjs retries a pending struct when the clock it misses comes.
+   */
+  wait(entry: Waiting, [key, c]: Missing) {
+    let clocks = this._waits.get(key);
+    if (!clocks) this._waits.set(key, (clocks = new Map<number, Waiting[]>()));
+    clocks.set(c, [...(clocks.get(c) ?? []), entry]);
+  }
+
+  /** What waits for clocks `from` to `to` of `key` may be ready now. */
+  private _wake(key: number | string, from: number, to: number) {
+    const clocks = this._waits.get(key);
+    if (!clocks) return;
+    for (let c = from; c <= to; c++) {
+      for (const entry of clocks.get(c) ?? []) this.woken.add(entry);
+      clocks.delete(c);
+    }
+    if (clocks.size === 0) this._waits.delete(key);
   }
 
   /** Records `undo`, which undoes a change, for `rollback`. */
@@ -1171,31 +1248,52 @@ export function killRows(doc: Doc, tops: readonly DocNode[]) {
  * Applies a batch of another replica, or keeps it until what it names is
  * here (see `readyBatch`). A batch applied already does nothing.
  */
-export function receive(doc: Doc, operations: Operations) {
+export function receive(
+  doc: Doc,
+  operations: Operations,
+  draft = decodeCrdtOperations(operations),
+) {
   const links = linksOf(doc);
-  if (isApplied(doc, operations)) return;
-  if (isReady(doc, operations)) return applyRemote(doc, operations);
-  const json = JSON.stringify(operations);
-  if (!links.pending.some((batch) => JSON.stringify(batch) === json))
-    links.setPending([...links.pending, operations]);
+  const { s, t } = headOf(doc, operations, draft);
+  if (s >= 0 && links.covers(s, t)) return;
+  const missing = missingOf(doc, draft, s, t);
+  if (!missing) return applyRemote(doc, draft, s, t);
+  links.addPending(operations, draft, missing);
 }
 
-/** A batch that waited and has now what it names, if any. */
+/**
+ * The first batch that waited and has now what it names, if any. Only the
+ * ones whose missing ids came are read again (see `NodeLinks.wait`).
+ */
 export function readyBatch(doc: Doc) {
-  return linksOf(doc).pending.find((batch) => isReady(doc, batch));
+  const links = linksOf(doc);
+  let first: Waiting | undefined;
+  for (const entry of links.woken) {
+    if (!entry.isReady) {
+      const draft = (entry.draft ??= decodeCrdtOperations(entry.batch));
+      const { s, t } = headOf(doc, entry.batch, draft);
+      const missing = missingOf(doc, draft, s, t);
+      if (missing) {
+        links.woken.delete(entry);
+        links.wait(entry, missing);
+        continue;
+      }
+      entry.isReady = true;
+    }
+    if (!first || entry.seq < first.seq) first = entry;
+  }
+  return first;
 }
 
-/** Applies `batch`, which waited (see `readyBatch`), if it is not yet. */
-export function applyReady(doc: Doc, batch: Operations) {
-  const links = linksOf(doc);
-  links.setPending(links.pending.filter((other) => other !== batch));
-  receive(doc, batch);
+/** Applies `entry`, which waited (see `readyBatch`), if it is not yet. */
+export function applyReady(doc: Doc, entry: Waiting) {
+  linksOf(doc).removePending(entry, true);
+  receive(doc, entry.batch, entry.draft);
 }
 
-/** Forgets `batch`, which waited and failed: it does not wait any more. */
-export function dropBatch(doc: Doc, batch: Operations) {
-  const links = linksOf(doc);
-  links.pending = links.pending.filter((other) => other !== batch);
+/** Forgets `entry`, which waited and failed: it does not wait any more. */
+export function dropBatch(doc: Doc, entry: Waiting) {
+  linksOf(doc).removePending(entry, false);
 }
 
 /**
@@ -1212,30 +1310,29 @@ export const isTickless = ([ordered, patch]: DocDraft) =>
  * The session and the tick of a batch: those of its head. A batch without a
  * tick (see `isTickless`) has none: session -1.
  */
-function headOf(doc: Doc, operations: Operations) {
-  if (isTickless(decodeCrdtOperations(operations))) return { s: -1, t: 0 };
+function headOf(doc: Doc, operations: Operations, draft: CrdtDraft) {
+  if (isTickless(draft)) return { s: -1, t: 0 };
   const ids = doc["_crdt"]!.ids;
   const s = ids.split(operations[0]);
   return { s, t: ids.splitClock };
 }
 
-/** Whether the batch was applied already. */
-function isApplied(doc: Doc, operations: Operations) {
-  const { s, t } = headOf(doc, operations);
-  return s >= 0 && linksOf(doc).covers(s, t);
-}
-
 /**
- * Whether a batch names only what this replica has: nodes and letters of
- * batches applied, and its own (every id of its head's session from its
- * tick on). A delete of a range needs every id in it: one that is not here
- * yet would be left out.
+ * What a batch names that this replica does not have, if anything: it has
+ * nodes and letters of batches applied, and the batch's own (every id of its
+ * head's session from its tick `t` on). A delete of a range needs every id
+ * in it: one that is not here yet would be left out.
  */
-function isReady(doc: Doc, operations: Operations) {
+function missingOf(
+  doc: Doc,
+  [ordered, patch]: CrdtDraft,
+  s: number,
+  t: number,
+): Missing | undefined {
   const links = linksOf(doc);
   const ids = doc["_crdt"]!.ids;
   const root = doc.root.id;
-  const { s, t } = headOf(doc, operations);
+  let missing: Missing | undefined;
   const has = (id: string | 0, length = 1) => {
     if (id === 0 || id === root) return true;
     const session = ids.split(id);
@@ -1245,7 +1342,9 @@ function isReady(doc: Doc, operations: Operations) {
       s >= 0 && session === s
         ? Math.min(from + length, t) - 1
         : from + length - 1;
-    return to < from || links.covers(session, from, to);
+    const gap = to < from ? -1 : links.gap(session, from, to);
+    if (gap >= 0) missing = [session, gap];
+    return gap < 0;
   };
   // The ids from `start` to `end`, of one session (see `killRows`). A row
   // whose ends are of two sessions names only them.
@@ -1256,21 +1355,22 @@ function isReady(doc: Doc, operations: Operations) {
     if (ids.split(start) !== session) return has(start) && has(end);
     return has(start, to - ids.splitClock + 1);
   };
-  const [ordered, patch] = decodeCrdtOperations(operations);
   for (const op of ordered) {
     let names: (string | 0)[];
     switch (op[0]) {
       case 0:
         names = op[5] ? op[1].map(([id]) => id) : [op[2], op[3], op[4]];
         break;
-      case 3:
+      case 3: {
         // The lives of its values: they wait for what gives them.
-        if (op[1].some(([id, life]) => links.lifeOf(id) < life)) return false;
+        const late = op[1].find(([id, life]) => links.lifeOf(id) < life);
+        if (late) return [late[0], 0];
         names = [];
         break;
+      }
       case 1:
       case 8:
-        if (!hasRange(op[1], op[2])) return false;
+        if (!hasRange(op[1], op[2])) return missing;
         names = [];
         break;
       case 2:
@@ -1278,7 +1378,7 @@ function isReady(doc: Doc, operations: Operations) {
         break;
       case 7: {
         const [, start, text, parent, prev, next, life] = op;
-        if (life > 0 && !has(start, text.length)) return false;
+        if (life > 0 && !has(start, text.length)) return missing;
         names = [parent === 0 ? 0 : parent[0], prev, next];
         break;
       }
@@ -1292,10 +1392,10 @@ function isReady(doc: Doc, operations: Operations) {
         ]);
         break;
     }
-    if (!names.every((id) => has(id))) return false;
+    if (!names.every((id) => has(id))) return missing;
   }
-  for (const id of patch.keys()) if (!has(id)) return false;
-  return true;
+  for (const id of patch.keys()) if (!has(id)) return missing;
+  return undefined;
 }
 
 /** The last clock of session `s` that a batch takes, from `t` on. */
@@ -1318,12 +1418,10 @@ function lastClock(doc: Doc, [ordered, patch]: DocDraft, s: number, t: number) {
  * and the tree takes what they say (`sync`) before a row of letters, which
  * `text.ts` applies.
  */
-function applyRemote(doc: Doc, operations: Operations) {
+function applyRemote(doc: Doc, draft: CrdtDraft, s: number, t: number) {
   const ids = doc["_crdt"]!.ids;
   const links = linksOf(doc);
   const root = doc.root.id;
-  const { s, t } = headOf(doc, operations);
-  const draft = decodeCrdtOperations(operations);
   const [ordered, patch] = draft;
   const created = links.fresh;
   created.clear();
@@ -1921,7 +2019,7 @@ export function commit(doc: Doc) {
 export function hasLinks(doc: Doc) {
   const links = linksOf(doc);
   return (
-    links.links.size > 0 || links.covered.size > 0 || links.pending.length > 0
+    links.links.size > 0 || links.covered.size > 0 || links.pending.size > 0
   );
 }
 
@@ -2073,8 +2171,9 @@ export function writeLinks(
     }
   }
   // Batches without a tick can have the same head (see `isTickless`).
-  const pending = links.pending
-    .map((batch) => [JSON.stringify(batch), batch] as const)
+  const pending = [...links.pending.values()]
+    .flat()
+    .map(({ batch }) => [JSON.stringify(batch), batch] as const)
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([, batch]) => batch);
   const stored: JsonNodeLinks = [
@@ -2209,7 +2308,7 @@ export function readLinks(
       links.covered.set(s, pairs);
     }
     doc["_crdt"]!.ids.saw(seen);
-    links.pending = pending ?? [];
+    for (const batch of pending ?? []) links.addPending(batch);
   }
   // A load that is only read never needs the links of each node: they are
   // made before the first edit or the first use of the links.
