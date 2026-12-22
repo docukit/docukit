@@ -6,10 +6,10 @@ import { _INTERNAL_readColumn as readColumn } from "@docukit/docnode/internal";
  * `Doc.fromJSON` of 0.6 loads it. Only the sessions of its node ids are
  * written another way: 0.5 wrote how many characters each one shares with
  * the one before, and 0.6 writes each one whole. Its ids, tree and values
- * stay the same. A document of 0.6 throws: convert each stored document
- * once.
+ * stay the same. A document of 0.6 comes back as it is, so it is safe to
+ * convert a document twice, or each time it loads.
  *
- * @throws if the sessions of `json` are not the ones of 0.5.
+ * @throws if the sessions of `json` are written as in 0.5 but are not valid.
  *
  * @example
  * ```ts
@@ -29,6 +29,9 @@ export function fromV05Json(json: JsonDoc): JsonDoc {
     sessions,
     ...rest
   ] = json;
+  const converted = sessionsOf05(sessions);
+  // Already of 0.6, or without sessions.
+  if (converted === sessions) return json;
   return [
     type,
     state,
@@ -37,7 +40,7 @@ export function fromV05Json(json: JsonDoc): JsonDoc {
     children,
     states,
     values,
-    sessionsOf05(sessions),
+    converted,
     ...rest,
   ];
 }
@@ -47,11 +50,16 @@ const invalid = () =>
 
 /**
  * The sessions of 0.5 as 0.6 writes them: the column of their lengths, a
- * dot, then the sessions one after the other.
+ * dot, then the sessions one after the other. Sessions of 0.6 come back as
+ * they are.
  */
 function sessionsOf05(text: string) {
   if (text === "") return "";
   const comma = text.indexOf(",");
+  const dot = text.indexOf(".");
+  // The column of lengths has no comma or dot, so the first of the two ends
+  // it: a dot in 0.6, a comma in 0.5. A session can have either after it.
+  if (dot >= 0 && (comma < 0 || dot < comma)) return text;
   if (comma < 1) throw invalid();
   const column = text.slice(0, comma);
   const sessions: string[] = [];

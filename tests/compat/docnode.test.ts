@@ -437,11 +437,10 @@ describe("fromV05Json", () => {
     const doc = load(fromV05Json(json));
     expect(treeOf(doc.root)).toStrictEqual(tree);
     // Saved again, the document is of the current version: converted again,
-    // it throws.
-    expect(load(doc.toJSON()).toJSON()).toStrictEqual(doc.toJSON());
-    expect(() => fromV05Json(doc.toJSON())).toThrowError(
-      "The document's sessions are not the ones of DocNode 0.5.",
-    );
+    // it stays the same, so a migration can run twice or on each load.
+    const saved = doc.toJSON();
+    expect(load(saved).toJSON()).toStrictEqual(saved);
+    expect(fromV05Json(saved)).toBe(saved);
   });
 
   const long = ["s".repeat(40) + "a", "s".repeat(40) + "b"];
@@ -453,12 +452,24 @@ describe("fromV05Json", () => {
     // 40 shared characters take 2 digits ("c0").
     [`m10,-${long[0]}c0b`, `m10.${long.join("")}`],
     ["30,-éa0b", "30.éaéb"],
+    // A session with a dot, after the comma: "a." and "ab".
+    ["30,-a.0b", "30.a.ab"],
     // Only ids of a custom generator: no sessions.
     ["", ""],
   ])("the sessions %j of 0.5 are %j", (sessions, converted) => {
     const { json } = v05Document();
     Reflect.set(json, 7, sessions);
     expect(fromV05Json(json)[7]).toBe(converted);
+  });
+
+  test.each([
+    "50.abcabd",
+    // Sessions with a comma, after the dot: "a," and "b,".
+    "30.a,b,",
+  ])("a document whose sessions %j are of 0.6 stays the same", (sessions) => {
+    const { json } = v05Document();
+    Reflect.set(json, 7, sessions);
+    expect(fromV05Json(json)).toBe(json);
   });
 
   test("a document without nodes stays the same", () => {

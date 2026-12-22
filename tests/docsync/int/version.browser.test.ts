@@ -122,9 +122,10 @@ describe("version check", () => {
       commitEdits(tab, ["from version 2"]);
       await waitForLocalBroadcast();
       expect(sent).toHaveLength(1);
-      // ...on the channel of a 0.4.x tab whose user id is `v3:` and this
-      // user's id: 0.4.x named it `docsync:${userId}`.
-      const oldTab = openTestChannel(`docsync:v3:${userId}`);
+      // ...on the channel of a 0.4.x tab whose user id is `v{VERSION}:` and
+      // this user's id: 0.4.x named it `docsync:${userId}`.
+      const version = reference.client["_version"];
+      const oldTab = openTestChannel(`docsync:v${version}:${userId}`);
       oldTab.postMessage(sent[0]);
 
       commitEdits(reference, ["from this version"]);

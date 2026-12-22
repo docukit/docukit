@@ -17,8 +17,8 @@ sqlite.pragma("busy_timeout = 5000");
 
 // The tables of the previous stored format (see `TABLES`).
 sqlite.exec(`
-  drop table if exists documents;
-  drop table if exists operations;
+  drop table if exists documents_v2;
+  drop table if exists operations_v2;
 `);
 
 sqlite.exec(`
