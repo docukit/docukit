@@ -24,7 +24,14 @@ import {
 } from "../../operations.js";
 import { equalJson, freezeInDev, isObjectEmpty } from "../../utils.js";
 import { decodeCrdtOperations } from "./wire.js";
-import { applyMove, deleteRow, insertRow } from "./text.js";
+import {
+  applyMove,
+  circleCuts,
+  deleteRow,
+  insertRow,
+  readClocks,
+  writeClocks,
+} from "./text.js";
 
 // ## Nodes in `crdt()`
 //
@@ -426,38 +433,31 @@ export class NodeLinks {
     return out;
   }
 
+  /** The node of the newest link of `ids`. */
+  private _newest(ids: string[]) {
+    return ids.reduce((newest, id) =>
+      isNewer(
+        this._doc,
+        this.links.get(id)!.stamp,
+        this.links.get(newest)!.stamp,
+      )
+        ? id
+        : newest,
+    );
+  }
+
   /** Cuts the newest link of each circle, and only those. */
   private _circles() {
     const candidates = new Set([...this._moved, ...this._cuts]);
     this._moved.clear();
-    const cuts = new Set<string>();
-    const done = new Set<string>();
-    for (const start of candidates) {
-      const path: string[] = [];
-      const index = new Map<string, number>();
-      let at = start;
-      while (at !== "" && this.links.has(at) && !done.has(at)) {
-        const from = index.get(at);
-        if (from !== undefined) {
-          let newest = at;
-          for (const id of path.slice(from + 1))
-            if (
-              isNewer(
-                this._doc,
-                this.links.get(id)!.stamp,
-                this.links.get(newest)!.stamp,
-              )
-            )
-              newest = id;
-          cuts.add(newest);
-          break;
-        }
-        index.set(at, path.length);
-        path.push(at);
-        at = this.links.get(at)!.anchor;
-      }
-      for (const id of path) done.add(id);
-    }
+    const cuts = circleCuts(
+      candidates,
+      (id) => {
+        const anchor = this.links.get(id)?.anchor;
+        return anchor && this.links.has(anchor) ? anchor : undefined;
+      },
+      (circle) => this._newest(circle),
+    );
     const flip = (id: string, isCut: boolean) => {
       this._removeKid(id);
       if (isCut) this._cuts.add(id);
@@ -494,30 +494,14 @@ export class NodeLinks {
         ? this.links.get(pathOf(id).at(-1)!)?.box
         : box;
     };
-    const cuts = new Set<string>();
-    const done = new Set<string>();
-    for (const start of [...changed, ...toRoot]) {
-      const path: string[] = [];
-      const index = new Map<string, number>();
-      let at: string | undefined = start;
-      while (at !== undefined && at !== root && !done.has(at)) {
-        const from = index.get(at);
-        if (from !== undefined) {
-          let newest = at;
-          for (const id of path.slice(from).flatMap(pathOf)) {
-            const stamp = this.links.get(id)!.stamp;
-            if (isNewer(this._doc, stamp, this.links.get(newest)!.stamp))
-              newest = id;
-          }
-          cuts.add(newest);
-          break;
-        }
-        index.set(at, path.length);
-        path.push(at);
-        at = boxOf(at);
-      }
-      for (const id of path) done.add(id);
-    }
+    const cuts = circleCuts(
+      [...changed, ...toRoot],
+      (id) => {
+        const box = boxOf(id);
+        return box === root ? undefined : box;
+      },
+      (circle) => this._newest(circle.flatMap(pathOf)),
+    );
     let isChanged = false;
     const flip = (id: string, isCut: boolean) => {
       isChanged = true;
@@ -2089,8 +2073,7 @@ export function writeLinks(
     );
   });
   let lastId = "";
-  let lastS = 0;
-  let lastC = 0;
+  const rowClock = writeClocks();
   const lastIn = new Map<string, string>();
   for (const { id, s: own, c } of byId(kept)) {
     const link = links.links.get(id)!;
@@ -2111,7 +2094,7 @@ export function writeLinks(
     const { t, s: by, q } = link.stamp;
     rows.push(
       s,
-      s === lastS ? c - lastC : c,
+      rowClock(s, c),
       code,
       ...((code & HAS_ANCHOR) !== 0 ? idColumns(anchor, s, c) : [0, 0]),
       ...((code & HAS_BOX) !== 0 ? idColumns(box, s, c) : [0, 0]),
@@ -2119,13 +2102,10 @@ export function writeLinks(
     );
     if (ghost) ghosts.push([ghost.type, ghost["_stateJson"](false)]);
     lastId = id;
-    lastS = s;
-    lastC = c;
   }
   const stamps: number[] = [];
   const keys: string[] = [];
-  lastS = 0;
-  lastC = 0;
+  const stampClock = writeClocks();
   // The root first, as session 0: its id need not be session.clock.
   const named = new Set([...links.stamps.keys(), ...links.lives.keys()]);
   named.delete(root);
@@ -2137,13 +2117,11 @@ export function writeLinks(
     const write = (index: number, stamp: Stamp | undefined, life: number) => {
       stamps.push(
         s,
-        s === lastS ? c - lastC : c,
+        stampClock(s, c),
         index,
         ...(stamp ? [stamp.t - c, sessionIndex(stamp.s) + 1] : [0, 0]),
         life,
       );
-      lastS = s;
-      lastC = c;
     };
     // The life first, then the values set after it.
     const life = links.lives.get(id);
@@ -2226,11 +2204,10 @@ export function readLinks(
     let seen = 0;
     let lastId = "";
     const lastIn = new Map<string, string>();
-    let lastS = 0;
-    let lastC = 0;
+    const rowClock = readClocks();
     let ghost = 0;
     for (const [s, dc, code, as, ac, bs, bc, t, by, q] of rows) {
-      const c = s === lastS ? lastC + dc! : dc!;
+      const c = rowClock(s!, dc!);
       const id = idOfColumns(s!, c);
       const box =
         (code! & HAS_BOX) !== 0
@@ -2268,14 +2245,11 @@ export function readLinks(
         links.ghosts.set(id, node);
       }
       lastId = id;
-      lastS = s!;
-      lastC = c;
     }
-    lastS = 0;
-    lastC = 0;
+    const stampClock = readClocks();
     for (const row of readRows(stampsText, STAMP_WIDTH)) {
       const [s, dc, index, t, by, life] = row;
-      const c = s === lastS ? lastC + dc! : dc!;
+      const c = stampClock(s!, dc!);
       const id = s === 0 ? root.id : idOfColumns(s!, c);
       const stamp =
         life! > 0 && by === 0
@@ -2290,8 +2264,6 @@ export function readLinks(
         of.set(key, stamp!);
       }
       seen = Math.max(seen, (stamp?.t ?? 0) + 1);
-      lastS = s!;
-      lastC = c;
     }
     const numbers = readColumn(covered, MAX_STORED_NODES);
     for (let i = 0; i < numbers.length; ) {

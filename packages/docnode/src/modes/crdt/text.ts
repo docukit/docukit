@@ -1419,34 +1419,74 @@ export function setAside(run: Run, runs: readonly Run[]) {
 }
 
 /**
+ * What `cutOf` cuts of each circle that `next` makes from `starts`: a walk
+ * from each one goes on until `next` gives nothing, or it gets to where a
+ * walk was. Of letters (see `circlesOf`) and of nodes (see `nodes.ts`).
+ */
+export function circleCuts<T>(
+  starts: Iterable<T>,
+  next: (at: T) => T | undefined,
+  cutOf: (circle: T[]) => T,
+) {
+  const cuts = new Set<T>();
+  const done = new Set<T>();
+  for (const start of starts) {
+    const path: T[] = [];
+    let at: T | undefined = start;
+    for (; at !== undefined && !done.has(at); at = next(at)) {
+      done.add(at);
+      path.push(at);
+    }
+    const from = at === undefined ? -1 : path.indexOf(at);
+    if (from >= 0) cuts.add(cutOf(path.slice(from)));
+  }
+  return cuts;
+}
+
+/**
  * The links to cut: the newest of each circle, of the ones with a slot. A
  * letter hangs from an older one, but by a link with a slot: one without
  * hangs from the letter before it, as typed (see `Link`), and a circle has
  * one with a slot at least.
  */
-function circlesOf(doc: Doc, linked: ReadonlySet<Run>) {
-  const cuts = new Set<Run>();
-  const done = new Set<Run>();
-  for (const start of linked) {
-    const path: Run[] = [];
-    let run: Run | undefined = start;
-    for (; run && !done.has(run); run = linkedTo(doc, run)) {
-      done.add(run);
-      path.push(run);
-    }
-    const from = run ? path.indexOf(run) : -1;
-    if (from < 0) continue;
-    let newest: Run | undefined;
-    for (const other of path.slice(from)) {
-      const isNewest =
-        other.link?.slot !== undefined &&
-        (!newest ||
-          isNewerStamp(doc, stampOf(other.link), stampOf(newest.link!)));
-      if (isNewest) newest = other;
-    }
-    cuts.add(newest!);
-  }
-  return cuts;
+const circlesOf = (doc: Doc, linked: ReadonlySet<Run>) =>
+  circleCuts(
+    linked,
+    (run) => linkedTo(doc, run),
+    (circle) =>
+      circle
+        .filter((run) => run.link?.slot !== undefined)
+        .reduce((newest, run) =>
+          isNewerStamp(doc, stampOf(run.link!), stampOf(newest.link!))
+            ? run
+            : newest,
+        ),
+  );
+
+/**
+ * Writes ids as their session and clock, each clock from the one before if
+ * it is of the same session (see `readClocks`). Returns the clock to write.
+ */
+export function writeClocks() {
+  let lastS = 0;
+  let lastC = 0;
+  return (s: number, c: number) => {
+    const written = s === lastS ? c - lastC : c;
+    lastS = s;
+    lastC = c;
+    return written;
+  };
+}
+
+/** Reads what `writeClocks` wrote: returns the clock of each id. */
+export function readClocks() {
+  let lastS = 0;
+  let lastC = 0;
+  return (s: number, written: number) => {
+    lastC = s === lastS ? lastC + written : written;
+    lastS = s;
+    return lastC;
+  };
 }
 
 /**
@@ -2262,21 +2302,14 @@ export const crdtTexts: TextEngine = {
             return { state, s, c, order };
           })
           .sort((a, b) => (a.order < b.order ? -1 : 1));
-        let lastS = 0;
-        let lastC = 0;
+        const clockOf = writeClocks();
         for (const { state, s: own, c } of states) {
           const s = sessionIndex(own) + 1;
           let index = hiddenKeys.indexOf(state.key);
           if (index < 0) index = hiddenKeys.push(state.key) - 1;
           const text = textOf(state);
-          hidden.push(
-            s,
-            s === lastS ? c - lastC : c,
-            2 * index + (text ? 1 : 0),
-          );
+          hidden.push(s, clockOf(s, c), 2 * index + (text ? 1 : 0));
           if (text) hiddenTexts.push(text);
-          lastS = s;
-          lastC = c;
           writeText(state);
         }
       },
@@ -2464,12 +2497,11 @@ export const crdtTexts: TextEngine = {
         if (!rows || !Array.isArray(keys) || !Array.isArray(texts))
           throw invalidLetters("its hidden texts are not valid");
         const ids = doc["_crdt"]!.ids;
-        let lastS = 0;
-        let lastC = 0;
+        const clockOf = readClocks();
         let textAt = 0;
         for (let i = 0; i < rows[0]!.length; i++) {
           const s = rows[0]![i]!;
-          const c = s === lastS ? lastC + rows[1]![i]! : rows[1]![i]!;
+          const c = clockOf(s, rows[1]![i]!);
           const code = rows[2]![i]!;
           const key: unknown = keys[code >> 1];
           const text: unknown = code & 1 ? texts[textAt++] : "";
@@ -2487,8 +2519,6 @@ export const crdtTexts: TextEngine = {
             hiddenKey(id, key),
             state,
           );
-          lastS = s;
-          lastC = c;
         }
         if (at !== lengths.length)
           throw invalidLetters("it has more letter runs than texts");
