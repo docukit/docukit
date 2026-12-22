@@ -7,19 +7,16 @@ const ROOT_ID = "01kc52hq510g6y44jhq0wqrjb3";
 const config = { type: "root", extensions: [TextExtension] };
 
 /**
- * Documents loaded while the clock and the random source are frozen: every
- * one gets the same session (the milliseconds since the root was created,
- * then six random characters).
+ * Documents loaded while the random source is frozen: every one gets the
+ * same session (9 random characters).
  */
 function sameSession<T>(load: () => T): T {
-  const now = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 0, 1));
   const random = vi
     .spyOn(crypto, "getRandomValues")
     .mockImplementation((array) => array);
   try {
     return load();
   } finally {
-    now.mockRestore();
     random.mockRestore();
   }
 }

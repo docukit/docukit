@@ -12,7 +12,7 @@ const CLOCK_DIGITS = 8;
 export const MAX_CLOCK = ALPH_LEN ** CLOCK_DIGITS - 1;
 /**
  * The most characters the session of a `session.clock` id has; the sessions
- * `NodeIds` makes have about a dozen. A batch or a stored document writes the
+ * `NodeIds` makes have 9. A batch or a stored document writes the
  * session of a run once, and reading it writes the session into each id of
  * the run: the bound keeps a few bytes from making a lot of text. An id with
  * a longer session is written whole, as one of a custom generator.
