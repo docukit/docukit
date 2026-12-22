@@ -24,7 +24,7 @@ import {
 
 // A deleted node comes back with its id: with an undo or a redo, or when the
 // app inserts it again. In `crdt()`, each time is a new life of the node, and
-// the greatest life wins (see "Nodes" in `crdtNodes.ts`).
+// the greatest life wins (see "Nodes" in `modes/crdt/nodes.ts`).
 //
 // Here a document is written as its nodes, by the text that each one had at
 // the start: `box(a b=bx) c*` is a box with "a" and "b", whose text is "bx"

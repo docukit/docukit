@@ -6,7 +6,7 @@ import type {
   MoveLetters,
   Operations,
 } from "./operations.js";
-import type { JsonNodeLinks, StoredLinks } from "./crdtTypes.js";
+import type { JsonNodeLinks, StoredLinks } from "./modes/crdt/types.js";
 import type { Mode } from "./modes/mode.js";
 
 // For convention, we are not goint to uppercase all letters in Json (JSON),

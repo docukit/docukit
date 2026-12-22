@@ -7,14 +7,14 @@ import type {
   StatePatch,
   TextRef,
   TextRefRow,
-} from "./operations.js";
-import type { Json } from "./types.js";
+} from "../../operations.js";
+import type { Json } from "../../types.js";
 
-// The rows of letters of `crdt()` (see `crdtText.ts`), as a document records
+// The rows of letters of `crdt()` (see `text.ts`), as a document records
 // them. They have numbers of their own (7, 8 and 9), not the 4, 5 and 6 of
 // `ordered()`: both kinds of rows are in the same lists of the document, and
 // the number tells them apart. They travel as rows 4, 5 and 6 (see
-// `crdtWire.ts`). The rows of nodes are the same in both modes.
+// `wire.ts`). The rows of nodes are the same in both modes.
 
 /**
  * An insert of `text`, whose letters take the clocks from `start` on: right
@@ -48,7 +48,7 @@ export type CrdtDeleteLetters = [
 
 /**
  * Where a move hangs the letter `letter`, and what hangs from it, from (see
- * "Links" in `crdtText.ts`): after the letter `parent`, or before it
+ * "Links" in `text.ts`): after the letter `parent`, or before it
  * (`before`), or at the start of `text` if it is `0`. `slot` says where among
  * the ones there, `0` as the newest, or at the end (`low`). A repair has in
  * `real` the last move of the letter that its author had seen, `0` if none.
@@ -78,7 +78,7 @@ export type CrdtMoveLetters = [
 ];
 
 /**
- * The lives that the values of a batch were set in (see `crdtNodes.ts`), of
+ * The lives that the values of a batch were set in (see `nodes.ts`), of
  * its nodes that are not in life 0: a value does nothing in a later one.
  */
 export type CrdtValueLives = [
@@ -104,12 +104,12 @@ export type CrdtOperation =
 export type CrdtDraft = readonly [CrdtOperation[], StatePatch];
 
 /**
- * A link of a move of letters as it travels (see `crdtWire.ts`): its text,
+ * A link of a move of letters as it travels (see `wire.ts`): its text,
  * letter, parent, flags, slot and real move, without the zeros at the end.
  */
 export type LinkRow = readonly (TextRefRow | NodeRef)[];
 
-/** The rows of `crdt()` that `ordered()` does not have (see `crdtWire.ts`). */
+/** The rows of `crdt()` that `ordered()` does not have (see `wire.ts`). */
 export type CrdtRow =
   /** Nodes that come back, and which life it is. */
   | readonly [
@@ -134,7 +134,7 @@ export type CrdtRow =
     ];
 
 /**
- * What the letters of the texts hang from (see "Links" in `crdtText.ts`),
+ * What the letters of the texts hang from (see "Links" in `text.ts`),
  * where the order of the letters does not say it: a row for each run, and
  * the texts of the links that go to another one if they are cut.
  */
@@ -147,7 +147,7 @@ export type StoredLinks = [
 
 /**
  * The texts of deleted nodes that are kept (see `hiddenIn` in
- * `crdtHidden.ts`), in the order of their node ids, then keys: columns of
+ * `hidden.ts`), in the order of their node ids, then keys: columns of
  * numbers (see `writeColumns`) with the node's id (the index of its session
  * in `sessions` plus 1, and its clock from the row before of the same
  * session) and its key (2 times its index in `keys`, plus 1 if its text is
@@ -156,7 +156,7 @@ export type StoredLinks = [
 export type StoredHidden = [columns: string, keys: string[], texts?: string[]];
 
 /**
- * What the tree of a stored document does not say (see `crdtNodes.ts`), as
+ * What the tree of a stored document does not say (see `nodes.ts`), as
  * columns of numbers (see `writeColumns`), the parts at the end that are
  * empty left out:
  *
@@ -167,14 +167,14 @@ export type StoredHidden = [columns: string, keys: string[], texts?: string[]];
  *   after the node before, since its insert), of its deleted nodes and of
  *   its ghosts, in the order of their ids. A row is the node's id (session
  *   plus 1, and clock from the row before of the same session), a code (see
- *   `crdtNodes.ts`), its anchor and its box (session plus 1, and clock from
+ *   `nodes.ts`), its anchor and its box (session plus 1, and clock from
  *   the node's if it is of the same session) and, if it moved, its stamp
  *   (tick from the node's clock, session plus 1, place in its edit).
  * - `ghosts`: the type and values of each ghost, in the order of its rows.
  * - `stamps` and `keys`: the stamps of values set after their node's insert:
  *   the node's id (the root as session 0), the index of the key in `keys`,
  *   the tick of the stamp from the node's clock, its session plus 1, and 0.
- *   And the lives of the nodes that came back (see `crdtNodes.ts`): the same,
+ *   And the lives of the nodes that came back (see `nodes.ts`): the same,
  *   with the life at the end, and the stamp of what gave it (session 0 if the
  *   node is deleted).
  * - `pending`: the batches that wait.

@@ -1,36 +1,36 @@
-import type { Doc, DocNode } from "./main.js";
+import type { Doc, DocNode } from "../../main.js";
 import type {
   DeleteNodes,
   DocDraft,
   DocOperation,
   MoveNodes,
   Operations,
-} from "./operations.js";
-import type { JsonNodeLinks } from "./crdtTypes.js";
-import type { Json } from "./types.js";
-import { numberToBase64 } from "./idGenerator.js";
+} from "../../operations.js";
+import type { JsonNodeLinks } from "./types.js";
+import type { Json } from "../../types.js";
+import { numberToBase64 } from "../../idGenerator.js";
 import {
   MAX_STORED_NODES,
   readColumn,
   readColumns,
   writeColumn,
   writeColumns,
-} from "./columns.js";
+} from "../../columns.js";
 import {
   addMovedInto,
   parseStateKey,
   patchOf,
   stateKeyToJson,
-} from "./operations.js";
-import { equalJson, freezeInDev, isObjectEmpty } from "./utils.js";
-import { decodeCrdtOperations } from "./crdtWire.js";
-import { applyMove, deleteRow, insertRow } from "./crdtText.js";
+} from "../../operations.js";
+import { equalJson, freezeInDev, isObjectEmpty } from "../../utils.js";
+import { decodeCrdtOperations } from "./wire.js";
+import { applyMove, deleteRow, insertRow } from "./text.js";
 
 // ## Nodes in `crdt()`
 //
 // In `ordered()`, the operations of nodes apply in the order the server gives
 // them. Without one, every replica applies them in any order, and they all
-// end the same, as with the letters of texts (see "Links" in `crdtText.ts`):
+// end the same, as with the letters of texts (see "Links" in `text.ts`):
 //
 // - A node hangs from a place (its link): right after a node, right before
 //   one, or at the start of its parent (its box). The order of a box is what
@@ -47,7 +47,7 @@ import { applyMove, deleteRow, insertRow } from "./crdtText.js";
 // - Two moves can make a circle (A after B and B after A): it is cut at its
 //   newest link, whose node goes to the start of its box.
 // - A delete kills the nodes its author saw. An undo of it brings them back
-//   with their ids, as with letters (see `Run.life` in `crdtText.ts`): a
+//   with their ids, as with letters (see `Run.life` in `text.ts`): a
 //   delete names the life it ends (0 unless the node came back) and an undo
 //   gives the next one. Life 0, life 0 deleted, life 1, life 1 deleted, and so
 //   on: the greatest wins, so any order gives the same, and so do repeats.
@@ -1316,7 +1316,7 @@ function lastClock(doc: Doc, [ordered, patch]: DocDraft, s: number, t: number) {
 /**
  * Applies a batch of another replica: its rows of nodes change the links,
  * and the tree takes what they say (`sync`) before a row of letters, which
- * `crdtText.ts` applies.
+ * `text.ts` applies.
  */
 function applyRemote(doc: Doc, operations: Operations) {
   const ids = doc["_crdt"]!.ids;
@@ -1474,7 +1474,7 @@ function giveLife(
  * the tree here (it went into a box deleted at the same time): as `hide`
  * does with one in the tree, its texts go, with what the batch typed in
  * them, unless it moved older letters into them (see `isDeletedNew` in
- * `crdtText.ts`).
+ * `text.ts`).
  */
 function forgetFresh(doc: Doc, id: string) {
   (doc["_deletedNew"] ??= new Set()).add(id);
@@ -1863,7 +1863,7 @@ export function rollback(doc: Doc, [ordered, patch]: DocDraft): DocDraft {
   linksOf(doc).rollback();
   sync(doc);
   // The letters that the transaction made go last (see `drop` in
-  // `crdtText.ts`): what puts others back can need them.
+  // `text.ts`): what puts others back can need them.
   const letters = ordered.filter((op) => op[0] >= 7);
   const isMade = (op: DocOperation) => op[0] === 8 && op[3] === 0;
   return [

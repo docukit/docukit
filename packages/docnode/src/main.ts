@@ -54,7 +54,7 @@ import { UndoManager } from "./undoManager.js";
 import type { Letters } from "./modes/ordered/text.js";
 import type { Splice } from "./text/methods.js";
 import type { ModeEngine } from "./modes/mode.js";
-import type { CrdtDoc } from "./crdt.js";
+import type { CrdtDoc } from "./modes/crdt/index.js";
 
 /** Where a node keeps its document (see `DocNode.doc`). */
 const DOC: unique symbol = Symbol("doc");
@@ -786,7 +786,7 @@ export class Doc {
   protected _compactIds = false;
   /** How operations travel and are applied (see `DocConfig.mode`). */
   protected readonly _mode: ModeEngine;
-  /** What a document of `crdt()` keeps (see `crdt.ts`). */
+  /** What a document of `crdt()` keeps (see `modes/crdt/index.ts`). */
   protected _crdt: CrdtDoc | undefined;
   readonly root: DocNode;
   readonly undoManager: UndoManager;

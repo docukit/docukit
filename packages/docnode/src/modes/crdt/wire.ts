@@ -6,7 +6,7 @@ import type {
   StatePatch,
   TextRef,
   TextRefRow,
-} from "./operations.js";
+} from "../../operations.js";
 import type {
   CrdtDraft,
   CrdtInsertLetters,
@@ -14,9 +14,9 @@ import type {
   CrdtRow,
   LetterLink,
   LinkRow,
-} from "./crdtTypes.js";
-import type { Json } from "./types.js";
-import { MAX_CLOCK, clockAt } from "./idGenerator.js";
+} from "./types.js";
+import type { Json } from "../../types.js";
+import { MAX_CLOCK, clockAt } from "../../idGenerator.js";
 import {
   type Batch,
   PATCH,
@@ -45,10 +45,10 @@ import {
   textRefOf,
   trimmed,
   typesOf,
-} from "./wire.js";
+} from "../../wire.js";
 
-// How the operations of `crdt()` travel: the format of `wire.ts`, with other
-// rows of letters (see `crdtTypes.ts`). For example, a bold letter typed in
+// How the operations of `crdt()` travel: the format of `../../wire.ts`, with other
+// rows of letters (see `types.ts`). For example, a bold letter typed in
 // the middle of a text node:
 //
 //   ["P9EkhUALr.vCp",[0,"2l",-9,-7],"@1,t|j",[6,[2],-4,0,8],[3,"format",1]]
@@ -68,8 +68,8 @@ import {
 // |  5 | delete letters | start, end, life               |
 // |  6 | move letters   | links, stamp                   |
 //
-// The rows of nodes and the state patch are as in `wire.ts`, but for nodes
-// that came back (see "Nodes" in `crdtNodes.ts`). The others:
+// The rows of nodes and the state patch are as in `../../wire.ts`, but for nodes
+// that came back (see "Nodes" in `nodes.ts`). The others:
 //
 // - Nodes that come back (an undo) say which life it is, not where: they are
 //   where they were. `[0, life, nodes]`, with `nodes` as `[node, type]`: their
@@ -77,12 +77,12 @@ import {
 // - Deletes of nodes (`1`) name the life that they end, if it is not 0. So
 //   does the state patch, for its nodes that were there before the batch: a
 //   row before it, `[3, node, life, ...]`.
-// - An insert of letters is a string row, as in `wire.ts`. New letters after
+// - An insert of letters is a string row, as in `../../wire.ts`. New letters after
 //   `prev` write it, and the letter after them, `next` (`0` the end):
 //   `"prev^next|text"` leaves it out if it is the letter made right after
 //   `prev`, or if the row's own first letter is (typing). Before a letter,
 //   not at the start of a text: `"next@|text"`. At the start of a text:
-//   `"next@node,key|text"`, as in `wire.ts`.
+//   `"next@node,key|text"`, as in `../../wire.ts`.
 // - Letters that come back (an undo) say which life it is: `"N+life>|text"`
 //   where their marks are, `"N+life>next@node,key|text"` at the start of a
 //   text.
@@ -105,7 +105,7 @@ import {
 //   unless the row has it at its end. An undo that is stored has `""` there:
 //   it takes its stamp when it is applied. Its links take the ids after it,
 //   one each: all of them are of the same edit (see "Links" in
-//   `crdtText.ts`).
+//   `text.ts`).
 // - A batch of one row that is not a state patch is written without the
 //   row's brackets. A delete of the head's node alone is `[head, 1]`, and of
 //   the head's letter alone `[head]`.
@@ -113,14 +113,14 @@ import {
 /**
  * Whether `op` moves nothing: what an undo keeps of a move whose letters all
  * moved again since. It is only for an abort (see `keptBy` in
- * `crdtHidden.ts`), and is not written.
+ * `hidden.ts`), and is not written.
  */
 const isEmptyMove = (op: CrdtOperation) => op[0] === 9 && op[1].length === 0;
 
 /**
  * The first node or letter that a draft inserts, where the count starts (see
- * `wire.ts`), or else the first one that it names. A draft of a transaction
- * has its own head (see `commit` in `crdt.ts`): this is for the inverses that
+ * `../../wire.ts`), or else the first one that it names. A draft of a transaction
+ * has its own head (see `commit` in `index.ts`): this is for the inverses that
  * the undo keeps, which have no stamps.
  */
 function headOf(draft: CrdtDraft) {
@@ -162,7 +162,7 @@ function letterRowOf(op: CrdtInsertLetters, batch: Batch) {
     // end): `"prev^next|text"` leaves it out if it is the letter made right
     // after `prev`, or if the row's own first letter is (typing: its insert
     // has no `next`). Letters that come back are never after a letter: they
-    // are in a new text (see `insertsOf` in `crdtText.ts`).
+    // are in a new text (see `insertsOf` in `text.ts`).
     row += refOf(op[4], batch);
     if (next === 0 ? !follows(op[4], op[1]) : !follows(op[4], next))
       row += `^${next === 0 ? 0 : refOf(next, batch)}`;
@@ -278,7 +278,7 @@ function rowOf(
 /**
  * A draft as it travels (see the format above). A batch that is sent has the
  * id of the edit's tick as its `head`, which it took even if it took no
- * other (see `crdtNodes.ts`), and leaves out the lengths that `gapOf` gives.
+ * other (see `nodes.ts`), and leaves out the lengths that `gapOf` gives.
  */
 export function encodeCrdtOperations(
   draft: CrdtDraft,
@@ -448,7 +448,7 @@ function readRow(
       ? readTypes(second, index, batch)
       : readNodes(second, index, batch);
     // The links of `crdt()` name nodes by session and clock (see
-    // `crdtNodes.ts`): a node of another id cannot be in its documents.
+    // `nodes.ts`): a node of another id cannot be in its documents.
     for (const [id] of nodes)
       if (clockOf(id) < 0)
         throw invalid(`its row ${index} inserts '${id}', not a session.clock`);

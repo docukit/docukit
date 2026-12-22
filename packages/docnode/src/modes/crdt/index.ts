@@ -1,15 +1,15 @@
-import type { Doc, DocNode } from "./main.js";
-import type { DocDraft, DocOperation, Operations } from "./operations.js";
-import type { JsonDoc, TextEngine, TransactionFlags } from "./types.js";
-import { Mode } from "./modes/mode.js";
-import { NodeIds, numberToBase64 } from "./idGenerator.js";
+import type { Doc, DocNode } from "../../main.js";
+import type { DocDraft, DocOperation, Operations } from "../../operations.js";
+import type { JsonDoc, TextEngine, TransactionFlags } from "../../types.js";
+import { Mode } from "../mode.js";
+import { NodeIds, numberToBase64 } from "../../idGenerator.js";
 import {
   addMovedInto,
   copyInsertedToDiff,
   isAllNew,
   onApplyOperations,
-} from "./operations.js";
-import { detachRange, withTransaction } from "./utils.js";
+} from "../../operations.js";
+import { detachRange, withTransaction } from "../../utils.js";
 import {
   NodeLinks,
   adopt,
@@ -31,7 +31,7 @@ import {
   rowPlace,
   stampSet,
   writeLinks,
-} from "./crdtNodes.js";
+} from "./nodes.js";
 import {
   applyMove,
   crdtTexts,
@@ -40,15 +40,15 @@ import {
   type Letters,
   type TextLinks,
   type TextState,
-} from "./crdtText.js";
-import { decodeCrdtOperations, encodeCrdtOperations } from "./crdtWire.js";
-import type { CrdtDraft, CrdtOperation } from "./crdtTypes.js";
+} from "./text.js";
+import { decodeCrdtOperations, encodeCrdtOperations } from "./wire.js";
+import type { CrdtDraft, CrdtOperation } from "./types.js";
 
 // `crdt()`: documents that sync without a central order. Every replica
 // applies the batches of the others in any order, also more than once, and
-// they all end the same (see `crdtNodes.ts` for nodes and `crdtText.ts` for
+// they all end the same (see `nodes.ts` for nodes and `text.ts` for
 // letters). Only this mode reaches these files: a document of `ordered()`
-// does not bundle them, and one of `crdt()` does not bundle `ordered.ts`.
+// does not bundle them, and one of `crdt()` does not bundle `../ordered/`.
 
 /**
  * The ids of a document of `crdt()`: a new id is newer than every id that its
@@ -86,21 +86,21 @@ const heads = new WeakMap<DocDraft, string | undefined>();
 export class CrdtDoc {
   private readonly _doc: Doc;
   readonly ids: CrdtIds;
-  /** The links of the nodes (see `crdtNodes.ts`). */
+  /** The links of the nodes (see `nodes.ts`). */
   readonly links: NodeLinks;
-  /** The letters of the texts by id, made when needed (see `crdtText.ts`). */
+  /** The letters of the texts by id, made when needed (see `text.ts`). */
   letters: Letters | undefined;
-  /** The texts of deleted nodes (see `hiddenIn` in `crdtHidden.ts`). */
+  /** The texts of deleted nodes (see `hiddenIn` in `hidden.ts`). */
   hiddenTexts: Map<string, TextState> | undefined;
   /** Whether the transaction changed one of `hiddenTexts`. */
   hasHiddenChanges = false;
   /** Whether what is applied now was made by another replica. */
   isRemote = false;
-  /** The links that moves gave to letters (see `crdtText.ts`). */
+  /** The links that moves gave to letters (see `text.ts`). */
   textLinks: TextLinks | undefined;
   /**
    * The nodes whose texts the edit moved letters older than it into (see
-   * `isDeletedNew` in `crdtText.ts`).
+   * `isDeletedNew` in `text.ts`).
    */
   oldLettersInto: Set<string> | undefined;
   /**
@@ -114,7 +114,7 @@ export class CrdtDoc {
    */
   restoresAt = 0;
   restoresAfter = -1;
-  /** The tick of the transaction (see `crdtNodes.ts`). */
+  /** The tick of the transaction (see `nodes.ts`). */
   txMade = 0;
   /** How many moves of nodes the transaction made. */
   moves = 0;
@@ -174,7 +174,7 @@ export class CrdtDoc {
   /**
    * A transaction that applies batches of others with `apply`. What its
    * normalize listeners change after them is an edit of this replica, with
-   * its own tick (see `crdtNodes.ts`).
+   * its own tick (see `nodes.ts`).
    */
   private _receive(flags: TransactionFlags | undefined, apply: () => void) {
     const doc = this._doc;
@@ -204,7 +204,7 @@ export class CrdtDoc {
     this.isAborting = true;
     try {
       // The links go back as they were, and so does the tree: only letters
-      // and values are left (see `crdtNodes.ts`).
+      // and values are left (see `nodes.ts`).
       onApplyOperations(doc, rollback(doc, inverse));
       forgetNew(doc);
     } finally {
@@ -294,7 +294,7 @@ export class CrdtDoc {
 
   /**
    * The transaction changed something. An edit of this replica takes a tick
-   * (see `crdtNodes.ts`): also what normalize changes after batches of
+   * (see `nodes.ts`): also what normalize changes after batches of
    * others, but not a load. Its batch then has a head of its own.
    */
   commit() {
@@ -346,7 +346,7 @@ export class CrdtDoc {
     letters: ReturnType<TextEngine["lettersReader"]> | undefined,
   ) {
     const doc = this._doc;
-    // Its links name nodes by session and clock (see `crdtNodes.ts`). New
+    // Its links name nodes by session and clock (see `nodes.ts`). New
     // ids come after all of these (see `CrdtIds`).
     let seen = 0;
     for (const node of doc["_nodeMap"].values()) {
@@ -510,7 +510,7 @@ function deleteRows(doc: Doc, startNode: DocNode, endNode: DocNode) {
  * `ModeEngine`). An abort applies only rows of letters (see `abort`).
  */
 const engine = {
-  // A draft of this mode has only its own rows (see `crdtTypes.ts`).
+  // A draft of this mode has only its own rows (see `types.ts`).
   encode: (draft: CrdtDraft) =>
     heads.has(draft)
       ? encodeCrdtOperations(draft, heads.get(draft), true)

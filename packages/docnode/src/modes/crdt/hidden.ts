@@ -1,12 +1,12 @@
-import type { Doc, DocNode } from "./main.js";
-import type { TextRef } from "./operations.js";
+import type { Doc, DocNode } from "../../main.js";
+import type { TextRef } from "../../operations.js";
 import type {
   CrdtInsertLetters,
   CrdtMoveLetters,
   LetterLink,
-} from "./crdtTypes.js";
-import { addMovedInto } from "./operations.js";
-import { follows } from "./wire.js";
+} from "./types.js";
+import { addMovedInto } from "../../operations.js";
+import { follows } from "../../wire.js";
 import {
   Run,
   TextState,
@@ -35,10 +35,10 @@ import {
   textOf,
   valueOf,
   type Link,
-} from "./crdtText.js";
+} from "./text.js";
 
 // The letter code that only documents of `crdt()` use (see "Links" in
-// `crdtText.ts`): marks of deleted letters, the hidden texts of deleted nodes,
+// `text.ts`): marks of deleted letters, the hidden texts of deleted nodes,
 // and what undo and abort need there.
 
 /**
@@ -195,7 +195,7 @@ export function restorePlaces(doc: Doc, operation: CrdtMoveLetters) {
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
     const place = placeOf.get(row);
-    // One that did not move (see `tiesOf` in `crdtText.ts`).
+    // One that did not move (see `tiesOf` in `text.ts`).
     if (!place) continue;
     const { link, ps, pc, before, text } = place;
     const run = headOrTail(find(doc, row.letter)!, true);

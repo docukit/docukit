@@ -1,22 +1,22 @@
-import type { Doc, DocNode } from "./main.js";
-import type { DocOperation, TextRef } from "./operations.js";
+import type { Doc, DocNode } from "../../main.js";
+import type { DocOperation, TextRef } from "../../operations.js";
 import type {
   CrdtInsertLetters,
   CrdtMoveLetters,
   LetterLink,
   StoredLinks,
-} from "./crdtTypes.js";
-import type { TextEngine } from "./types.js";
-import { MAX_CLOCK, clockAt, numberToBase64 } from "./idGenerator.js";
+} from "./types.js";
+import type { TextEngine } from "../../types.js";
+import { MAX_CLOCK, clockAt, numberToBase64 } from "../../idGenerator.js";
 import {
   MAX_STORED_NODES,
   readColumns,
   readIdColumns,
   writeColumns,
-} from "./columns.js";
-import { addMovedInto, isAllNew } from "./operations.js";
-import { follows } from "./wire.js";
-import { gapOf } from "./crdtWire.js";
+} from "../../columns.js";
+import { addMovedInto, isAllNew } from "../../operations.js";
+import { follows } from "../../wire.js";
+import { gapOf } from "./wire.js";
 import {
   hiddenIn,
   hide,
@@ -27,8 +27,8 @@ import {
   putBackDeleted,
   restorePlaces,
   show,
-} from "./crdtHidden.js";
-import { TextTree, isLeaf, type Branch, type Leaf } from "./text/tree.js";
+} from "./hidden.js";
+import { TextTree, isLeaf, type Branch, type Leaf } from "../../text/tree.js";
 import {
   TextMethods,
   invalidLetters,
@@ -40,13 +40,13 @@ import {
   type Splice,
   type TextDelta,
   type TextParts,
-} from "./text/methods.js";
+} from "../../text/methods.js";
 
 // The texts of `crdt()`: a string whose letters have ids, so that an edit of
 // one replica lands in the same place on the others, whatever the order in
 // which they get the edits. A deleted letter keeps its place as a mark, and a
 // moved one a link (see "Links" below). The texts of `ordered()` are in
-// `text.ts`, and what both give as `node.state[key]` in `textMethods.ts`.
+// `../ordered/text.ts`, and what both give as `node.state[key]` in `../../text/methods.ts`.
 //
 // - A letter's id is `session.clock`, like a node's: nodes and letters take
 //   the clock of the document's session (`NodeIds.take`).
@@ -59,7 +59,7 @@ import {
 //   session sorted by clock (as Yjs's `findIndexSS`). It is built the first
 //   time an operation names a letter by its id: a replica that only types
 //   never builds it.
-// - Operations: see `crdtTypes.ts` and `crdtWire.ts`. Deleting letters is apart
+// - Operations: see `types.ts` and `wire.ts`. Deleting letters is apart
 //   from deleting nodes (`1`): a custom node id can be the id of a letter, so
 //   each row says which one it names. An undo puts letters back with their
 //   own ids.
@@ -1729,7 +1729,7 @@ export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
     // the same time.
     const count = row.length;
     // The tick of its edit, as nodes and values have it: an edit wins or
-    // loses as a whole (see `crdtNodes.ts`). `seq` is its clock in the edit.
+    // loses as a whole (see `nodes.ts`). `seq` is its clock in the edit.
     const c = first.c + base + i;
     const seq = c - doc["_crdt"]!.txMade;
     const stamp = { s: first.s, c, seq };
@@ -2013,7 +2013,7 @@ function deleteIds(
   }
 }
 
-/** The string of a text of `crdt()` (see `valueOf` in `textMethods.ts`). */
+/** The string of a text of `crdt()` (see `valueOf` in `../../text/methods.ts`). */
 export const valueOf = (node: DocNode, key: string) =>
   textValueOf(parts, node, key);
 

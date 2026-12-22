@@ -8,7 +8,7 @@ import {
 } from "./types.js";
 import { detachRange, equalJson, freezeInDev, isObjectEmpty } from "./utils.js";
 import { decodeOperations, encodeOperations } from "./wire.js";
-import type { CrdtLetterRow, CrdtRow } from "./crdtTypes.js";
+import type { CrdtLetterRow, CrdtRow } from "./modes/crdt/types.js";
 
 /**
  * The JSON of a node's state value, as its definition's `toJSON` writes it,
@@ -644,7 +644,7 @@ export type DraftOperations = readonly [OrderedOperation[], StatePatch];
 
 /**
  * An operation as a document records it, of either mode: its rows of
- * letters have numbers of their own (see `crdtTypes.ts`).
+ * letters have numbers of their own (see `modes/crdt/types.ts`).
  */
 export type DocOperation = OrderedOperation | CrdtLetterRow;
 

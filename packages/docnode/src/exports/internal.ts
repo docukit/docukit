@@ -5,5 +5,5 @@ export {
 } from "../wire.js";
 export { mergeOperations as _INTERNAL_mergeOperations } from "../operations.js";
 export { isText as _INTERNAL_isText } from "../text/index.js";
-export { decodeCrdtOperations as _INTERNAL_decodeCrdtOperations } from "../crdtWire.js";
+export { decodeCrdtOperations as _INTERNAL_decodeCrdtOperations } from "../modes/crdt/wire.js";
 export { readColumn as _INTERNAL_readColumn } from "../columns.js";

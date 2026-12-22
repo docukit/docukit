@@ -12,7 +12,7 @@ import {
   textDoc,
 } from "./utils.js";
 
-// The rows of `crdt()` that `ordered()` does not have (see `crdtWire.ts`).
+// The rows of `crdt()` that `ordered()` does not have (see `modes/crdt/wire.ts`).
 
 /** A batch with `head` and `rows` as they come, whatever their shape. */
 const batch = (head: unknown, ...rows: unknown[]) => {
@@ -56,7 +56,7 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", [3, 1], [3, 1, "title", "x"]), "its row 1 is not an"],
     [batch("s.0", [3, "x", 1], [3, 1, "title", "x"]), "its row 1 is not an"],
     [batch("s.0", "a.1|x", 5), "its row 2 is not an operation"],
-    // Its links name nodes by session and clock (see `crdtNodes.ts`).
+    // Its links name nodes by session and clock (see `modes/crdt/nodes.ts`).
     [batch("", [0, [["a,b|c", "p"]]]), "inserts 'a,b|c', not a session.clock"],
     [batch("s.0", '@"a,b|c",body|x'), "names '\"a', which is not a node"],
   ])("%j throws and changes nothing", (operations, message) => {

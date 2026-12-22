@@ -3,7 +3,7 @@ import { withTransaction } from "../utils.js";
 
 // What `node.state[key]` gives for a `text()` key, the same in both modes.
 // What depends on how a mode keeps its letters, its `TextParts`, comes from
-// `modes/ordered/text.ts` (`ordered()`) or `crdtText.ts` (`crdt()`).
+// `../modes/ordered/text.ts` (`ordered()`) or `../modes/crdt/text.ts` (`crdt()`).
 
 /**
  * The change of a text in a transaction, as Quill's `Delta` (Yjs and Loro
