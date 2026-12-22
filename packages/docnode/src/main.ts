@@ -797,7 +797,9 @@ export class Doc {
     // `ordered` without calling it: say so, not that `_engine` is missing.
     const engine = config.mode?.["_engine"];
     if (!engine)
-      throw new Error("A Doc needs a mode in its config: mode: ordered().");
+      throw new Error(
+        "A Doc needs a mode in its config: mode: ordered() or crdt().",
+      );
     this._mode = engine;
     this._nodeDefs = new Set();
     this._resolvedNodeDefs = new Map();
