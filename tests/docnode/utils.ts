@@ -13,9 +13,11 @@ import {
   type Json,
   type JsonDoc,
   type DocConfig,
-  mergeOperations,
 } from "@docukit/docnode";
-import { _INTERNAL_decodeOperations as decode } from "@docukit/docnode/internal";
+import {
+  _INTERNAL_decodeOperations as decode,
+  _INTERNAL_mergeOperations as mergeOperations,
+} from "@docukit/docnode/internal";
 import { ULID_REGEX } from "valibot";
 import { expect, vi } from "vitest";
 
@@ -82,7 +84,11 @@ export function storedTexts(
   const doc = new Doc({
     ...textDocConfig,
     id: rootId,
-    nodeIdGenerator: { generate: () => left.shift()!, validate: () => true },
+    nodeIdGenerator: {
+      generate: () => left.shift()!,
+      validate: () => true,
+      allNodes: true,
+    },
   });
   doc.root.append(...text(doc, ...values));
   doc.forceCommit();

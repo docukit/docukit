@@ -191,6 +191,7 @@ describe("stored format", () => {
       nodeIdGenerator: {
         generate: () => `ok-${n++}`,
         validate: (id: string) => id.startsWith("ok-"),
+        allNodes: true,
       },
     };
     const doc = new Doc(custom);
@@ -367,7 +368,11 @@ describe("stored format: more shapes", () => {
     doc.forceCommit();
     const custom = {
       ...config,
-      nodeIdGenerator: { generate: () => "x", validate: () => true },
+      nodeIdGenerator: {
+        generate: () => "x",
+        validate: () => true,
+        allNodes: true,
+      },
     };
     const loaded = Doc.fromJSON(withId(custom, doc.root.id), doc.toJSON());
     loaded.forceCommit();
@@ -571,10 +576,14 @@ describe("texts keep the ids of their letters in a column", () => {
     expect(loadAndSave(a)).toStrictEqual(a.toJSON());
   });
 
-  test("with a node id generator without extractTime, letters keep their ids too", () => {
+  test("with a node id generator with allNodes, letters keep their ids too", () => {
     const nodeIdGenerator = () => {
       let count = 0;
-      return { generate: () => `user ${count++}`, validate: () => true };
+      return {
+        generate: () => `user ${count++}`,
+        validate: () => true,
+        allNodes: true,
+      };
     };
     const a = paragraphDoc({ nodeIdGenerator: nodeIdGenerator() });
     paragraph(a, "Hello");

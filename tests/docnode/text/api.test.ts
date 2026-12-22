@@ -338,11 +338,15 @@ describe("text() errors", () => {
     },
   );
 
-  test("with a generator without extractTime, nodes keep its ids and letters get session.clock", () => {
+  test("with a generator with allNodes, nodes keep its ids and letters get session.clock", () => {
     // Ids without a time, as a database gives them.
     const nodeIdGenerator = () => {
       let count = 0;
-      return { generate: () => `user ${count++}`, validate: () => true };
+      return {
+        generate: () => `user ${count++}`,
+        validate: () => true,
+        allNodes: true,
+      };
     };
     const a = textDoc({
       nodeIdGenerator: nodeIdGenerator(),

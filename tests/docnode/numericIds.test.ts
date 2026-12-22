@@ -66,6 +66,7 @@ describe("each node keeps its id as numbers", () => {
       nodeIdGenerator: {
         generate: () => `ok-${n++}`,
         validate: (id) => id.startsWith("ok-"),
+        allNodes: true,
       },
     });
     doc.root.append(...text(doc, "1"));
@@ -91,6 +92,7 @@ describe("each node keeps its id as numbers", () => {
       nodeIdGenerator: {
         generate: () => "ok-1",
         validate: (id) => id.startsWith("ok-"),
+        allNodes: true,
       },
     });
     doc.applyOperations(["", [0, [["bad", "text"]], 0, 0, 0]]);

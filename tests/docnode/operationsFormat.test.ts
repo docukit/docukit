@@ -2,10 +2,12 @@ import {
   Doc,
   defineNode,
   defineState,
-  mergeOperations,
   type Operations,
 } from "@docukit/docnode";
-import { _INTERNAL_decodeOperations as decode } from "@docukit/docnode/internal";
+import {
+  _INTERNAL_decodeOperations as decode,
+  _INTERNAL_mergeOperations as mergeOperations,
+} from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import {
   TestExtension,
@@ -361,7 +363,11 @@ describe("operations format", () => {
     let n = 0;
     const custom = new Doc({
       ...config,
-      nodeIdGenerator: { generate: () => `n${n++}`, validate: () => true },
+      nodeIdGenerator: {
+        generate: () => `n${n++}`,
+        validate: () => true,
+        allNodes: true,
+      },
     });
     const [plain] = batchesOf(custom, () =>
       custom.root.append(...text(custom, "x")),
@@ -383,6 +389,7 @@ describe("operations format", () => {
         nodeIdGenerator: {
           generate: () => `${session}.${n++}`,
           validate: () => true,
+          allNodes: true,
         },
       });
       return batchesOf(doc, () => doc.root.append(...text(doc, "a", "b")))[0]!;
@@ -562,7 +569,7 @@ describe("a batch that does not follow the format", () => {
         const generate = () => (made++ === 0 ? "root" : "toString");
         const doc = new Doc({
           ...config,
-          nodeIdGenerator: { generate, validate: () => true },
+          nodeIdGenerator: { generate, validate: () => true, allNodes: true },
         });
         doc.root.append(doc.createNode(Text));
       },

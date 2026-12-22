@@ -34,7 +34,8 @@ import type { LegacyJsonDoc } from "../docnode/legacyJson.js";
  * The nodes go in as they were saved: Lexical's transforms (which merge two
  * lists next to each other, for example) do not run. With a custom
  * `nodeIdGenerator`, pass it in `options`, as in the app's config: it checks
- * the document id and makes the ids of the other nodes.
+ * the document id and, with `allNodes: true`, makes the ids of the other
+ * nodes.
  *
  * Operations of the old version are not converted: apply every pending
  * operation to the stored document before converting it.

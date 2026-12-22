@@ -56,10 +56,10 @@ export function fromLegacyJson(
       `The legacy document is of type '${type}', but the config's type is '${config.type}'.`,
     );
   const types = typesOf(config);
-  // A document checks the ids it receives only with a generator without
-  // `extractTime`, as `Doc.fromJSON` does.
+  // A document checks the ids it receives only with a generator with
+  // `allNodes`, as `Doc.fromJSON` does.
   const generator = config.nodeIdGenerator;
-  const checksIds = generator !== undefined && !generator.extractTime;
+  const checksIds = generator?.allNodes === true;
   const ids = new Set<string>();
   // The document as the legacy operations that insert it: an insert of the
   // children of each node, and the state of each one in the patch.

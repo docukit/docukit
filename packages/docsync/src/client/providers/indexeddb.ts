@@ -70,7 +70,9 @@ export function indexedDBProvider<S extends object, O extends object>(
           },
 
           async getOperations({ docId }) {
-            // TODO: maybe I should add a docbinding.mergeOperations call here?
+            // TODO: maybe the binding should join these batches here, to send
+            // less. For DocNode, see `mergeOperations` in its `operations.ts`:
+            // `crdt()` needs a new format for it first.
             const store = tx.objectStore("operations");
             const index = store.index("docId_idx");
             // A cursor reads each batch together with the key the store gave

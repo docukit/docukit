@@ -18,5 +18,10 @@ export function createIndexNode(doc: Doc, { value }: { value: string }) {
 export const indexDocConfig: DocConfig = {
   type: "indexDoc",
   extensions: [{ nodes: [IndexNode] }],
-  nodeIdGenerator: { generate: createDocId, validate: isValidDocId },
+  // Each node's id is the id of the document it opens.
+  nodeIdGenerator: {
+    generate: createDocId,
+    validate: isValidDocId,
+    allNodes: true,
+  },
 };

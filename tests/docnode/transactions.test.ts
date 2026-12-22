@@ -2,11 +2,11 @@ import { describe, expect, test } from "vitest";
 import {
   Doc,
   type DocNode,
-  mergeOperations,
   type Operations,
   type TransactionFlags,
   type UndoHistory,
 } from "@docukit/docnode";
+import { _INTERNAL_mergeOperations as mergeOperations } from "@docukit/docnode/internal";
 import {
   applyInServerOrder,
   assertDoc,
