@@ -5,7 +5,7 @@ import {
   type Operations,
 } from "./operations.js";
 import type { UndoManagerConfig } from "./types.js";
-import type { ModeEngine } from "./mode.js";
+import type { ModeEngine } from "./modes/mode.js";
 
 /**
  * `meta` is opaque — consumers attach arbitrary data (e.g. selection). The

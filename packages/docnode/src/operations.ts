@@ -380,7 +380,7 @@ export const onApplyOperations = (doc: Doc, operations: DraftOperations) => {
     const insertedInSameTransaction = doc["_diff"].inserted.has(id);
     const textKeys = doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
     for (const key in state) {
-      // A text changes only through its letters (see `text.ts`).
+      // A text changes only through its letters (see `modes/ordered/text.ts`).
       if (textKeys?.includes(key)) continue;
       const value = state[key]!;
       // The state of a node inserted in this transaction is part of its
@@ -541,7 +541,7 @@ export type MoveNodes = [
 export type TextRef = [node: string | 0, key: string];
 
 /**
- * An insert of `text`, whose letters (see `text.ts`) take the clocks from
+ * An insert of `text`, whose letters (see `modes/ordered/text.ts`) take the clocks from
  * `start` on, into `parent`: right after `prev`, or if it is gone right before
  * `next`, or if it is gone too at the start of `parent`. With a `prev`, which
  * says the text, `parent` is `0`.
@@ -576,7 +576,7 @@ export type DeleteLetters = [operation: 5, start: string, end: string | 0];
  * text `parent`: right after `prev`, or if it is gone right before `next`, or
  * if it is gone too to the start of `parent`. A `start` of `0` is the start of
  * `oldParent`, and an `end` of `0` is its end. Nothing if they are not both in
- * `oldParent`: THE RANGE RULE (see `applyRows` in `ordered.ts`).
+ * `oldParent`: THE RANGE RULE (see `applyRows` in `modes/ordered/index.ts`).
  */
 export type MoveLetters = [
   operation: 6,

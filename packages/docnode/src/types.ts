@@ -6,7 +6,7 @@ import type {
   Operations,
   OrderedOperation,
 } from "./operations.js";
-import type { Mode } from "./mode.js";
+import type { Mode } from "./modes/mode.js";
 
 // For convention, we are not goint to uppercase all letters in Json (JSON),
 // except in fromJSON and toJSON functions (for compatibility with the web standard).
@@ -170,10 +170,10 @@ export type AdditionalState = {
 };
 
 /**
- * What a document and its mode ask of `text()` (see `text.ts`). The document
+ * What a document and its mode ask of `text()` (see `text/index.ts`). The document
  * reaches it through the definitions `text()` makes (`textEngines`), so that
  * only documents with texts bundle it. The mode applies the rows of letters
- * with it (see `applyRows` in `ordered.ts`).
+ * with it (see `applyRows` in `modes/ordered/index.ts`).
  */
 export type TextEngine = {
   /** What `node.state[key]` gives for a text key. */
@@ -190,7 +190,7 @@ export type TextEngine = {
   detach(node: DocNode, keys: string[], inverse?: OrderedOperation[]): void;
   /**
    * Applies a row of letters of another replica, as `ordered()` does (see
-   * `orderedLetters.ts`): here, so that an app without texts leaves that code
+   * `modes/ordered/letters.ts`): here, so that an app without texts leaves that code
    * out of its bundle.
    */
   applyLetters(

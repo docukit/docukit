@@ -18,9 +18,9 @@ export {
 } from "../types.js";
 export { defineNode } from "../utils.js";
 export { boolean, number, string, defineState } from "../stateDefinitions.js";
-export { text } from "../text.js";
-export type { TextMethods } from "../textMethods.js";
-export { ordered } from "../ordered.js";
-export type { Mode } from "../mode.js";
+export { text } from "../text/index.js";
+export type { TextMethods } from "../text/methods.js";
+export { ordered } from "../modes/ordered/index.js";
+export type { Mode } from "../modes/mode.js";
 export type { Operations } from "../operations.js";
 export type { UndoHistory } from "../undoManager.js";

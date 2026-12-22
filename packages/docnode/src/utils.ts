@@ -8,9 +8,9 @@ import type {
 } from "./types.js";
 
 /**
- * The engine of each definition `text()` made (see `text.ts`): a document
- * reaches texts only through it, so that `text.ts` is bundled only with
- * `text()`.
+ * The engine of each definition `text()` made (see `text/index.ts`): a
+ * document reaches texts only through it, so that their code is bundled only
+ * with `text()`.
  */
 export const textEngines = new WeakMap<StateDefinition, TextEngine>();
 

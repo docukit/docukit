@@ -1,9 +1,9 @@
-import type { Doc } from "./main.js";
+import type { Doc } from "../main.js";
 import type {
   DraftOperations,
   Operations,
   OrderedOperation,
-} from "./operations.js";
+} from "../operations.js";
 
 /**
  * How the operations of a mode travel and are applied (see `Mode`). The rest

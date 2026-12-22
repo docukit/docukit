@@ -1,12 +1,11 @@
-import type { Doc, DocNode } from "./main.js";
-import type { InsertLetters, TextRef } from "./operations.js";
-import type { StateDefinition, TextEngine } from "./types.js";
-import { MAX_CLOCK, clockAt, numberToBase64 } from "./idGenerator.js";
-import { MAX_STORED_NODES, readIdColumns } from "./columns.js";
-import { addMovedInto, isAllNew } from "./operations.js";
-import { textEngines } from "./utils.js";
-import { TextTree, type Leaf } from "./textTree.js";
-import { applyLetters } from "./orderedLetters.js";
+import type { Doc, DocNode } from "../../main.js";
+import type { InsertLetters, TextRef } from "../../operations.js";
+import type { TextEngine } from "../../types.js";
+import { MAX_CLOCK, clockAt, numberToBase64 } from "../../idGenerator.js";
+import { MAX_STORED_NODES, readIdColumns } from "../../columns.js";
+import { addMovedInto, isAllNew } from "../../operations.js";
+import { TextTree, type Leaf } from "../../text/tree.js";
+import { applyLetters } from "./letters.js";
 import {
   TextMethods,
   invalidLetters,
@@ -16,13 +15,13 @@ import {
   type Splice,
   type TextDelta,
   type TextParts,
-} from "./textMethods.js";
+} from "../../text/methods.js";
 
-// `text()`: a string whose letters have ids, so that an edit of one replica
-// lands in the same place on the others. The server orders the edits (Base
-// mode): there are no tombstones, and a letter that is deleted is gone.
-// What `node.state[key]` gives for it, the same in both modes, is in
-// `textMethods.ts`.
+// The texts of `ordered()` (see `text()` in `text/index.ts`): a string whose
+// letters have ids, so that an edit of one replica lands in the same place on
+// the others. The server orders the edits: there are no tombstones, and a
+// letter that is deleted is gone. What `node.state[key]` gives for it, the
+// same in both modes, is in `text/methods.ts`.
 //
 // - A letter's id is `session.clock`, like a node's: nodes and letters take
 //   the clock of the document's session (`NodeIds.take`).
@@ -39,7 +38,7 @@ import {
 //   from deleting nodes (`1`): a custom node id can be the id of a letter, so
 //   each row says which one it names. An undo puts letters back with their
 //   own ids. `ordered()` applies the rows of other replicas with
-//   `engine.applyLetters` (see `orderedLetters.ts`): that is what a mode
+//   `engine.applyLetters` (see `letters.ts`): that is what a mode
 //   without a server does otherwise.
 // - Moving letters (`moveTo`, for Enter and for Backspace at the start of a
 //   paragraph, see `MoveLetters`) is apart from moving nodes (`2`) for the
@@ -49,30 +48,6 @@ import {
 //   settle (the server orders them), no other place is kept for it.
 // - A stored document keeps a text as its string, in `values`, and the id
 //   runs of its letters in the `letters` column (see `engine.lettersWriter`).
-
-/**
- * A text: a string whose letters have ids. Each node and key gets its own
- * text the first time it is edited (see `stateOf`).
- */
-export function text(): StateDefinition<string, string, TextMethods> {
-  const definition: StateDefinition<string, string, TextMethods> = {
-    // A stored document keeps a text as its string, and the ids of its
-    // letters in another column (see `engine.lettersReader`).
-    fromJSON: (json) => (typeof json === "string" ? json : ""),
-    toJSON: (value: string | TextState) =>
-      typeof value === "string" ? value : textOf(value),
-  };
-  textEngines.set(definition, engine);
-  return definition;
-}
-
-/**
- * Whether `text()` made `definition`.
- *
- * @internal Exported as `_INTERNAL_isText` for `@docukit/compat`.
- */
-export const isText = (definition: StateDefinition) =>
-  textEngines.has(definition);
 
 /** Letters of one session with consecutive clocks, the first at `c`. */
 export class Run {
@@ -211,7 +186,7 @@ export class Letters {
 export const lettersOf = (doc: Doc) => (doc["_letters"] ??= Letters.of(doc));
 
 /** The string of a text. */
-function textOf(state: TextState) {
+export function textOf(state: TextState) {
   if (state.cached !== undefined) return state.cached;
   let text = "";
   for (const run of state.tree.runs()) text += run.text;
@@ -662,7 +637,7 @@ const parts: TextParts<TextState> = {
 };
 
 /** What `doc` and its mode ask of texts (see `TextEngine`). */
-const engine: TextEngine = {
+export const engine: TextEngine = {
   methods: (node, key) => new TextMethods(node, key, parts),
 
   applyLetters,

@@ -1,9 +1,9 @@
-import type { DocNode } from "./main.js";
-import { withTransaction } from "./utils.js";
+import type { DocNode } from "../main.js";
+import { withTransaction } from "../utils.js";
 
 // What `node.state[key]` gives for a `text()` key, the same in every mode.
 // What depends on how a mode keeps its letters, its `TextParts`, comes from
-// the mode: `text.ts` for `ordered()`.
+// the mode: `modes/ordered/text.ts` for `ordered()`.
 
 /**
  * The change of a text in a transaction, as Quill's `Delta` (Yjs and Loro

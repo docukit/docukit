@@ -1,7 +1,7 @@
-import type { Doc, DocNode } from "./main.js";
-import { Mode, type ModeEngine } from "./mode.js";
-import type { OrderedOperation } from "./operations.js";
-import { decodeOperations, encodeOperations } from "./wire.js";
+import type { Doc, DocNode } from "../../main.js";
+import { Mode, type ModeEngine } from "../mode.js";
+import type { OrderedOperation } from "../../operations.js";
+import { decodeOperations, encodeOperations } from "../../wire.js";
 
 /**
  * The nodes from `startId` to `endId` (`0`: `startId` alone), if the last one
@@ -115,7 +115,7 @@ function applyRows(doc: Doc, ordered: readonly OrderedOperation[]) {
       case 4:
       case 5:
       case 6:
-        // With `text()` only: see `orderedLetters.ts`.
+        // With `text()` only: see `letters.ts`.
         text?.applyLetters(doc, operation);
         break;
     }

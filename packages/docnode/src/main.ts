@@ -51,9 +51,9 @@ import {
   ulid,
 } from "./idGenerator.js";
 import { UndoManager } from "./undoManager.js";
-import type { Letters } from "./text.js";
-import type { Splice } from "./textMethods.js";
-import type { ModeEngine } from "./mode.js";
+import type { Letters } from "./modes/ordered/text.js";
+import type { Splice } from "./text/methods.js";
+import type { ModeEngine } from "./modes/mode.js";
 
 /** Where a node keeps its document (see `DocNode.doc`). */
 const DOC: unique symbol = Symbol("doc");
@@ -691,7 +691,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
   /**
    * Each value that is not the default, as JSON (see `ops.stateKeyToJson`).
    * Without `withText`, it leaves out the texts: operations insert their
-   * letters instead (see `text.ts`).
+   * letters instead (see `modes/ordered/text.ts`).
    */
   private _stateJson(withText = true): Record<string, Json> {
     const jsonState: Record<string, Json> = {};
@@ -754,9 +754,9 @@ export class Doc {
   protected _idGen: NodeIdGenerator;
   /** What texts need, if a registered node has a `text()` key. */
   protected _textEngine: TextEngine | undefined;
-  /** The letters of the texts by id, made when needed (see `text.ts`). */
+  /** The letters of the texts by id, made when needed (see `modes/ordered/text.ts`). */
   protected _letters: Letters | undefined;
-  /** The changes of each text in the transaction (see `text.ts`). */
+  /** The changes of each text in the transaction (see `modes/ordered/text.ts`). */
   protected _textChanges: Map<DocNode, Map<string, Splice[]>> | undefined;
   /** The new nodes that others were moved into (see `addMovedInto`). */
   protected _movedInto: Set<DocNode> | undefined;

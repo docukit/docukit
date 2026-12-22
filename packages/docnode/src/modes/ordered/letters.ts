@@ -1,10 +1,10 @@
-import type { Doc } from "./main.js";
+import type { Doc } from "../../main.js";
 import type {
   DeleteLetters,
   InsertLetters,
   MoveLetters,
   TextRef,
-} from "./operations.js";
+} from "../../operations.js";
 import {
   deleteLetters,
   indexOf,
@@ -15,11 +15,11 @@ import {
   type Run,
   type TextState,
 } from "./text.js";
-import { numberToBase64 } from "./idGenerator.js";
+import { numberToBase64 } from "../../idGenerator.js";
 
 // How `ordered()` applies the rows of letters (`4`, `5`, `6`) of other
 // replicas: where they land when their neighbours are gone, and THE RANGE
-// RULE (see `applyRows` in `ordered.ts`). Only `text.ts` imports it, so an
+// RULE (see `applyRows` in `index.ts`). Only `text.ts` imports it, so an
 // app without texts leaves it out of its bundle. The rest of the letter code
 // is the same in every mode, and stays in `text.ts`.
 
@@ -116,7 +116,7 @@ function insertMissing(
 /**
  * The letters from `start` to `end`, both included, if they are in the same
  * text, in that order. Else there is no such range, and the operation does
- * nothing: THE RANGE RULE (see `applyRows` in `ordered.ts`).
+ * nothing: THE RANGE RULE (see `applyRows` in `index.ts`).
  */
 function rangeBetween(
   start: LetterPlace | undefined,
