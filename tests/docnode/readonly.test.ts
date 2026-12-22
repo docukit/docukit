@@ -32,14 +32,29 @@ describe("accessors & getters", () => {
 
     test("id generator", () => {
       const doc = new Doc({ type: "root", extensions: [{ nodes: [Text] }] });
-      const ids = Array.from({ length: 64 ** 2 + 1 }, () => nextNodeId(doc));
+      const ids = Array.from({ length: 64 ** 3 + 1 }, () => nextNodeId(doc));
       const session = ids[0]!.split(".")[0]!;
       expect(session).toMatch(/^[\w-]{9}$/);
       expect(ids.every((id) => id.startsWith(`${session}.`))).toBe(true);
-      expect(ids[0]).toBe(`${session}.-`);
-      expect(ids[1]).toBe(`${session}.0`);
-      expect(ids[64]).toBe(`${session}.0-`);
-      expect(ids[64 ** 2]).toBe(`${session}.0--`);
+      // How many ids the session made, and the clock of the next one: it
+      // counts in base64 with the sorted alphabet "-0…9A…Z_a…z".
+      const clocks = [
+        [0, "-"],
+        [1, "0"],
+        [10, "9"],
+        [11, "A"],
+        [36, "Z"],
+        [37, "_"],
+        [38, "a"],
+        [63, "z"],
+        [64, "0-"],
+        [64 ** 2 - 1, "zz"],
+        [64 ** 2, "0--"],
+        [64 ** 3 - 1, "zzz"],
+        [64 ** 3, "0---"],
+      ] as const;
+      for (const [made, clock] of clocks)
+        expect(ids[made]).toBe(`${session}.${clock}`);
     });
 
     test("custom nodeIdGenerator without extractTime uses generate for all nodes", () => {
