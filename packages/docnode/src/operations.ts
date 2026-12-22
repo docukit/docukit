@@ -426,6 +426,8 @@ const normalize = (doc: Doc) => {
  * are made only when someone listens, not in every transaction.
  */
 const changeEvent = (doc: Doc): ChangeEvent => {
+  // The mode, not `doc`: an event that is kept does not keep the document.
+  const mode = doc["_mode"];
   const operations = doc["_operations"];
   const inverseOperations = doc["_inverseOperations"];
   let encoded: Operations | undefined;
@@ -436,10 +438,10 @@ const changeEvent = (doc: Doc): ChangeEvent => {
   // document inserts all its nodes.
   return {
     get operations() {
-      return (encoded ??= doc["_mode"].encode(operations));
+      return (encoded ??= mode.encode(operations));
     },
     get inverseOperations() {
-      return (inverseEncoded ??= doc["_mode"].encode(inverseOperations));
+      return (inverseEncoded ??= mode.encode(inverseOperations));
     },
     diff: doc["_diff"],
     flags: doc["_transactionFlags"],
