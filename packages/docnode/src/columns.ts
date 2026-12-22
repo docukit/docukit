@@ -66,16 +66,28 @@ function reserve(count: number) {
   bytes = more;
 }
 
+/**
+ * The largest number that `put` writes with operations on bits: 2^30 - 1, as
+ * a literal, which a bundler drops where `put` is not used.
+ */
+const MAX_SMALL = 0x3fffffff;
+
 /** Writes `value`, not negative (already zigzag), as digits. */
 function put(value: number) {
   reserve(11);
-  // Not `& 31` and `>>> 5`: a clock can take more than 32 bits.
-  while (value >= 32) {
+  // Not on bits: a clock can take more than 32 bits.
+  while (value > MAX_SMALL) {
     const digit = value % 32;
     bytes[length++] = CODES[32 + digit]!;
     value = (value - digit) / 32;
   }
-  bytes[length++] = CODES[value]!;
+  // On bits: twice as fast for a long column.
+  let rest = value | 0;
+  while (rest > 31) {
+    bytes[length++] = CODES[32 | (rest & 31)]!;
+    rest >>>= 5;
+  }
+  bytes[length++] = CODES[rest]!;
 }
 
 /** The column written, as text. */
@@ -153,6 +165,8 @@ export function writeIdColumns(runs: readonly number[]) {
 /**
  * The numbers of `writeColumn`, at most `max`: it throws before a repeat
  * goes past it, so a column of a few characters cannot fill the memory.
+ *
+ * @internal `@docukit/compat` reads the sessions of 0.5 with it.
  */
 export function readColumn(column: unknown, max: number) {
   if (typeof column !== "string") throw invalid();
@@ -257,123 +271,35 @@ export function readIdColumns(text: unknown, max: number) {
 /**
  * The sessions of a stored document, as one string: first the column of
  * their lengths (see `writeColumn`), where most sessions take one repeat
- * since they have the same length, then a comma. Then, like the front coding
- * of sorted keys in an index, each session says how many characters it
- * shares with the one before, without zigzag, then the ones it adds:
- * sessions of `NodeIds` made close in time share their first characters.
+ * since they have the same length, then a dot, then the sessions one after
+ * the other. A session is random (see `NodeIds`), so two of them share
+ * nothing worth writing once. The dot is not a digit of the column: a
+ * document of 0.5, which wrote a comma there, does not load.
  */
 export function writeSessions(sessions: readonly string[]) {
   if (sessions.length === 0) return "";
-  for (let at = 0; at < sessions.length; ) {
-    const value = sessions[at]!.length;
-    let end = at + 1;
-    while (end < sessions.length && sessions[end]!.length === value) end++;
-    put(2 * value);
-    if (end > at + 1) put(2 * (end - at - 1) - 1);
-    at = end;
-  }
-  reserve(1);
-  bytes[length++] = COMMA;
-  let previous = "";
-  /** The characters the last session shared with the one before it. */
-  let prefix = "";
-  for (const session of sessions) {
-    // Sessions made close in time share the same first characters: a
-    // native `startsWith` checks those, and the loop only the rest.
-    let shared = 0;
-    if (prefix !== "" && session.startsWith(prefix)) shared = prefix.length;
-    while (
-      shared < session.length &&
-      shared < previous.length &&
-      session.charCodeAt(shared) === previous.charCodeAt(shared)
-    )
-      shared++;
-    if (shared !== prefix.length) prefix = session.slice(0, shared);
-    // Most sessions share fewer than 32: one digit (see `readVarint`).
-    reserve(session.length + 2);
-    if (shared < 32) bytes[length++] = CODES[shared]!;
-    else put(shared);
-    for (let at = shared; at < session.length; at++) {
-      const code = session.charCodeAt(at);
-      // Not one byte: the sessions are written as text instead.
-      if (code >= 128) {
-        length = 0;
-        return sessionsAsText(sessions);
-      }
-      bytes[length++] = code;
-    }
-    previous = session;
-  }
-  return written();
-}
-
-const COMMA = ",".charCodeAt(0);
-
-/** `writeSessions` of sessions with a character that is not ASCII. */
-function sessionsAsText(sessions: readonly string[]) {
-  // Parts joined once, not added one by one (see `writeIdColumns`).
-  const parts = [writeColumn(sessions.map((session) => session.length)), ","];
-  let previous = "";
-  for (const session of sessions) {
-    let shared = 0;
-    while (
-      shared < session.length &&
-      shared < previous.length &&
-      session.charCodeAt(shared) === previous.charCodeAt(shared)
-    )
-      shared++;
-    put(shared);
-    parts.push(written(), session.slice(shared));
-    previous = session;
-  }
-  return parts.join("");
+  const lengths = writeColumn(sessions.map((session) => session.length));
+  return `${lengths}.${sessions.join("")}`;
 }
 
 /** The sessions of `writeSessions`, or `undefined` if the text is not valid. */
 export function readSessions(text: unknown) {
   if (typeof text !== "string") return undefined;
   if (text === "") return [];
-  const comma = text.indexOf(",");
-  if (comma < 1) return undefined;
-  // Each session takes at least one character after the comma.
-  const lengths = readColumn(text.slice(0, comma), text.length - comma - 1);
+  const dot = text.indexOf(".");
+  if (dot < 1) return undefined;
+  // Each session takes at least one character after the dot. One more: an
+  // empty session throws as a session that is not valid.
+  const lengths = readColumn(text.slice(0, dot), text.length - dot);
   const sessions: string[] = [];
-  let previous = "";
-  let at = comma + 1;
+  let at = dot + 1;
   for (const total of lengths) {
-    const shared = readVarint(text, at);
-    at = nextAt;
-    if (shared < 0 || shared > previous.length || shared > total)
-      return undefined;
-    const end = at + total - shared;
+    const end = at + total;
     if (end > text.length) return undefined;
-    previous = previous.slice(0, shared) + text.slice(at, end);
+    sessions.push(text.slice(at, end));
     at = end;
-    sessions.push(previous);
   }
   return at === text.length ? sessions : undefined;
 }
 
-/** Where `readVarint` stopped. */
-let nextAt = 0;
-
-/**
- * The non-negative varint of `text` at `at`, or -1 if there is none: the
- * characters a session shares, which `writeSessions` writes with at most 2
- * digits.
- */
-function readVarint(text: string, at: number) {
-  let value = 0;
-  for (let scale = 1; scale <= 32; scale *= 32) {
-    const code = text.charCodeAt(at++);
-    const digit = code < 128 ? DIGITS[code]! : -1;
-    if (digit < 0) break;
-    if (digit < 32) {
-      nextAt = at;
-      return value + digit * scale;
-    }
-    value += (digit - 32) * scale;
-  }
-  nextAt = at;
-  return -1;
-}
+const COMMA = ",".charCodeAt(0);

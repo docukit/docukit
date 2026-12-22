@@ -5,10 +5,12 @@ import {
   number,
   string,
   type DocConfig,
+  type JsonDoc,
   type Operations,
 } from "@docukit/docnode";
 import {
   fromLegacyJson,
+  fromV05Json,
   upgradeOperations,
   type LegacyJsonDoc,
 } from "@docukit/compat/docnode";
@@ -32,6 +34,7 @@ import {
   textNoteConfig,
   treeOf,
   type OldOperations,
+  v05Document,
 } from "./utils.js";
 
 const ROOT_ID = "01kc52hq510g6y44jhq0wqrjb3";
@@ -417,5 +420,78 @@ describe("upgradeOperations", () => {
   ])("a key that every object has, from %s, throws", (_, load) => {
     expect(load).toThrowError("is a key that every object has");
     expect(Object.prototype).not.toHaveProperty("value");
+  });
+});
+
+describe("fromV05Json", () => {
+  test("a document of DocNode 0.5.1 loads with the same ids, tree and values", () => {
+    const { id, json, tree } = v05Document();
+    const load = (stored: JsonDoc) => {
+      const doc = Doc.fromJSON({ ...textNoteConfig, id }, stored);
+      doc.forceCommit();
+      return doc;
+    };
+    expect(() => load(json)).toThrowError(
+      "Invalid stored document: it has a session that is not valid.",
+    );
+    const doc = load(fromV05Json(json));
+    expect(treeOf(doc.root)).toStrictEqual(tree);
+    // Saved again, the document is of the current version: converted again,
+    // it stays the same, so a migration can run twice or on each load.
+    const saved = doc.toJSON();
+    expect(load(saved).toJSON()).toStrictEqual(saved);
+    expect(fromV05Json(saved)).toBe(saved);
+  });
+
+  const long = ["s".repeat(40) + "a", "s".repeat(40) + "b"];
+  test.each([
+    // Lengths 3 and 1 more of it; 0 shared, "abc"; 2 shared, "d".
+    ["50,-abc1d", "50.abcabd"],
+    // The ones of `v05Document`.
+    ["70,--d1A1eZ", "70.-d1A-deZ"],
+    // 40 shared characters take 2 digits ("c0").
+    [`m10,-${long[0]}c0b`, `m10.${long.join("")}`],
+    ["30,-éa0b", "30.éaéb"],
+    // A session with a dot, after the comma: "a." and "ab".
+    ["30,-a.0b", "30.a.ab"],
+    // Only ids of a custom generator: no sessions.
+    ["", ""],
+  ])("the sessions %j of 0.5 are %j", (sessions, converted) => {
+    const { json } = v05Document();
+    Reflect.set(json, 7, sessions);
+    expect(fromV05Json(json)[7]).toBe(converted);
+  });
+
+  test.each([
+    "50.abcabd",
+    // Sessions with a comma, after the dot: "a," and "b,".
+    "30.a,b,",
+  ])("a document whose sessions %j are of 0.6 stays the same", (sessions) => {
+    const { json } = v05Document();
+    Reflect.set(json, 7, sessions);
+    expect(fromV05Json(json)).toBe(json);
+  });
+
+  test("a document without nodes stays the same", () => {
+    const empty: JsonDoc = ["root", {}];
+    expect(fromV05Json(empty)).toBe(empty);
+  });
+
+  test.each([
+    // A shared count of 3 digits, more shared characters than the session
+    // before has, more characters than the text has, or text after them.
+    "1,zzzs",
+    "1,0s",
+    "3,-s",
+    "1,-st",
+    // No comma, or a second session without its shared count.
+    "1-s",
+    "50,-abc",
+  ])("sessions %j that are not of 0.5 throw", (sessions) => {
+    const { json } = v05Document();
+    Reflect.set(json, 7, sessions);
+    expect(() => fromV05Json(json)).toThrowError(
+      "The document's sessions are not the ones of DocNode 0.5.",
+    );
   });
 });

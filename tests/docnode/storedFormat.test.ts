@@ -1090,10 +1090,10 @@ describe("reading a stored document", () => {
     ]);
   });
 
-  test("sessions are one string: each says what it shares with the one before", () => {
+  test("sessions are one string: their lengths, a dot, then each session", () => {
     const json = twoNodesWithIds(["abc", "abd"], [0, 0, 1, 1, 0, 1]);
-    // Lengths 3 and 1 more of it; 0 shared, "abc"; 2 shared, "d".
-    expect(json[7]).toBe("50,-abc1d");
+    // Lengths 3 and 1 more of it; then "abc" and "abd", whole.
+    expect(json[7]).toBe("50.abcabd");
     const doc = Doc.fromJSON(withId(config), json);
     expect([doc.root.first!.id, doc.root.last!.id]).toStrictEqual([
       "abc.-",
@@ -1101,19 +1101,12 @@ describe("reading a stored document", () => {
     ]);
   });
 
-  test("a session that shares 32 characters or more takes 2 digits for them", () => {
-    const sessions = ["s".repeat(40) + "a", "s".repeat(40) + "b"];
-    const doc = Doc.fromJSON(
-      withId(config),
-      twoNodesWithIds(sessions, [0, 0, 1, 1, 0, 1]),
+  test("a document of 0.5, whose sessions say what they share, does not load", () => {
+    const json = twoNodesWithIds(["abc", "abd"], [0, 0, 1, 1, 0, 1]);
+    Reflect.set(json, 7, "50,-abc1d");
+    expect(() => Doc.fromJSON(withId(config), json)).toThrowError(
+      "Invalid stored document: it has a session that is not valid.",
     );
-    doc.forceCommit();
-    const json = doc.toJSON();
-    // Lengths 41 (82: "m1") and 1 more of it ("0"); 0 shared, then 40
-    // ("c0").
-    expect(json[7]).toBe(`m10,-${sessions[0]}c0b`);
-    expect(readable(json)[7]).toStrictEqual(sessions);
-    expect(loadAndSave(doc)).toStrictEqual(json);
   });
 
   test("long columns are written and read back", () => {
@@ -1150,9 +1143,9 @@ describe("reading a stored document", () => {
       twoNodesWithIds([], ["éa.-", "éb.-"]),
     );
     doc.forceCommit();
-    // Lengths 2 and 1 more of it; 0 shared, "éa"; 1 shared, "b".
+    // Lengths 2 and 1 more of it; then "éa" and "éb".
     expect(readable(doc.toJSON())[7]).toStrictEqual(["éa", "éb"]);
-    expect(doc.toJSON()[7]).toBe("30,-éa0b");
+    expect(doc.toJSON()[7]).toBe("30.éaéb");
     expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
   });
 
@@ -1160,25 +1153,18 @@ describe("reading a stored document", () => {
   test.each([
     // Not a string: what `JSON.parse` of a stored document could return.
     [5, invalidSession],
-    // No comma after the lengths, or no lengths before it.
+    // No dot after the lengths, or no lengths before it.
     ["-s", invalidSession],
-    [",-s", invalidSession],
+    [".s", invalidSession],
     // Lengths that are not a column.
-    ["!,-s", "it has a column that is not valid."],
+    ["!.s", "it has a column that is not valid."],
     // More lengths than sessions the text can hold: 1, and 9 more of it.
-    ["1G,-s", "a column has more than 2 numbers."],
-    // A shared length that is not a number, or of more than 2 digits: no
-    // session has more than 64 characters.
-    ["1,!", invalidSession],
-    ["1,é", invalidSession],
-    ["1,zzz", invalidSession],
-    // More shared characters than the session before has, or than the
-    // session has (lengths 2 and 1).
-    ["1,0s", invalidSession],
-    ["31,-st1", invalidSession],
+    ["1G.s", "a column has more than 2 numbers."],
+    // A session of no characters.
+    ["-.", invalidSession],
     // More characters than the text has, or text after the last session.
-    ["3,-s", invalidSession],
-    ["1,-st", invalidSession],
+    ["3.s", invalidSession],
+    ["1.st", invalidSession],
   ])("sessions %j that are not valid throw", (sessions, message) => {
     const json = twoNodesWithIds(["s"], [0, 0, 2]);
     Reflect.set(json, 7, sessions);

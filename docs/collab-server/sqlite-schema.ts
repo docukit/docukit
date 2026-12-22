@@ -12,8 +12,8 @@ import {
  * Its documents are demos that expire anyway, so they are not migrated.
  */
 export const TABLES = {
-  documents: "documents_v2",
-  operations: "operations_v2",
+  documents: "documents_v3",
+  operations: "operations_v3",
 };
 
 export const documents = sqliteTable(

@@ -5,7 +5,7 @@
  * data of two versions never mixes. For migration policies, see
  * https://github.com/docukit/docukit/pull/81
  */
-export const VERSION = 3;
+export const VERSION = 4;
 
 /** The server's rejection message for a client of another version. */
 export const VERSION_MISMATCH = "Version mismatch";

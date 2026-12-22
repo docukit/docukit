@@ -341,25 +341,11 @@ export const readSignedColumn = (text: string) => {
   return numbers;
 };
 
-/**
- * The column of the sessions' lengths and a comma, then each session: how
- * many characters it shares with the one before, and the ones it adds.
- */
-export const sessionsColumn = (sessions: string[]) => {
-  if (sessions.length === 0) return "";
-  let previous = "";
-  const text = sessions
-    .map((session) => {
-      let shared = 0;
-      while (shared < session.length && session[shared] === previous[shared])
-        shared++;
-      previous = session;
-      // Without zigzag: a non-negative number.
-      return plainVarint(shared) + session.slice(shared);
-    })
-    .join("");
-  return `${column(sessions.map((session) => session.length))},${text}`;
-};
+/** The column of the sessions' lengths and a dot, then the sessions. */
+export const sessionsColumn = (sessions: string[]) =>
+  sessions.length === 0
+    ? ""
+    : `${column(sessions.map((session) => session.length))}.${sessions.join("")}`;
 
 /** Runs of a session, a clock and a length each, as three columns "a,b,c". */
 export const idColumns = (runs: number[]) =>
@@ -405,14 +391,11 @@ export function readable(json: JsonDoc): ReadableDoc {
   const [, , , , , , , sessionsText, idColumns, ints, custom = [], letters] =
     json;
   const sessions: string[] = [];
-  const comma = sessionsText.indexOf(",");
-  let at = comma + 1;
-  for (const total of readColumn(sessionsText.slice(0, Math.max(comma, 0)))) {
-    const { value: shared, next: textAt } = digits(sessionsText, at);
-    at = textAt + total - shared;
-    sessions.push(
-      (sessions.at(-1) ?? "").slice(0, shared) + sessionsText.slice(textAt, at),
-    );
+  const dot = sessionsText.indexOf(".");
+  let at = dot + 1;
+  for (const total of readColumn(sessionsText.slice(0, Math.max(dot, 0)))) {
+    sessions.push(sessionsText.slice(at, at + total));
+    at += total;
   }
   const [runSessions, runClocks, runLengths] = idColumns
     .split(",")
