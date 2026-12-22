@@ -96,6 +96,8 @@ const configs = {
     nodeIdGenerator: {
       generate: ulid,
       validate: (s: string) => s.length === 26,
+      // A ULID for every node; versions before it ignore the key.
+      allNodes: true,
     },
   }),
   explorer: () => ({
