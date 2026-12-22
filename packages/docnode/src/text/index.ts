@@ -1,6 +1,7 @@
 import type { StateDefinition } from "../types.js";
 import { textEngines } from "../utils.js";
-import { engine, textOf, type TextState } from "../modes/ordered/text.js";
+import { engine, type TextState } from "../modes/ordered/text.js";
+import { textOf } from "./runs.js";
 import type { TextMethods } from "./methods.js";
 
 /**

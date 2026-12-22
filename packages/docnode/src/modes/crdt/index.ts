@@ -37,11 +37,12 @@ import {
   crdtTexts,
   deleteRow,
   insertRow,
-  type Letters,
+  type Run,
   type TextLinks,
   type TextState,
 } from "./text.js";
 import { decodeCrdtOperations, encodeCrdtOperations } from "./wire.js";
+import type { Letters } from "../../text/runs.js";
 import type { CrdtDraft, CrdtOperation } from "./types.js";
 
 // `crdt()`: documents that sync without a central order. Every replica
@@ -89,7 +90,7 @@ export class CrdtDoc {
   /** The links of the nodes (see `nodes.ts`). */
   readonly links: NodeLinks;
   /** The letters of the texts by id, made when needed (see `text.ts`). */
-  letters: Letters | undefined;
+  letters: Letters<Run> | undefined;
   /** The texts of deleted nodes (see `hiddenIn` in `hidden.ts`). */
   hiddenTexts: Map<string, TextState> | undefined;
   /** Whether the transaction changed one of `hiddenTexts`. */

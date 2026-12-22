@@ -51,7 +51,8 @@ import {
   ulid,
 } from "./idGenerator.js";
 import { UndoManager } from "./undoManager.js";
-import type { Letters } from "./modes/ordered/text.js";
+import type { Run } from "./modes/ordered/text.js";
+import type { Letters } from "./text/runs.js";
 import type { Splice } from "./text/methods.js";
 import type { ModeEngine } from "./modes/mode.js";
 import type { CrdtDoc } from "./modes/crdt/index.js";
@@ -765,7 +766,7 @@ export class Doc {
   /** What texts need, if a registered node has a `text()` key. */
   protected _textEngine: TextEngine | undefined;
   /** The letters of the texts by id, made when needed (see `modes/ordered/text.ts`). */
-  protected _letters: Letters | undefined;
+  protected _letters: Letters<Run> | undefined;
   /** The changes of each text in the transaction (see `modes/ordered/text.ts`). */
   protected _textChanges: Map<DocNode, Map<string, Splice[]>> | undefined;
   /** The new nodes that others were moved into (see `addMovedInto`). */

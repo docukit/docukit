@@ -1,16 +1,24 @@
 import type { Doc, DocNode } from "../../main.js";
 import type { InsertLetters, TextRef } from "../../operations.js";
 import type { TextEngine } from "../../types.js";
-import { MAX_CLOCK, clockAt, numberToBase64 } from "../../idGenerator.js";
+import { MAX_CLOCK, clockAt } from "../../idGenerator.js";
 import { MAX_STORED_NODES, readIdColumns } from "../../columns.js";
 import { addMovedInto, isAllNew } from "../../operations.js";
 import { TextTree, type Leaf } from "../../text/tree.js";
 import { applyLetters } from "./letters.js";
 import {
+  Letters,
+  codeAt,
+  idOf,
+  letterAt,
+  seek,
+  startOf,
+  textOf,
+} from "../../text/runs.js";
+import {
   TextMethods,
   invalidLetters,
   isAttached,
-  lowerBound,
   valueAt,
   type Splice,
   type TextDelta,
@@ -94,104 +102,12 @@ export class TextState {
   }
 }
 
-/**
- * The runs of the document's texts by session, each sorted by clock, to find
- * the letter of an id (like Yjs's `findIndexSS`). It has the texts of the
- * nodes in the document only.
- */
-export class Letters {
-  private readonly _sessions = new Map<number, Run[]>();
-  /** The run `find` found last. */
-  private _last: Run | undefined;
-
-  /** Adds a run whose letters are not here yet. */
-  add(run: Run) {
-    let runs = this._sessions.get(run.s);
-    if (!runs) this._sessions.set(run.s, (runs = []));
-    // A run of a new letter comes after the others of its session.
-    if (runs.length === 0 || runs[runs.length - 1]!.c < run.c) runs.push(run);
-    else runs.splice(lowerBound(runs, run.c), 0, run);
-  }
-
-  remove(run: Run) {
-    const runs = this._sessions.get(run.s)!;
-    runs.splice(lowerBound(runs, run.c), 1);
-    if (this._last === run) this._last = undefined;
-  }
-
-  /** The run that has the letter at clock `c` of session `s`. */
-  find(s: number, c: number) {
-    const last = this._last;
-    if (last?.s === s && c >= last.c && c < last.c + last.text.length)
-      return last;
-    const runs = this._sessions.get(s);
-    if (!runs) return undefined;
-    let low = 0;
-    let high = runs.length - 1;
-    while (low < high) {
-      const mid = (low + high + 1) >> 1;
-      if (runs[mid]!.c <= c) low = mid;
-      else high = mid - 1;
-    }
-    const run = runs[low];
-    if (!run || c < run.c || c >= run.c + run.text.length) return undefined;
-    this._last = run;
-    return run;
-  }
-
-  /** The first run of session `s` with a letter at clock `c` or after it. */
-  from(s: number, c: number) {
-    // The run `find` or this found last, if it has that letter (as `find`).
-    const last = this._last;
-    if (last?.s === s && c >= last.c && c < last.c + last.text.length)
-      return last;
-    const runs = this._sessions.get(s);
-    if (!runs) return undefined;
-    let low = 0;
-    let high = runs.length;
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      const run = runs[mid]!;
-      if (run.c + run.text.length <= c) low = mid + 1;
-      else high = mid;
-    }
-    const run = runs[low];
-    if (run) this._last = run;
-    return run;
-  }
-
-  /** The letters of the texts of `doc`'s nodes. */
-  static of(doc: Doc) {
-    const letters = new Letters();
-    const sessions = letters._sessions;
-    for (const node of doc["_nodeMap"].values()) {
-      const keys = doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
-      if (!keys) continue;
-      for (const key of keys) {
-        const state = valueAt(node, key);
-        if (!(state instanceof TextState)) continue;
-        for (const run of state.tree.runs()) {
-          let runs = sessions.get(run.s);
-          if (!runs) sessions.set(run.s, (runs = []));
-          runs.push(run);
-        }
-      }
-    }
-    for (const runs of sessions.values()) runs.sort((a, b) => a.c - b.c);
-    return letters;
-  }
-}
+/** Whether a state value is a text of `ordered()`, not a string yet. */
+const isState = (value: unknown) => value instanceof TextState;
 
 /** The letters of `doc`, which it builds the first time (see `Letters`). */
-export const lettersOf = (doc: Doc) => (doc["_letters"] ??= Letters.of(doc));
-
-/** The string of a text. */
-export function textOf(state: TextState) {
-  if (state.cached !== undefined) return state.cached;
-  let text = "";
-  for (const run of state.tree.runs()) text += run.text;
-  return (state.cached = text);
-}
+export const lettersOf = (doc: Doc) =>
+  (doc["_letters"] ??= Letters.of(doc, isState));
 
 /**
  * The text of the node's key, which must be in the document or being
@@ -214,41 +130,6 @@ export function stateOf(node: DocNode, key: string) {
   }
   node["_values"]()[key] = state;
   return state;
-}
-
-/** The run with the letter at `index` of the text, which it sets as cursor. */
-function seek(state: TextState, index: number) {
-  const at = state.at;
-  if (at && index >= state.before && index < state.before + at.text.length)
-    return at;
-  const run = state.tree.find(index);
-  state.at = run;
-  state.before = state.tree.before;
-  return run;
-}
-
-/** How many letters of the text are before `run`, which it sets as cursor. */
-function startOf(state: TextState, run: Run) {
-  const before = state.tree.startOf(run);
-  state.at = run;
-  state.before = before;
-  return before;
-}
-
-/** The code unit of the letter at `index` of the text. */
-function codeAt(state: TextState, index: number) {
-  const run = seek(state, index);
-  return run.text.charCodeAt(index - state.before);
-}
-
-/** The id of the letter `offset` of a run. */
-const idOf = (doc: Doc, run: Run, offset: number) =>
-  `${doc["_nodeIds"]!.session(run.s)}.${numberToBase64(run.c + offset)}`;
-
-/** The id of the letter at `index` of the text. */
-function letterAt(state: TextState, index: number) {
-  const run = seek(state, index);
-  return idOf(state.node.doc, run, index - state.before);
 }
 
 /** The letter of `id` in a text of the document: its run and offset. */
@@ -625,7 +506,7 @@ export function moveLetters(
 
 /** What `TextMethods` asks of the texts of `ordered()`. */
 const parts: TextParts<TextState> = {
-  isState: (value) => value instanceof TextState,
+  isState,
   stateOf,
   textOf,
   codeAt,

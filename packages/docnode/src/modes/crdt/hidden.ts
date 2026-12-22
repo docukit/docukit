@@ -6,6 +6,7 @@ import type {
   LetterLink,
 } from "./types.js";
 import { addMovedInto } from "../../operations.js";
+import { seek, textOf } from "../../text/runs.js";
 import { follows } from "../../wire.js";
 import {
   Run,
@@ -27,12 +28,10 @@ import {
   recut,
   restoresOf,
   replace,
-  seek,
   setAside,
   split,
   textIn,
   textLinksOf,
-  textOf,
   valueOf,
   type Link,
 } from "./text.js";
