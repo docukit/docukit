@@ -166,15 +166,12 @@ export function BundleSizeFeature() {
             The compressed size of the library when included in your application
             bundle. Smaller bundles mean faster page loads and better
             performance on mobile devices. For DocNode: <code>Doc</code>, the
-            mode and <code>text()</code>, as an editor imports them, minified
-            with esbuild. Your app downloads only the mode it uses. Yjs on{" "}
-            <a
-              href="https://bundlejs.com/?q=yjs"
-              className="text-blue-600 hover:underline"
-            >
-              bundlejs
-            </a>
-            .
+            mode and <code>text()</code>, as an editor imports them. Your app
+            downloads only the mode it uses. For Yjs, the same parts:{" "}
+            <code>Doc</code>, <code>Text</code>, <code>XmlFragment</code>,{" "}
+            <code>XmlElement</code>, <code>UndoManager</code>,{" "}
+            <code>applyUpdate</code>, <code>encodeStateAsUpdate</code> and{" "}
+            <code>encodeStateVector</code>. Both minified with esbuild 0.27.
           </p>
         </div>
       }
