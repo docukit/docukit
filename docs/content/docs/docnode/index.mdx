@@ -23,7 +23,7 @@ import { GrowthChart } from "@/components/GrowthChart";
 ## What is DocNode
 
 DocNode is a highly performant type-safe document manager with atomic transactions and an undo manager.
-It supports Operational Transformation (OT) and in the future also a Conflict-free Replicated Data Type (CRDT) mode.
+It has two modes: `ordered()`, where a server puts the changes in one order, and `crdt()`, a Conflict-free Replicated Data Type (CRDT) for peer to peer.
 
 For the story behind DocNode and acknowledgements, see [About](/about).
 
@@ -34,7 +34,12 @@ For the story behind DocNode and acknowledgements, see [About](/about).
     <thead>
       <tr>
         <th>Feature</th>
-        <th>DocNode</th>
+        <th>
+          DocNode <code>ordered()</code>
+        </th>
+        <th>
+          DocNode <code>crdt()</code>
+        </th>
         <th>Yjs</th>
       </tr>
     </thead>
@@ -43,13 +48,15 @@ For the story behind DocNode and acknowledgements, see [About](/about).
         <td>
           <TypeFeature />
         </td>
-        <td>ID-based OT</td>
+        <td>Server-ordered</td>
+        <td>CRDT</td>
         <td>CRDT</td>
       </tr>
       <tr>
         <td>
           <SyncBackendFeature />
         </td>
+        <td>DocSync</td>
         <td>DocSync</td>
         <td>Hocuspocus, DocSync</td>
       </tr>
@@ -59,11 +66,13 @@ For the story behind DocNode and acknowledgements, see [About](/about).
         </td>
         <td>MIT</td>
         <td>MIT</td>
+        <td>MIT</td>
       </tr>
       <tr>
         <td>
           <TypesOfNodesFeature />
         </td>
+        <td>DocNode</td>
         <td>DocNode</td>
         <td>YMap, YArray, YText, YxmlFragment, YXmlElement, YXmlText</td>
       </tr>
@@ -72,12 +81,14 @@ For the story behind DocNode and acknowledgements, see [About](/about).
           <BundleSizeFeature />
         </td>
         <td>23.3 kb</td>
+        <td>44.2 kb</td>
         <td>28.8 kb</td>
       </tr>
       <tr>
         <td>
           <LexicalBundleSizeFeature />
         </td>
+        <td>10 kb</td>
         <td>10 kb</td>
         <td>13 kb (@lexical/yjs), 124 kb (@lexical/y)</td>
       </tr>
@@ -86,12 +97,14 @@ For the story behind DocNode and acknowledgements, see [About](/about).
           <TypeSafeSchemasFeature />
         </td>
         <td>✅</td>
+        <td>✅</td>
         <td>❌</td>
       </tr>
       <tr>
         <td>
           <MoveOperationFeature />
         </td>
+        <td>✅</td>
         <td>✅</td>
         <td>❌</td>
       </tr>
@@ -101,12 +114,14 @@ For the story behind DocNode and acknowledgements, see [About](/about).
         </td>
         <td>✅</td>
         <td>❌</td>
+        <td>❌</td>
       </tr>
       <tr>
         <td>
           <NoInsertsMetadataFeature />
         </td>
         <td>✅</td>
+        <td>❌</td>
         <td>❌</td>
       </tr>
       <tr>
@@ -115,11 +130,13 @@ For the story behind DocNode and acknowledgements, see [About](/about).
         </td>
         <td>❌</td>
         <td>✅</td>
+        <td>✅</td>
       </tr>
       <tr>
         <td>
           <SchemaNormalizationFeature />
         </td>
+        <td>✅</td>
         <td>✅</td>
         <td>❌</td>
       </tr>
@@ -128,12 +145,14 @@ For the story behind DocNode and acknowledgements, see [About](/about).
           <AutomaticBatchingFeature />
         </td>
         <td>✅</td>
+        <td>✅</td>
         <td>❌</td>
       </tr>
       <tr>
         <td>
           <NodeIDsPublicFeature />
         </td>
+        <td>✅</td>
         <td>✅</td>
         <td>❌</td>
       </tr>
@@ -145,21 +164,21 @@ For the story behind DocNode and acknowledgements, see [About](/about).
 
 CRDTs are made so that devices can sync with no server in between. With nobody in charge, a device can never be sure that all the others have heard about a deletion. So the document keeps a mark of what was deleted, called a _tombstone_, forever. You pay for this even if your app has a server.
 
-DocNode uses the server to decide the order of the changes, so what you delete is really gone. **The size of a document depends on what it says today, not on everything that was ever written in it.**
+With `ordered()`, DocNode uses the server to decide the order of the changes, so what you delete is really gone. **The size of a document depends on what it says today, not on everything that was ever written in it.**
 
 <GrowthChart />
 
 DocNode grows a little at first. It keeps a short tag for each piece of text written in a different change, so that changes made offline still land in the right place. Once the text is cut into small pieces, it stops growing.
 
-You can see it in real documents too. Writing [an academic paper](https://github.com/automerge/automerge-perf) of 105 KB took 260,000 edits. At the end, the saved file is 133 KB with DocNode and 206 KB with Yjs. If you then delete all the text, the DocNode file drops to 11 bytes, while the Yjs file stays at 61 KB.
+You can see it in real documents too. Writing [an academic paper](https://github.com/automerge/automerge-perf) of 105 KB took 260,000 edits. At the end, the saved file is 133 KB with `ordered()`, 158 KB with `crdt()` and 206 KB with Yjs. If you then delete all the text, the `ordered()` file drops to 11 bytes, while the `crdt()` file stays at 45 KB and the Yjs file at 61 KB.
 
-If you need P2P, that is a price worth paying, and Yjs is a great choice.
+If you need P2P, that is a price worth paying: use `crdt()`.
 
 </Callout>
 
 ## Why another CRDT / OT library?
 
-- **Operational Transformation (OT)**: DocNode is the only actively maintained OT framework. Since it relies on a server, documents avoid soft-deletes and tombstones like CRDTs, keeping them compact. A CRDT mode is being evaluated for scenarios requiring P2P collaboration.
+- **Operational Transformation (OT)**: DocNode is the only actively maintained OT framework. Since it relies on a server, documents avoid soft-deletes and tombstones like CRDTs, keeping them compact. For P2P collaboration, use the `crdt()` mode.
 - **Type-safety**: TypeScript is a first-class citizen. You define the shape of your nodes, and DocNode ensures correct parsing and validation.
 - **Performance**: DocNode is incredibly fast. Updates are batched automatically, there's no double-buffering/virtual DOM, the event system is designed for fine-grained updates, and serialization is extremely small.
 - **Simplicity**: You don't need to worry about which data type to use, since there's only one (DocNode). This makes modeling your document a near-obvious task.
