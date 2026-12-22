@@ -33,9 +33,7 @@
       "default": "./dist/src/exports/internal.js"
     }
   },
-  "dependencies": {
-    "ulid": "^3.0.1"
-  },
+  "dependencies": {},
   "keywords": [
     "real-time",
     "collaborative",

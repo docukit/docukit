@@ -40,13 +40,9 @@ expect.addEqualityTesters([
   },
 ]);
 
-/**
- * A DocNode id: the milliseconds between the root's creation and the
- * session's (any length: a document loaded later has more), 3 random
- * characters, and the clock.
- */
-export const DOCNODE_ID = (sessionId = "[\\w-]+", clockId = "[\\w-]+") =>
-  new RegExp(`^${sessionId}[\\w-]{3}\\.${clockId}$`);
+/** A DocNode id: the session (9 random characters) and the clock. */
+export const DOCNODE_ID = (clockId = "[\\w-]+") =>
+  new RegExp(`^[\\w-]{9}\\.${clockId}$`);
 
 export const Text = defineNode({ type: "text", state: { value: string("") } });
 

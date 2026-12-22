@@ -423,47 +423,6 @@ describe("operations.ts coverage", () => {
   });
 });
 
-describe("idGenerator.ts coverage", () => {
-  test("custom timestamp id generator includes extractTime errors", () => {
-    const thrownValue = { toString: () => "invalid timestamp" };
-
-    expect(() => {
-      new Doc({
-        type: "root",
-        id: "root-id",
-        extensions: [TextExtension],
-        nodeIdGenerator: {
-          generate: () => "root-id",
-          validate: () => true,
-          extractTime: () => {
-            throw new Error("invalid timestamp");
-          },
-        },
-      });
-    }).toThrowError(
-      "Failed to extract time from root id 'root-id'. invalid timestamp",
-    );
-
-    expect(() => {
-      new Doc({
-        type: "root",
-        id: "root-id",
-        extensions: [TextExtension],
-        nodeIdGenerator: {
-          generate: () => "root-id",
-          validate: () => true,
-          extractTime: () => {
-            // eslint-disable-next-line @typescript-eslint/only-throw-error -- Covers defensive handling for non-Error throws.
-            throw thrownValue;
-          },
-        },
-      });
-    }).toThrowError(
-      "Failed to extract time from root id 'root-id'. invalid timestamp",
-    );
-  });
-});
-
 describe("utils.ts coverage", () => {
   // Line 18: detachRange with nodes that have different parents
   test("move range with different parents throws", () => {

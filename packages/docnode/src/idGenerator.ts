@@ -1,4 +1,3 @@
-import type { Doc } from "./main.js";
 import { ownId } from "./utils.js";
 
 // RFC 4648 §5 alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -13,12 +12,14 @@ const CLOCK_DIGITS = 8;
 export const MAX_CLOCK = ALPH_LEN ** CLOCK_DIGITS - 1;
 /**
  * The most characters the session of a `session.clock` id has; the sessions
- * `NodeIds` makes have about a dozen. A batch or a stored document writes the
+ * `NodeIds` makes have 9. A batch or a stored document writes the
  * session of a run once, and reading it writes the session into each id of
  * the run: the bound keeps a few bytes from making a lot of text. An id with
  * a longer session is written whole, as one of a custom generator.
  */
 export const MAX_SESSION_LENGTH = 64;
+/** The random characters of a session: 54 bits. */
+const SESSION_LENGTH = 9;
 
 // O(1) char -> index map
 const IDX = new Int16Array(128).fill(-1);
@@ -32,6 +33,26 @@ export function numberToBase64(num: number): string {
     num = Math.floor(num / 64);
   }
   return result;
+}
+
+/** Crockford's base 32 in lowercase: the characters of a ULID. */
+const ULID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+
+/**
+ * A new lowercase ULID, the default id of a document: its time in
+ * milliseconds in 10 characters, then 16 random ones (80 bits), as the
+ * `ulid` package makes them.
+ */
+export function ulid() {
+  let time = Date.now();
+  let id = "";
+  for (let i = 0; i < 10; i++) {
+    id = ULID_ALPHABET[time % 32]! + id;
+    time = Math.floor(time / 32);
+  }
+  for (const byte of crypto.getRandomValues(new Uint8Array(16)))
+    id += ULID_ALPHABET[byte & 31]!;
+  return id;
 }
 
 function randomStringBase64(len: number): string {
@@ -101,9 +122,10 @@ function base64ToNumber(text: string, from: number) {
 
 /**
  * The node ids of a document's session: `session.clock`, the session being
- * the milliseconds since the root was created and a few random characters,
- * and the clock growing from 0, so that ids grow monotonically and seldom
- * collide.
+ * 9 random characters (54 bits, as many as Yjs 14's client id) and the
+ * clock growing from 0, so that ids grow monotonically and seldom collide.
+ * There is no time in the session: in every update a random character
+ * protects more than a character of milliseconds.
  *
  * Two replicas can still get the same session. Like Yjs with its client id
  * (`cleanupTransactions`), a replica that receives an id of its session that
@@ -117,7 +139,6 @@ function base64ToNumber(text: string, from: number) {
  * them (see `Doc.toJSON`).
  */
 export class NodeIds {
-  private readonly _createdAt: number;
   private _session = "";
   private _clock = FIRST_CHAR;
   /** How many ids this session made: `_clock` as a number. */
@@ -136,15 +157,7 @@ export class NodeIds {
   /** The clock of the id `split` read last. */
   private _splitClock = 0;
 
-  constructor(doc: Doc, extractTime: (id: string) => number) {
-    const rootId = doc.root.id;
-    try {
-      this._createdAt = extractTime(rootId);
-    } catch (error) {
-      throw new Error(
-        `Failed to extract time from root id '${rootId}'. ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
+  constructor() {
     this.renew();
   }
 
@@ -170,9 +183,7 @@ export class NodeIds {
 
   /** Starts a new session: later ids are of it. */
   renew() {
-    // Absolute: a root clock ahead of this device would leave the time part empty.
-    const milisecondsPassed = Math.abs(Date.now() - this._createdAt);
-    this._session = numberToBase64(milisecondsPassed) + randomStringBase64(3);
+    this._session = randomStringBase64(SESSION_LENGTH);
     this._clock = FIRST_CHAR;
     this._made = 0;
     this._index = this.register(this._session);

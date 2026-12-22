@@ -4,7 +4,7 @@ exports[`text rows, DocNode > B1.1 1`] = `
 {
   "bytes": 139842,
   "bytesPerUpdate": 23.31,
-  "docGzip": 3707,
+  "docGzip": 3701,
   "docRaw": 6067,
   "updates": 6000,
 }
@@ -14,7 +14,7 @@ exports[`text rows, DocNode > B1.2 1`] = `
 {
   "bytes": 6023,
   "bytesPerUpdate": 6023,
-  "docGzip": 3707,
+  "docGzip": 3701,
   "docRaw": 6067,
   "updates": 1,
 }
@@ -24,7 +24,7 @@ exports[`text rows, DocNode > B1.3 1`] = `
 {
   "bytes": 163838,
   "bytesPerUpdate": 27.31,
-  "docGzip": 3723,
+  "docGzip": 3718,
   "docRaw": 6080,
   "updates": 6000,
 }
@@ -34,7 +34,7 @@ exports[`text rows, DocNode > B1.4 1`] = `
 {
   "bytes": 186992,
   "bytesPerUpdate": 31.17,
-  "docGzip": 16509,
+  "docGzip": 16508,
   "docRaw": 23527,
   "updates": 6000,
 }
@@ -44,7 +44,7 @@ exports[`text rows, DocNode > B1.5 1`] = `
 {
   "bytes": 204059,
   "bytesPerUpdate": 34.01,
-  "docGzip": 51580,
+  "docGzip": 51579,
   "docRaw": 82692,
   "updates": 6000,
 }
@@ -64,7 +64,7 @@ exports[`text rows, DocNode > B1.7 1`] = `
 {
   "bytes": 171967,
   "bytesPerUpdate": 28.66,
-  "docGzip": 6058,
+  "docGzip": 6057,
   "docRaw": 8657,
   "updates": 6000,
 }
@@ -74,8 +74,8 @@ exports[`text rows, DocNode > B2.1 1`] = `
 {
   "bytes": 12186,
   "bytesPerUpdate": 4062,
-  "docGzip": 7402,
-  "docRaw": 12184,
+  "docGzip": 7405,
+  "docRaw": 12189,
   "updates": 3,
 }
 `;
@@ -84,8 +84,8 @@ exports[`text rows, DocNode > B2.2 1`] = `
 {
   "bytes": 161947,
   "bytesPerUpdate": 53982.33,
-  "docGzip": 32898,
-  "docRaw": 47917,
+  "docGzip": 32903,
+  "docRaw": 47922,
   "updates": 3,
 }
 `;
@@ -94,8 +94,8 @@ exports[`text rows, DocNode > B2.3 1`] = `
 {
   "bytes": 189668,
   "bytesPerUpdate": 63222.67,
-  "docGzip": 104029,
-  "docRaw": 164958,
+  "docGzip": 104032,
+  "docRaw": 164963,
   "updates": 3,
 }
 `;
@@ -104,8 +104,8 @@ exports[`text rows, DocNode > B2.4 1`] = `
 {
   "bytes": 402925,
   "bytesPerUpdate": 134308.33,
-  "docGzip": 105947,
-  "docRaw": 170436,
+  "docGzip": 105950,
+  "docRaw": 170441,
   "updates": 3,
 }
 `;
@@ -114,8 +114,8 @@ exports[`text rows, DocNode > B3.5 1`] = `
 {
   "bytes": 40470,
   "bytesPerUpdate": 26.28,
-  "docGzip": 8449,
-  "docRaw": 12860,
+  "docGzip": 14663,
+  "docRaw": 20505,
   "updates": 1540,
 }
 `;
@@ -124,7 +124,7 @@ exports[`text rows, DocNode > B4, smaller than Yjs 13 and 14 1`] = `
 {
   "bytes": 6725572,
   "bytesPerUpdate": 25.89,
-  "docGzip": 43229,
+  "docGzip": 43228,
   "docRaw": 132518,
   "updates": 259778,
 }
