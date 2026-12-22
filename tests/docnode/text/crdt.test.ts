@@ -1679,17 +1679,21 @@ describe("crdt(), a long text", () => {
 });
 
 describe("crdt(), a new document", () => {
-  test("needs a node id generator with rootOnly", () => {
+  test("does not take a node id generator with allNodes", () => {
     expect(
       () =>
         new Doc({
           type: "root",
           mode: crdt(),
           extensions: [{ nodes: [Paragraph] }],
-          nodeIdGenerator: { generate: () => "ok-456", validate: () => true },
+          nodeIdGenerator: {
+            generate: () => "ok-456",
+            validate: () => true,
+            allNodes: true,
+          },
         }),
     ).toThrowError(
-      "A document of crdt() needs node ids of the form session.clock: give its nodeIdGenerator `rootOnly: true`.",
+      "A document of crdt() needs node ids of the form session.clock: its nodeIdGenerator cannot have `allNodes: true`.",
     );
   });
 });

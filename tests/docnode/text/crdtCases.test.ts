@@ -359,12 +359,12 @@ describe("crdt(), a stored document", () => {
     let made = 0;
     const generate = () => `user-${made++}`;
     const doc = textDoc({
-      nodeIdGenerator: { generate, validate: () => true },
+      nodeIdGenerator: { generate, validate: () => true, allNodes: true },
     });
     paragraph(doc, "ab");
     doc.forceCommit();
-    // A generator that takes any id, with a time for the new ones.
-    const nodeIdGenerator = { generate, validate: () => true, rootOnly: true };
+    // A generator that takes any id, only for the root.
+    const nodeIdGenerator = { generate, validate: () => true };
     const load = () =>
       Doc.fromJSON(
         { ...config, mode: crdt(), id: doc.root.id, nodeIdGenerator },
