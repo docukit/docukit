@@ -197,6 +197,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <section>
   <h2>Decided on Dec 22</h2>
   <ul>
+    <li>In <code>crdt()</code>, nodes made at the same time in the same place go newest first, as letters and <code>ordered()</code> (#261). B1.10 sends 14 % less, B1.11 stores 11 % less.</li>
     <li><code>fromJSON</code> commits its load, in both modes (review of #261).</li>
     <li>In <code>crdt()</code>, <code>inverseOperations</code> start with <code>~</code> and <code>applyOperations</code> refuses them. Kept as it is for now; a later option is <code>applyOperations(inverse, { undo: true })</code> for undo managers of their own.</li>
   </ul>
@@ -269,8 +270,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
       <tr><td>Sent per key, 2,000 letters</td><td>B</td><td>28 / 8.95</td><td class="pc good">28 / 8.8</td><td>37 / 12.85</td><td>30 / 12.35</td></tr>
       <tr><td>Move a paragraph, sent</td><td>B</td><td>35 / 14.1</td><td class="pc good">59 / 19.5</td><td>317 / 111.8</td><td>559 / 156</td></tr>
       <tr><td>Stored, 10,000 paragraphs</td><td>KB</td><td>2,558 / 589.5</td><td class="pc good">2,558 / 589.6</td><td>2,643 / 685.4</td><td>5,404 / 1,277</td></tr>
-      <tr><td>Session of 10,000 edits, sent</td><td>KB</td><td>358.8 / 93.1</td><td class="pc good">364.4 / 96.9</td><td>365.7 / 102.1</td><td>839.0 / 264.4</td></tr>
-      <tr><td>Stored after the session</td><td>KB</td><td>360.0 / 136.1</td><td class="pc good">409.0 / 162.1</td><td>674.3 / 224.9</td><td>1,058 / 332.4</td></tr>
+      <tr><td>Session of 10,000 edits, sent</td><td>KB</td><td>358.8 / 93.1</td><td class="pc good">363.6 / 96.7</td><td>365.7 / 102.1</td><td>839.0 / 264.4</td></tr>
+      <tr><td>Stored after the session</td><td>KB</td><td>360.0 / 136.1</td><td class="pc good">405.4 / 160.1</td><td>674.3 / 224.9</td><td>1,058 / 332.4</td></tr>
       <tr><td>March document, stored</td><td>KB</td><td>11.64 / 4.23</td><td class="pc good">11.65 / 4.24</td><td>13.89 / 5.19</td><td>34.94 / 9.33</td></tr>
       <tr><td>March after 25 pastes</td><td>KB</td><td>11.64 / 4.24</td><td class="pc good">34.9 / 5.03</td><td>74.0 / 18.2</td><td>60.3 / 18.6</td></tr>
     </tbody>
@@ -290,7 +291,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     </tbody>
   </table></div>
   <details>
-    <summary>Every Kevin row: <code>crdt()</code> against the best Yjs (31 wins, 18 losses, 14 ties)</summary>
+    <summary>Every Kevin row: <code>crdt()</code> against the best Yjs (31 wins, 17 losses, 15 ties)</summary>
     <div class="scroll"><table>
       <thead><tr><th>Row</th><th>Bytes per update</th><th>Stored raw</th><th>Stored gzip</th><th>Best Yjs (same 3)</th></tr></thead>
       <tbody>
@@ -303,8 +304,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>B1.7</td><td class="pc bad">35.66 <span class="sub">+16 %</span></td><td class="pc good">25,455 <span class="sub">−23 %</span></td><td class="pc good">17,169 <span class="sub">−29 %</span></td><td class="sub">30.78 / 32,939 / 24,204</td></tr>
 <tr><td>B1.8</td><td class="pc bad">47.79 <span class="sub">+48 %</span></td><td class="pc good">32,107 <span class="sub">−9.9 %</span></td><td class="pc good">24,230 <span class="sub">−18 %</span></td><td class="sub">32.23 / 35,636 / 29,713</td></tr>
 <tr><td>B1.9</td><td class="pc bad">62,947 <span class="sub">+77 %</span></td><td class="pc good">32,107 <span class="sub">−9.9 %</span></td><td class="pc good">24,230 <span class="sub">−18 %</span></td><td class="sub">35,636 / 35,636 / 29,713</td></tr>
-<tr><td>B1.10</td><td class="pc bad">49.79 <span class="sub">+54 %</span></td><td class="pc good">32,165 <span class="sub">−9.8 %</span></td><td class="pc good">24,257 <span class="sub">−18 %</span></td><td class="sub">32.23 / 35,646 / 29,727</td></tr>
-<tr><td>B1.11</td><td class="pc bad">52.08 <span class="sub">+53 %</span></td><td class="pc bad">67,715 <span class="sub">+14 %</span></td><td class="pc good">48,382 <span class="sub">−6.8 %</span></td><td class="sub">33.96 / 59,213 / 51,911</td></tr>
+<tr><td>B1.10</td><td class="pc bad">42.79 <span class="sub">+33 %</span></td><td class="pc good">32,165 <span class="sub">−9.8 %</span></td><td class="pc good">24,257 <span class="sub">−18 %</span></td><td class="sub">32.23 / 35,646 / 29,727</td></tr>
+<tr><td>B1.11</td><td class="pc bad">50.22 <span class="sub">+48 %</span></td><td class="pc eq">59,800 <span class="sub">+1.0 %</span></td><td class="pc good">43,208 <span class="sub">−17 %</span></td><td class="sub">33.96 / 59,213 / 51,911</td></tr>
 <tr><td>B2.1</td><td class="pc eq">4,063 <span class="sub">0.0 %</span></td><td class="pc eq">12,245 <span class="sub">+0.8 %</span></td><td class="pc eq">7,444 <span class="sub">+0.8 %</span></td><td class="sub">4,063 / 12,152 / 7,382</td></tr>
 <tr><td>B2.2</td><td class="pc bad">46,415 <span class="sub">+109 %</span></td><td class="pc good">53,351 <span class="sub">−20 %</span></td><td class="pc good">35,664 <span class="sub">−32 %</span></td><td class="sub">22,180 / 66,512 / 52,647</td></tr>
 <tr><td>B2.3</td><td class="pc bad">60,915 <span class="sub">+2.1 %</span></td><td class="pc good">167,660 <span class="sub">−6.4 %</span></td><td class="pc good">105,528 <span class="sub">−17 %</span></td><td class="sub">59,665 / 179,140 / 127,060</td></tr>
@@ -312,7 +313,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>B3.1</td><td class="pc bad">56.28 <span class="sub">+76 %</span></td><td class="pc good">22,663 <span class="sub">−30 %</span></td><td class="pc good">13,298 <span class="sub">−5.7 %</span></td><td class="sub">31.93 / 32,216 / 14,099</td></tr>
 <tr><td>B3.2</td><td class="pc bad">84.28 <span class="sub">+53 %</span></td><td class="pc good">22,691 <span class="sub">−30 %</span></td><td class="pc good">13,321 <span class="sub">−5.8 %</span></td><td class="sub">55.25 / 32,239 / 14,135</td></tr>
 <tr><td>B3.3</td><td class="pc eq">5,105 <span class="sub">+0.5 %</span></td><td class="pc good">27,282 <span class="sub">−26 %</span></td><td class="pc good">13,336 <span class="sub">−5.7 %</span></td><td class="sub">5,082 / 36,836 / 14,138</td></tr>
-<tr><td>B3.4</td><td class="pc bad">37.28 <span class="sub">+8.8 %</span></td><td class="pc bad">36,743 <span class="sub">+38 %</span></td><td class="pc bad">19,937 <span class="sub">+72 %</span></td><td class="sub">34.25 / 26,586 / 11,608</td></tr>
+<tr><td>B3.4</td><td class="pc bad">37.28 <span class="sub">+8.8 %</span></td><td class="pc bad">36,743 <span class="sub">+38 %</span></td><td class="pc bad">19,917 <span class="sub">+72 %</span></td><td class="sub">34.25 / 26,586 / 11,608</td></tr>
 <tr><td>B3.5</td><td class="pc good">26.28 <span class="sub">−16 %</span></td><td class="pc bad">28,857 <span class="sub">+19 %</span></td><td class="pc bad">17,005 <span class="sub">+42 %</span></td><td class="sub">31.25 / 24,306 / 11,945</td></tr>
 <tr><td>B4</td><td class="pc good">22.03 <span class="sub">−24 %</span></td><td class="pc good">154,846 <span class="sub">−3.2 %</span></td><td class="pc good">58,197 <span class="sub">−15 %</span></td><td class="sub">29.12 / 159,929 / 68,754</td></tr>
       </tbody>

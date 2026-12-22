@@ -109,8 +109,8 @@ exports[`tree rows, DocNode crdt() > B1.9 1`] = `
 
 exports[`tree rows, DocNode crdt() > B1.10 1`] = `
 {
-  "bytes": 298734,
-  "bytesPerUpdate": 49.79,
+  "bytes": 256741,
+  "bytesPerUpdate": 42.79,
   "docGzip": 24257,
   "docRaw": 32165,
   "updates": 6000,
@@ -119,10 +119,10 @@ exports[`tree rows, DocNode crdt() > B1.10 1`] = `
 
 exports[`tree rows, DocNode crdt() > B1.11 1`] = `
 {
-  "bytes": 312504,
-  "bytesPerUpdate": 52.08,
-  "docGzip": 48382,
-  "docRaw": 67715,
+  "bytes": 301317,
+  "bytesPerUpdate": 50.22,
+  "docGzip": 43208,
+  "docRaw": 59800,
   "updates": 6000,
 }
 `;
@@ -161,7 +161,7 @@ exports[`tree rows, DocNode crdt() > B3.4 1`] = `
 {
   "bytes": 57410,
   "bytesPerUpdate": 37.28,
-  "docGzip": 19937,
+  "docGzip": 19917,
   "docRaw": 36743,
   "updates": 1540,
 }
