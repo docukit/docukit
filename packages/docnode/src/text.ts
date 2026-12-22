@@ -6,6 +6,7 @@ import { MAX_STORED_NODES, readIdColumns } from "./columns.js";
 import { addMovedInto, isAllNew } from "./operations.js";
 import { textEngines } from "./utils.js";
 import { TextTree, type Leaf } from "./textTree.js";
+import { applyLetters } from "./orderedLetters.js";
 import {
   TextMethods,
   invalidLetters,
@@ -37,9 +38,9 @@ import {
 // - Operations: see the table in `wire.ts`. Deleting letters (`5`) is apart
 //   from deleting nodes (`1`): a custom node id can be the id of a letter, so
 //   each row says which one it names. An undo puts letters back with their
-//   own ids. The mode applies the rows of other replicas, with `engine` (see
-//   `applyRows` in `ordered.ts`): that is what a mode without a server does
-//   otherwise.
+//   own ids. `ordered()` applies the rows of other replicas with
+//   `engine.applyLetters` (see `orderedLetters.ts`): that is what a mode
+//   without a server does otherwise.
 // - Moving letters (`moveTo`, for Enter and for Backspace at the start of a
 //   paragraph, see `MoveLetters`) is apart from moving nodes (`2`) for the
 //   same reason: the letters keep their ids, so the edits of other replicas
@@ -207,7 +208,7 @@ export class Letters {
 }
 
 /** The letters of `doc`, which it builds the first time (see `Letters`). */
-const lettersOf = (doc: Doc) => (doc["_letters"] ??= Letters.of(doc));
+export const lettersOf = (doc: Doc) => (doc["_letters"] ??= Letters.of(doc));
 
 /** The string of a text. */
 function textOf(state: TextState) {
@@ -224,7 +225,7 @@ function textOf(state: TextState) {
  * `TextState` here, its letters taking new ids of the document's session.
  * The document does not have those letters yet: `engine.attach` adds them.
  */
-function stateOf(node: DocNode, key: string) {
+export function stateOf(node: DocNode, key: string) {
   const value = valueAt(node, key);
   if (value instanceof TextState) return value;
   const text = typeof value === "string" ? value : "";
@@ -286,7 +287,7 @@ function find(doc: Doc, id: string) {
 }
 
 /** The index of the letter of `id` in its text, if it is in the document. */
-function indexOf(doc: Doc, id: string) {
+export function indexOf(doc: Doc, id: string) {
   const letter = find(doc, id);
   if (!letter) return undefined;
   const { run, offset } = letter;
@@ -417,7 +418,7 @@ function addChange(state: TextState, splice: Splice) {
  * Inserts `text` at `index`, its letters of session `s` from clock `c`, and
  * records the insert, its inverse and the change.
  */
-function insertLetters(
+export function insertLetters(
   state: TextState,
   index: number,
   text: string,
@@ -474,7 +475,7 @@ function insertLetters(
  * Deletes `length` letters from `index`, and records the delete, its inverse
  * (inserts that put the letters back with their ids) and the change.
  */
-function deleteLetters(state: TextState, index: number, length: number) {
+export function deleteLetters(state: TextState, index: number, length: number) {
   const node = state.node;
   const doc = node.doc;
   const prev = index > 0 ? letterAt(state, index - 1) : 0;
@@ -598,7 +599,7 @@ function deltaOf(splices: readonly Splice[]) {
  * document: it records the move, its inverse (a move back) and the changes
  * of both texts.
  */
-function moveLetters(
+export function moveLetters(
   oldParent: TextState,
   index: number,
   length: number,
@@ -664,17 +665,7 @@ const parts: TextParts<TextState> = {
 const engine: TextEngine = {
   methods: (node, key) => new TextMethods(node, key, parts),
 
-  stateOf,
-
-  lettersOf,
-
-  indexOf,
-
-  insert: insertLetters,
-
-  delete: deleteLetters,
-
-  move: moveLetters,
+  applyLetters,
 
   attach: (node, keys, ordered) => {
     // A node loaded in the document has its letters there already (see

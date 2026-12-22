@@ -1,7 +1,12 @@
 import { type Doc, type DocNode } from "./main.js";
-import type { Operations, OrderedOperation } from "./operations.js";
+import type {
+  DeleteLetters,
+  InsertLetters,
+  MoveLetters,
+  Operations,
+  OrderedOperation,
+} from "./operations.js";
 import type { Mode } from "./mode.js";
-import type { Letters, TextState } from "./text.js";
 
 // For convention, we are not goint to uppercase all letters in Json (JSON),
 // except in fromJSON and toJSON functions (for compatibility with the web standard).
@@ -184,40 +189,13 @@ export type TextEngine = {
    */
   detach(node: DocNode, keys: string[], inverse?: OrderedOperation[]): void;
   /**
-   * The text of the node's key, which must be in the document or being
-   * inserted.
+   * Applies a row of letters of another replica, as `ordered()` does (see
+   * `orderedLetters.ts`): here, so that an app without texts leaves that code
+   * out of its bundle.
    */
-  stateOf(node: DocNode, key: string): TextState;
-  /** The letters of the document by id, which it builds the first time. */
-  lettersOf(doc: Doc): Letters;
-  /** The text and index of the letter `id`, if it is in the document. */
-  indexOf(
+  applyLetters(
     doc: Doc,
-    id: string,
-  ): { state: TextState; index: number } | undefined;
-  /**
-   * Inserts `text` at `index`, its letters of session `s` from clock `c`,
-   * and records the insert, its inverse and the change.
-   */
-  insert(
-    state: TextState,
-    index: number,
-    text: string,
-    s: number,
-    c: number,
-  ): void;
-  /** Deletes `length` letters from `index`, and records it. */
-  delete(state: TextState, index: number, length: number): void;
-  /**
-   * Moves `length` letters from `index` of `oldParent` to `parent`, where
-   * they start at `to` after the move, and records it.
-   */
-  move(
-    oldParent: TextState,
-    index: number,
-    length: number,
-    parent: TextState,
-    to: number,
+    operation: InsertLetters | DeleteLetters | MoveLetters,
   ): void;
   /** Where the letter `id` is (see `Doc.getLetterById`). */
   letter(

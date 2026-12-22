@@ -567,7 +567,7 @@ export type InsertLetters =
  * Nothing if they are not in one text: THE RANGE RULE (see
  * `onApplyOperations`).
  */
-type DeleteLetters = [operation: 5, start: string, end: string | 0];
+export type DeleteLetters = [operation: 5, start: string, end: string | 0];
 
 /**
  * A move of the letters from `start` to `end` of the text `oldParent` to the
