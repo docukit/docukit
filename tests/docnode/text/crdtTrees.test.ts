@@ -2,7 +2,14 @@ import type { Doc, DocNode, Operations } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { seedCount, seedTimeout } from "../../utils/seeds.js";
 import { loadAndSave } from "../utils.js";
-import { Box, Paragraph, orderedServer, randomBelow, treeOf } from "./utils.js";
+import {
+  Box,
+  Paragraph,
+  normalizing,
+  orderedServer,
+  randomBelow,
+  treeOf,
+} from "./utils.js";
 
 // Three people edit the same tree at once, without a server: they move
 // nodes into each other's boxes, insert, delete and join them, move, type
@@ -26,16 +33,19 @@ function nodesOf(doc: Doc) {
   return nodes;
 }
 
-/** A random edit of `doc`. */
-function edit(doc: Doc, random: (n: number) => number) {
+/** A random edit of `doc`, of values too if `withValues`. */
+function edit(doc: Doc, random: (n: number) => number, withValues: boolean) {
   const nodes = nodesOf(doc);
-  const all = nodes.flatMap((node) =>
-    node.is(Paragraph) ? [node.state.body] : [],
-  );
+  const paragraphs = nodes.filter((node) => node.is(Paragraph));
+  const all = paragraphs.map((node) => node.state.body);
   const full = all.filter((text) => text.length > 0);
   const pick = <T>(list: readonly T[]) => list[random(list.length)]!;
-  const kind = random(15);
-  if (kind < 2 && full.length > 0) {
+  const kind = random(withValues ? 17 : 15);
+  if (kind === 15 && paragraphs.length > 0)
+    pick(paragraphs).state.bold.set(random(2) === 0);
+  else if (kind === 16 && paragraphs.length > 0)
+    pick(paragraphs).state.title.set(pick(["", "one", "two"]));
+  else if (kind < 2 && full.length > 0) {
     const [source, target] = [pick(full), pick(all)];
     const start = random(source.length);
     const length = 1 + random(source.length - start);
@@ -78,25 +88,46 @@ function plant(doc: Doc, random: (n: number) => number) {
   }
 }
 
-/** Throws unless three people who edit at once from `seed` end the same. */
-function edits(seed: number) {
+/**
+ * A normalize listener: a paragraph with an empty text is not bold. Each
+ * replica runs it, also after the batches of others.
+ */
+const emptyIsNotBold = normalizing((doc) =>
+  nodesOf(doc).forEach((node) => {
+    if (!node.is(Paragraph) || node.state.body.length > 0) return;
+    if (node.state.bold.get()) node.state.bold.set(false);
+  }),
+);
+
+/**
+ * Throws unless three people who edit at once from `seed` end the same. With
+ * `withValues`, they set values too, a normalize listener changes them, and
+ * they must save the same.
+ */
+function edits(seed: number, withValues = false) {
   const random = randomBelow(seed);
   const { replica } = orderedServer((doc) => plant(doc, random), true);
   const undoManager = { maxUndoSteps: 50, mergeInterval: 0 };
-  const docs = [0, 1, 2].map(() => replica({ undoManager }));
+  const docs = [0, 1, 2].map(() =>
+    replica(withValues ? { undoManager, ...emptyIsNotBold } : { undoManager }),
+  );
   const pending: Operations[][] = docs.map(() => []);
+  // Each one sends what it changes, also what normalize changes after the
+  // batches of others. A transaction of only theirs has nothing to send.
+  docs.forEach((doc, i) =>
+    doc.onChange(({ operations }) => {
+      if (operations[0] === "") return;
+      docs.forEach((_, j) => j !== i && pending[j]!.push(operations));
+    }),
+  );
   for (let round = 0; round < 5; round++) {
-    docs.forEach((doc, i) => {
-      const stop = doc.onChange(({ operations }) =>
-        docs.forEach((_, j) => j !== i && pending[j]!.push(operations)),
-      );
+    docs.forEach((doc) => {
       for (let count = 1 + random(4); count > 0; count--) {
-        edit(doc, random);
+        edit(doc, random, withValues);
         if (random(3) === 0) doc.forceCommit();
         if (random(12) === 0) doc.abort();
       }
       doc.forceCommit();
-      stop();
     });
     docs.forEach((doc, j) => {
       const list = pending[j]!;
@@ -111,8 +142,19 @@ function edits(seed: number) {
         expect(loadAndSave(doc), `seed ${seed}`).toStrictEqual(doc.toJSON());
     });
   }
+  // What normalize changed in the last round goes to the others too.
+  while (pending.some((list) => list.length > 0))
+    docs.forEach((doc, j) => {
+      for (const batch of pending[j]!.splice(0)) doc.applyOperations(batch);
+      doc.forceCommit();
+    });
   for (const doc of docs.slice(1))
     expect(treeOf(doc), `seed ${seed}`).toStrictEqual(treeOf(docs[0]!));
+  // The same text, also in the order of the keys.
+  const saved = (doc: Doc) => JSON.stringify(doc.toJSON());
+  if (withValues)
+    for (const doc of docs.slice(1))
+      expect(saved(doc), `seed ${seed}`).toBe(saved(docs[0]!));
 }
 
 // CI runs 500 seeds; a big run is `SEEDS=50000` (see `seedCount`).
@@ -128,6 +170,22 @@ describe("three people edit a tree at once, without a server", () => {
     (from) => {
       const to = Math.min(from + 500, seeds);
       for (let seed = from; seed < to; seed++) edits(seed);
+    },
+  );
+});
+
+describe("three people set values too, with a normalize listener", () => {
+  const seeds = seedCount(500);
+  const starts = Array.from(
+    { length: Math.ceil(seeds / 500) },
+    (_, i) => i * 500,
+  );
+  test.each(starts)(
+    "they save the same document, seeds from %i",
+    { timeout: seedTimeout(6000) },
+    (from) => {
+      const to = Math.min(from + 500, seeds);
+      for (let seed = from; seed < to; seed++) edits(seed, true);
     },
   );
 });

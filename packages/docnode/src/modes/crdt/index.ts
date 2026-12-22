@@ -1,5 +1,10 @@
 import type { Doc, DocNode } from "../../main.js";
-import type { DocDraft, DocOperation, Operations } from "../../operations.js";
+import type {
+  DocDraft,
+  DocOperation,
+  Operations,
+  StatePatch,
+} from "../../operations.js";
 import type { JsonDoc, TextEngine, TransactionFlags } from "../../types.js";
 import { Mode } from "../mode.js";
 import { NodeIds, numberToBase64 } from "../../idGenerator.js";
@@ -9,7 +14,12 @@ import {
   isAllNew,
   onApplyOperations,
 } from "../../operations.js";
-import { detachRange, withTransaction } from "../../utils.js";
+import {
+  detachRange,
+  equalJson,
+  isObjectEmpty,
+  withTransaction,
+} from "../../utils.js";
 import {
   NodeLinks,
   adopt,
@@ -29,7 +39,6 @@ import {
   receive,
   rollback,
   rowPlace,
-  stampSet,
   writeLinks,
 } from "./nodes.js";
 import {
@@ -41,7 +50,12 @@ import {
   type TextLinks,
   type TextState,
 } from "./text.js";
-import { decodeCrdtOperations, encodeCrdtOperations } from "./wire.js";
+import {
+  decodeCrdtOperations,
+  encodeCrdtOperations,
+  isInverse,
+  markInverse,
+} from "./wire.js";
 import type { Letters } from "../../text/runs.js";
 import type { CrdtDraft, CrdtOperation } from "./types.js";
 
@@ -88,13 +102,19 @@ export class CrdtDoc {
   private readonly _doc: Doc;
   readonly ids: CrdtIds;
   /** The links of the nodes (see `nodes.ts`). */
-  readonly links: NodeLinks;
+  links: NodeLinks;
   /** The letters of the texts by id, made when needed (see `text.ts`). */
   letters: Letters<Run> | undefined;
   /** The texts of deleted nodes (see `hiddenIn` in `hidden.ts`). */
   hiddenTexts: Map<string, TextState> | undefined;
   /** Whether the transaction changed one of `hiddenTexts`. */
   hasHiddenChanges = false;
+  /**
+   * The values that batches of others changed in the transaction, as they
+   * were before it: their undo is not recorded, and `getPrev` and `abort`
+   * need them (see `setValue` in `nodes.ts`).
+   */
+  prevValues: StatePatch | undefined;
   /** Whether what is applied now was made by another replica. */
   isRemote = false;
   /** The links that moves gave to letters (see `text.ts`). */
@@ -130,6 +150,11 @@ export class CrdtDoc {
    * of this replica, and takes no tick.
    */
   isLoadOnly = false;
+  /**
+   * What `Doc._recordLoad` recorded: how many rows, and the values of the
+   * nodes it loaded (see `recorded`).
+   */
+  loadRecord: { rows: number; values: StatePatch } | undefined;
 
   constructor(doc: Doc, ids: CrdtIds) {
     this._doc = doc;
@@ -154,6 +179,10 @@ export class CrdtDoc {
 
   /** `Doc.applyOperations`: in any order, and never undone here. */
   apply(operations: Operations, flags: TransactionFlags | undefined) {
+    if (isInverse(operations))
+      throw new Error(
+        "In crdt(), inverseOperations cannot be applied: undo with doc.undoManager.",
+      );
     const doc = this._doc;
     this._receive(flags, () => receive(doc, operations));
     // Then the batches that waited for it, each in a transaction of its own:
@@ -215,7 +244,9 @@ export class CrdtDoc {
 
   /** Clears what the transaction recorded, to start the next one. */
   reset() {
+    this.loadRecord = undefined;
     this.hasHiddenChanges = false;
+    this.prevValues = undefined;
     this.oldLettersInto = undefined;
     this.buriedAt = 0;
     this.restoresAt = 0;
@@ -225,11 +256,6 @@ export class CrdtDoc {
     this.moves = 0;
     this.left = undefined;
     this.isRemoteTx = false;
-  }
-
-  /** A value set: in a batch of others, it takes its tick. */
-  set(node: DocNode, key: string) {
-    if (this.isRemoteTx) stampSet(this._doc, node, key);
   }
 
   /**
@@ -264,10 +290,33 @@ export class CrdtDoc {
   commit() {
     const doc = this._doc;
     const [ordered, patch] = doc["_operations"];
+    const record = this.loadRecord;
+    // Normalize changed what it loaded: the batch has only those edits, as
+    // after a load of its own. The others have what it loaded, whose values
+    // its batch would set again, newer than theirs.
+    if (record && !this.isLoadOnly) {
+      ordered.splice(0, record.rows);
+      for (const [id, values] of record.values) {
+        const now = patch.get(id);
+        if (!now) continue;
+        for (const key in values)
+          if (equalJson(now[key], values[key]))
+            Reflect.deleteProperty(now, key);
+        if (isObjectEmpty(now)) patch.delete(id);
+      }
+    }
     const isOwn = this.isRemoteTx
       ? ordered.length > 0 || patch.size > 0
       : !this.isLoadOnly;
     heads.set(doc["_operations"], isOwn ? commit(doc) : undefined);
+  }
+
+  /** `Doc._recordLoad` recorded the load: what it wrote is not an edit. */
+  recorded() {
+    const [ordered, patch] = this._doc["_operations"];
+    const values: StatePatch = new Map();
+    for (const [id, state] of patch) values.set(id, { ...state });
+    this.loadRecord = { rows: ordered.length, values };
   }
 
   /** Whether a stored document needs the long form for what this keeps. */
@@ -310,6 +359,9 @@ export class CrdtDoc {
     letters: ReturnType<TextEngine["lettersReader"]> | undefined,
   ) {
     const doc = this._doc;
+    // The links of the nodes that the document had before (what normalize
+    // made when it was created) are of a tree that is gone.
+    this.links = new NodeLinks(doc);
     // Its links name nodes by session and clock (see `nodes.ts`). New
     // ids come after all of these (see `CrdtIds`).
     let seen = 0;
@@ -322,6 +374,8 @@ export class CrdtDoc {
       seen = Math.max(seen, node["_clock"] + 1);
     }
     this.ids.saw(seen);
+    // What normalize changes after the load is an edit, newer than them.
+    this.txMade = this.ids["_made"];
     const hasLetters = letters?.finish?.(doc) ?? false;
     // Nodes or letters without links: a document of another mode, whose ids
     // no batch of crdt() covers.
@@ -479,7 +533,7 @@ const engine = {
   encode: (draft: CrdtDraft) =>
     heads.has(draft)
       ? encodeCrdtOperations(draft, heads.get(draft), true)
-      : encodeCrdtOperations(draft),
+      : markInverse(encodeCrdtOperations(draft)),
   decode: decodeCrdtOperations,
   insert: (
     doc: Doc,

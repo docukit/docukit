@@ -5,6 +5,7 @@ import type {
   DocOperation,
   MoveNodes,
   Operations,
+  StatePatch,
 } from "../../operations.js";
 import type { CrdtDraft, JsonNodeLinks } from "./types.js";
 import type { Json } from "../../types.js";
@@ -1599,8 +1600,9 @@ function setValue(
   const values = node["_values"]();
   const had = key in values;
   const old = values[key];
+  const before = stateKeyToJson(node, key);
   if (value === undefined) Reflect.deleteProperty(values, key);
-  else if (equalJson(stateKeyToJson(node, key), value)) return;
+  else if (equalJson(before, value)) return;
   else values[key] = freezeInDev(parseStateKey(node, key, value));
   // An abort puts it back, or its default: the undo of a batch of others is
   // not recorded.
@@ -1610,7 +1612,13 @@ function setValue(
   });
   const { inserted, updated } = doc["_diff"];
   const { id } = node;
-  if (doc.getNodeById(id) === node && !inserted.has(id)) updated.add(id);
+  if (doc.getNodeById(id) !== node || inserted.has(id)) return;
+  updated.add(id);
+  // What it was before the transaction: a batch of others, which has one
+  // transaction, sets each key once.
+  const crdt = doc["_crdt"]!;
+  crdt.prevValues ??= new Map();
+  patchOf(crdt.prevValues, id)[key] = before;
 }
 
 // ### The tree
@@ -1923,21 +1931,6 @@ function setLocalValues(doc: Doc, node: DocNode, state: Record<string, Json>) {
 }
 
 /**
- * A value of `node` set by this replica in a transaction of another one (a
- * normalize listener): its stamp is the transaction's. In its own, the
- * values take theirs when it commits (see `commit`).
- */
-export function stampSet(doc: Doc, node: DocNode, key: string) {
-  const links = linksOf(doc);
-  if (links.created.has(node.id) || links.revived.has(node.id)) return;
-  links.setStamp(node.id, key, {
-    t: doc["_crdt"]!.txMade,
-    s: doc["_crdt"]!.ids["_index"],
-    q: 0,
-  });
-}
-
-/**
  * Rolls back the links of the transaction, and the tree as they say. Returns
  * what of `inverse` puts back the letters and values.
  */
@@ -1950,8 +1943,26 @@ export function rollback(doc: Doc, [ordered, patch]: DocDraft): DocDraft {
   const isMade = (op: DocOperation) => op[0] === 8 && op[3] === 0;
   return [
     [...letters.filter((op) => !isMade(op)), ...letters.filter(isMade)],
-    patch,
+    ownValues(patch, doc["_crdt"]!.prevValues),
   ];
+}
+
+/**
+ * The values of `patch` but the ones that batches of others changed, which
+ * the links put back as they were before the transaction (see `setValue`):
+ * `patch` has them as normalize found them, after those batches.
+ */
+function ownValues(patch: StatePatch, prevValues: StatePatch | undefined) {
+  if (!prevValues) return patch;
+  const own: StatePatch = new Map();
+  for (const [id, values] of patch) {
+    const theirs = prevValues.get(id);
+    const kept: Record<string, Json> = {};
+    for (const key in values)
+      if (!theirs || !(key in theirs)) kept[key] = values[key]!;
+    own.set(id, kept);
+  }
+  return own;
 }
 
 /**
@@ -1983,7 +1994,8 @@ export function commit(doc: Doc) {
   const s = ids["_index"];
   if (ids["_made"] === t) ids.take(1);
   // The values it sends take its tick: not one set back to what it was in
-  // the transaction, which it does not send (see `stampSet`).
+  // the transaction, which it does not send. Also in a transaction of
+  // others: what normalize sets after their batches.
   const links = linksOf(doc);
   const lives: [string, number][] = [];
   for (const [id, patch] of doc["_operations"][1]) {
@@ -2027,6 +2039,17 @@ const GHOST = 64;
 const LINK_WIDTH = 10;
 /** The numbers of a row of stamps (see `JsonNodeLinks`). */
 const STAMP_WIDTH = 6;
+
+/**
+ * The values of a ghost, by key: the order in which they were set depends
+ * on the order in which batches came, and every replica must store the same.
+ */
+function sortedValues(ghost: DocNode) {
+  const values = ghost["_stateJson"](false);
+  const sorted: typeof values = {};
+  for (const key of Object.keys(values).sort()) sorted[key] = values[key]!;
+  return sorted;
+}
 
 /**
  * The links of a stored document that its tree does not say (see
@@ -2100,7 +2123,7 @@ export function writeLinks(
       ...((code & HAS_BOX) !== 0 ? idColumns(box, s, c) : [0, 0]),
       ...(link.moved ? [t - c, sessionIndex(by) + 1, q] : [0, 0, 0]),
     );
-    if (ghost) ghosts.push([ghost.type, ghost["_stateJson"](false)]);
+    if (ghost) ghosts.push([ghost.type, sortedValues(ghost)]);
     lastId = id;
   }
   const stamps: number[] = [];

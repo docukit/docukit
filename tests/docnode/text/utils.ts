@@ -274,6 +274,14 @@ export function withFailingRow(batch: Operations): Operations {
   return [head, row, fail];
 }
 
+/** The options of a replica whose normalize listener is `normalize`. */
+export const normalizing = (normalize: (doc: Doc) => void) => ({
+  extensions: [
+    { nodes: [Paragraph, Box, Pair] },
+    { register: (doc: Doc) => doc.onNormalize(() => normalize(doc)) },
+  ],
+});
+
 /** An extension whose normalize listener throws while `fail(true)`. */
 export function failingNormalize() {
   let fails = false;

@@ -1,15 +1,17 @@
 import { readFileSync } from "node:fs";
 import {
   Doc,
+  type DocConfig,
   type DocNode,
   type JsonDoc,
   type Operations,
   crdt,
   defineNode,
   string,
+  text,
 } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
-import { checkUndoManager, reloaded } from "../utils.js";
+import { checkUndoManager, listening, reloaded } from "../utils.js";
 import {
   Box,
   Paragraph,
@@ -19,6 +21,8 @@ import {
   byText,
   config,
   exchange,
+  first,
+  normalizing,
   orderedServer,
   paragraph,
   paragraphs,
@@ -396,9 +400,9 @@ describe("crdt(), the history of the undo", () => {
     doc.forceCommit();
     if (doc.root.is(Root)) doc.root.state.name.set("a");
     doc.forceCommit();
-    // An inverse that names no id of a session has no head.
+    // An inverse that names no id of a session has no head: only its mark.
     const [inverse] = doc.undoManager.exportHistory().undoStack;
-    expect(inverse!.operations[0]).toBe("");
+    expect(inverse!.operations[0]).toBe("~");
   });
 
   test("of a value of the root, saved and loaded again", () => {
@@ -557,6 +561,235 @@ describe("crdt(), batches out of order", () => {
  * it: the start, every batch, and for each replica the batches it got (its
  * own too) in the order it got them, `-1` where it was saved and loaded.
  */
+/** `doc` saved and loaded again, with `options`. */
+const reloadedWith = (doc: Doc, options: Partial<DocConfig>) =>
+  Doc.fromJSON(
+    { ...config, mode: crdt(), id: doc.root.id, ...options },
+    doc.toJSON(),
+  );
+
+/** One paragraph, then its title: a value newer than its insert. */
+const titled = (doc: Doc) => {
+  paragraph(doc);
+  doc.forceCommit();
+  first(doc).state.title.set("orig");
+};
+
+describe("crdt(), a load", () => {
+  test("an edit right after it is newer than what it loaded", () => {
+    const { replica, edit } = orderedServer(titled, true);
+    const a = replica();
+    const sent: Operations[] = [];
+    const listen = listening({ ...config, mode: crdt() }, ({ operations }) =>
+      sent.push(operations),
+    );
+    const b = Doc.fromJSON({ ...listen, id: a.root.id }, a.toJSON());
+    first(b).state.bold.set(true);
+    b.forceCommit();
+    exchange(
+      [a, sent],
+      [b, edit(a, (doc) => first(doc).state.title.set("new"))],
+    );
+    expect(first(b).state.title.get()).toBe("new");
+    expect(b.toJSON()).toStrictEqual(a.toJSON());
+  });
+
+  test("what normalize changes in it is newer than what it loaded", () => {
+    const { replica } = orderedServer(titled, true);
+    const a = replica();
+    const sent: Operations[] = [];
+    const fixed = normalizing((doc) => {
+      const node = doc.root.first;
+      if (node?.is(Paragraph) && node.state.title.get() === "orig")
+        node.state.title.set("fixed");
+    });
+    const listen = listening({ ...config, mode: crdt(), ...fixed }, (event) =>
+      sent.push(event.operations),
+    );
+    const b = Doc.fromJSON({ ...listen, id: a.root.id }, a.toJSON());
+    exchange([a, sent]);
+    expect(first(a).state.title.get()).toBe("fixed");
+    expect(b.toJSON()).toStrictEqual(a.toJSON());
+  });
+
+  test("with an edit of normalize does not set again what it loaded", () => {
+    const { replica, edit } = orderedServer(titled, true);
+    const a = replica();
+    const stale = a.toJSON();
+    const renamed = edit(a, (doc) => first(doc).state.title.set("new"));
+    // B loads the document as it was before, and normalize makes it bold.
+    const bold = normalizing((doc) => {
+      const node = doc.root.first;
+      if (node?.is(Paragraph) && !node.state.bold.get())
+        node.state.bold.set(true);
+    });
+    const sent: Operations[] = [];
+    const listen = listening({ ...config, mode: crdt(), ...bold }, (event) =>
+      sent.push(event.operations),
+    );
+    const b = Doc.fromJSON({ ...listen, id: a.root.id }, stale);
+    exchange([a, sent], [b, renamed]);
+    expect(first(a).state.title.get()).toBe("new");
+    expect(b.toJSON()).toStrictEqual(a.toJSON());
+  });
+
+  test("with a delete of normalize sends only the delete", () => {
+    const { replica, edit } = orderedServer((doc) => {
+      paragraph(doc, "keep").state.title.set("keep");
+      paragraph(doc, "drop").state.title.set("drop");
+    }, true);
+    const a = replica();
+    const stale = a.toJSON();
+    const renamed = edit(a, (doc) => first(doc).state.title.set("new"));
+    const dropped = normalizing((doc) => {
+      const node = doc.root.last;
+      if (node?.is(Paragraph) && node.state.title.get() === "drop")
+        node.delete();
+    });
+    const sent: Operations[] = [];
+    const listen = listening({ ...config, mode: crdt(), ...dropped }, (event) =>
+      sent.push(event.operations),
+    );
+    const b = Doc.fromJSON({ ...listen, id: a.root.id }, stale);
+    exchange([a, sent], [b, renamed]);
+    expect(texts(a)).toStrictEqual(["keep"]);
+    expect(first(a).state.title.get()).toBe("new");
+    expect(b.toJSON()).toStrictEqual(a.toJSON());
+  });
+
+  test("drops the links of what normalize made before it", () => {
+    // Before the load, normalize puts a paragraph in the empty document.
+    const options = normalizing((doc) => {
+      if (!doc.root.first) paragraph(doc, "new");
+    });
+    const { replica, edit } = orderedServer((doc) => {
+      paragraph(doc, "a");
+      paragraph(doc, "b");
+    }, true);
+    const a = replica(options);
+    let b = replica(options);
+    for (let i = 0; i < 3; i++) b = reloadedWith(b, options);
+    exchange([b, edit(a, (doc) => doc.root.last!.move(doc.root, "prepend"))]);
+    expect(texts(b)).toStrictEqual(["b", "a"]);
+    expect(b.toJSON()).toStrictEqual(a.toJSON());
+  });
+});
+
+describe("crdt(), values of others", () => {
+  test("set and set back by normalize, in any order", () => {
+    // A bold paragraph whose text is "one" gets its title set and set back,
+    // and is not bold.
+    const options = normalizing((doc) => {
+      const node = doc.root.first;
+      if (!node?.is(Paragraph)) return;
+      const { body, bold, title } = node.state;
+      if (!bold.get() || body.get() !== "one") return;
+      const old = title.get();
+      title.set("tmp");
+      title.set(old);
+      bold.set(false);
+    });
+    const { replica, edit } = orderedServer((doc) => paragraph(doc), true);
+    const [a, b] = [replica(options), replica(options)];
+    const [title, bold] = edit(a, (doc) => {
+      first(doc).state.title.set("X");
+      doc.forceCommit();
+      first(doc).state.bold.set(true);
+    });
+    const typed = edit(b, (doc) => first(doc).state.body.insert(0, "one"));
+    const normalized = edit(b, (doc) => doc.applyOperations(bold!));
+    exchange([a, [...normalized, ...typed]], [b, [title!]]);
+    expect(first(b).state.title.get()).toBe("X");
+    expect(b.toJSON()).toStrictEqual(a.toJSON());
+  });
+
+  test("go back if normalize throws after them, with its own", () => {
+    const options = normalizing((doc) => {
+      const [node, last] = [doc.root.first, doc.root.last];
+      if (!node?.is(Paragraph) || node.state.title.get() !== "bad") return;
+      node.state.title.set("fixed");
+      node.state.bold.set(true);
+      if (last?.is(Paragraph)) last.state.bold.set(true);
+      throw new Error("normalize fails");
+    });
+    const { replica, edit } = orderedServer((doc) => {
+      paragraph(doc);
+      paragraph(doc);
+    }, true);
+    const [a, b] = [replica(), replica(options)];
+    const saved = b.toJSON();
+    const [bad] = edit(a, (doc) => first(doc).state.title.set("bad"));
+    expect(() => b.applyOperations(bad!)).toThrowError("normalize fails");
+    expect(b.toJSON()).toStrictEqual(saved);
+  });
+
+  test("have their previous value in getPrev", () => {
+    const { replica, edit } = orderedServer((doc) => paragraph(doc), true);
+    const [a, b] = [replica(), replica()];
+    const prevs: unknown[] = [];
+    b.onChange(() => prevs.push(first(b).state.title.getPrev()));
+    exchange([b, edit(a, (doc) => first(doc).state.title.set("new"))]);
+    expect(prevs).toStrictEqual([[true, ""]]);
+  });
+
+  test("of a ghost are stored in the order of their keys", () => {
+    const { replica, edit } = orderedServer((doc) => {
+      const [full, empty] = [doc.createNode(Box), doc.createNode(Box)];
+      full.append(doc.createNode(Paragraph));
+      doc.root.append(full, empty);
+    }, true);
+    const [a, b, c] = [replica(), replica(), replica()];
+    const inBox = (doc: Doc) => doc.root.first!.first!;
+    const set = (key: "title" | "bold") => (doc: Doc) => {
+      const node = inBox(doc);
+      if (!node.is(Paragraph)) return;
+      if (key === "title") node.state.title.set("t");
+      else node.state.bold.set(true);
+    };
+    const [title, bold] = [edit(a, set("title")), edit(a, set("bold"))];
+    // The paragraph goes into the empty box, which is deleted at the same time.
+    const moved = edit(b, (doc) => inBox(doc).move(doc.root.last!, "append"));
+    const deleted = edit(c, (doc) => doc.root.last!.delete());
+    // Each one gets the values in another order, then the move and the delete.
+    const [one, two] = [replica(), replica()];
+    exchange([one, [...title, ...bold, ...moved, ...deleted]]);
+    exchange([two, [...bold, ...title, ...moved, ...deleted]]);
+    // The same text: an equal object with its keys in another order is not.
+    expect(JSON.stringify(two.toJSON())).toBe(JSON.stringify(one.toJSON()));
+  });
+});
+
+describe("crdt(), inverse operations", () => {
+  test("do not apply: the undo manager undoes", () => {
+    const doc = crdtDoc();
+    paragraph(doc, "ab");
+    doc.forceCommit();
+    const inverses: Operations[] = [];
+    doc.onChange(({ inverseOperations }) => inverses.push(inverseOperations));
+    doc.root.first!.delete();
+    doc.forceCommit();
+    expect(() => doc.applyOperations(inverses[0]!)).toThrowError(
+      "In crdt(), inverseOperations cannot be applied: undo with doc.undoManager.",
+    );
+    doc.undoManager.undo();
+    expect(texts(doc)).toStrictEqual(["ab"]);
+  });
+});
+
+describe("crdt(), a text key with a ^", () => {
+  test("reaches the others", () => {
+    const Hat = defineNode({ type: "hat", state: { "a^b": text() } });
+    const hats = { type: "root", mode: crdt(), extensions: [{ nodes: [Hat] }] };
+    const a = new Doc(hats);
+    const hat = a.createNode(Hat);
+    a.root.append(hat);
+    a.forceCommit();
+    const b = Doc.fromJSON({ ...hats, id: a.root.id }, a.toJSON());
+    exchange([b, [batchOf(a, () => hat.state["a^b"].insert(0, "x"))]]);
+    expect(b.toJSON()).toStrictEqual(a.toJSON());
+  });
+});
+
 type Session = {
   rootId: string;
   start: JsonDoc;

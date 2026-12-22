@@ -109,7 +109,6 @@ export const onSetState = {
       if (!doc["_diff"].inserted.has(node.id))
         doc["_diff"].updated.add(node.id);
     }
-    doc["_crdt"]?.set(node, key);
   },
   inverseOps: (node: DocNode, key: string) => {
     const { doc } = node;

@@ -25,6 +25,23 @@ const THUMB = "👍";
 describe.each(modes)("text() in %s", (_, isCrdt) => {
   const { config, textDoc, docWithParagraph } = inMode(isCrdt);
 
+  test("a load records a text of several runs: another replica gets it", () => {
+    const doc = textDoc();
+    const node = paragraph(doc, "ab");
+    doc.forceCommit();
+    node.state.body.insert(0, "x");
+    doc.forceCommit();
+    const batches: Operations[] = [];
+    const listen = listening(config, ({ operations }) =>
+      batches.push(operations),
+    );
+    Doc.fromJSON({ ...listen, id: doc.root.id }, doc.toJSON());
+    const other = new Doc({ ...config, id: doc.root.id });
+    for (const batch of batches) other.applyOperations(batch);
+    other.forceCommit();
+    expect(bodies(other)).toStrictEqual(["xab"]);
+  });
+
   test("a text never edited is empty", () => {
     const node = textDoc().createNode(Paragraph);
     expect([node.state.body.get(), node.state.body.length]).toStrictEqual([

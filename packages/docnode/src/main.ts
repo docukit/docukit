@@ -1635,12 +1635,12 @@ export class Doc {
     if (nodes)
       this._readNodes(nodes, root, map, sessions, sessionIndexes, letters);
     letters?.end();
-    // Columns without nodes (not what `toJSON` writes) insert nothing.
-    this._unrecordedLoad = root.first !== undefined;
     // @ts-expect-error - read-only property
     this.root = root;
     this._nodeMap = map;
     this._crdt?.read(nodes?.[13], sessionIndexes, letters);
+    // Columns without nodes (not what `toJSON` writes) insert nothing.
+    this._unrecordedLoad = root.first !== undefined;
   }
 
   /**
@@ -1950,6 +1950,7 @@ export class Doc {
       first!.id,
       last !== first ? last!.id : 0,
     ]);
+    this._crdt?.recorded();
   }
 
   /**
@@ -2381,7 +2382,12 @@ function defaultMethods(key: string, defaultValue: unknown) {
             "will want to use getPrev with nodes from diff.updated.",
           ].join(" "),
         );
-      const maybePrevState = doc["_inverseOperations"][1].get(id)?.[key];
+      // In `crdt()`, a value that a batch of others changed has no inverse.
+      const theirs = doc["_crdt"]?.prevValues?.get(id);
+      const maybePrevState =
+        theirs && key in theirs
+          ? theirs[key]
+          : doc["_inverseOperations"][1].get(id)?.[key];
       return maybePrevState !== undefined
         ? [true, ops.parseStateKey(node, key, maybePrevState)]
         : [false, node["_state"][key]];

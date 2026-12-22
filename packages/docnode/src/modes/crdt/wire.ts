@@ -109,6 +109,23 @@ import {
 // - A batch of one row that is not a state patch is written without the
 //   row's brackets. A delete of the head's node alone is `[head, 1]`, and of
 //   the head's letter alone `[head]`.
+// - The inverse of a transaction (`ChangeEvent.inverseOperations`) is no
+//   batch: only the undo manager undoes, with a new edit of this replica.
+//   Its head starts with `~` (`INVERSE`), which no session has, and
+//   `applyOperations` refuses it. Without it, the inverse of a delete would
+//   be the same as the insert it undoes, which a replica skips as applied.
+
+/** What the head of an inverse starts with (see the format above). */
+export const INVERSE = "~";
+
+/** `operations` of an inverse, with its mark (see the format above). */
+export function markInverse([head, ...rows]: Operations): Operations {
+  return [`${INVERSE}${head}`, ...rows];
+}
+
+/** Whether `operations` are an inverse (see the format above). */
+export const isInverse = (operations: Operations) =>
+  typeof operations[0] === "string" && operations[0].startsWith(INVERSE);
 
 /**
  * Whether `op` moves nothing: what an undo keeps of a move whose letters all
@@ -383,7 +400,9 @@ function readLetters(
           : letterIn(after);
     return [7, first, text, 0, prev, next, 0];
   }
-  if (hat >= 0) throw invalid(`its row ${index} is not an operation`);
+  // A text key can have a "^" (see `Doc`): what is before "@" cannot.
+  if (hat >= 0 && hat < named)
+    throw invalid(`its row ${index} is not an operation`);
   const next = named > 0 ? letterIn(anchors.slice(0, named)) : 0;
   // Before `next`, not at the start of a text.
   if (next !== 0 && named === anchors.length - 1)
@@ -567,11 +586,13 @@ export function gapOf(letter: string, next: string) {
  * @internal Exported for tests as `_INTERNAL_decodeCrdtOperations`.
  */
 export function decodeCrdtOperations(operations: Operations): CrdtDraft {
-  const head = operations[0];
-  if (typeof head !== "string")
+  const mark = operations[0];
+  if (typeof mark !== "string")
     throw new Error(
       "These operations are in the previous format: convert them with `upgradeOperations` from `@docukit/compat/docnode`.",
     );
+  // An inverse reads as a batch (see the format above).
+  const head = isInverse(operations) ? mark.slice(INVERSE.length) : mark;
   const batch = batchOf(head);
   const ordered: CrdtOperation[] = [];
   let patch: StatePatch = new Map();
