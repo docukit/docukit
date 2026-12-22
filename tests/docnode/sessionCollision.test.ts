@@ -149,6 +149,7 @@ describe("two replicas with the same session", () => {
         nodeIdGenerator: {
           generate: () => `same.${clock++}`,
           validate: () => true,
+          allNodes: true,
         },
       };
     };

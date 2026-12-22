@@ -11,7 +11,7 @@ This is important because it is common to need a stable reference to a node — 
 
 When your domain data already has its own IDs (database rows, external entities, etc.), this gets worse: you end up with two IDs per node — the CRDT's internal one and yours — with no way to use `getNodeById` for your domain ID.
 
-`nodeIdGenerator` solves both problems. You can make DocNode use your own IDs directly, getting O(1) lookups and zero redundancy.
+`nodeIdGenerator` with `allNodes: true` solves both problems. You can make DocNode use your own IDs directly, getting O(1) lookups and zero redundancy.
 
 ## Default Behavior
 
@@ -41,34 +41,11 @@ import { type NodeIdGenerator } from "@docukit/docnode";
 | ---------- | ------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `generate` | `() => string`            | Yes      | Produces a new ID string.                                                                                                              |
 | `validate` | `(id: string) => boolean` | Yes      | Returns `true` if the given string is a valid ID. Used when creating a doc with a specific `id` and when importing via `Doc.fromJSON`. |
-| `rootOnly` | `boolean`                 | No       | If `true`, only the root uses this generator, and the other nodes use the compact IDs (see below). `false` by default.                 |
+| `allNodes` | `boolean`                 | No       | If `true`, all nodes use this generator. If not, only the root uses it, and the other nodes use the compact IDs. `false` by default.   |
 
-### With `rootOnly: true`
+### Only the root (default)
 
-Only the **root node** uses `generate`. All other nodes use the optimized compact ID system. Documents of `crdt()` need this.
-
-```ts
-import { ulid } from "ulid";
-
-const doc = new Doc({
-  type: "editor",
-  extensions: [TextExtension],
-  nodeIdGenerator: {
-    generate: () => ulid().toLowerCase(),
-    validate: (id) => /^[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(id),
-    rootOnly: true,
-  },
-});
-```
-
-<Callout type="info">
-  This is equivalent to the default behavior. You only need to provide a custom
-  `nodeIdGenerator` if you want to use a different ID format.
-</Callout>
-
-### Without `rootOnly`
-
-`generate` is used for **all nodes** — both root and non-root. `validate` is also applied to all node IDs during `Doc.fromJSON`.
+Only the **root node** (the document ID) uses `generate`. All other nodes use the optimized compact ID system. Use it to give your documents IDs of your own format, such as the IDs of your database.
 
 ```ts
 import { v4 as uuidv4, validate } from "uuid";
@@ -80,12 +57,26 @@ const doc = new Doc({
 });
 ```
 
+### With `allNodes: true`
+
+`generate` is used for **all nodes** — both root and non-root. `validate` is also applied to all node IDs during `Doc.fromJSON`. Documents of `crdt()` cannot use it.
+
+```ts
+import { v4 as uuidv4, validate } from "uuid";
+
+const doc = new Doc({
+  type: "editor",
+  extensions: [TextExtension],
+  nodeIdGenerator: { generate: () => uuidv4(), validate, allNodes: true },
+});
+```
+
 ## Validation during `Doc.fromJSON`
 
 When importing a document from JSON, DocNode validates node IDs using `nodeIdGenerator.validate`:
 
-- **With `rootOnly: true`**: only the document ID (`config.id`) is validated (non-root nodes use the compact format).
-- **Without `rootOnly`**: all node IDs are validated.
+- **Without `allNodes`**: only the document ID (`config.id`) is validated (non-root nodes use the compact format).
+- **With `allNodes: true`**: all node IDs are validated.
 
 The stored JSON does not have the document ID, so `Doc.fromJSON` requires `config.id`: store the ID next to the JSON, for example as its key.
 

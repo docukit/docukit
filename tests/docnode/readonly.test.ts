@@ -57,7 +57,7 @@ describe("accessors & getters", () => {
         expect(ids[made]).toBe(`${session}.${clock}`);
     });
 
-    test("custom nodeIdGenerator without rootOnly uses generate for all nodes", () => {
+    test("custom nodeIdGenerator with allNodes uses generate for all nodes", () => {
       let counter = 0;
       const doc = new Doc({
         type: "test",
@@ -65,6 +65,7 @@ describe("accessors & getters", () => {
         nodeIdGenerator: {
           generate: () => `custom-${counter++}`,
           validate: (id) => id.startsWith("custom-"),
+          allNodes: true,
         },
       });
       expect(doc.root.id).toBe("custom-0");
@@ -73,7 +74,7 @@ describe("accessors & getters", () => {
       expect(node.id).toBe("custom-1");
     });
 
-    test("custom nodeIdGenerator with rootOnly uses optimized IDs for non-root nodes", () => {
+    test("custom nodeIdGenerator without allNodes uses optimized IDs for non-root nodes", () => {
       const baseTime = Date.now();
       let counter = 0;
       const doc = new Doc({
@@ -82,7 +83,6 @@ describe("accessors & getters", () => {
         nodeIdGenerator: {
           generate: () => `ts-${baseTime}-${counter++}`,
           validate: (id) => id.startsWith("ts-"),
-          rootOnly: true,
         },
       });
       expect(doc.root.id).toBe(`ts-${baseTime}-0`);

@@ -84,7 +84,11 @@ export function storedTexts(
   const doc = new Doc({
     ...textDocConfig,
     id: rootId,
-    nodeIdGenerator: { generate: () => left.shift()!, validate: () => true },
+    nodeIdGenerator: {
+      generate: () => left.shift()!,
+      validate: () => true,
+      allNodes: true,
+    },
   });
   doc.root.append(...text(doc, ...values));
   doc.forceCommit();

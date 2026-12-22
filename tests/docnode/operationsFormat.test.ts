@@ -363,7 +363,11 @@ describe("operations format", () => {
     let n = 0;
     const custom = new Doc({
       ...config,
-      nodeIdGenerator: { generate: () => `n${n++}`, validate: () => true },
+      nodeIdGenerator: {
+        generate: () => `n${n++}`,
+        validate: () => true,
+        allNodes: true,
+      },
     });
     const [plain] = batchesOf(custom, () =>
       custom.root.append(...text(custom, "x")),
@@ -385,6 +389,7 @@ describe("operations format", () => {
         nodeIdGenerator: {
           generate: () => `${session}.${n++}`,
           validate: () => true,
+          allNodes: true,
         },
       });
       return batchesOf(doc, () => doc.root.append(...text(doc, "a", "b")))[0]!;
@@ -564,7 +569,7 @@ describe("a batch that does not follow the format", () => {
         const generate = () => (made++ === 0 ? "root" : "toString");
         const doc = new Doc({
           ...config,
-          nodeIdGenerator: { generate, validate: () => true },
+          nodeIdGenerator: { generate, validate: () => true, allNodes: true },
         });
         doc.root.append(doc.createNode(Text));
       },

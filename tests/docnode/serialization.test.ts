@@ -235,7 +235,7 @@ describe("json serialization", () => {
     expect(doc.toJSON()).toStrictEqual(["root", {}]);
   });
 
-  test("fromJSON with custom nodeIdGenerator with rootOnly validates only root", () => {
+  test("fromJSON with custom nodeIdGenerator without allNodes validates only root", () => {
     const baseTime = Date.now();
     const doc = Doc.fromJSON(
       {
@@ -245,7 +245,6 @@ describe("json serialization", () => {
         nodeIdGenerator: {
           generate: () => `ts-${baseTime}`,
           validate: (id) => id.startsWith("ts-"),
-          rootOnly: true,
         },
       },
       storedTexts(`ts-${baseTime}`, ["compact-1", "compact-2"], ["1", "2"]),
@@ -254,7 +253,7 @@ describe("json serialization", () => {
     assertDoc(doc, ["1", "2"]);
   });
 
-  test("fromJSON with custom nodeIdGenerator with rootOnly rejects invalid root", () => {
+  test("fromJSON with custom nodeIdGenerator without allNodes rejects invalid root", () => {
     const baseTime = Date.now();
     expect(() =>
       Doc.fromJSON(
@@ -265,7 +264,6 @@ describe("json serialization", () => {
           nodeIdGenerator: {
             generate: () => `ts-${baseTime}`,
             validate: (id) => id.startsWith("ts-"),
-            rootOnly: true,
           },
         },
         ["root", {}],
@@ -273,7 +271,7 @@ describe("json serialization", () => {
     ).toThrowError("Invalid document id: bad-root.");
   });
 
-  test("fromJSON with custom nodeIdGenerator without rootOnly validates all nodes", () => {
+  test("fromJSON with custom nodeIdGenerator with allNodes validates all nodes", () => {
     const doc = Doc.fromJSON(
       {
         id: "ok-root",
@@ -282,6 +280,7 @@ describe("json serialization", () => {
         nodeIdGenerator: {
           generate: () => `ok-${Date.now()}`,
           validate: (id) => id.startsWith("ok-"),
+          allNodes: true,
         },
       },
       storedTexts("ok-root", ["ok-1", "ok-2"], ["1", "2"]),
@@ -290,7 +289,7 @@ describe("json serialization", () => {
     assertDoc(doc, ["1", "2"]);
   });
 
-  test("fromJSON with custom nodeIdGenerator without rootOnly rejects invalid child", () => {
+  test("fromJSON with custom nodeIdGenerator with allNodes rejects invalid child", () => {
     expect(() =>
       Doc.fromJSON(
         {
@@ -300,6 +299,7 @@ describe("json serialization", () => {
           nodeIdGenerator: {
             generate: () => `ok-${Date.now()}`,
             validate: (id) => id.startsWith("ok-"),
+            allNodes: true,
           },
         },
         storedTexts("ok-root", ["bad-child"], ["1"]),

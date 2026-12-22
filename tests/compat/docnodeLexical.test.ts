@@ -139,6 +139,7 @@ function customIds() {
   return {
     generate: () => `custom-${count++}`,
     validate: (id: string) => id.startsWith("custom-"),
+    allNodes: true,
   };
 }
 

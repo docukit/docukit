@@ -271,13 +271,12 @@ describe("fromLegacyJson", () => {
     );
   });
 
-  test("with a generator with rootOnly, only the root's id is checked", () => {
+  test("with a generator without allNodes, only the root's id is checked", () => {
     const timeConfig: DocConfig = {
       ...config,
       nodeIdGenerator: {
         generate: () => "ts-1",
         validate: (id) => id.startsWith("ts-"),
-        rootOnly: true,
       },
     };
     const legacy: LegacyJsonDoc = ["ts-1", "root", {}, [["any", "note", {}]]];

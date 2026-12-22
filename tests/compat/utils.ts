@@ -63,10 +63,11 @@ export const textNoteConfig: DocConfig = {
 
 /**
  * A node id generator as a class: its methods read `this`. Its ids are the
- * prefix and a counter.
+ * prefix and a counter, for all nodes.
  */
 export class PrefixGenerator {
   readonly prefix: string;
+  readonly allNodes = true;
   private _count = 0;
 
   constructor(prefix: string) {
