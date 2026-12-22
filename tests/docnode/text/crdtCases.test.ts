@@ -203,7 +203,8 @@ describe("crdt(), circles of moves", () => {
       boxOf(doc, "y").move(paragraphOf(doc, "v"), "after"),
     );
     exchange([a, byB], [b, byA]);
-    expect(treeOf(a)).toStrictEqual(["v", "z", ["w", ["y", ["x"]]]]);
+    // The cut goes to the start of the root, as the newest there.
+    expect(treeOf(a)).toStrictEqual([["w", ["y", ["x"]]], "v", "z"]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
     // C's move ends the circle: the box of "w" goes back where B moved it.
     // C put "z" right after the box of "x", and it goes with it.
@@ -238,19 +239,43 @@ describe("crdt(), circles of moves", () => {
     };
     const { replica, edit } = orderedServer(setup, true);
     const [a, b] = [replica(), replica()];
-    // "p" right before "s", and "s" right before "p": a circle.
+    // "p" right after "s", and "s" right after "p": a circle.
     const byA = edit(a, (doc) =>
-      byText(doc, "p").move(byText(doc, "s"), "before"),
-    );
-    const byB = edit(b, (doc) =>
-      byText(doc, "s").move(byText(doc, "p"), "before"),
-    );
-    exchange([a, byB], [b, byA]);
-    expect(texts(a)).toStrictEqual(["q", "r", "p", "s"]);
-    const later = edit(a, (doc) =>
       byText(doc, "p").move(byText(doc, "s"), "after"),
     );
-    expect(texts(a)).toStrictEqual(["q", "r", "s", "p"]);
+    const byB = edit(b, (doc) =>
+      byText(doc, "s").move(byText(doc, "p"), "after"),
+    );
+    exchange([a, byB], [b, byA]);
+    // The cut "s" goes to the start, as the newest there.
+    expect(texts(a)).toStrictEqual(["s", "p", "q", "r"]);
+    const later = edit(a, (doc) =>
+      byText(doc, "p").move(byText(doc, "r"), "after"),
+    );
+    expect(texts(a)).toStrictEqual(["s", "q", "r", "p"]);
+    exchange([b, later]);
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
+  });
+
+  test("a cut with a newer node before it keeps its place when another moves", () => {
+    const setup = (doc: Doc) => {
+      for (const text of ["p", "q", "r", "s"]) paragraph(doc, text);
+    };
+    const { replica, edit } = orderedServer(setup, true);
+    const [a, b] = [replica(), replica()];
+    const byA = edit(a, (doc) =>
+      byText(doc, "p").move(byText(doc, "s"), "after"),
+    );
+    const byB = edit(b, (doc) =>
+      byText(doc, "s").move(byText(doc, "p"), "after"),
+    );
+    exchange([a, byB], [b, byA]);
+    // "n" goes to the start, before the cut "s".
+    const later = [
+      ...edit(a, (doc) => doc.root.prepend(detached(doc, "n"))),
+      ...edit(a, (doc) => byText(doc, "q").move(byText(doc, "r"), "after")),
+    ];
+    expect(texts(a)).toStrictEqual(["n", "s", "p", "r", "q"]);
     exchange([b, later]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
@@ -289,6 +314,29 @@ describe("crdt(), places in one transaction", () => {
       expect(texts(doc)).toStrictEqual(["p", "r", "n", "x", "q"]);
       expect(p.parent).toBe(doc.root);
     });
+  });
+  test("a node inserted before one that another put a node before, at once", () => {
+    const setup = (doc: Doc) => {
+      for (const text of ["l", "p", "x"]) paragraph(doc, text);
+    };
+    const { replica, edit } = orderedServer(setup, true);
+    const [a, b] = [replica(), replica()];
+    // Each moves "x" after "l", and then puts a node right after "l": it
+    // hangs before "x", which the transaction linked there. A takes an id
+    // first, so "n" is newer than the move of "p", made after its own.
+    const byA = edit(a, (doc) => {
+      byText(doc, "l").insertAfter(detached(doc, "j"));
+      byText(doc, "x").move(byText(doc, "l"), "after");
+      byText(doc, "l").insertAfter(detached(doc, "n"));
+    });
+    const byB = edit(b, (doc) => {
+      byText(doc, "x").move(byText(doc, "l"), "after");
+      byText(doc, "p").move(byText(doc, "l"), "after");
+      byText(doc, "p").insertBefore(detached(doc, "q"));
+    });
+    exchange([a, byB], [b, byA]);
+    expect(texts(b)).toStrictEqual(["l", "n", "q", "p", "x", "j"]);
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 });
 
@@ -389,6 +437,20 @@ describe("crdt(), an abort", () => {
     doc.abort();
     expect(texts(doc)).toStrictEqual(["ab", "cd"]);
     expect(texts(reloaded(doc))).toStrictEqual(["ab", "cd"]);
+  });
+
+  test("of letters typed backwards at the start of a text drops them all", () => {
+    const doc = crdtDoc();
+    const body = paragraph(doc).state.body;
+    doc.forceCommit();
+    // "a", then "b" and "c" right before it: they hang before "a".
+    body.insert(0, "a");
+    body.insert(0, "b");
+    body.insert(0, "c");
+    expect(body.get()).toBe("cba");
+    doc.abort();
+    expect(texts(doc)).toStrictEqual([""]);
+    expect(texts(reloaded(doc))).toStrictEqual([""]);
   });
 });
 

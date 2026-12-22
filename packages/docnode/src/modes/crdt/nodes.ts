@@ -43,9 +43,9 @@ import {
 // - A node hangs from a place (its link): right after a node, right before
 //   one, or at the start of its parent (its box). The order of a box is what
 //   the links say: what goes before a node, the node, what goes after it,
-//   and among the ones at the same place, the oldest first, so that new nodes
-//   that two people add at the same place at once keep the order they were
-//   made in.
+//   and among the ones at the same place, the newest first, as letters (see
+//   "Links" in `text.ts`) and `ordered()`: of two nodes that two people add
+//   at the same place at once, the later one goes first.
 // - A move gives the node a new link. The newest link of a node wins, a move's
 //   or its insert's, and so does the newest value of a state key. A stamp says
 //   which is newer: its tick, then its session, then its place in its edit.
@@ -152,7 +152,7 @@ export class NodeLinks {
   /** The newest link of each node that has one. */
   readonly links = new Map<string, NodeLink>();
   /**
-   * The nodes that hang from each place, oldest first: right after a node
+   * The nodes that hang from each place, newest first: right after a node
    * (by its id), right before one, or at the start of a box. Plain ids as
    * keys: their hashes are kept, and a load makes no strings for them.
    */
@@ -242,12 +242,13 @@ export class NodeLinks {
       map.set(key, [id]);
       return;
     }
-    let i = kids.length;
+    // Newest first, as letters (RGA) and `ordered()`.
+    let i = 0;
     while (
-      i > 0 &&
-      isNewer(this._doc, this.links.get(kids[i - 1]!)!.stamp, link.stamp)
+      i < kids.length &&
+      isNewer(this._doc, this.links.get(kids[i]!)!.stamp, link.stamp)
     )
-      i--;
+      i++;
     kids.splice(i, 0, id);
   }
 
@@ -607,35 +608,22 @@ export class NodeLinks {
   }
 
   /**
-   * Where something goes right after `left` in `box` ("" for its start), but
-   * before what follows it there: only what others add at the same time
-   * hangs from the same place.
+   * Where something goes right after `left` in `box` ("" for its start):
+   * hanging after it, the newest of what hangs there (as letters). Not if
+   * the transaction linked the first of those: its stamp can be newer (an
+   * insert's stamp is its id, newer than a move of the same transaction).
+   * Then right before the node after `left`, which has nothing before it.
    */
   between(box: string, left: string, skip?: ReadonlySet<string>): Place {
+    const kids =
+      (left === "" ? this._start.get(box) : this._after.get(left)) ?? [];
+    const first = kids.find((kid) => !skip?.has(kid));
+    if (first === undefined || !this.relinked.has(first))
+      return { anchor: left, before: false };
     const list = this.orderOf(box);
-    let i = left === "" ? 0 : list.lastIndexOf(left) + 1;
-    while (skip && i < list.length && skip.has(list[i]!)) i++;
-    const next = list[i];
-    if (next !== undefined) {
-      const anchor = this.anchorOf(next);
-      if (anchor === left) return { anchor: next, before: true };
-      // Right after `left`, which is the last of what hangs before `next`,
-      // if this transaction linked some of it: an insert's stamp is its id,
-      // which can be older than a move of the same transaction there.
-      if (
-        anchor !== "" &&
-        this.links.get(next)!.before &&
-        !this.linkedBefore(next, skip)
-      )
-        return { anchor: next, before: true };
-    }
-    return { anchor: left, before: false };
-  }
-
-  /** Whether the transaction linked a node, not of `skip`, right before `id`. */
-  linkedBefore(id: string, skip?: ReadonlySet<string>) {
-    const kids = this._before.get(id) ?? [];
-    return kids.some((kid) => !skip?.has(kid) && this.relinked.has(kid));
+    const from = left === "" ? 0 : list.lastIndexOf(left) + 1;
+    const next = list.slice(from).find((id) => !skip?.has(id))!;
+    return { anchor: next, before: true };
   }
 
   // ### Deletes

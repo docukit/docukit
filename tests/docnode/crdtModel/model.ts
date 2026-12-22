@@ -367,7 +367,7 @@ class View {
           this.states.set(k, f);
       }
     }
-    this.N = new Tree(n, true);
+    this.N = new Tree(n, false);
     this.L = new Letters(l, this.chars);
   }
   /** The life of `id`: how many times it came back. */
@@ -549,23 +549,34 @@ export class Replica {
       st: this._stamp(),
     });
   }
-  /** Right after `left` in `box`, between two things the author sees, so that only concurrent things are siblings. */
+  /**
+   * Right after `left` in `box`: hanging after it, the newest there (as
+   * letters). Before the next thing instead if this edit linked the first of
+   * what hangs there, as the engine does (`NodeLinks.between`).
+   */
   private _between(
     T: Tree,
     box: string,
     left: string,
     skip?: Set<string>,
   ): Pos {
+    const kids = [...T.eff.values()]
+      .filter(
+        (l) =>
+          !skip?.has(l.child) &&
+          !l.before &&
+          l.anchor === left &&
+          (left !== "" || l.box === box),
+      )
+      .sort((a, b) => cmp(b.st, a.st));
+    const first = kids[0];
+    const ref = this._ref;
+    if (first?.op.peer !== ref.peer || first.op.n !== ref.n)
+      return { anchor: left, before: false, box };
     const l = T.list(box);
     let i = left ? l.indexOf(left) + 1 : 0;
     while (skip && i < l.length && skip.has(l[i]!)) i++;
-    const next = l[i];
-    if (next) {
-      const n = T.eff.get(next)!;
-      if (n.before || n.anchor === left)
-        return { anchor: next, before: true, box };
-    }
-    return { anchor: left, before: false, box };
+    return { anchor: l[i]!, before: true, box };
   }
   private _insertNode(box: string, left: string, at?: Pos) {
     const { st, id } = this._newId();

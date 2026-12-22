@@ -258,7 +258,7 @@ test("crdt(), the undo of a value that someone else set back sends nothing", () 
 });
 
 describe("crdt(), the undo of a move", () => {
-  test("puts the first node at the start again, before its other half", () => {
+  test("puts the first node at the start again, without its other half", () => {
     const { replica, edit } = orderedServer((doc) => {
       for (const text of ["ab", "c"]) paragraph(doc, text);
     }, true);
@@ -266,9 +266,12 @@ describe("crdt(), the undo of a move", () => {
     const moved = edit(a, () => first(a).move(a.root, "append"));
     const split = edit(b, () => enter(b, first(b), 1));
     exchange([a, split], [b, moved]);
+    // The other half hangs right after the first one: it goes with it.
+    expect(texts(a)).toStrictEqual(["c", "a", "b"]);
     exchange([b, edit(a, () => undo(a))]);
-    expect(texts(a)).toStrictEqual(["a", "b", "c"]);
-    expect(texts(b)).toStrictEqual(["a", "b", "c"]);
+    // The undo moves only the node that A moved: the rest stays.
+    expect(texts(a)).toStrictEqual(["a", "c", "b"]);
+    expect(texts(b)).toStrictEqual(["a", "c", "b"]);
   });
 });
 

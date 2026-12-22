@@ -1306,27 +1306,29 @@ describe("crdt(), a normalize listener", () => {
 describe("crdt(), circles of node moves", () => {
   test("are cut at their newest link, which stays where it is when the others move", () => {
     const { replica, edit } = orderedServer((doc) => {
-      for (const text of ["p", "r", "q", "s", "t"]) paragraph(doc, text);
+      for (const text of ["p", "r", "q", "x", "s", "u", "t"])
+        paragraph(doc, text);
     }, true);
     const [a, b] = [replica(), replica()];
-    // Two circles: "p" after "r" and "r" before "p", and so "s" and "t".
+    // Two circles: "p" after "q" and "q" after "p", and so "s" and "t".
     const byA = edit(a, (doc) => {
-      byText(doc, "p").move(byText(doc, "r"), "after");
+      byText(doc, "p").move(byText(doc, "q"), "after");
       byText(doc, "s").move(byText(doc, "t"), "after");
     });
     const byB = edit(b, (doc) => {
-      byText(doc, "r").move(byText(doc, "p"), "before");
-      byText(doc, "t").move(byText(doc, "s"), "before");
+      byText(doc, "q").move(byText(doc, "p"), "after");
+      byText(doc, "t").move(byText(doc, "s"), "after");
     });
     for (const batch of byB) a.applyOperations(batch);
     for (const batch of byA) b.applyOperations(batch);
-    expect(texts(a)).toStrictEqual(["r", "p", "q", "t", "s"]);
+    // Each cut goes to the start, as the newest there.
+    expect(texts(a)).toStrictEqual(["t", "s", "q", "p", "r", "x", "u"]);
     const moves = edit(a, (doc) => {
-      byText(doc, "r").move(doc.root, "append");
+      byText(doc, "q").move(doc.root, "append");
       byText(doc, "p").move(doc.root, "append");
     });
     for (const batch of moves) b.applyOperations(batch);
-    expect(texts(a)).toStrictEqual(["q", "t", "s", "r", "p"]);
+    expect(texts(a)).toStrictEqual(["t", "s", "r", "x", "u", "q", "p"]);
     expect(b.toJSON()).toStrictEqual(a.toJSON());
   });
 });
