@@ -21,7 +21,6 @@ import {
   isAttached,
   valueAt,
   type Splice,
-  type TextDelta,
   type TextParts,
 } from "../../text/methods.js";
 
@@ -361,94 +360,6 @@ function insertNew(state: TextState, index: number, text: string) {
   insertLetters(state, index, text, s, ids.take(text.length));
 }
 
-/** The letters a piece of `deltaOf` has in the text now. */
-const sizeNow = (piece: number | string) =>
-  typeof piece === "string" ? piece.length : Math.max(piece, 0);
-
-/**
- * The changes of a transaction as one delta over the text it started with.
- * Inserts go before the deletes at the same place, and letters inserted and
- * deleted in the transaction are left out.
- */
-function deltaOf(splices: readonly Splice[]) {
-  // The text at the start, in pieces: kept (a positive number of letters),
-  // new (a string) or deleted (a negative number). The rest of it is kept.
-  const pieces: (number | string)[] = [];
-  // Where the edit before was, since edits are usually near each other:
-  // the pieces before `at` have `before` letters of the text now.
-  let at = 0;
-  let before = 0;
-  for (const [index, deleted, inserted] of splices) {
-    if (index < before) at = before = 0;
-    // The piece where `index` falls, cut in two there.
-    let i = at;
-    let offset = index - before;
-    while (i < pieces.length && offset >= sizeNow(pieces[i]!)) {
-      offset -= sizeNow(pieces[i]!);
-      i++;
-    }
-    if (offset > 0) {
-      const piece = pieces[i];
-      if (piece === undefined) pieces.push(offset);
-      else if (typeof piece === "number")
-        pieces.splice(i, 1, offset, piece - offset);
-      else pieces.splice(i, 1, piece.slice(0, offset), piece.slice(offset));
-      i++;
-    }
-    at = i;
-    before = index;
-    // Kept letters it deletes become deleted; new ones are left out.
-    for (let left = deleted.length; left > 0; ) {
-      const piece = pieces[i];
-      if (piece === undefined) {
-        pieces.push(-left);
-        left = 0;
-      } else if (typeof piece === "string") {
-        const size = Math.min(piece.length, left);
-        if (size === piece.length) pieces.splice(i, 1);
-        else pieces[i] = piece.slice(size);
-        left -= size;
-      } else if (piece < 0) i++;
-      else if (piece <= left) {
-        pieces[i++] = -piece;
-        left -= piece;
-      } else {
-        pieces.splice(i, 1, -left, piece - left);
-        left = 0;
-      }
-    }
-    if (inserted === "") continue;
-    const prev = pieces[at - 1];
-    if (typeof prev === "string") {
-      pieces[at - 1] = prev + inserted;
-      before += inserted.length;
-    } else pieces.splice(at, 0, inserted);
-  }
-  const delta: TextDelta = [];
-  let kept = 0;
-  let insert = "";
-  let removed = 0;
-  const flush = () => {
-    if (insert) delta.push({ insert });
-    if (removed) delta.push({ delete: removed });
-    insert = "";
-    removed = 0;
-  };
-  for (const piece of pieces) {
-    if (typeof piece === "number" && piece > 0) {
-      flush();
-      kept += piece;
-      continue;
-    }
-    if (kept) delta.push({ retain: kept });
-    kept = 0;
-    if (typeof piece === "string") insert += piece;
-    else removed -= piece;
-  }
-  flush();
-  return delta;
-}
-
 /**
  * Moves `length` letters from `index` of `oldParent` to `parent`, where they
  * start at `to` after the move, with their ids. Both nodes are in the
@@ -514,7 +425,6 @@ const parts: TextParts<TextState> = {
   insert: insertNew,
   delete: deleteLetters,
   move: moveLetters,
-  delta: deltaOf,
 };
 
 /** What `doc` and its mode ask of texts (see `TextEngine`). */

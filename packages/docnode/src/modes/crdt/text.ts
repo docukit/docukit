@@ -47,7 +47,6 @@ import {
   valueAt,
   valueOf as textValueOf,
   type Splice,
-  type TextDelta,
   type TextParts,
 } from "../../text/methods.js";
 
@@ -720,115 +719,6 @@ function insertNew(state: TextState, index: number, text: string) {
   insertLetters(state, index, text, s, c, originAt(state, index));
 }
 
-/**
- * A piece of the text at the start of a transaction (see `deltaOf`): kept
- * letters (a number), new ones (a string) or deleted ones.
- */
-type Piece = number | string | { deleted: string };
-
-/** The letters a piece of `deltaOf` has in the text now. */
-const sizeNow = (piece: Piece) =>
-  typeof piece === "number"
-    ? piece
-    : typeof piece === "string"
-      ? piece.length
-      : 0;
-
-/**
- * The changes of a transaction as one delta over the text it started with.
- * Inserts go before the deletes at the same place, and letters inserted and
- * deleted in the transaction are left out.
- */
-function deltaOf(splices: readonly Splice[]) {
-  // The text at the start, in pieces. The rest of it is kept.
-  const pieces: Piece[] = [];
-  // Where the edit before was, since edits are usually near each other:
-  // the pieces before `at` have `before` letters of the text now.
-  let at = 0;
-  let before = 0;
-  for (const [index, deleted, inserted] of splices) {
-    if (index < before) at = before = 0;
-    // The piece where `index` falls, cut in two there.
-    let i = at;
-    let offset = index - before;
-    while (i < pieces.length && offset >= sizeNow(pieces[i]!)) {
-      offset -= sizeNow(pieces[i]!);
-      i++;
-    }
-    if (offset > 0) {
-      const piece = pieces[i];
-      if (typeof piece === "number")
-        pieces.splice(i, 1, offset, piece - offset);
-      else if (typeof piece === "string")
-        pieces.splice(i, 1, piece.slice(0, offset), piece.slice(offset));
-      // After the pieces (a deleted one has no letters now: the loop went
-      // past it).
-      else pieces.splice(i, 0, offset);
-      i++;
-    }
-    at = i;
-    before = index;
-    // Kept letters it deletes become deleted; new ones are left out.
-    for (let left = deleted.length; left > 0; ) {
-      const piece = pieces[i];
-      const from = deleted.length - left;
-      if (piece === undefined) {
-        pieces.push({ deleted: deleted.slice(from) });
-        left = 0;
-      } else if (typeof piece === "string") {
-        const size = Math.min(piece.length, left);
-        if (size === piece.length) pieces.splice(i, 1);
-        else pieces[i] = piece.slice(size);
-        left -= size;
-      } else if (typeof piece !== "number") i++;
-      else if (piece <= left) {
-        pieces[i++] = { deleted: deleted.slice(from, from + piece) };
-        left -= piece;
-      } else {
-        pieces.splice(i, 1, { deleted: deleted.slice(from) }, piece - left);
-        left = 0;
-      }
-    }
-    if (inserted === "") continue;
-    const prev = pieces[at - 1];
-    if (typeof prev === "string") {
-      pieces[at - 1] = prev + inserted;
-      before += inserted.length;
-    } else pieces.splice(at, 0, inserted);
-  }
-  const delta: TextDelta = [];
-  let kept = 0;
-  let insert = "";
-  let removed = "";
-  const retain = (count: number) => {
-    const last = delta[delta.length - 1];
-    if (last && "retain" in last) last.retain += count;
-    else delta.push({ retain: count });
-  };
-  const flush = () => {
-    for (const part of diffOf(removed, insert))
-      if (typeof part === "number") retain(part);
-      else delta.push(part);
-    insert = removed = "";
-  };
-  // Kept pieces have a letter at least.
-  for (const piece of pieces) {
-    if (typeof piece === "number") {
-      flush();
-      kept += piece;
-      continue;
-    }
-    if (kept) retain(kept);
-    kept = 0;
-    if (typeof piece === "string") insert += piece;
-    else removed += piece.deleted;
-  }
-  flush();
-  // What is kept at the end is left out.
-  if (delta.length > 0 && "retain" in delta[delta.length - 1]!) delta.pop();
-  return delta;
-}
-
 /** The most letters times letters that `diffOf` compares letter by letter. */
 const MAX_DIFF = 1 << 16;
 
@@ -836,15 +726,13 @@ const MAX_DIFF = 1 << 16;
 const sortedLetters = (text: string) => Array.from(text).sort().join("");
 
 /**
- * Letters deleted and inserted at one place, as the fewest changes. When
- * they are the same letters, a move inside the text, the ones that keep
+ * Letters deleted and inserted at one place, as the fewest changes, when
+ * they are the same letters: a move inside the text. The ones that keep
  * their order are kept (a number) and the others are deleted and inserted
- * (deletes first, as an editor moves text). Otherwise, as they are: an
- * insert, then a delete.
+ * (deletes first, as an editor moves text). Otherwise nothing: they are as
+ * they are (see `TextParts.diff`).
  */
 function diffOf(removed: string, inserted: string) {
-  type Part = number | { insert: string } | { delete: number };
-  const parts: Part[] = [];
   const a = Array.from(removed);
   const b = Array.from(inserted);
   const n = a.length;
@@ -854,11 +742,9 @@ function diffOf(removed: string, inserted: string) {
     n !== m ||
     n * m > MAX_DIFF ||
     sortedLetters(removed) !== sortedLetters(inserted)
-  ) {
-    if (inserted) parts.push({ insert: inserted });
-    if (removed) parts.push({ delete: removed.length });
-    return parts;
-  }
+  )
+    return undefined;
+  const parts: (number | { insert: string } | { delete: number })[] = [];
   // The longest common subsequence of the letters from `i` of `a` and from
   // `j` of `b`, at `i * (m + 1) + j`.
   const lcs = new Uint16Array((n + 1) * (m + 1));
@@ -882,10 +768,7 @@ function diffOf(removed: string, inserted: string) {
   while (i < n || j < m) {
     if (i < n && j < m && a[i] === b[j]) {
       change();
-      const last = parts[parts.length - 1];
-      const size = a[i]!.length;
-      if (typeof last === "number") parts[parts.length - 1] = last + size;
-      else parts.push(size);
+      parts.push(a[i]!.length);
       i++;
       j++;
     } else if (i < n && (j === m || at(i + 1, j) >= at(i, j + 1)))
@@ -1959,7 +1842,7 @@ const parts: TextParts<TextState> = {
       source.node.doc,
       linksOf(source, index, length, state, at, targetIndex),
     ),
-  delta: deltaOf,
+  diff: diffOf,
 };
 
 /** What `doc` asks of texts (see `TextEngine`). */
