@@ -231,43 +231,6 @@ export class CrdtDoc {
     if (this.isRemoteTx) stampSet(this._doc, node, key);
   }
 
-  /** The insert of `nodes`, with their links (see `insertRows`). */
-  insert(
-    nodes: readonly DocNode[],
-    parent: DocNode,
-    next: DocNode | undefined,
-  ) {
-    const doc = this._doc;
-    const left = insertLeft(doc, parent, next);
-    const prev = next ? next.prev : parent.last;
-    // A new parent is deleted as a whole: its children need no undo.
-    insertRows(doc, nodes, parent, left, prev, !isAllNew(parent));
-  }
-
-  /** The delete of the nodes from `startNode` to `endNode`. */
-  delete(startNode: DocNode, endNode: DocNode) {
-    deleteRows(this._doc, startNode, endNode);
-  }
-
-  /** The move of the nodes from `startNode` to `endNode`. */
-  move(
-    startNode: DocNode,
-    endNode: DocNode,
-    parent: DocNode,
-    position: "append" | "prepend" | "before" | "after",
-    target: DocNode,
-  ) {
-    const doc = this._doc;
-    const nodes: DocNode[] = [];
-    startNode.to(endNode).forEach((node) => nodes.push(node));
-    const currentParent = startNode.parent!;
-    linkMoved(doc, nodes, parent, position, target);
-    addMovedInto(parent, currentParent);
-    const diff = doc["_diff"];
-    for (const node of nodes)
-      if (!diff.inserted.has(node.id)) diff.moved.add(node.id);
-  }
-
   /**
    * Applies operations of this replica that are not made through the API (an
    * undo or a redo), unless it aborts: then `false`, and the document
@@ -373,7 +336,7 @@ export class CrdtDoc {
 /**
  * Writes the insert of `nodes` into `parent`, after the node `left` ("" for
  * its start), right after `prev` in the tree: a row for the new ones that
- * follow each other, with their links (see `insertRows` in `operations.ts`).
+ * follow each other, with their links (see `insertRows` in `../ordered/`).
  * The ones that the document had come back (see `putBack`). With `undo`, an
  * undo deletes them.
  */
@@ -448,7 +411,7 @@ function insertRows(
 
 /**
  * Takes a node that the transaction deletes out of the diff, and keeps its
- * values for the undo (see `copyDeletedToDiff` in `operations.ts`).
+ * values for the undo (see `copyDeletedToDiff` in `../ordered/`).
  */
 function copyDeletedToDiff(node: DocNode) {
   const doc = node.doc;
@@ -471,7 +434,7 @@ function copyDeletedToDiff(node: DocNode) {
 
 /**
  * Writes the delete of the nodes from `startNode` to `endNode` (see
- * `onDeleteRange` in `operations.ts`): its rows kill every node it saw (see
+ * `deleteRows` in `../ordered/`): its rows kill every node it saw (see
  * `killRows`). The undo brings back all that were there before the edit, in
  * one row, where their links say, and then their letters.
  */
@@ -499,7 +462,8 @@ function deleteRows(doc: Doc, startNode: DocNode, endNode: DocNode) {
         crdtTexts.detach(node, textKeys, undo ? textInserts : undefined);
     });
   doc["_crdt"]!.buriedAt = inverseOperations.length;
-  // From the last one: the undo reverses them (see `onDeleteRange`).
+  // From the last one: the undo reverses them (see `deleteRows` in
+  // `../ordered/`).
   for (let i = textInserts.length - 1; i >= 0; i--)
     inverseOperations.push(textInserts[i]!);
   if (undo && back.length > 0) inverseOperations.push([0, back, 0, 0, 0]);
@@ -516,6 +480,37 @@ const engine = {
       ? encodeCrdtOperations(draft, heads.get(draft), true)
       : encodeCrdtOperations(draft),
   decode: decodeCrdtOperations,
+  insert: (
+    doc: Doc,
+    nodes: readonly DocNode[],
+    parent: DocNode,
+    next: DocNode | undefined,
+  ) => {
+    const left = insertLeft(doc, parent, next);
+    const prev = next ? next.prev : parent.last;
+    // A new parent is deleted as a whole: its children need no undo.
+    insertRows(doc, nodes, parent, left, prev, !isAllNew(parent));
+  },
+  delete: deleteRows,
+  move: (
+    doc: Doc,
+    startNode: DocNode,
+    endNode: DocNode,
+    parent: DocNode,
+    _prev: DocNode | undefined,
+    _next: DocNode | undefined,
+    position: "append" | "prepend" | "before" | "after",
+    target: DocNode,
+  ) => {
+    const nodes: DocNode[] = [];
+    startNode.to(endNode).forEach((node) => nodes.push(node));
+    const currentParent = startNode.parent!;
+    linkMoved(doc, nodes, parent, position, target);
+    addMovedInto(parent, currentParent);
+    const diff = doc["_diff"];
+    for (const node of nodes)
+      if (!diff.inserted.has(node.id)) diff.moved.add(node.id);
+  },
   applyRows: (doc: Doc, rows: readonly CrdtOperation[]) => {
     // Only an abort applies rows here, which are of letters (see `abort`).
     for (const row of rows)

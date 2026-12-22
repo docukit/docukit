@@ -1,4 +1,4 @@
-import type { Doc } from "../main.js";
+import type { Doc, DocNode } from "../main.js";
 import type { DocDraft, DocOperation, Operations } from "../operations.js";
 import type { TextEngine } from "../types.js";
 
@@ -20,6 +20,32 @@ export type ModeEngine = {
    * undo, or of an abort. Its state patch is applied after them.
    */
   applyRows(doc: Doc, ordered: readonly DocOperation[]): void;
+  /**
+   * Writes the insert of `nodes` into `parent`, before `next` or at its end,
+   * before the tree has them.
+   */
+  insert(
+    doc: Doc,
+    nodes: readonly DocNode[],
+    parent: DocNode,
+    next: DocNode | undefined,
+  ): void;
+  /** Writes the delete of the nodes from `start` to `end`, and detaches them. */
+  delete(doc: Doc, start: DocNode, end: DocNode): void;
+  /**
+   * Writes the move of the nodes from `start` to `end`, detached, to
+   * `parent`, between `prev` and `next` (`position` of `target`).
+   */
+  move(
+    doc: Doc,
+    start: DocNode,
+    end: DocNode,
+    parent: DocNode,
+    prev: DocNode | undefined,
+    next: DocNode | undefined,
+    position: "append" | "prepend" | "before" | "after",
+    target: DocNode,
+  ): void;
   /** What the texts of a document of this mode use, if not `text()`'s. */
   readonly text?: TextEngine;
   /** Sets up a new document of this mode. */

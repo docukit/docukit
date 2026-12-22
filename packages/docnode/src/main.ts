@@ -378,7 +378,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
             first.to(last).delete();
             return;
           }
-          ops.onDeleteRange(this.doc, this, laterSibling);
+          doc["_mode"].delete(doc, this, laterSibling);
           this.to(laterSibling).forEach((node) => {
             node.descendants({ includeSelf: true }).forEach((node) => {
               void this.doc["_nodeMap"].delete(node.id);
@@ -464,7 +464,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
           detachRange(this, laterSibling);
 
           // PART 3: Insert the range
-          ops.onMoveRange(
+          doc["_mode"].move(
             doc,
             this,
             laterSibling,
@@ -1052,7 +1052,7 @@ export class Doc {
       switch (position) {
         case "append": {
           const attached = target["_isAttached"]();
-          if (attached) ops.onInsertRange(this, target, position, nodes);
+          if (attached) this._mode.insert(this, nodes, target, undefined);
           let current = target.last;
           for (const node of nodes) {
             node["_attachNode"](target, current, undefined, attached);
@@ -1072,7 +1072,7 @@ export class Doc {
         case "before": {
           const parent = target.parent!;
           const attached = parent["_isAttached"]();
-          if (attached) ops.onInsertRange(this, target, position, nodes);
+          if (attached) this._mode.insert(this, nodes, parent, target);
           let current = target;
           for (let i = nodes.length - 1; i >= 0; i--) {
             const node = nodes[i]!;
@@ -1901,7 +1901,7 @@ export class Doc {
   }
 
   /**
-   * Records the nodes `fromJSON` loaded as inserts: what `ops.onInsertRange`
+   * Records the nodes `fromJSON` loaded as inserts: what `ModeEngine.insert`
    * records when a tree is appended to the root (an insert per list of
    * children, in the order a walk finds them, their state, `diff.inserted`
    * and the inverse delete). Like Yjs, which builds its update only when

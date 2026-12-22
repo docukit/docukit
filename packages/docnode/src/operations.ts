@@ -6,7 +6,7 @@ import {
   type StateDefinition,
   type UnsafeDefinition,
 } from "./types.js";
-import { detachRange, equalJson, freezeInDev, isObjectEmpty } from "./utils.js";
+import { equalJson, freezeInDev, isObjectEmpty } from "./utils.js";
 import { decodeOperations, encodeOperations } from "./wire.js";
 import type { CrdtLetterRow, CrdtRow } from "./modes/crdt/types.js";
 
@@ -146,104 +146,6 @@ export function addMovedInto(to: DocNode, from: DocNode) {
     (doc["_movedInto"] ??= new Set()).add(node);
 }
 
-export const onInsertRange = (
-  doc: Doc,
-  target: DocNode,
-  position: "append" | "before",
-  nodes: DocNode[],
-) => {
-  let newNext: DocNode | undefined;
-  let newPrev: DocNode | undefined;
-  let newParent: DocNode;
-
-  switch (position) {
-    case "append":
-      newPrev = target.last;
-      newParent = target;
-      break;
-    case "before":
-      newNext = target;
-      newPrev = target.prev;
-      newParent = target.parent!;
-      break;
-  }
-  if (doc["_crdt"]) doc["_crdt"].insert(nodes, newParent, newNext);
-  else insertRows(doc, nodes, newParent, newPrev, newNext);
-};
-
-/**
- * Writes the insert of `nodes` into `parent`, after `prev` and before
- * `next`, with their descendants. New nodes and their texts' letters take
- * their ids as their rows are written, so that a batch counts them in that
- * order (see `wire.ts`). A node with children ends its row, and the rows of
- * its descendants follow it: new nodes take their ids in the order of the
- * tree, the order a stored document lists them in, where they make one run
- * of ids (see `IdsWriter`). With one row for all the paragraphs of a paste
- * and then one for the children of each, a stored document had a run for
- * every node.
- */
-function insertRows(
-  doc: Doc,
-  nodes: readonly DocNode[],
-  parent: DocNode,
-  prev: DocNode | undefined,
-  next: DocNode | undefined,
-) {
-  // A node that this transaction deleted and inserts again is as if it moved
-  // from a parent that is not new.
-  const { deleted } = doc["_diff"];
-  const deletedNew = doc["_deletedNew"];
-  if (
-    (deleted.size > 0 || deletedNew) &&
-    nodes.some((node) => {
-      const id = node["_id"] ?? "";
-      return deleted.has(id) || deletedNew?.has(id);
-    })
-  )
-    addMovedInto(parent, doc.root);
-  // A new parent is deleted as a whole: its children need no undo.
-  const undo = !isAllNew(parent);
-  for (let start = 0; start < nodes.length; ) {
-    let end = start;
-    while (end < nodes.length - 1 && !nodes[end]!.first) end++;
-    const written: [string, string][] = [];
-    for (let k = start; k <= end; k++) {
-      const node = nodes[k]!;
-      node["_takeId"]();
-      written.push([node.id, node.type]);
-    }
-    doc["_operations"][0].push([
-      0,
-      written,
-      parent === doc.root ? 0 : parent.id,
-      prev?.id ?? 0,
-      next?.id ?? 0,
-    ]);
-    const last = nodes[end]!;
-    // A delete for each row, as a replica that applies the rows has.
-    if (undo)
-      doc["_inverseOperations"][0].push([
-        1,
-        nodes[start]!.id,
-        end > start ? last.id : 0,
-      ]);
-    // After the row: the inserts of its texts' letters follow it.
-    for (let k = start; k <= end; k++) copyInsertedToDiff(nodes[k]!);
-    if (last.first) {
-      const children: DocNode[] = [];
-      for (
-        let child: DocNode | undefined = last.first;
-        child;
-        child = child.next
-      )
-        children.push(child);
-      insertRows(doc, children, last, undefined, undefined);
-    }
-    prev = last;
-    start = end + 1;
-  }
-}
-
 export function copyInsertedToDiff(node: DocNode) {
   const doc = node.doc;
   const diff = doc["_diff"];
@@ -266,114 +168,6 @@ export function copyInsertedToDiff(node: DocNode) {
   if (textKeys)
     doc["_textEngine"]!.attach(node, textKeys, doc["_operations"][0]);
 }
-
-export const onDeleteRange = (
-  doc: Doc,
-  startNode: DocNode,
-  endNode: DocNode,
-) => {
-  if (doc["_crdt"]) return doc["_crdt"].delete(startNode, endNode);
-  const operations = doc["_operations"][0];
-  const inverseOperations = doc["_inverseOperations"][0];
-  const tempInverseOperations: DocOperation[] = [];
-  const parent = startNode.parent!;
-
-  operations.push([1, startNode.id, startNode !== endNode ? endNode.id : 0]);
-  const jsonNodes: [string, string][] = [];
-  startNode.to(endNode).forEach((node) => {
-    jsonNodes.push([node.id, node.type]);
-    copyDeletedToDiff(node);
-  });
-  // A new parent is deleted as a whole: its children need no undo.
-  const shouldAddToInverseOps = !isAllNew(parent);
-  if (shouldAddToInverseOps) {
-    tempInverseOperations.push([
-      0,
-      jsonNodes,
-      parent === doc.root ? 0 : parent.id,
-      startNode.prev?.id ?? 0,
-      endNode.next?.id ?? 0,
-    ]);
-  }
-
-  detachRange(startNode, endNode);
-  // The inserts that put the texts' letters back, after the nodes.
-  const textInserts: DocOperation[] = [];
-  const definitions = doc["_resolvedNodeDefs"];
-  startNode.to(endNode).forEach((node) => {
-    node.descendants({ includeSelf: true }).forEach((node) => {
-      doc["_operations"][1].delete(node.id);
-      doc["_diff"].updated.delete(node.id);
-      const textKeys = definitions.get(node.type)!.textKeys;
-      if (textKeys)
-        doc["_textEngine"]!.detach(
-          node,
-          textKeys,
-          shouldAddToInverseOps ? textInserts : undefined,
-        );
-      if (node.first) {
-        const jsonNodes: [string, string][] = [];
-        node.children().forEach((childNode) => {
-          copyDeletedToDiff(childNode);
-          jsonNodes.push([childNode.id, childNode.type]);
-        });
-        if (shouldAddToInverseOps) {
-          tempInverseOperations.push([0, jsonNodes, node.id, 0, 0]);
-        }
-      }
-    });
-  });
-  /**
-   * All operations are reversed in main.ts. But we write these from the last
-   * one because they're the only ones that don't need to be reversed (reversed
-   * + reversed = not reversed). This is because descendants are removed after
-   * the ancestors.
-   *
-   * One by one: `push(...list)` throws if the list is very long.
-   */
-  for (const list of [textInserts, tempInverseOperations])
-    for (let i = list.length - 1; i >= 0; i--) inverseOperations.push(list[i]!);
-};
-
-export const onMoveRange = (
-  doc: Doc,
-  startNode: DocNode,
-  endNode: DocNode,
-  newParent: DocNode,
-  newPrev: DocNode | undefined,
-  newNext: DocNode | undefined,
-  position: "append" | "prepend" | "before" | "after",
-  target: DocNode,
-) => {
-  if (doc["_crdt"])
-    return doc["_crdt"].move(startNode, endNode, newParent, position, target);
-  const endId = endNode.id === startNode.id ? 0 : endNode.id;
-  doc["_operations"][0].push([
-    2,
-    startNode.id,
-    endId,
-    newParent === doc.root ? 0 : newParent.id,
-    newPrev?.id ?? 0,
-    newNext?.id ?? 0,
-  ]);
-  // TODO: non-null assertion because it doesn't make sense to move root
-  // but should be tested!
-  const currentParent = startNode.parent!;
-  const currentPrev = startNode.prev;
-  const currentNext = endNode.next;
-  doc["_inverseOperations"][0].push([
-    2,
-    startNode.id,
-    endId,
-    currentParent === doc.root ? 0 : currentParent.id,
-    currentPrev?.id ?? 0,
-    currentNext?.id ?? 0,
-  ]);
-  addMovedInto(newParent, currentParent);
-  startNode.to(endNode).forEach((node) => {
-    if (!doc["_diff"].inserted.has(node.id)) doc["_diff"].moved.add(node.id);
-  });
-};
 
 /** Applies the operations of a batch: its rows in order, then its state patch. */
 export const onApplyOperations = (doc: Doc, operations: DocDraft) => {
@@ -487,32 +281,6 @@ export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
   if (listeners.size === 0) return;
   const event = changeEvent(doc);
   for (const listener of listeners) listener(event);
-};
-
-const copyDeletedToDiff = (node: DocNode) => {
-  const doc = node.doc;
-  const diff = doc["_diff"];
-  // remove from operations.statePatch if its state changed in the same transaction
-  // remove from diff if it was inserted in the same transaction
-  const insertedInSameTransaction = diff.inserted.delete(node.id);
-  diff.moved.delete(node.id);
-  if (insertedInSameTransaction) {
-    (doc["_deletedNew"] ??= new Set()).add(node.id);
-  } else {
-    // backup the previous state in inverseOperations.statePatch
-    const inversePatch = doc["_inverseOperations"][1];
-    const currentState = node["_stateJson"](false);
-    const previousState = { ...currentState, ...inversePatch.get(node.id) };
-    inversePatch.set(node.id, previousState);
-    // A replica inserts a node again as a new one, with its letters but not
-    // its other values: the batch leaves them out, as the node ends deleted.
-    // It takes them from the node it deleted before. The author's is the
-    // same node.
-    const before = doc["_reinserted"]?.get(node.id);
-    if (before && before !== node) node["_takeState"](before);
-    // add to diff.deleted
-    diff.deleted.set(node.id, node);
-  }
 };
 
 // The operations, one type for each, whose first item is its number (see
