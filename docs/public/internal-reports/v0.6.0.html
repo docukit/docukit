@@ -140,7 +140,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <div class="wrap">
 <header>
-  <div class="eyebrow">DocNode · stack #243, 11 PRs, CI green · Dec 21, 2026</div>
+  <div class="eyebrow">DocNode · stack #264: #257 → #261 → #263 · Dec 22, 2026</div>
   <h1>v0.6.0 (crdt, longer ids)</h1>
   <nav class="tabs" role="tablist" aria-label="Tabs">
     <button role="tab" id="ti" aria-controls="pi">Intro</button>
@@ -165,24 +165,41 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <section>
   <h2>The PRs</h2>
-  <p class="note">One stack, #243, bottom to top. It merges whole with <code>gh stack merge 243 --squash</code>. CI green on all 11 (Dec 21). Closed: #252, #253 and #254 (inside #256).</p>
+  <p class="note">Stack #264, bottom to top. <a href="https://github.com/docukit/docukit/pull/258">#258</a>, <a href="https://github.com/docukit/docukit/pull/259">#259</a> and <a href="https://github.com/docukit/docukit/pull/260">#260</a> are already in <code>main</code>. It replaces the old stack #243 (11 PRs, closed: each one links where it went).</p>
   <div class="scroll"><table class="prs">
     <thead><tr><th>#</th><th>PR</th><th>What it does</th><th>Kind</th><th class="ck"><code>crdt()</code></th><th class="ck">Longer ids</th></tr></thead>
     <tbody>
-<tr><td>1</td><td><a href="https://github.com/docukit/docukit/pull/241">#241</a></td><td><code>mode: ordered()</code> is required. <code>text()</code> is shared; what differs per mode lives in the mode.</td><td>new</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>2</td><td><a href="https://github.com/docukit/docukit/pull/242">#242</a></td><td>The <code>crdt()</code> mode.</td><td>new</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>3</td><td><a href="https://github.com/docukit/docukit/pull/245">#245</a></td><td>A session is 9 random characters, without milliseconds.</td><td>new</td><td class="ck"></td><td class="ck">✅</td></tr>
-<tr><td>4</td><td><a href="https://github.com/docukit/docukit/pull/248">#248</a></td><td><code>crdt()</code>: a moved letter comes back in its place after undo and redo (seed 2905).</td><td>fix of #242</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/255">#255</a></td><td><code>crdt()</code>: undo and redo by one person give back every earlier state. Random edits: 121 failures in 12,000 histories → 0 in 60,000.</td><td>fix of #242</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>6</td><td><a href="https://github.com/docukit/docukit/pull/256">#256</a></td><td><code>crdt()</code>: a deleted node comes back with its <code>id</code>: each node counts its lives, as letters do. Two people who undo the same delete get one node. Includes #252 (<code>ordered()</code> throws on a <code>crdt()</code> document), #253 (new nodes not quadratic: 13 s → 0.04 s) and #254 (shorter links of deleted nodes).</td><td>design change + fixes of #242</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>7</td><td><a href="https://github.com/docukit/docukit/pull/247">#247</a></td><td>One <code>TextMethods</code> for both modes. No operation or stored byte changes. <code>ordered()</code> +139 B gzip.</td><td>refactor</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>8</td><td><a href="https://github.com/docukit/docukit/pull/249">#249</a></td><td><code>mergeOperations</code> is not public any more.</td><td>API</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>9</td><td><a href="https://github.com/docukit/docukit/pull/250">#250</a></td><td><code>rootOnly: true</code> in place of <code>extractTime</code>.</td><td>API</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>10</td><td><a href="https://github.com/docukit/docukit/pull/251">#251</a></td><td>One <code>put</code> writes the numbers of a stored document. Same bytes.</td><td>refactor</td><td class="ck"></td><td class="ck"></td></tr>
-<tr><td>11</td><td><a href="https://github.com/docukit/docukit/pull/246">#246</a></td><td>A stored document writes each session whole. DocSync <code>VERSION</code> 4. 0.5 documents convert with <code>fromV05Json</code>.</td><td>format</td><td class="ck"></td><td class="ck">✅</td></tr>
-<tr><td>12</td><td>—</td><td>Release 0.6.0 (<code>/release</code>).</td><td>last</td><td class="ck"></td><td class="ck"></td></tr>
+<tr><td>1</td><td><a href="https://github.com/docukit/docukit/pull/258">#258</a></td><td>A session is 9 random characters, without milliseconds. <span class="note">In main. Was #245.</span></td><td>new</td><td class="ck"></td><td class="ck">✅</td></tr>
+<tr><td>2</td><td><a href="https://github.com/docukit/docukit/pull/259">#259</a></td><td><code>mergeOperations</code> is private. <code>allNodes: true</code> replaces <code>extractTime</code>: a custom <code>nodeIdGenerator</code> makes only the root's id unless <code>allNodes</code>. <span class="note">In main. Was #249 and #250.</span></td><td>API</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>3</td><td><a href="https://github.com/docukit/docukit/pull/260">#260</a></td><td>A stored document writes each session whole, with one <code>put</code>. DocSync <code>VERSION</code> 4. 0.5 documents convert with <code>fromV05Json</code>. <span class="note">In main. Was #246 and #251.</span></td><td>format</td><td class="ck"></td><td class="ck"></td></tr>
+<tr><td>4</td><td><a href="https://github.com/docukit/docukit/pull/257">#257</a></td><td><code>mode: ordered()</code> is required. One <code>TextMethods</code> for both modes; what differs per mode lives in <code>modes/</code>. <span class="note">Was #241 and #247.</span></td><td>new</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/261">#261</a></td><td>The <code>crdt()</code> mode. Includes: a moved letter comes back in its place after undo and redo, undo and redo give back every earlier state, a deleted node comes back with its <code>id</code>, faster batches that wait, and the fixes of its review (Dec 22). <span class="note">Was #242, #248, #255 and #256.</span></td><td>new</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>6</td><td><a href="https://github.com/docukit/docukit/pull/263">#263</a></td><td>Sizes of <code>ordered()</code> and <code>crdt()</code> next to Yjs, in the tests and in the docs.</td><td>docs</td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>7</td><td>—</td><td>Release 0.6.0 (<code>/release</code>).</td><td>last</td><td class="ck"></td><td class="ck"></td></tr>
     </tbody>
   </table></div>
+</section>
+
+<section>
+  <h2>Others in 0.6.0</h2>
+  <p class="note">Changes that are not about <code>crdt()</code> or the longer ids.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Change</th><th>PR</th><th>What the user notices</th></tr></thead>
+    <tbody>
+<tr><td>DocSync shares cursors across browsers signed into the same account</td><td><a href="https://github.com/docukit/docukit/pull/240">#240</a></td><td>New in DocSync. In <code>main</code> since after 0.5.1.</td></tr>
+<tr><td>A change event that is kept no longer keeps its document</td><td><a href="https://github.com/docukit/docukit/pull/257">#257</a></td><td>A memory leak is gone.</td></tr>
+<tr><td><code>fromJSON</code> commits its load before it returns, in both modes</td><td><a href="https://github.com/docukit/docukit/pull/261">#261</a></td><td>An edit right after it is a transaction of its own. A change listener added after <code>fromJSON</code> does not see the load; one of an extension does.</td></tr>
+<tr><td>The docs compare both modes with Yjs</td><td><a href="https://github.com/docukit/docukit/pull/263">#263</a></td><td>Docs.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>Decided on Dec 22</h2>
+  <ul>
+    <li><code>fromJSON</code> commits its load, in both modes (review of #261).</li>
+    <li>In <code>crdt()</code>, <code>inverseOperations</code> start with <code>~</code> and <code>applyOperations</code> refuses them. Kept as it is for now; a later option is <code>applyOperations(inverse, { undo: true })</code> for undo managers of their own.</li>
+  </ul>
 </section>
 
 <section>
@@ -224,7 +241,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <li>Only the 7 operations of v0.5, made to give the same result in any order.</li>
     <li>Ahead of Yjs 13 and 14 in the important rows. Convergence is not negotiable.</li>
   </ul>
-  <p class="note">PRs: <a href="https://github.com/docukit/docukit/pull/241">#241</a> (<code>ordered()</code>), <a href="https://github.com/docukit/docukit/pull/242">#242</a> (<code>crdt()</code>), <a href="https://github.com/docukit/docukit/pull/245">#245</a> (sessions of 9 random characters). Stack #243, drafts. The rest: see Intro.</p>
+  <p class="note">PRs: <a href="https://github.com/docukit/docukit/pull/257">#257</a> (<code>ordered()</code>), <a href="https://github.com/docukit/docukit/pull/261">#261</a> (<code>crdt()</code>), <a href="https://github.com/docukit/docukit/pull/258">#258</a> (sessions of 9 random characters, in <code>main</code>). Stack #264, drafts. The rest: see Intro.</p>
   <p class="note">Sizes, speed and bundle: measured on Dec 21 at the top of the final stack (#246, <code>29346909</code>), which has all 11 PRs. Yjs columns from Dec 20.</p>
 </section>
 
@@ -545,6 +562,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>Delete a range</td><td>The whole range or nothing (the range rule).</td><td>Exactly the letters and nodes its author saw.</td></tr>
 <tr><td>What a deleted letter or node leaves</td><td>Nothing.</td><td>A mark in its place, and its link: others can still name it. As Yjs.</td></tr>
 <tr><td>Undo of a delete</td><td>The same ids.</td><td>The same ids, in their next life.</td></tr>
+<tr><td><code>inverseOperations</code></td><td>Can be applied with <code>applyOperations</code>.</td><td>Start with <code>~</code>, and <code>applyOperations</code> refuses them: the undo goes through <code>doc.undoManager</code>. The batches sent to others carry no mark. (<a href="https://github.com/docukit/docukit/pull/261">#261</a>)</td></tr>
 <tr><td>Stored document</td><td>Nodes, values, letters.</td><td>The same, plus links, lives, marks, the batches applied and the ones waiting.</td></tr>
 <tr><td>Operation numbers</td><td>7: insert, delete and move nodes; set a value; insert, delete and move letters.</td><td>The same 7.</td></tr>
     </tbody>
