@@ -1,4 +1,11 @@
-import { Doc, ordered, type JsonDoc, type Operations } from "@docukit/docnode";
+import {
+  Doc,
+  crdt,
+  ordered,
+  type JsonDoc,
+  type Mode,
+  type Operations,
+} from "@docukit/docnode";
 import {
   SKIP_UNDO_TAG,
   createLexicalDocNodeConfig,
@@ -30,7 +37,7 @@ import {
 } from "./subject.js";
 
 /**
- * DocNode and its Lexical binding in Base mode, behind the server of
+ * DocNode and its Lexical binding, in a mode, behind the server of
  * `server.ts`. A batch is the operations of one transaction; its bytes are
  * their JSON. The stored document is `doc.toJSON()` as JSON.
  *
@@ -43,15 +50,16 @@ import {
  * history to the new document (`exportHistory` / `importHistory`) and binds
  * the editor to it.
  */
-const config = {
+const configOf = (mode: Mode) => ({
   ...createLexicalDocNodeConfig({
     type: "fair",
-    mode: ordered(),
+    mode,
     // Separate undo steps (no merging), as `stopCapturing()` on the Yjs side.
     undoManager: { maxUndoSteps: 100, mergeInterval: 0 },
   }),
   id: "01kc52hq510g6y44jhq0wqrjb3",
-};
+});
+type Config = ReturnType<typeof configOf>;
 
 const encoder = new TextEncoder();
 const bytesOf = (json: unknown) => encoder.encode(JSON.stringify(json));
@@ -61,7 +69,7 @@ const snapshotOf = (doc: Doc): JsonDoc => {
   doc.forceCommit();
   return structuredClone(doc.toJSON());
 };
-const load = (json: JsonDoc) => {
+const load = (config: Config, json: JsonDoc) => {
   const doc = Doc.fromJSON(config, structuredClone(json));
   doc.forceCommit();
   return doc;
@@ -91,13 +99,14 @@ class DocNodePeer extends Client<Operations> {
   private _confirmedUpTo: number;
 
   constructor(
+    private readonly _config: Config,
     server: Server<Operations>,
     snapshot: JsonDoc,
     readonly editor: LexicalEditor,
     bound?: { doc: Doc; unbind: () => void },
   ) {
     super(server);
-    this._doc = bound?.doc ?? load(snapshot);
+    this._doc = bound?.doc ?? load(_config, snapshot);
     this._unbind = bound?.unbind ?? syncLexicalWithDoc(editor, this._doc);
     this._confirmed = snapshot;
     this._confirmedUpTo = server.log.length;
@@ -126,7 +135,7 @@ class DocNodePeer extends Client<Operations> {
     }
     const last = entries.at(-1)!.seq;
     const history = this._doc.undoManager.exportHistory();
-    const next = load(this._confirmed);
+    const next = load(this._config, this._confirmed);
     for (let seq = this._confirmedUpTo; seq <= last; seq++)
       this._apply(next, this.server.log[seq]!.batch);
     this._confirmed = snapshotOf(next);
@@ -165,7 +174,11 @@ class DocNodePeer extends Client<Operations> {
   }
 }
 
-async function createSession(init: Edit, names: PeerName[]): Promise<Session> {
+async function createSession(
+  config: Config,
+  init: Edit,
+  names: PeerName[],
+): Promise<Session> {
   const errors: string[] = [];
   const server = new Server<Operations>();
   const firstDoc = new Doc(config);
@@ -184,11 +197,11 @@ async function createSession(init: Edit, names: PeerName[]): Promise<Session> {
     names.map((name, index) => [
       name,
       index === 0
-        ? new DocNodePeer(server, snapshot, firstEditor, {
+        ? new DocNodePeer(config, server, snapshot, firstEditor, {
             doc: firstDoc,
             unbind,
           })
-        : new DocNodePeer(server, snapshot, newEditor(errors)),
+        : new DocNodePeer(config, server, snapshot, newEditor(errors)),
     ]),
   );
   await tick();
@@ -218,7 +231,7 @@ async function createSession(init: Edit, names: PeerName[]): Promise<Session> {
 }
 
 /** A client with these paragraphs. Its batches skip the server: the sizes need one replica. */
-function createReplica(paragraphs: string[]): Replica {
+function createReplica(config: Config, paragraphs: string[]): Replica {
   const doc = new Doc(config);
   doc.forceCommit();
   const editor = newEditor([]);
@@ -255,4 +268,14 @@ function createReplica(paragraphs: string[]): Replica {
   };
 }
 
-export const docNode: Subject = { createSession, createReplica };
+/** DocNode with the documents of `mode`. */
+const subjectOf = (mode: Mode): Subject => {
+  const config = configOf(mode);
+  return {
+    createSession: (init, names) => createSession(config, init, names),
+    createReplica: (paragraphs) => createReplica(config, paragraphs),
+  };
+};
+
+export const docNode = subjectOf(ordered());
+export const docNodeCrdt = subjectOf(crdt());
