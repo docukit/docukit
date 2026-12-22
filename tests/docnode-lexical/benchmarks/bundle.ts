@@ -44,7 +44,7 @@ async function bundleSize(contents: string, without = [LEXICAL]) {
 
 export const docNodeBundle = () =>
   bundleSize(
-    'export { createLexicalDocNodeConfig, syncLexicalWithDoc } from "@docukit/docnode-lexical"; export { Doc } from "@docukit/docnode";',
+    'export { createLexicalDocNodeConfig, syncLexicalWithDoc } from "@docukit/docnode-lexical"; export { Doc, ordered } from "@docukit/docnode";',
   );
 
 export const lexicalYBundle = () =>
