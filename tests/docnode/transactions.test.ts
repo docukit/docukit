@@ -396,6 +396,34 @@ describe("undoManager", () => {
     ]);
   });
 
+  test("importHistory keeps only the last maxUndoSteps steps", () => {
+    const source = createTextDocWithUndo();
+    for (const value of ["1", "2"]) {
+      source.root.append(...text(source, value));
+      source.forceCommit();
+    }
+    const history = source.undoManager.exportHistory();
+    const withSteps = (maxUndoSteps: number) => {
+      const doc = Doc.fromJSON(
+        {
+          id: source.root.id,
+          type: "root",
+          mode: ordered(),
+          extensions: [TextExtension],
+          undoManager: { maxUndoSteps, mergeInterval: 0 },
+        },
+        source.toJSON(),
+      );
+      doc.undoManager.importHistory(history);
+      return doc;
+    };
+    expect(withSteps(0).undoManager.canUndo()).toBe(false);
+    const one = withSteps(1);
+    one.undoManager.undo();
+    assertDoc(one, ["1"]);
+    expect(one.undoManager.canUndo()).toBe(false);
+  });
+
   test("importHistory preserves the merge interval timestamp", () => {
     withMockedDateNow((setNow) => {
       const source = createTextDocWithUndo(10, 500);
