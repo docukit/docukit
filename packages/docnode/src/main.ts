@@ -780,6 +780,10 @@ export class Doc {
   readonly undoManager: UndoManager;
 
   constructor(config: DocConfig) {
+    // A config written for 0.5, or in JavaScript, may leave it out: say so,
+    // not that `_engine` is missing.
+    if (!config.mode)
+      throw new Error("A Doc needs a mode in its config: mode: ordered().");
     this._mode = config.mode["_engine"];
     this._nodeDefs = new Set();
     this._resolvedNodeDefs = new Map();

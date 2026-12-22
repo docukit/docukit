@@ -342,6 +342,14 @@ describe("types", () => {
 });
 
 describe("new Doc", () => {
+  test("a config without a mode throws", () => {
+    // A config of 0.5, which had no mode.
+    // @ts-expect-error `mode` is required.
+    expect(() => new Doc({ type: "root", extensions: [] })).toThrowError(
+      "A Doc needs a mode in its config: mode: ordered().",
+    );
+  });
+
   test("nodes with same type and colliding states - should throw", () => {
     const TextColliding = defineNode({
       type: "text",
