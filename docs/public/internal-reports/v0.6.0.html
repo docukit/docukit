@@ -133,6 +133,8 @@ table.ops.flat td:nth-child(4) { min-width: 200px; }
 table.ops.flat td:nth-child(5) { min-width: 130px; }
 table.prs td, table.prs th { padding-block: 5px; }
 table.prs .ck { text-align: center; white-space: nowrap; }
+table.prs ul.what { margin: 0 0 4px; padding-left: 18px; }
+table.prs ul.what li + li { margin-top: 4px; }
 .nvmark { font-size: 11px; color: var(--muted); }
 h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 #p1 table.exp td.pc { font-family: inherit; }
@@ -165,33 +167,21 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <section>
   <h2>The PRs</h2>
-  <p class="note">Stack #264, bottom to top. <a href="https://github.com/docukit/docukit/pull/258">#258</a>, <a href="https://github.com/docukit/docukit/pull/259">#259</a> and <a href="https://github.com/docukit/docukit/pull/260">#260</a> are already in <code>main</code>. It replaces the old stack #243 (11 PRs, closed: each one links where it went).</p>
+  <p class="note">Stack #264, bottom to top. <a href="https://github.com/docukit/docukit/pull/258">#258</a>, <a href="https://github.com/docukit/docukit/pull/259">#259</a> and <a href="https://github.com/docukit/docukit/pull/260">#260</a> are already in <code>main</code>. ⏳: not merged yet. #240 is outside the stack. It replaces the old stack #243 (11 PRs, closed: each one links where it went).</p>
   <div class="scroll"><table class="prs">
-    <thead><tr><th>#</th><th>PR</th><th>What it does</th><th>Kind</th><th class="ck"><code>crdt()</code></th><th class="ck">Longer ids</th></tr></thead>
+    <thead><tr><th>#</th><th>PR</th><th>What it does</th><th>Kind</th><th class="ck"><code>crdt()</code></th><th class="ck">Longer ids</th><th class="ck">Others</th></tr></thead>
     <tbody>
-<tr><td>1</td><td><a href="https://github.com/docukit/docukit/pull/258">#258</a></td><td>A session is 9 random characters, without milliseconds. <span class="note">In main. Was #245.</span></td><td>new</td><td class="ck"></td><td class="ck">✅</td></tr>
-<tr><td>2</td><td><a href="https://github.com/docukit/docukit/pull/259">#259</a></td><td><code>mergeOperations</code> is private. <code>allNodes: true</code> replaces <code>extractTime</code>: a custom <code>nodeIdGenerator</code> makes only the root's id unless <code>allNodes</code>. <span class="note">In main. Was #249 and #250.</span></td><td>API</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>3</td><td><a href="https://github.com/docukit/docukit/pull/260">#260</a></td><td>A stored document writes each session whole, with one <code>put</code>. DocSync <code>VERSION</code> 4. 0.5 documents convert with <code>fromV05Json</code>. <span class="note">In main. Was #246 and #251.</span></td><td>format</td><td class="ck"></td><td class="ck"></td></tr>
-<tr><td>4</td><td><a href="https://github.com/docukit/docukit/pull/257">#257</a></td><td><code>mode: ordered()</code> is required. One <code>TextMethods</code> for both modes; what differs per mode lives in <code>modes/</code>. <span class="note">Was #241 and #247.</span></td><td>new</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/261">#261</a></td><td>The <code>crdt()</code> mode. Includes: a moved letter comes back in its place after undo and redo, undo and redo give back every earlier state, a deleted node comes back with its <code>id</code>, faster batches that wait, and the fixes of its review (Dec 22). <span class="note">Was #242, #248, #255 and #256.</span></td><td>new</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>6</td><td><a href="https://github.com/docukit/docukit/pull/263">#263</a></td><td>Sizes of <code>ordered()</code> and <code>crdt()</code> next to Yjs, in the tests and in the docs.</td><td>docs</td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>7</td><td>—</td><td>Release 0.6.0 (<code>/release</code>).</td><td>last</td><td class="ck"></td><td class="ck"></td></tr>
+<tr><td>—</td><td><a href="https://github.com/docukit/docukit/pull/240">#240</a></td><td>DocSync shares cursors across browsers signed into the same account. <span class="note">In main.</span></td><td>new</td><td class="ck"></td><td class="ck"></td><td class="ck">✅</td></tr>
+<tr><td>1</td><td><a href="https://github.com/docukit/docukit/pull/258">#258</a></td><td>A session is 9 random characters, without milliseconds. <span class="note">In main. Was #245.</span></td><td>new</td><td class="ck"></td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>2</td><td><a href="https://github.com/docukit/docukit/pull/259">#259</a></td><td><ul class="what"><li><b>Longer ids:</b> <code>allNodes: true</code> replaces <code>extractTime</code>: a custom <code>nodeIdGenerator</code> makes only the root's id unless <code>allNodes</code>.</li><li><b>Others:</b> <code>mergeOperations</code> is private.</li></ul><span class="note">In main. Was #249 and #250. *</span></td><td>API</td><td class="ck"></td><td class="ck">✅</td><td class="ck">✅</td></tr>
+<tr><td>3</td><td><a href="https://github.com/docukit/docukit/pull/260">#260</a></td><td>A stored document writes each session whole, with one <code>put</code>. DocSync <code>VERSION</code> 4. 0.5 documents convert with <code>fromV05Json</code>. <span class="note">In main. Was #246 and #251.</span></td><td>format</td><td class="ck"></td><td class="ck">✅</td><td class="ck"></td></tr>
+<tr><td>4</td><td><a href="https://github.com/docukit/docukit/pull/257">#257</a></td><td><code>mode: ordered()</code> is required. One <code>TextMethods</code> for both modes; what differs per mode lives in <code>modes/</code>. <span class="note">Was #241 and #247.</span></td><td>new</td><td class="ck">⏳</td><td class="ck"></td><td class="ck"></td></tr>
+<tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/261">#261</a></td><td><ul class="what"><li><b><code>crdt()</code>:</b> the mode. A moved letter comes back in its place after undo and redo, undo and redo give back every earlier state, a deleted node comes back with its <code>id</code>, faster batches that wait, and the fixes of its review (Dec 22).</li><li><b>Others:</b> <code>fromJSON</code> commits its load before it returns, in both modes.</li></ul><span class="note">Was #242, #248, #255 and #256.</span></td><td>new</td><td class="ck">⏳</td><td class="ck"></td><td class="ck">⏳</td></tr>
+<tr><td>6</td><td><a href="https://github.com/docukit/docukit/pull/263">#263</a></td><td>Sizes of <code>ordered()</code> and <code>crdt()</code> next to Yjs, in the tests and in the docs.</td><td>docs</td><td class="ck">⏳</td><td class="ck"></td><td class="ck"></td></tr>
+<tr><td>7</td><td>—</td><td>Release 0.6.0 (<code>/release</code>).</td><td>last</td><td class="ck"></td><td class="ck"></td><td class="ck"></td></tr>
     </tbody>
   </table></div>
-</section>
-
-<section>
-  <h2>Others in 0.6.0</h2>
-  <p class="note">Changes that are not about <code>crdt()</code> or the longer ids.</p>
-  <div class="scroll"><table>
-    <thead><tr><th>Change</th><th>PR</th><th>What the user notices</th></tr></thead>
-    <tbody>
-<tr><td>DocSync shares cursors across browsers signed into the same account</td><td><a href="https://github.com/docukit/docukit/pull/240">#240</a></td><td>New in DocSync. In <code>main</code> since after 0.5.1.</td></tr>
-<tr><td>A change event that is kept no longer keeps its document</td><td><a href="https://github.com/docukit/docukit/pull/257">#257</a></td><td>A memory leak is gone.</td></tr>
-<tr><td><code>fromJSON</code> commits its load before it returns, in both modes</td><td><a href="https://github.com/docukit/docukit/pull/261">#261</a></td><td>An edit right after it is a transaction of its own. A change listener added after <code>fromJSON</code> does not see the load; one of an extension does.</td></tr>
-<tr><td>The docs compare both modes with Yjs</td><td><a href="https://github.com/docukit/docukit/pull/263">#263</a></td><td>Docs.</td></tr>
-    </tbody>
-  </table></div>
+  <p class="note">* #259 was motivated by <code>crdt()</code>: it needs compact ids, and <code>mergeOperations</code> made <code>crdt()</code> replicas end different. It stands on its own in <code>ordered()</code>.</p>
 </section>
 
 <section>
