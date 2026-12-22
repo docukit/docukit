@@ -84,8 +84,8 @@ export const explorerConfig = {
 };
 
 /** The stored DocNode document, with DocNode's default ids. */
-export function docNodeExplorer() {
-  const doc = new Doc(explorerConfig);
+export function docNodeExplorer(mode = ordered) {
+  const doc = new Doc({ ...explorerConfig, mode: mode() });
   // Nodes are created in the same order as in `bench/kevin-fair`, so they
   // get the same ids: the two top-level nodes first, then the rest depth
   // first.
