@@ -35,6 +35,26 @@ export function numberToBase64(num: number): string {
   return result;
 }
 
+/** Crockford's base 32 in lowercase: the characters of a ULID. */
+const ULID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+
+/**
+ * A new lowercase ULID, the default id of a document: its time in
+ * milliseconds in 10 characters, then 16 random ones (80 bits), as the
+ * `ulid` package makes them.
+ */
+export function ulid() {
+  let time = Date.now();
+  let id = "";
+  for (let i = 0; i < 10; i++) {
+    id = ULID_ALPHABET[time % 32]! + id;
+    time = Math.floor(time / 32);
+  }
+  for (const byte of crypto.getRandomValues(new Uint8Array(16)))
+    id += ULID_ALPHABET[byte & 31]!;
+  return id;
+}
+
 function randomStringBase64(len: number): string {
   const out = new Array(len);
   const CHARS_PER_U32 = 5;

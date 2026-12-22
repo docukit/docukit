@@ -317,11 +317,7 @@ importers:
         specifier: 0.54.0
         version: 0.54.0(typescript@5.9.3)
 
-  packages/docnode:
-    dependencies:
-      ulid:
-        specifier: ^3.0.1
-        version: 3.0.2
+  packages/docnode: {}
 
   packages/docnode-editor:
     dependencies:

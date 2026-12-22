@@ -48,8 +48,8 @@ import {
   MAX_SESSION_LENGTH,
   NodeIds,
   numberToBase64,
+  ulid,
 } from "./idGenerator.js";
-import { ulid } from "ulid";
 import { UndoManager } from "./undoManager.js";
 import { decodeOperations } from "./wire.js";
 import type { Letters, Splice } from "./text.js";
@@ -848,7 +848,7 @@ export class Doc {
     });
 
     const idGen: NodeIdGenerator = config.nodeIdGenerator ?? {
-      generate: () => ulid().toLowerCase(),
+      generate: ulid,
       validate: (id) => ULID_REGEX.test(id),
     };
 
