@@ -197,6 +197,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <section>
   <h2>Decided on Dec 22</h2>
   <ul>
+    <li>A config without a <code>mode</code> throws an error that says it needs one, not that <code>_engine</code> is missing (#257, +41 B gzip).</li>
     <li>In <code>crdt()</code>, nodes made at the same time in the same place go newest first, as letters and <code>ordered()</code> (#261). B1.10 sends 14 % less, B1.11 stores 11 % less.</li>
     <li><code>fromJSON</code> commits its load, in both modes (review of #261).</li>
     <li>In <code>crdt()</code>, <code>inverseOperations</code> start with <code>~</code> and <code>applyOperations</code> refuses them. Kept as it is for now; a later option is <code>applyOperations(inverse, { undo: true })</code> for undo managers of their own.</li>
@@ -342,11 +343,11 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   <div class="scroll"><table>
     <thead><tr><th>min + gzip</th><th>v0.5.1</th><th><code>ordered()</code></th><th><code>crdt()</code></th></tr></thead>
     <tbody>
-      <tr><td><code>Doc</code> + mode + <code>text()</code></td><td>23.3 kB</td><td>23.4 kB</td><td>43.6 kB</td></tr>
-      <tr><td><code>Doc</code> + mode</td><td>18.3 kB</td><td>18.7 kB</td><td>41.9 kB</td></tr>
+      <tr><td><code>Doc</code> + mode + <code>text()</code></td><td>23.3 kB</td><td>22.7 kB</td><td>42.8 kB</td></tr>
+      <tr><td><code>Doc</code> + mode</td><td>18.3 kB</td><td>17.4 kB</td><td>41.0 kB</td></tr>
     </tbody>
   </table></div>
-  <p class="note">esbuild, gzip level 9, <code>ulid</code> included. The same app for the three. For reference (Dec 18): Yjs 14 45.0 kB, Yjs 13 28.7 kB.</p>
+  <p class="note">esbuild, gzip level 9, <code>ulid</code> included: <code>export { Doc, ordered, text }</code>, with <code>crdt</code> in its column and without a mode in v0.5.1. Dec 22, with the error of a config without a mode (#257). For reference (Dec 18): Yjs 14 45.0 kB, Yjs 13 28.7 kB.</p>
 </section>
 
 <section>
@@ -598,7 +599,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>The 9 changes above, sent</td><td>291 B</td><td>355 B</td></tr>
 <tr><td>The stored document after them</td><td>115 B</td><td>243 B</td></tr>
 <tr><td>B4, stored (Kevin)</td><td>132.5 KB</td><td>154.8 KB</td></tr>
-<tr><td>Bundle, Doc + mode + text()</td><td>23.4 kB</td><td>43.6 kB</td></tr>
+<tr><td>Bundle, Doc + mode + text()</td><td>22.7 kB</td><td>42.8 kB</td></tr>
     </tbody>
   </table></div>
   <p class="note">An app downloads only its mode. The stored overhead of <code>crdt()</code> is what lets a replica take a change from anyone, at any time.</p>
