@@ -2,11 +2,9 @@ import type {
   DeleteNodes,
   InsertNodes,
   MoveNodes,
-  NodeRef,
   Operations,
   StatePatch,
   TextRef,
-  TextRefRow,
 } from "../../operations.js";
 import type { Json } from "../../types.js";
 
@@ -17,22 +15,18 @@ import type { Json } from "../../types.js";
 // `wire.ts`). The rows of nodes are the same in both modes.
 
 /**
- * An insert of `text`, whose letters take the clocks from `start` on: right
- * after the letter `prev`, or right before `next` (without `prev`), or at the
- * start of the text `parent`. A new letter typed after `prev` names the one
- * after it too, `next`, which only a replica with a server would read.
- * Letters with a `life` over 0 were deleted, and come back where their marks
- * are: they need none of the three.
+ * An insert of `text`, whose letters take the clocks from `start` on, in their
+ * life `life`: at `place`, right after a letter, or right before it with
+ * `isBefore`, or at the start of a text that has none. Letters with a `life`
+ * over 0 were deleted, and come back where their marks are: a `place` of `0`.
  */
 export type CrdtInsertLetters = [
   operation: 7,
   start: string,
   text: string,
-  ...place:
-    | [parent: 0, prev: string | 0, next: string | 0]
-    | [parent: TextRef, prev: string | 0, next: 0]
-    | [parent: TextRef, prev: 0, next: string | 0],
   life: number,
+  place: TextRef | string | 0,
+  isBefore: boolean,
 ];
 
 /**
@@ -103,80 +97,54 @@ export type CrdtOperation =
 /** The operations of a transaction of `crdt()` (see `DraftOperations`). */
 export type CrdtDraft = readonly [CrdtOperation[], StatePatch];
 
-/**
- * A link of a move of letters as it travels (see `wire.ts`): its text,
- * letter, parent, flags, slot and real move, without the zeros at the end.
- */
-export type LinkRow = readonly (TextRefRow | NodeRef)[];
-
 /** The rows of `crdt()` that `ordered()` does not have (see `wire.ts`). */
-export type CrdtRow =
-  /** Nodes that come back, and which life it is. */
-  | readonly [
-      op: 0,
-      life: number,
-      nodes: readonly (readonly [node: NodeRef, type: string])[],
-    ]
-  | readonly [op: 1, start: NodeRef, end?: NodeRef, life?: number]
-  /** The lives of the values of the state patch: `node, life, …`. */
-  | readonly [op: 3, ...lives: NodeRef[]]
-  | readonly [op: 5, start: NodeRef, end?: NodeRef, life?: number]
-  | readonly [op: 6, links: readonly LinkRow[], stamp?: NodeRef]
-  /** A move with one link, and its stamp not left out only if it is "". */
-  | readonly [op: 6, ...link: LinkRow]
-  /** Moves of nodes, each right after the one before it. */
-  | readonly [
-      op: 2,
-      nodes: readonly NodeRef[],
-      parent?: NodeRef,
-      prev?: NodeRef,
-      next?: NodeRef,
-    ];
+export type CrdtRow = readonly [op: 0 | 1 | 3 | 4 | 5 | 6, ...items: Json[]];
 
 /**
  * What the letters of the texts hang from (see "Links" in `text.ts`),
- * where the order of the letters does not say it: a row for each run, and
- * the texts of the links that go to another one if they are cut.
+ * where the order of the letters does not say it, as rows of numbers (see
+ * `stored.ts`), the parts at the end that are empty left out:
+ *
+ * - `links`: a row for each run that needs it (see `LINK_COLUMNS`).
+ * - `texts`: the texts of the links that go to another one if they are cut.
+ * - `lives`: the runs that came back: how many runs after the row before, and
+ *   their life.
+ * - `hidden`, `keys` and `hiddenTexts`: the texts of deleted nodes that are
+ *   kept (see `hiddenIn` in `hidden.ts`), in the order of their node ids,
+ *   then keys. A row is the node's id, its clock from the row before, and 2
+ *   times the index of its key in `keys`, plus 1 if its text is not empty: the
+ *   next one of `hiddenTexts`.
  */
 export type StoredLinks = [
-  rows: string,
+  links: string,
   texts?: TextRef[],
   lives?: string,
-  hidden?: StoredHidden,
+  hidden?: string,
+  keys?: string[],
+  hiddenTexts?: string[],
 ];
 
 /**
- * The texts of deleted nodes that are kept (see `hiddenIn` in
- * `hidden.ts`), in the order of their node ids, then keys: columns of
- * numbers (see `writeColumns`) with the node's id (the index of its session
- * in `sessions` plus 1, and its clock from the row before of the same
- * session) and its key (2 times its index in `keys`, plus 1 if its text is
- * not empty: the next one of `texts`).
- */
-export type StoredHidden = [columns: string, keys: string[], texts?: string[]];
-
-/**
- * What the tree of a stored document does not say (see `nodes.ts`), as
- * columns of numbers (see `writeColumns`), the parts at the end that are
- * empty left out:
+ * What the tree of a stored document does not say (see `nodes.ts`), as rows
+ * of numbers (see `stored.ts`), the parts at the end that are empty left out:
  *
- * - `covered`: the clocks of the batches applied, by session: the index of
- *   the session in `sessions` plus 1, how many ranges, and each range as
- *   its start from the end of the one before and its length.
+ * - `covered`: the clocks of the batches applied, by session, three numbers
+ *   for each range: the index of its session in `sessions`, from the one of
+ *   the range before, its start from the end of the one before of that
+ *   session, and its length. Before them, a 0 (see `writeLinks`).
  * - `links`: the links of its nodes that are not the default one (right
  *   after the node before, since its insert), of its deleted nodes and of
- *   its ghosts, in the order of their ids. A row is the node's id (session
- *   plus 1, and clock from the row before of the same session), a code (see
- *   `nodes.ts`), its anchor and its box (session plus 1, and clock from
- *   the node's if it is of the same session) and, if it moved, its stamp
- *   (tick from the node's clock, session plus 1, place in its edit).
+ *   its ghosts, in the order of their ids. A row is the node's id (its clock
+ *   from the row before), a code (see `nodes.ts`), the place of its move in
+ *   its edit (0 if it did not move), its anchor (from the node's clock; none
+ *   for the start), its box (from the box before; none for the root) and the
+ *   stamp of its move (from the node's clock).
  * - `ghosts`: the type and values of each ghost, in the order of its rows.
  * - `stamps` and `keys`: the stamps of values set after their node's insert:
- *   the node's id (the root as session 0), the index of the key in `keys`,
- *   the tick of the stamp from the node's clock, its session plus 1, and 0.
- *   And the lives of the nodes that came back (see `nodes.ts`): the same,
- *   with the life at the end, and the stamp of what gave it (session 0 if the
- *   node is deleted).
+ *   the node's id (from the row before; none for the root), the index of the
+ *   key in `keys`, and the stamp (from the node's clock). And the lives of the
+ *   nodes that came back (see `nodes.ts`): the same, with minus the life as
+ *   the index, and the stamp of what gave it (none if the node is deleted).
  * - `pending`: the batches that wait.
  */
 export type JsonNodeLinks = [

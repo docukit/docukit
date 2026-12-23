@@ -1,5 +1,5 @@
 import type { DocNode } from "../main.js";
-import { withTransaction } from "../utils.js";
+import { updatedId, withTransaction } from "../utils.js";
 
 // What `node.state[key]` gives for a `text()` key, the same in both modes.
 // What depends on how a mode keeps its letters, its `TextParts`, comes from
@@ -206,31 +206,21 @@ export function lowerBound(runs: readonly { readonly c: number }[], c: number) {
   return low;
 }
 
-/** The error of a `letters` column that does not fit its texts. */
-export const invalidLetters = (what: string) =>
-  new Error(`Invalid stored document: ${what}.`);
-
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
-
-/** Whether `index` falls between the two halves of a surrogate pair. */
-const splitsPair = (text: string, index: number) =>
-  isHighSurrogate(text.charCodeAt(index - 1)) &&
-  isLowSurrogate(text.charCodeAt(index));
 
 const outOfRange = (what: string, index: number, length: number) =>
   new RangeError(
     `The ${what} ${index} is out of the range of a text of length ${length}.`,
   );
-const splitPair = (what: string, index: number) =>
-  new RangeError(
-    `The ${what} ${index} splits a surrogate pair: a letter written with two code units.`,
-  );
 
-/** Throws unless `length` letters from `index` are letters of the text. */
+/**
+ * Throws unless `length` letters from `index` are letters of the text, or of
+ * the string of one that is not a mode's text yet.
+ */
 function checkRange(
   parts: Parts,
-  state: TextLike,
+  state: TextLike | string,
   index: number,
   length: number,
   what: "delete" | "move",
@@ -243,24 +233,20 @@ function checkRange(
 /** Throws unless `index` is a place of the text that splits no letter pair. */
 function checkIndex(
   parts: Parts,
-  state: TextLike,
+  state: TextLike | string,
   index: number,
   what: string,
 ) {
-  if (!Number.isInteger(index) || index < 0 || index > state.length)
-    throw outOfRange(what, index, state.length);
-  if (index === 0 || index === state.length) return;
-  const high = parts.codeAt(state, index - 1);
-  const low = parts.codeAt(state, index);
-  if (isHighSurrogate(high) && isLowSurrogate(low))
-    throw splitPair(what, index);
-}
-
-/** `checkIndex` for the string of a text. */
-function checkPlace(text: string, index: number, what: string) {
-  if (!Number.isInteger(index) || index < 0 || index > text.length)
-    throw outOfRange(what, index, text.length);
-  if (splitsPair(text, index)) throw splitPair(what, index);
+  const { length } = state;
+  if (!Number.isInteger(index) || index < 0 || index > length)
+    throw outOfRange(what, index, length);
+  if (index === 0 || index === length) return;
+  const codeAt = (at: number) =>
+    typeof state === "string" ? state.charCodeAt(at) : parts.codeAt(state, at);
+  if (isHighSurrogate(codeAt(index - 1)) && isLowSurrogate(codeAt(index)))
+    throw new RangeError(
+      `The ${what} ${index} splits a surrogate pair: a letter written with two code units.`,
+    );
 }
 
 /** Throws unless `length` letters can be deleted or moved. */
@@ -295,9 +281,7 @@ function editLoose(
 ) {
   withTransaction(node.doc, () => {
     const value = valueOf(parts, node, key);
-    checkPlace(value, index, "index");
-    checkLength(length, "delete");
-    checkPlace(value, index + length, "end");
+    checkRange(parts, value, index, length, "delete");
     node["_values"]()[key] =
       value.slice(0, index) + text + value.slice(index + length);
   });
@@ -331,12 +315,6 @@ export function replace(parts: Parts, state: TextLike, next: string) {
   if (removed > 0) parts.delete(state, prefix + inserted.length, removed);
 }
 
-// One string, not a join: the minifier keeps it as one.
-const getPrevError =
-  "getPrev cannot be used on nodes that are not attached or that " +
-  "have been inserted in the current transaction. Usually, you " +
-  "will want to use getPrev with nodes from diff.updated.";
-
 /** The changes of the node's key in this transaction. */
 const splicesOf = (node: DocNode, key: string): readonly Splice[] =>
   node.doc["_textChanges"]?.get(node)?.get(key) ?? [];
@@ -367,9 +345,7 @@ export class TextMethods {
    */
   readonly getPrev = (): [changed: boolean, value: string] => {
     const node = this._node;
-    const id = node["_id"];
-    if (id === undefined || !node.doc["_diff"].updated.has(id))
-      throw new Error(getPrevError);
+    updatedId(node);
     const current = valueOf(this._parts, node, this._key);
     let prev = current;
     const splices = splicesOf(node, this._key);

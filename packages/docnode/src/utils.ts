@@ -1,18 +1,18 @@
 import type { Doc, DocNode } from "./main.js";
+import type { TextKit } from "./text/index.js";
 import type {
   Json,
   NodeDefinition,
   StateDefinition,
   StateRecord,
-  TextEngine,
 } from "./types.js";
 
 /**
- * The engine of each definition `text()` made (see `text/index.ts`): a
- * document reaches texts only through it, so that their code is bundled only
- * with `text()`.
+ * What each definition `text()` made gives to the mode (see `TextKit`): a
+ * document reaches it only through the definition, so that it is bundled
+ * only with `text()`.
  */
-export const textEngines = new WeakMap<StateDefinition, TextEngine>();
+export const textKits = new WeakMap<StateDefinition, TextKit>();
 
 // lowercase ulid
 export const ULID_REGEX = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/;
@@ -80,6 +80,31 @@ export function isObjectEmpty(obj: object) {
   return true;
 }
 
+/** The id of `node`, which `getPrev` needs to be in `diff.updated`. */
+export function updatedId(node: DocNode) {
+  const id = node["_id"];
+  if (id === undefined || !node.doc["_diff"].updated.has(id))
+    throw new Error(
+      "getPrev cannot be used on nodes that are not attached or that have been inserted in the current transaction. Usually, you will want to use getPrev with nodes from diff.updated.",
+    );
+  return id;
+}
+
+/** The error of a stored document that is not as `toJSON` writes it. */
+export const invalidStored = (what: string) =>
+  new Error(`Invalid stored document: ${what}.`);
+
+/** Throws if the document cannot change in its stage. */
+export function checkWritable(doc: Doc) {
+  const stage = doc["_lifeCycleStage"];
+  if (stage === "change" || stage === "disposed")
+    throw new Error(`You can't trigger an update inside a ${stage} stage`);
+  if (stage === "normalize2")
+    throw new Error(
+      "Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass.",
+    );
+}
+
 /**
  * - Starts the tx if it's idle,
  * - Executes the callback,
@@ -91,20 +116,7 @@ export function withTransaction(
   fn: () => void,
   isApplyOperations = false,
 ): void {
-  if (
-    doc["_lifeCycleStage"] === "change" ||
-    doc["_lifeCycleStage"] === "disposed"
-  )
-    throw new Error(
-      `You can't trigger an update inside a ${doc["_lifeCycleStage"]} stage`,
-    );
-
-  if (doc["_lifeCycleStage"] === "normalize2") {
-    throw new Error(
-      "Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass.",
-    );
-  }
-
+  checkWritable(doc);
   const isNewTx = doc["_lifeCycleStage"] === "idle";
   if (isNewTx) {
     doc["_lifeCycleStage"] = "update";
@@ -136,24 +148,18 @@ const isList = (json: Json): json is readonly Json[] => Array.isArray(json);
  *
  * `process.env.NODE_ENV` is written literally so that bundlers replace it.
  */
-const FREEZE = isDevelopmentOrTest();
-
-function isDevelopmentOrTest() {
-  try {
-    const env = process.env.NODE_ENV;
-    return env === "development" || env === "test";
-  } catch {
-    // No `process` (a browser without a bundler that replaces it).
-    /* v8 ignore next -- @preserve */
-    return false;
-  }
+let freeze: typeof deepFreeze | undefined;
+try {
+  /* v8 ignore else -- @preserve */
+  if (process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test")
+    freeze = deepFreeze;
+} catch {
+  // No `process` (a browser without a bundler that replaces it).
 }
 
-/** Freezes `value` and the plain objects and lists in it (see `FREEZE`). */
+/** Freezes `value` and the plain objects and lists in it (see `freeze`). */
 export function freezeInDev<V>(value: V): V {
-  /* v8 ignore if -- @preserve */
-  if (!FREEZE) return value;
-  deepFreeze(value);
+  freeze?.(value);
   return value;
 }
 

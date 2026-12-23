@@ -1,11 +1,5 @@
 import { type Doc, type DocNode } from "./main.js";
-import type {
-  DeleteLetters,
-  DocOperation,
-  InsertLetters,
-  MoveLetters,
-  Operations,
-} from "./operations.js";
+import type { DocOperation, Operations } from "./operations.js";
 import type { JsonNodeLinks, StoredLinks } from "./modes/crdt/types.js";
 import type { Mode } from "./modes/mode.js";
 
@@ -102,10 +96,6 @@ export type NodeDefinition<
 /** @internal */
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace NodeState {
-  export type Stringified<T extends NodeDefinition> = {
-    [K in keyof T["state"]]?: string;
-  };
-
   export type Jsonified<T extends NodeDefinition> = {
     [K in keyof T["state"]]?: Json;
   };
@@ -144,7 +134,6 @@ export type UnsafeDefinition = NodeDefinition<string, StateRecord> & {
 
 export type ResolvedNodeDefinition = UnsafeDefinition & {
   defaultState: NodeState.State<UnsafeDefinition>;
-  defaultStrings: NodeState.Stringified<UnsafeDefinition>;
   /** The JSON of each default value, to leave it out of stored documents. */
   defaultJson: Record<string, Json>;
   methods: (node: DocNode) => NodeState.Methods<UnsafeDefinition>;
@@ -172,9 +161,7 @@ export type AdditionalState = {
 
 /**
  * What a document and its mode ask of `text()` (see `text/index.ts`). The document
- * reaches it through the definitions `text()` makes (`textEngines`), so that
- * only documents with texts bundle it. The mode applies the rows of letters
- * with it (see `applyRows` in `modes/ordered/index.ts`).
+ * has one of its mode (see `ModeEngine.text`) if a definition is of `text()`.
  */
 export type TextEngine = {
   /** What `node.state[key]` gives for a text key. */
@@ -189,16 +176,6 @@ export type TextEngine = {
    * the inserts that put their letters back after the node.
    */
   detach(node: DocNode, keys: string[], inverse?: DocOperation[]): void;
-  /**
-   * Applies a row of letters of another replica, as `ordered()` does (see
-   * `modes/ordered/letters.ts`): here, so that an app without texts leaves that code
-   * out of its bundle. A mode with texts of its own (see `ModeEngine.text`)
-   * has none.
-   */
-  applyLetters?(
-    doc: Doc,
-    operation: InsertLetters | DeleteLetters | MoveLetters,
-  ): void;
   /** Where the letter `id` is (see `Doc.getLetterById`). */
   letter(
     doc: Doc,

@@ -22,6 +22,8 @@ import {
   config,
   exchange,
   first,
+  inEveryOrder,
+  namesOf,
   normalizing,
   orderedServer,
   paragraph,
@@ -58,6 +60,32 @@ const withHistory = (doc: Doc) => {
 };
 
 describe("crdt(), nodes", () => {
+  test("a deleted box goes back with the box that it was in now in it", () => {
+    const { replica } = orderedServer((doc) => {
+      const outer = doc.createNode(Box);
+      outer.append(doc.createNode(Box), doc.createNode(Box));
+      doc.root.append(outer);
+      paragraph(doc, "a");
+    }, true);
+    const [author, other] = [replica(), replica()];
+    const inner = author.root.first!.first!;
+    const mine = batchOf(author, () => inner.delete());
+    // At the same time, another one turns them inside out.
+    const theirs = batchOf(other, () => {
+      const outer = other.root.first!;
+      const box = outer.first!;
+      box.move(other.root, "append");
+      outer.move(box, "append");
+    });
+    exchange([author, [theirs]], [other, [mine]]);
+    expect(treeOf(author)).toStrictEqual(["a"]);
+    const back = batchOf(author, () => author.root.append(inner));
+    exchange([other, [back]]);
+    // With the other box that was in the outer one.
+    expect(treeOf(author)).toStrictEqual(["a", [[[]]]]);
+    expect(other.toJSON()).toStrictEqual(author.toJSON());
+  });
+
   test("a box filled before its insert goes where it says", () => {
     const doc = crdtDoc();
     checkUndoManager(1, doc, () => {
@@ -257,6 +285,51 @@ describe("crdt(), circles of moves", () => {
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 
+  test("a move where a circle of places and one of boxes cross keeps both cuts where they are", () => {
+    const setup = (doc: Doc) => {
+      for (const text of ["p", "q", "r", "s"]) paragraph(doc, text);
+    };
+    const { server, replica, edit } = orderedServer(setup, true);
+    const doc = replica();
+    const [p, q, r] = nodesOf(doc).map((node) => node.id);
+    // "r" after "p", and "p" after "r" in "q": a circle of places, cut at "p".
+    // "q" goes in "p", which is in "q": one of boxes, cut at "q".
+    const moves: Operations[] = [
+      ["zz.A", 4, r!, 0, p!],
+      ["zz.B", 4, p!, q!, r!],
+      ["zz.C", 4, q!, p!],
+    ];
+    exchange([doc, moves]);
+    const later = edit(doc, (doc) =>
+      byText(doc, "s").move(byText(doc, "p"), "after"),
+    );
+    expect(inEveryOrder(server, [...moves, ...later])).toStrictEqual([
+      doc.toJSON(),
+    ]);
+  });
+
+  test("a move with two circles of boxes keeps both cuts where they are", () => {
+    const setup = (doc: Doc) => {
+      for (const text of ["p", "q", "r", "s", "t"]) paragraph(doc, text);
+    };
+    const { server, replica, edit } = orderedServer(setup, true);
+    const [a, b] = [replica(), replica()];
+    const into = (text: string, box: string) => (doc: Doc) =>
+      byText(doc, text).move(byText(doc, box), "append");
+    const byA = [...edit(a, into("p", "q")), ...edit(a, into("r", "s"))];
+    const byB = [...edit(b, into("q", "p")), ...edit(b, into("s", "r"))];
+    exchange([a, byB]);
+    const before = namesOf(a, server);
+    const later = edit(a, into("t", "p"));
+    // B's move of "s" left "t" after "r".
+    expect([before, namesOf(a, server)]).toStrictEqual([
+      "s(r t) q(p)",
+      "s(r) q(p(t))",
+    ]);
+    const byBoth = [...byA, ...byB, ...later];
+    expect(inEveryOrder(server, byBoth)).toStrictEqual([a.toJSON()]);
+  });
+
   test("a cut with a newer node before it keeps its place when another moves", () => {
     const setup = (doc: Doc) => {
       for (const text of ["p", "q", "r", "s"]) paragraph(doc, text);
@@ -429,6 +502,31 @@ describe("crdt(), a stored document", () => {
 });
 
 describe("crdt(), an abort", () => {
+  test.each([
+    ["ordered", false],
+    ["crdt", true],
+  ])(
+    "in %s, leaves a node that it made with what was typed in it, not what was moved there",
+    (_, isCrdt) => {
+      const doc = textDoc({}, isCrdt);
+      const old = paragraph(doc, "old");
+      doc.forceCommit();
+      const before = doc.toJSON();
+      const [typed, moved] = [paragraph(doc, "abc"), paragraph(doc)];
+      typed.state.body.insert(3, "d");
+      typed.state.title.set("t");
+      old.state.body.moveTo(1, 2, moved.state.body, 0);
+      doc.abort();
+      expect(doc.toJSON()).toStrictEqual(before);
+      // The app inserts them again.
+      doc.root.append(typed, moved);
+      doc.forceCommit();
+      expect(typed.state.title.get()).toBe("t");
+      expect(texts(doc)).toStrictEqual(["old", "abcd", ""]);
+      expect(texts(reloaded(doc))).toStrictEqual(["old", "abcd", ""]);
+    },
+  );
+
   test("of a move of letters puts them back", () => {
     const doc = crdtDoc();
     const [a, b] = [paragraph(doc, "ab"), paragraph(doc, "cd")];
@@ -593,6 +691,50 @@ describe("crdt(), batches out of order", () => {
     expect(other.toJSON()).toStrictEqual(author.toJSON());
   });
 
+  test("a move of letters waits for every letter in it", () => {
+    const { server, replica } = orderedServer(threeParagraphs, true);
+    const [author, older, newer] = [replica(), replica(), replica()];
+    const [one, two] = bodiesOf(author);
+    const typed = ["a", "bc"].map((letters) =>
+      batchOf(author, () => one!.insert(one!.length, letters)),
+    );
+    exchange([older, typed], [newer, [typed[0]!]]);
+    // Others move "bc", before the author moves all three, and "a", after.
+    const [from, , to] = bodiesOf(older);
+    const moveBc = batchOf(older, () => from!.moveTo(1, 2, to!, 0));
+    const more = batchOf(author, () => two!.insert(0, "123456789"));
+    const moveAll = batchOf(author, () => one!.moveTo(0, 3, two!, 9));
+    const late = bodiesOf(newer);
+    const longer = batchOf(newer, () => late[2]!.insert(0, "x".repeat(30)));
+    const moveA = batchOf(newer, () => late[0]!.moveTo(0, 1, late[2]!, 0));
+    const batches = [typed[1]!, moveBc, moveAll, moveA];
+    for (const batch of [typed[0]!, more, longer])
+      server.applyOperations(batch);
+    expect(inEveryOrder(server, batches)).toHaveLength(1);
+  });
+
+  test("two moves that put letters after what was typed before them", () => {
+    const { server, replica } = orderedServer((doc) => {
+      for (const letters of ["ab", "cde", ""]) paragraph(doc, letters);
+    }, true);
+    const [one, other] = [replica(), replica()];
+    const [ab, cde, empty] = bodiesOf(one);
+    const mine = [
+      batchOf(one, () => cde!.moveTo(1, 2, empty!, 0)),
+      batchOf(one, () => empty!.insert(0, "xy")),
+      batchOf(one, () => ab!.moveTo(1, 1, empty!, 2)),
+    ];
+    expect(texts(one)).toStrictEqual(["a", "c", "xybde"]);
+    // At the same time: "cde" goes after "b", and so after itself.
+    const [first, second] = bodiesOf(other);
+    const theirs = [
+      batchOf(other, () => first!.insert(2, "z")),
+      batchOf(other, () => second!.moveTo(0, 3, first!, 3)),
+    ];
+    expect(texts(other)).toStrictEqual(["abzcde", "", ""]);
+    expect(inEveryOrder(server, [...mine, ...theirs])).toHaveLength(1);
+  });
+
   test("a move of letters that comes before one of them", () => {
     const { replica } = orderedServer(threeParagraphs, true);
     const [author, mover, other] = [replica(), replica(), replica()];
@@ -672,6 +814,29 @@ describe("crdt(), a load", () => {
     exchange([a, sent]);
     expect(first(a).state.title.get()).toBe("fixed");
     expect(b.toJSON()).toStrictEqual(a.toJSON());
+  });
+
+  test("what normalize changes in it is newer than the stamps of its links", () => {
+    const a = textDoc({}, true);
+    const node = paragraph(a);
+    a.forceCommit();
+    for (const title of ["one", "two", "three", "four"]) {
+      node.state.title.set(title);
+      a.forceCommit();
+    }
+    const sent: Operations[] = [];
+    const fixed = normalizing((doc) => {
+      const node = doc.root.first;
+      if (node?.is(Paragraph) && node.state.title.get() === "four")
+        node.state.title.set("fixed");
+    });
+    const listen = listening({ ...config, mode: crdt(), ...fixed }, (event) =>
+      sent.push(event.operations),
+    );
+    const b = Doc.fromJSON({ ...listen, id: a.root.id }, a.toJSON());
+    exchange([a, sent]);
+    expect(first(a).state.title.get()).toBe("fixed");
+    expect(JSON.stringify(a.toJSON())).toBe(JSON.stringify(b.toJSON()));
   });
 
   test("with an edit of normalize does not set again what it loaded", () => {

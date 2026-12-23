@@ -1,4 +1,5 @@
-import { base64Alphabet } from "./idGenerator.js";
+import { DIGITS, base64Alphabet } from "./idGenerator.js";
+import { invalidStored } from "./utils.js";
 
 // The columns of numbers of a stored document (see `JsonDoc`). Like the
 // columns of Yjs's update format (lib0's `UintOptRleEncoder` and
@@ -12,20 +13,7 @@ import { base64Alphabet } from "./idGenerator.js";
 // `2n`, `-n` is `2n - 1`.
 
 const CODES = new Uint8Array(64);
-const DIGITS = new Int8Array(128).fill(-1);
-for (let i = 0; i < 64; i++) {
-  CODES[i] = base64Alphabet.charCodeAt(i);
-  DIGITS[base64Alphabet.charCodeAt(i)] = i;
-}
-
-/** In `ONE_DIGIT`: a code that is not a digit, or the first of a longer number. */
-const INVALID = 100;
-const MORE = 101;
-/** The number of each one-digit code, after zigzag (see `readColumn`). */
-const ONE_DIGIT = new Int8Array(128).fill(INVALID);
-for (let i = 0; i < 64; i++)
-  ONE_DIGIT[base64Alphabet.charCodeAt(i)] =
-    i >= 32 ? MORE : i % 2 === 0 ? i / 2 : -(i + 1) / 2;
+for (let i = 0; i < 64; i++) CODES[i] = base64Alphabet.charCodeAt(i);
 
 /**
  * The most nodes a stored document loads. A repeat is a few characters, so
@@ -47,11 +35,10 @@ const MAX_SCALE = 32 ** 10;
  */
 const ascii = new TextDecoder();
 
-const invalid = () =>
-  new Error("Invalid stored document: it has a column that is not valid.");
+const invalid = () => invalidStored("it has a column that is not valid");
 
 const tooLong = (max: number) =>
-  new Error(`Invalid stored document: a column has more than ${max} numbers.`);
+  invalidStored(`a column has more than ${max} numbers`);
 
 // The column being written: one buffer for all, since a document writes its
 // columns one after the other.
@@ -119,153 +106,70 @@ export function writeColumn(numbers: readonly number[]) {
 }
 
 /**
- * A column of numbers of any sign: the numbers of `numbers` from `from`,
- * every `step`. A number that comes once is written times 2; one that comes
- * more times, times 2 plus 1, then how many more times it comes:
- * `[-1, 4, 4, 4]` is `-2, 9, 2`.
- */
-function putSignedColumn(
-  numbers: readonly number[],
-  from: number,
-  step: number,
-) {
-  for (let at = from; at < numbers.length; ) {
-    const value = numbers[at]!;
-    let end = at + step;
-    while (end < numbers.length && numbers[end] === value) end += step;
-    const twice = 2 * value;
-    if (end === at + step) put(twice < 0 ? -2 * twice - 1 : 2 * twice);
-    else {
-      put(twice < 0 ? -2 * twice - 3 : 2 * twice + 2);
-      put(2 * ((end - at) / step - 1));
-    }
-    at = end;
-  }
-}
-
-/**
- * The three columns of id runs (see `IdsWriter`), `runs` being a session,
- * a clock and a length for each run, in one string with a comma between
- * them. One string made at once, not joined from three: V8 keeps a joined
- * string as its parts, and one such string in a stored document takes
- * `JSON.stringify` off its fast path for the whole document (2.4 ms against
- * 0.9 ms for a document of 10,000 nodes).
- */
-export function writeIdColumns(runs: readonly number[]) {
-  putSignedColumn(runs, 0, 3);
-  reserve(1);
-  bytes[length++] = COMMA;
-  putSignedColumn(runs, 1, 3);
-  reserve(1);
-  bytes[length++] = COMMA;
-  putSignedColumn(runs, 2, 3);
-  return written();
-}
-
-/**
- * The numbers of `writeColumn`, at most `max`: it throws before a repeat
- * goes past it, so a column of a few characters cannot fill the memory.
+ * The numbers of `writeColumn`, or with `isSigned` of a column of
+ * `writeColumns`, at most `max`: it throws before a repeat goes past it, so a
+ * column of a few characters cannot fill the memory.
  *
  * @internal `@docukit/compat` reads the sessions of 0.5 with it.
  */
-export function readColumn(column: unknown, max: number) {
-  if (typeof column !== "string") throw invalid();
-  const numbers: number[] = [];
-  let last = -1;
-  for (let i = 0; i < column.length; i++) {
-    const code = column.charCodeAt(i);
-    // Most numbers are one digit: its number is in a table.
-    let number = code < 128 ? ONE_DIGIT[code]! : INVALID;
-    if (number === INVALID) throw invalid();
-    if (number === MORE) {
-      let value = 0;
-      let scale = 1;
-      for (;;) {
-        const digit = DIGITS[column.charCodeAt(i++)] ?? -1;
-        if (digit < 0) throw invalid();
-        if (digit < 32) {
-          value += digit * scale;
-          break;
-        }
-        value += (digit - 32) * scale;
-        if (scale === MAX_SCALE) throw invalid();
-        scale *= 32;
-      }
-      i--;
-      number = value % 2 === 0 ? value / 2 : -(value + 1) / 2;
-    }
-    if (number >= 0) {
-      if (numbers.length === max) throw tooLong(max);
-      numbers.push(number);
-      last = number;
-    } else {
-      if (last < 0) throw invalid();
-      if (numbers.length - number > max) throw tooLong(max);
-      for (let k = number; k < 0; k++) numbers.push(last);
-    }
-  }
-  return numbers;
-}
-
-/**
- * The numbers of `writeSignedColumn`: `text` from `from` up to `to`, at most
- * `max` (see `readColumn`).
- */
-export function readSignedColumn(
-  text: string,
-  from: number,
-  to: number,
+export function readColumn(
+  column: unknown,
   max: number,
+  isSigned = false,
+  from = 0,
+  to = Infinity,
 ) {
+  if (typeof column !== "string") throw invalid();
   const numbers: number[] = [];
   let value = 0;
   let scale = 1;
-  /** The number that comes more times, or NaN if the next one is a number. */
-  let repeated = NaN;
-  for (let i = from; i < to; i++) {
-    const code = text.charCodeAt(i);
-    const digit = code < 128 ? DIGITS[code]! : -1;
+  let last = -1;
+  /** Whether the next number says how many more times `last` comes. */
+  let isRepeat = false;
+  const shift = isSigned ? 2 : 1;
+  const end = Math.min(to, column.length);
+  for (let i = from; i < end; i++) {
+    const digit = DIGITS[column.charCodeAt(i)] ?? -1;
+    // Most numbers are one digit, from 0 on, and come once: a fast path, 1.5 ns
+    // less for each.
+    if (
+      digit >= 0 &&
+      digit < 32 &&
+      (digit & (2 * shift - 1)) === 0 &&
+      scale === 1 &&
+      !isRepeat &&
+      numbers.length < max
+    ) {
+      last = digit >> shift;
+      numbers.push(last);
+      continue;
+    }
     if (digit < 0) throw invalid();
-    if (digit >= 32) {
+    if (digit > 31) {
       value += (digit - 32) * scale;
       if (scale === MAX_SCALE) throw invalid();
       scale *= 32;
       continue;
     }
     value += digit * scale;
-    const number = value % 2 === 0 ? value / 2 : -(value + 1) / 2;
+    let number = value % 2 === 0 ? value / 2 : -(value + 1) / 2;
     value = 0;
     scale = 1;
-    if (repeated === repeated) {
-      if (number < 1) throw invalid();
-      if (numbers.length + number >= max) throw tooLong(max);
-      for (let k = 0; k <= number; k++) numbers.push(repeated);
-      repeated = NaN;
-    } else if (number % 2 === 0) {
-      if (numbers.length === max) throw tooLong(max);
-      numbers.push(number / 2);
-    } else repeated = (number - 1) / 2;
+    let count = 1;
+    if (isSigned ? isRepeat : number < 0) {
+      count = isSigned ? number : -number;
+      if (count < 1 || (!isSigned && last < 0)) throw invalid();
+      isRepeat = false;
+    } else {
+      isRepeat = isSigned && number % 2 !== 0;
+      if (isSigned) number = Math.floor(number / 2);
+      last = number;
+    }
+    if (numbers.length + count > max) throw tooLong(max);
+    for (; count > 0; count--) numbers.push(last);
   }
-  if (scale !== 1 || repeated === repeated) throw invalid();
+  if (scale !== 1 || isRepeat) throw invalid();
   return numbers;
-}
-
-/**
- * The three columns of `writeIdColumns`, at most `max` runs, or `undefined`
- * if `text` is not three columns of the same length.
- */
-export function readIdColumns(text: unknown, max: number) {
-  if (typeof text !== "string") return undefined;
-  const first = text.indexOf(",");
-  const second = text.indexOf(",", first + 1);
-  if (first < 0 || second < 0 || text.includes(",", second + 1))
-    return undefined;
-  const sessions = readSignedColumn(text, 0, first, max);
-  const clocks = readSignedColumn(text, first + 1, second, max);
-  const lengths = readSignedColumn(text, second + 1, text.length, max);
-  if (sessions.length !== lengths.length || clocks.length !== lengths.length)
-    return undefined;
-  return { sessions, clocks, lengths };
 }
 
 /**
@@ -305,8 +209,15 @@ export function readSessions(text: unknown) {
 const COMMA = ",".charCodeAt(0);
 
 /**
- * `width` columns of numbers of any sign, as `writeIdColumns` writes three
- * (see `putSignedColumn`).
+ * `width` columns of numbers of any sign, the numbers of `numbers` taking
+ * turns, in one string with a comma between them. A number that comes once
+ * is written times 2; one that comes more times, times 2 plus 1, then how
+ * many more times it comes: `[-1, 4, 4, 4]` is `-2, 9, 2`.
+ *
+ * One string made at once, not joined from its parts: V8 keeps a joined
+ * string as its parts, and one such string in a stored document takes
+ * `JSON.stringify` off its fast path for the whole document (2.4 ms against
+ * 0.9 ms for a document of 10,000 nodes).
  */
 export function writeColumns(numbers: readonly number[], width: number) {
   for (let column = 0; column < width; column++) {
@@ -333,12 +244,38 @@ export function writeColumns(numbers: readonly number[], width: number) {
 /** The columns of `writeColumns`, at most `max` numbers each, or `undefined`. */
 export function readColumns(text: unknown, width: number, max: number) {
   if (typeof text !== "string") return undefined;
-  const parts = text.split(",", width + 1);
-  const columns = parts.map((part) =>
-    readSignedColumn(part, 0, part.length, max),
+  const columns: number[][] = [];
+  // Read where they are: not `split`, which a small document notices.
+  for (let to = -1; to < text.length && columns.length <= width; ) {
+    const from = to + 1;
+    to = text.indexOf(",", from);
+    if (to < 0) to = text.length;
+    columns.push(readColumn(text, max, true, from, to));
+  }
+  if (columns.length !== width) return undefined;
+  for (const { length } of columns)
+    if (length !== columns[0]!.length) return undefined;
+  return columns;
+}
+
+/**
+ * The three columns of id runs (see `IdsWriter`), `runs` being a session, a
+ * clock and a length for each run.
+ */
+export const writeIdColumns = (runs: readonly number[]) =>
+  writeColumns(runs, 3);
+
+/**
+ * The three columns of `writeIdColumns`, at most `max` runs, or `undefined`
+ * if `text` is not three columns of the same length.
+ */
+export function readIdColumns(text: unknown, max: number) {
+  const columns = readColumns(text, 3, max);
+  return (
+    columns && {
+      sessions: columns[0]!,
+      clocks: columns[1]!,
+      lengths: columns[2]!,
+    }
   );
-  const size = columns[0]!.length;
-  return columns.length === width && columns.every((c) => c.length === size)
-    ? columns
-    : undefined;
 }

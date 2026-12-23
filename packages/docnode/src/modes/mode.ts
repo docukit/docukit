@@ -1,5 +1,6 @@
 import type { Doc, DocNode } from "../main.js";
 import type { DocDraft, DocOperation, Operations } from "../operations.js";
+import type { TextKit } from "../text/index.js";
 import type { TextEngine } from "../types.js";
 
 /**
@@ -46,8 +47,8 @@ export type ModeEngine = {
     position: "append" | "prepend" | "before" | "after",
     target: DocNode,
   ): void;
-  /** What the texts of a document of this mode use, if not `text()`'s. */
-  readonly text?: TextEngine;
+  /** What the texts of a document of this mode use, made with `text()`'s kit. */
+  text(kit: TextKit): TextEngine;
   /** Sets up a new document of this mode. */
   init?(doc: Doc): void;
 };

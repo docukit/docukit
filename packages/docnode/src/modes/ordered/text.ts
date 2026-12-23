@@ -4,10 +4,10 @@ import type { TextEngine } from "../../types.js";
 import { MAX_CLOCK, clockAt } from "../../idGenerator.js";
 import { MAX_STORED_NODES, readIdColumns } from "../../columns.js";
 import { addMovedInto, isAllNew } from "../../operations.js";
-import { TextTree, type Leaf } from "../../text/tree.js";
-import { applyLetters } from "./letters.js";
+import { invalidStored } from "../../utils.js";
+import type { TextKit } from "../../text/index.js";
+import type { Leaf, TextTree } from "../../text/tree.js";
 import {
-  Letters,
   codeAt,
   idOf,
   letterAt,
@@ -16,8 +16,6 @@ import {
   textOf,
 } from "../../text/runs.js";
 import {
-  TextMethods,
-  invalidLetters,
   isAttached,
   valueAt,
   type Splice,
@@ -56,6 +54,12 @@ import {
 // - A stored document keeps a text as its string, in `values`, and the id
 //   runs of its letters in the `letters` column (see `engine.lettersWriter`).
 
+/**
+ * What `text()` gives (see `TextKit`). Not imported: `ordered()` bundles this
+ * file, and the kit only with texts.
+ */
+let kit: TextKit;
+
 /** Letters of one session with consecutive clocks, the first at `c`. */
 export class Run {
   /** The index of its session in the document's `NodeIds`. */
@@ -92,7 +96,7 @@ export class TextState {
   constructor(node: DocNode, key: string, runs: readonly Run[], text: string) {
     this.node = node;
     this.key = key;
-    this.tree = new TextTree(runs, text.length);
+    this.tree = new kit.TextTree(runs, text.length);
     this.cached = text;
   }
 
@@ -106,7 +110,7 @@ const isState = (value: unknown) => value instanceof TextState;
 
 /** The letters of `doc`, which it builds the first time (see `Letters`). */
 export const lettersOf = (doc: Doc) =>
-  (doc["_letters"] ??= Letters.of(doc, isState));
+  (doc["_letters"] ??= kit.Letters.of(doc, isState));
 
 /**
  * The text of the node's key, which must be in the document or being
@@ -428,10 +432,8 @@ const parts: TextParts<TextState> = {
 };
 
 /** What `doc` and its mode ask of texts (see `TextEngine`). */
-export const engine: TextEngine = {
-  methods: (node, key) => new TextMethods(node, key, parts),
-
-  applyLetters,
+const engine: TextEngine = {
+  methods: (node, key) => new kit.TextMethods(node, key, parts),
 
   attach: (node, keys, ordered) => {
     // A node loaded in the document has its letters there already (see
@@ -535,7 +537,7 @@ export const engine: TextEngine = {
       column === undefined
         ? { sessions: [], clocks: [], lengths: [] }
         : readIdColumns(column, MAX_STORED_NODES);
-    if (!columns) throw invalidLetters("its letters are not valid");
+    if (!columns) throw invalidStored("its letters are not valid");
     const { sessions: sessionSteps, clocks, lengths } = columns;
     const nextClocks = sessions.map(() => 0);
     let at = 0;
@@ -543,13 +545,13 @@ export const engine: TextEngine = {
     return {
       read: (node, key, text) => {
         if (at === lengths.length)
-          throw invalidLetters("it has fewer letter runs than texts");
+          throw invalidStored("it has fewer letter runs than texts");
         // The runs are read after their owner is made.
         const runs: Run[] = [];
         const state = new TextState(node, key, runs, text);
         for (let start = 0; start < text.length; at++) {
           if (at === lengths.length)
-            throw invalidLetters("it has a letter run that is not valid");
+            throw invalidStored("it has a letter run that is not valid");
           session += sessionSteps[at]!;
           const length = lengths[at]!;
           const left = text.length - start;
@@ -562,7 +564,7 @@ export const engine: TextEngine = {
             clock < 0 ||
             clock + size - 1 > MAX_CLOCK
           )
-            throw invalidLetters("it has a letter run that is not valid");
+            throw invalidStored("it has a letter run that is not valid");
           nextClocks[session] = clock + size;
           const end = start + size;
           runs.push(
@@ -574,8 +576,14 @@ export const engine: TextEngine = {
       },
       end: () => {
         if (at !== lengths.length)
-          throw invalidLetters("it has more letter runs than texts");
+          throw invalidStored("it has more letter runs than texts");
       },
     };
   },
+};
+
+/** The texts of `ordered()`, with what `text()` gives. */
+export const orderedTexts = (given: TextKit) => {
+  kit = given;
+  return engine;
 };

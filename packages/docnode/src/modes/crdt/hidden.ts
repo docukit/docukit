@@ -1,13 +1,7 @@
 import type { Doc, DocNode } from "../../main.js";
-import type { TextRef } from "../../operations.js";
-import type {
-  CrdtInsertLetters,
-  CrdtMoveLetters,
-  LetterLink,
-} from "./types.js";
+import type { CrdtInsertLetters } from "./types.js";
 import { addMovedInto } from "../../operations.js";
 import { seek, textOf } from "../../text/runs.js";
-import { follows } from "../../wire.js";
 import {
   Run,
   TextState,
@@ -19,19 +13,16 @@ import {
   insertRow,
   isDeletedNew,
   isRestOf,
-  isRestore,
+  keep,
   lettersOf,
-  plus,
-  pull,
   pushDeletes,
-  put,
-  recut,
+  record,
+  removeRun,
   restoresOf,
   replace,
-  setAside,
+  setLink,
+  setText,
   split,
-  textIn,
-  textLinksOf,
   valueOf,
   type Link,
 } from "./text.js";
@@ -39,29 +30,6 @@ import {
 // The letter code that only documents of `crdt()` use (see "Links" in
 // `text.ts`): marks of deleted letters, the hidden texts of deleted nodes,
 // and what undo and abort need there.
-
-/**
- * Where a part of a move was, by the row that puts it back
- * (see `movePart`). An abort puts it back as it was, not with a new link: no
- * one saw the move, and a new link would win over the moves of others.
- */
-export const placeOf = new WeakMap<
-  LetterLink,
-  {
-    link: Link | undefined;
-    ps: number;
-    pc: number;
-    before: boolean;
-    text: TextRef;
-  }
->();
-
-/**
- * The runs that a move gave the link of their last move
- * (see `keepMove`), by the operation that puts it back. An abort takes them
- * away.
- */
-export const keptBy = new WeakMap<CrdtMoveLetters, Run[]>();
 
 /**
  * Deletes `length` letters from `index`: a mark stays in their place (see
@@ -74,8 +42,7 @@ export function keepMarks(state: TextState, index: number, length: number) {
   let run = seek(state, index);
   const offset = index - state.before;
   const taken: Run[] = [];
-  state.at = undefined;
-  state.cached = undefined;
+  state.at = state.cached = undefined;
   // The last letter of a run (Backspace) with its mark right after, the most
   // common delete: the mark grows, and no run is made.
   if (length === 1 && offset > 0 && offset === run.text.length - 1) {
@@ -87,9 +54,11 @@ export function keepMarks(state: TextState, index: number, length: number) {
         run.c + offset,
         run.text.slice(offset),
         state,
+        run.life,
       );
-      last.life = run.life;
       taken.push(last);
+      keep(run);
+      keep(mark);
       run.text = run.text.slice(0, offset);
       tree.resize(run, -1);
       mark.c--;
@@ -107,11 +76,8 @@ export function keepMarks(state: TextState, index: number, length: number) {
     const last = taken[taken.length - 1];
     if (last?.s === s && last.c + last.text.length === c && last.life === life)
       last.text += text;
-    else {
-      const copy = new Run(s, c, text, state);
-      copy.life = life;
-      taken.push(copy);
-    }
+    else taken.push(new Run(s, c, text, state, life));
+    keep(run);
     tree.resize(run, -text.length);
     run.text = "";
     run.gone = text.length;
@@ -120,41 +86,20 @@ export function keepMarks(state: TextState, index: number, length: number) {
     const at = items.indexOf(run);
     const next = items[at + 1];
     if (next?.gone && isRestOf(next, run)) {
-      tree.remove(next);
+      removeRun(next);
       letters?.remove(next);
       run.gone += next.gone;
     }
     const prev = items[at - 1];
     if (prev?.gone && isRestOf(run, prev)) {
-      tree.remove(run);
+      removeRun(run);
       letters?.remove(run);
+      keep(prev);
       prev.gone += run.gone;
     }
     if (left > 0) run = tree.find(index);
   }
   return taken;
-}
-
-/**
- * Writes the inserts that put the deleted `runs` back at `at` of the
- * inverse, which the transaction reverses: the first run is the first
- * of them there.
- */
-function putBack(doc: Doc, runs: readonly Run[], at: number) {
-  const inverse = doc["_inverseOperations"][0];
-  for (const insert of restoresOf(doc, runs)) {
-    // The one put there before goes before it: if these letters come right
-    // after its own, in the same life, one insert for them all.
-    const prev = inverse[at];
-    if (
-      prev?.[0] === 7 &&
-      isRestore(prev) &&
-      prev[6] === insert[6] &&
-      follows(plus(prev[1], prev[2].length - 1), insert[1])
-    )
-      inverse[at] = [7, prev[1], prev[2] + insert[2], 0, 0, 0, prev[6]];
-    else inverse.splice(at, 0, insert);
-  }
 }
 
 /**
@@ -164,58 +109,16 @@ function putBack(doc: Doc, runs: readonly Run[], at: number) {
  * back.
  */
 export function hiddenIn(doc: Doc, nodeId: string | 0, key: string) {
-  const texts = (doc["_crdt"]!.hiddenTexts ??= new Map<string, TextState>());
+  const { hiddenTexts, links } = doc["_crdt"]!;
   const name = hiddenKey(nodeId, key);
-  let state = texts.get(name);
+  let state = hiddenTexts.get(name);
   if (!state) {
     const node = doc["_storedNode"](String(nodeId), doc.root.type, -1, 0);
     state = new TextState(node, key, [], "");
     state.isOut = true;
-    texts.set(name, state);
+    links.keepIn(hiddenTexts, name, state);
   }
   return state;
-}
-
-/**
- * An abort puts the parts of a move back where they were,
- * the last one first (see `placeOf`).
- */
-export function restorePlaces(doc: Doc, operation: CrdtMoveLetters) {
-  const links = textLinksOf(doc);
-  for (const run of keptBy.get(operation) ?? []) {
-    run.link = undefined;
-    links.linked.delete(run);
-  }
-  const [, rows] = operation;
-  // Where there are cuts or a circle, set aside, and put back with the cuts
-  // found again, as `connect` does.
-  const pieces = new Set<Run>();
-  const into = new Map<Run, TextState | undefined>();
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const row = rows[i]!;
-    const place = placeOf.get(row);
-    // One that did not move (see `tiesOf` in `text.ts`).
-    if (!place) continue;
-    const { link, ps, pc, before, text } = place;
-    const run = headOrTail(find(doc, row.letter)!, true);
-    const runs = pull(doc, run);
-    run.link = link;
-    run.ps = ps;
-    run.pc = pc;
-    run.before = before;
-    if (link) links.linked.add(run);
-    else links.linked.delete(run);
-    const to = ps < 0 ? undefined : lettersOf(doc).find(ps, pc);
-    const isCircle = to !== undefined && runs.includes(to);
-    if (links.cuts.size === 0 && !isCircle) {
-      put(doc, run, runs, textIn(doc, text));
-      continue;
-    }
-    setAside(run, runs);
-    pieces.add(run);
-    into.set(run, textIn(doc, text));
-  }
-  if (pieces.size > 0) recut(doc, pieces, into);
 }
 
 /**
@@ -230,47 +133,9 @@ export function keepMove(
   { link, end }: { link: Link; end: number },
 ) {
   const run = headOrTail(find(doc, id)!, true);
-  run.link = {
-    ...link,
-    slot: undefined,
-    low: false,
-    cut: false,
-    length: end - run.c,
-  };
-  textLinksOf(doc).linked.add(run);
-  return run;
-}
-
-/**
- * The letters `taken` that a delete took from `state`,
- * whose rows start at `before`, come back with an undo (see
- * `deleteLetters`).
- */
-export function putBackDeleted(
-  state: TextState,
-  taken: readonly Run[],
-  before: number,
-) {
-  const { node } = state;
-  const doc = node.doc;
-  if (
-    state.isOut &&
-    (doc["_diff"].deleted.has(node.id) || doc["_deletedNew"]?.has(node.id))
-  )
-    // Letters of a node deleted now: after the nodes, as the author's
-    // delete puts them (see `engine.detach`).
-    putBack(doc, taken, doc["_crdt"]!.buriedAt);
-  else {
-    // The deletes right after the one before put their letters back with
-    // it: in the order of their rows, one insert for letters that follow,
-    // on the author's replica and on the others, which can apply a row in
-    // parts (see `engine.delete`).
-    const inverse = doc["_inverseOperations"][0];
-    if (before !== doc["_crdt"]!.restoresAfter)
-      doc["_crdt"]!.restoresAt = inverse.length;
-    putBack(doc, taken, doc["_crdt"]!.restoresAt);
-    doc["_crdt"]!.restoresAfter = doc["_operations"][0].length;
-  }
+  const length = end - run.c;
+  keep(run);
+  setLink(run, { ...link, slot: undefined, low: false, cut: false, length });
 }
 
 /**
@@ -289,11 +154,9 @@ export function hide(state: TextState, text: string) {
     inserts = restoresOf(doc, taken);
   }
   // A node of this transaction: no one else saw it, nor typed in it.
+  const { hiddenTexts, links } = doc["_crdt"]!;
   if (firstRun(state.tree) && !isDeletedNew(state))
-    (doc["_crdt"]!.hiddenTexts ??= new Map()).set(
-      hiddenKey(node.id, state.key),
-      state,
-    );
+    links.keepIn(hiddenTexts, hiddenKey(node.id, state.key), state);
   return inserts;
 }
 
@@ -308,10 +171,16 @@ export function show(node: DocNode, key: string, back: TextState) {
   const value = valueOf(node, key);
   // Its own delete took them: they come back with it.
   const before = buried.get(node)?.get(key);
-  doc["_crdt"]!.hiddenTexts!.delete(hiddenKey(node.id, key));
+  const { hiddenTexts, links } = doc["_crdt"]!;
+  links.keepIn(hiddenTexts, hiddenKey(node.id, key), undefined);
+  const { node: old } = back;
   back.node = node;
   back.isOut = false;
-  node["_values"]()[key] = back;
+  setText(back, node, back);
+  record(back, () => {
+    back.node = old;
+    back.isOut = true;
+  });
   // Its letters are old: what happens to them now needs an inverse.
   addMovedInto(node, doc.root);
   // Sent even if the node leaves again: later changes can name what was

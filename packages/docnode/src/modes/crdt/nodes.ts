@@ -2,37 +2,44 @@ import type { Doc, DocNode } from "../../main.js";
 import type {
   DeleteNodes,
   DocDraft,
-  DocOperation,
   MoveNodes,
   Operations,
-  StatePatch,
 } from "../../operations.js";
 import type { CrdtDraft, JsonNodeLinks } from "./types.js";
 import type { Json } from "../../types.js";
 import { numberToBase64 } from "../../idGenerator.js";
-import {
-  MAX_STORED_NODES,
-  readColumn,
-  readColumns,
-  writeColumn,
-  writeColumns,
-} from "../../columns.js";
+import { MAX_STORED_NODES, readColumn, writeColumn } from "../../columns.js";
 import {
   addMovedInto,
   parseStateKey,
   patchOf,
   stateKeyToJson,
 } from "../../operations.js";
-import { equalJson, freezeInDev, isObjectEmpty } from "../../utils.js";
+import {
+  detachRange,
+  equalJson,
+  freezeInDev,
+  isObjectEmpty,
+} from "../../utils.js";
 import { decodeCrdtOperations } from "./wire.js";
 import {
-  applyMove,
+  TextState,
+  applyLetters,
   circleCuts,
-  deleteRow,
-  insertRow,
-  readClocks,
-  writeClocks,
+  isNewer,
+  type Stamp,
 } from "./text.js";
+import {
+  byId,
+  invalidLinks,
+  must,
+  nameWriter,
+  readName,
+  readRows,
+  trim,
+  writeRows,
+  type Name,
+} from "./stored.js";
 
 // ## Nodes in `crdt()`
 //
@@ -50,7 +57,7 @@ import {
 //   or its insert's, and so does the newest value of a state key. A stamp says
 //   which is newer: its tick, then its session, then its place in its edit.
 //   The moves and values of an edit have the same tick, the clock of the
-//   edit's first id (`Doc._txMade`), so an edit wins or loses as a whole. An
+//   edit's first id (`CrdtDoc.txMade`), so an edit wins or loses as a whole. An
 //   insert's stamp is its node's id.
 // - Two moves can make a circle (A after B and B after A): it is cut at its
 //   newest link, whose node goes to the start of its box.
@@ -71,23 +78,14 @@ import {
 //   `covered` has the clocks of the batches applied, by session, like the
 //   state vector of Yjs, so that "not here yet" is told apart from "dropped".
 
-/** Which of two edits is newer (see above). */
-type Stamp = { t: number; s: number; q: number };
-
-/**
- * What a batch that waits needs first: clock `c` of the session of index
- * `key`, or a new life of the node `key` (`c` 0). See `NodeLinks.wait`.
- */
-type Missing = [key: number | string, c: number];
-
 /** A batch that waits, decoded once (a stored one when first needed). */
 type Waiting = {
+  /** Its JSON. */
+  key: string;
   batch: Operations;
   draft: CrdtDraft | undefined;
   /** Its place in the order the batches came in. */
   seq: number;
-  /** Whether it has all it names (see `readyBatch`). */
-  isReady: boolean;
 };
 
 /**
@@ -103,12 +101,11 @@ type NodeLink = {
   /** Whether it goes before its anchor. */
   before: boolean;
   box: string;
+  /** Of a move, if its `q` is over 0, or else of its insert. */
   stamp: Stamp;
-  /** Whether a move made it. */
-  moved: boolean;
 };
 
-/** A place for a link (see `NodeLinks.between`). */
+/** A place for a link (see `between` in `nodeLinks`). */
 type Place = { anchor: string; before: boolean };
 
 /** The `prev` and `next` of the row of an insert at `place`. */
@@ -118,19 +115,9 @@ export const rowPlace = ({
 }: Place): [prev: string | 0, next: string | 0] =>
   before ? [0, anchor] : [anchor || 0, 0];
 
-/** Whether stamp `a` is newer than `b` (see above). */
-function isNewer(doc: Doc, a: Stamp, b: Stamp) {
-  if (a.t !== b.t) return a.t > b.t;
-  if (a.s !== b.s) {
-    const ids = doc["_crdt"]!.ids;
-    return ids.session(a.s) > ids.session(b.s);
-  }
-  return a.q > b.q;
-}
-
 /** The stamp of a node's insert: its id. */
 const insertStamp = (node: DocNode): Stamp => ({
-  t: node["_clock"],
+  c: node["_clock"],
   s: node["_session"],
   q: 0,
 });
@@ -139,6 +126,17 @@ const insertStamp = (node: DocNode): Stamp => ({
 const idOf = (doc: Doc, s: number, c: number) =>
   `${doc["_crdt"]!.ids.session(s)}.${numberToBase64(c)}`;
 
+/** The ids from `start` to `end`, of its session (`0` is `start` alone). */
+function idsOf(doc: Doc, start: string, end: string | 0) {
+  const { ids } = doc["_crdt"]!;
+  const s = ids.split(start);
+  let c = ids.splitClock;
+  ids.split(end || start);
+  const list: string[] = [];
+  while (c <= ids.splitClock) list.push(idOf(doc, s, c++));
+  return list;
+}
+
 /** A node and what is in it. */
 function subtreeOf(node: DocNode) {
   const nodes: DocNode[] = [];
@@ -146,738 +144,573 @@ function subtreeOf(node: DocNode) {
   return nodes;
 }
 
-/** The links, deleted nodes, ghosts and batches of a document of `crdt()`. */
-export class NodeLinks {
-  private readonly _doc: Doc;
+/**
+ * The links, deleted nodes, ghosts and batches of a document of `crdt()`. A
+ * closure, not a class: a bundler shortens the names of what it keeps.
+ */
+export function nodeLinks(doc: Doc) {
+  const root = doc.root.id;
   /** The newest link of each node that has one. */
-  readonly links = new Map<string, NodeLink>();
+  const links = new Map<string, NodeLink>();
   /**
    * The nodes that hang from each place, newest first: right after a node
    * (by its id), right before one, or at the start of a box. Plain ids as
    * keys: their hashes are kept, and a load makes no strings for them.
    */
-  private readonly _after = new Map<string, string[]>();
-  private readonly _before = new Map<string, string[]>();
-  private readonly _start = new Map<string, string[]>();
+  const after = new Map<string, string[]>();
+  const before = new Map<string, string[]>();
+  const starts = new Map<string, string[]>();
   /** The nodes whose link is cut, to break a circle. */
-  protected _cuts = new Set<string>();
+  let anchorCuts = new Set<string>();
   /** The nodes whose box is cut, to break a circle of boxes: in the root. */
-  protected _toRoot = new Set<string>();
-  /** The boxes whose order must be read again. */
-  private _dirty = new Set<string>();
-  /** The nodes whose link changed since the last `_flush`. */
-  private readonly _changed = new Set<string>();
-  /** The nodes moved since the last `_flush`: they can close a circle. */
-  private readonly _moved = new Set<string>();
+  const toRoot = new Set<string>();
   /** The order of each box, deleted nodes too. */
-  private readonly _order = new Map<string, string[]>();
+  const orders = new Map<string, string[]>();
   /** The box of each node with a place. */
-  private readonly _boxOf = new Map<string, string>();
+  const boxes = new Map<string, string>();
   /**
    * The deleted nodes. Each keeps its link, as Yjs keeps deleted items:
    * another replica can hang a node from it at the same time, and no one
    * knows when all have seen the delete.
    */
-  readonly dead = new Set<string>();
+  const dead = new Set<string>();
   /** The lives of the nodes that came back (see `Life`): the others are in 0. */
-  readonly lives = new Map<string, Life>();
+  const lives = new Map<string, Life>();
   /** The nodes out of the tree that are not deleted. */
-  readonly ghosts = new Map<string, DocNode>();
+  const ghosts = new Map<string, DocNode>();
   /** The stamps of the values set after their node's insert. */
-  readonly stamps = new Map<string, Map<string, Stamp>>();
+  const stamps = new Map<string, Map<string, Stamp>>();
   /** The clocks of the batches applied, by session: pairs `from, to`. */
-  readonly covered = new Map<number, number[]>();
-  /** The batches that wait for what they name, by head. */
-  readonly pending = new Map<string, Waiting[]>();
-  /** The batches that wait, by what they need (see `Missing`). */
-  private readonly _waits = new Map<number | string, Map<number, Waiting[]>>();
+  const covered = new Map<number, number[]>();
+  /** The batches that wait for what they name, by their JSON. */
+  const pending = new Map<string, Waiting>();
+  /** The batches that wait, by the id that they need. */
+  const waits = new Map<string, Waiting[]>();
   /** The batches that wait and may have now what they need. */
-  readonly woken = new Set<Waiting>();
-  private _seq = 0;
+  const woken = new Set<Waiting>();
+  let seq = 0;
   /** What undoes each change of the transaction (see `rollback`). */
-  private _journal: (() => void)[] = [];
-  /** The boxes whose children in the tree may have to change (see `sync`). */
-  readonly touched = new Set<string>();
-  /**
-   * The new nodes of a batch of others, and the ones it deletes, whose boxes
-   * need no more than them put in or taken out (see `sync`).
-   */
-  readonly added = new Set<string>();
-  readonly killed = new Set<string>();
+  let journal: (() => void)[] = [];
+  /** The nodes that may have to change in the tree (see `sync`). */
+  const changed = new Set<string>();
   /** The nodes that the transaction gave a new link. */
-  readonly relinked = new Set<string>();
+  const relinked = new Set<string>();
   /** The nodes that the transaction inserted. */
-  readonly created = new Set<string>();
+  const created = new Set<string>();
   /** The nodes that the transaction brought back. */
-  readonly revived = new Set<string>();
+  const revived = new Set<string>();
   /** The row of the move of each node that the transaction moved. */
-  readonly moveRows = new Map<string, MoveNodes>();
-  /** The nodes that the batch of another replica being applied inserted. */
-  readonly fresh = new Set<string>();
+  const moveRows = new Map<string, MoveNodes>();
+  /** What a load leaves for later (see `readLinks`). */
+  let later: (() => void) | undefined;
 
-  constructor(doc: Doc) {
-    this._doc = doc;
-  }
+  /** Records `undo`, which undoes a change, for `rollback`. */
+  const record = (undo: () => void) => {
+    journal.push(undo);
+  };
+
+  /** Sets `key` of `map`, or takes it out without a `value`. */
+  const keepIn = <K, V>(map: Map<K, V>, key: K, value: V | undefined) => {
+    const old = map.get(key);
+    const set = (now: V | undefined) => {
+      if (now === undefined) map.delete(key);
+      else map.set(key, now);
+    };
+    set(value);
+    record(() => set(old));
+  };
 
   // ### Links
 
   /**
-   * The map of `_after`, `_before` or `_start` that node `id` hangs in with
+   * The map of `after`, `before` or `starts` that node `id` hangs in with
    * `link`, and its key there.
    */
-  private _placeOf(
+  const placeOf = (
     id: string,
     link: NodeLink,
-  ): [Map<string, string[]>, string] {
-    if (this._toRoot.has(id)) return [this._start, this._doc.root.id];
-    if (link.anchor === "" || this._cuts.has(id))
-      return [this._start, link.box];
-    return [link.before ? this._before : this._after, link.anchor];
-  }
+  ): [Map<string, string[]>, string] => {
+    if (toRoot.has(id)) return [starts, root];
+    if (link.anchor === "" || anchorCuts.has(id)) return [starts, link.box];
+    return [link.before ? before : after, link.anchor];
+  };
 
-  private _addKid(id: string, link: NodeLink) {
-    const [map, key] = this._placeOf(id, link);
+  const addKid = (id: string, link: NodeLink) => {
+    const [map, key] = placeOf(id, link);
     const kids = map.get(key);
-    if (!kids) {
-      map.set(key, [id]);
-      return;
-    }
+    if (!kids) return map.set(key, [id]);
     // Newest first, as letters (RGA) and `ordered()`.
-    let i = 0;
-    while (
-      i < kids.length &&
-      isNewer(this._doc, this.links.get(kids[i]!)!.stamp, link.stamp)
-    )
-      i++;
-    kids.splice(i, 0, id);
-  }
+    const at = kids.findIndex((kid) =>
+      isNewer(doc, link.stamp, links.get(kid)!.stamp),
+    );
+    kids.splice(at < 0 ? kids.length : at, 0, id);
+  };
 
-  /** Takes `id` out of where its link, as it is now, hangs it. */
-  private _removeKid(id: string) {
-    const [map, key] = this._placeOf(id, this.links.get(id)!);
+  /** The first (or the last) of `id` and what hangs from it, in order. */
+  const edge = (id: string, isFirst: boolean) => {
+    const map = isFirst ? before : after;
+    for (let kids; (kids = map.get(id)); ) id = kids.at(isFirst ? 0 : -1)!;
+    return id;
+  };
+
+  /** Reads the order of `box`: `kids`, and what hangs from them, in order. */
+  const walk = (box: string, kids = starts.get(box)) => {
+    const order: string[] = [];
+    // Each id, in a list if what hangs from it is in the stack already.
+    const stack: (string | [string])[] = [];
+    const push = (kids: string[] = []) => {
+      for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]!);
+    };
+    push(kids);
+    for (let top; (top = stack.pop()); )
+      if (typeof top === "string") {
+        push(after.get(top));
+        stack.push([top]);
+        push(before.get(top));
+      } else {
+        order.push(top[0]);
+        boxes.set(top[0], box);
+      }
+    orders.set(box, order);
+  };
+
+  /** Takes `id` and what hangs from it out of its box: returns them. */
+  const pull = (id: string) => {
+    const [map, key] = placeOf(id, links.get(id)!);
     const kids = map.get(key)!;
     if (kids.length === 1) map.delete(key);
     else kids.splice(kids.indexOf(id), 1);
-  }
+    let box = boxes.get(id);
+    changed.add(id);
+    // It hangs from no node, since a load (see `hang`): reads its piece.
+    if (box === undefined) walk((box = `,${id}`), [id]);
+    const order = orders.get(box)!;
+    const end = order.lastIndexOf(edge(id, false));
+    const start = order.lastIndexOf(edge(id, true), end);
+    return order.splice(start, end - start + 1);
+  };
 
-  /** The link of `id` changed: its box and the box it goes to change. */
-  private _changedLink(id: string) {
-    const box = this._boxOf.get(id);
-    if (box !== undefined) this._dirty.add(box);
-    // Also the box that shows it: an edit of this replica moves it in the
-    // tree before the orders are read again.
-    const shown = this._doc["_nodeMap"].get(id)?.parent;
-    if (shown) this._dirty.add(shown.id);
-    this._changed.add(id);
-  }
-
-  /** Sets the link of `id`, as it is: with `isLoad`, without a record. */
-  put(id: string, link: NodeLink, isLoad = false) {
-    const old = this.links.get(id);
-    if (old) this._removeKid(id);
-    this.links.set(id, link);
-    this._addKid(id, link);
-    if (old || link.moved || isLoad || !this._putNew(id, link)) {
-      this._changedLink(id);
-      if (link.moved) this._moved.add(id);
-    }
-    if (isLoad) return;
-    this.relinked.add(id);
-    this._journal.push(() => {
-      this._removeKid(id);
-      if (old) {
-        this.links.set(id, old);
-        this._addKid(id, old);
-      } else this.links.delete(id);
-      this._changedLink(id);
-      this._moved.add(id);
-    });
-  }
-
-  /**
-   * Puts the new node `id`, which nothing hangs from, in the order of its
-   * box, without reading the box again. Not if the orders are not read yet:
-   * then it returns `false`.
-   */
-  private _putNew(id: string, { anchor, before, box: start }: NodeLink) {
-    if (this._changed.size > 0 || this._dirty.size > 0 || this._moved.size > 0)
-      return false;
-    const box = anchor === "" ? start : this._boxOf.get(anchor)!;
-    let order = this._order.get(box);
-    if (!order) this._order.set(box, (order = []));
-    const kids = (
-      anchor === "" ? this._start : before ? this._before : this._after
-    ).get(anchor || box)!;
-    const at = kids.lastIndexOf(id);
-    // Right after the last of what hangs from the one before it there, or
-    // next to its anchor.
-    let left = kids[at - 1];
+  /** Puts `ids`, which are `id` and what hangs from it, where its link says. */
+  const hang = (id: string, ids: string[]) => {
+    const link = links.get(id)!;
+    addKid(id, link);
+    const [map, key] = placeOf(id, link);
+    const isStart = map === starts;
+    // If it hangs from no node (a batch that does not follow the rules), in a
+    // box that has no node either: nobody sees it.
+    const box = isStart ? key : (boxes.get(key) ?? `,${key}`);
+    const order = orders.get(box) ?? [];
+    const kids = map.get(key)!;
+    const at = kids.indexOf(id);
     let index = 0;
-    if (left !== undefined) {
-      for (let next: string[] | undefined; (next = this._after.get(left)); )
-        left = next.at(-1)!;
-      index = order.lastIndexOf(left) + 1;
-    } else if (anchor !== "") {
-      // The first of the ones before it goes before what hangs before them.
-      let first = anchor;
-      if (before && at < kids.length - 1) {
-        first = kids[at + 1]!;
-        for (let next: string[] | undefined; (next = this._before.get(first)); )
-          first = next[0]!;
-      }
-      index = order.lastIndexOf(first) + (before ? 0 : 1);
+    // Right after the last of what hangs from the one before it there, or
+    // next to its anchor, before what goes before that.
+    if (at > 0) index = order.lastIndexOf(edge(kids[at - 1]!, false)) + 1;
+    else if (map === after) index = order.lastIndexOf(key) + 1;
+    else if (!isStart)
+      index = Math.max(
+        0,
+        order.lastIndexOf(kids.length > 1 ? edge(kids[1]!, true) : key),
+      );
+    if (ids.length === 1) order.splice(index, 0, id);
+    orders.set(
+      box,
+      ids.length === 1
+        ? order
+        : [...order.slice(0, index), ...ids, ...order.slice(index)],
+    );
+    for (const each of ids) {
+      boxes.set(each, box);
+      changed.add(each);
     }
-    order.splice(index, 0, id);
-    this._boxOf.set(id, box);
-    if (this._doc["_crdt"]!.isRemote) this.added.add(id);
-    else this.touched.add(box);
-    return true;
-  }
-
-  /** The anchor of `id` as the order reads it: none if its link is cut. */
-  anchorOf(id: string) {
-    return this._toRoot.has(id) ? "" : this._rawAnchorOf(id);
-  }
-
-  /** `anchorOf`, without the cuts of circles of boxes. */
-  private _rawAnchorOf(id: string) {
-    return this._cuts.has(id) ? "" : this.links.get(id)!.anchor;
-  }
-
-  /** Reads again the order of the boxes that changed. */
-  private _flush() {
-    if (this._changed.size === 0 && this._dirty.size === 0) return;
-    if (this._moved.size > 0) this._circles();
-    const changed = [...this._changed];
-    this._read();
-    // Cutting a circle of boxes changes links: their boxes are read again.
-    if (this._boxCircles(changed)) this._read();
-  }
-
-  /** Reads again the order of the boxes that changed (see `_flush`). */
-  private _read() {
-    const found = new Map<string, string | undefined>();
-    for (const id of this._changed) {
-      const box = this._boxFor(id, found);
-      if (box !== undefined) this._dirty.add(box);
-    }
-    this._changed.clear();
-    const dirty = this._dirty;
-    this._dirty = new Set();
-    // A node that leaves a box makes it dirty too: the walks below find
-    // each node of these orders again.
-    for (const box of dirty)
-      for (const id of this._order.get(box) ?? []) this._boxOf.delete(id);
-    for (const box of dirty) {
-      const order = this._walk(box);
-      this._order.set(box, order);
-      for (const id of order) this._boxOf.set(id, box);
-      this.touched.add(box);
-    }
-  }
-
-  /** The box that `id` hangs in, through its anchors, if it has a place. */
-  private _boxFor(id: string, found: Map<string, string | undefined>) {
-    const path: string[] = [];
-    let box: string | undefined;
-    for (let at = id; ; ) {
-      if (found.has(at)) {
-        box = found.get(at);
-        break;
-      }
-      if (!this._changed.has(at) && this._boxOf.has(at)) {
-        box = this._boxOf.get(at);
-        break;
-      }
-      const link = this.links.get(at);
-      if (!link) break;
-      path.push(at);
-      if (this._toRoot.has(at)) {
-        box = this._doc.root.id;
-        break;
-      }
-      const anchor = this.anchorOf(at);
-      if (anchor === "") {
-        box = link.box;
-        break;
-      }
-      at = anchor;
-    }
-    for (const at of path) found.set(at, box);
-    return box;
-  }
-
-  /** The order of `box`: what hangs from its start, in order. */
-  private _walk(box: string) {
-    const out: string[] = [];
-    // Each id with whether to write it (1) or to go into it (0).
-    const stack: string[] = [];
-    const marks: number[] = [];
-    const push = (kids: string[] | undefined) => {
-      if (!kids) return;
-      for (let i = kids.length - 1; i >= 0; i--) {
-        stack.push(kids[i]!);
-        marks.push(0);
-      }
-    };
-    push(this._start.get(box));
-    while (stack.length > 0) {
-      const top = stack.pop()!;
-      if (marks.pop() === 1) {
-        out.push(top);
-        continue;
-      }
-      push(this._after.get(top));
-      stack.push(top);
-      marks.push(1);
-      push(this._before.get(top));
-    }
-    return out;
-  }
+  };
 
   /** The node of the newest link of `ids`. */
-  private _newest(ids: string[]) {
-    return ids.reduce((newest, id) =>
-      isNewer(
-        this._doc,
-        this.links.get(id)!.stamp,
-        this.links.get(newest)!.stamp,
-      )
-        ? id
-        : newest,
+  const newest = (ids: string[]) =>
+    ids.reduce((a, b) =>
+      isNewer(doc, links.get(b)!.stamp, links.get(a)!.stamp) ? b : a,
     );
-  }
 
-  /** Cuts the newest link of each circle, and only those. */
-  private _circles() {
-    const candidates = new Set([...this._moved, ...this._cuts]);
-    this._moved.clear();
-    const cuts = circleCuts(
-      candidates,
+  /** The nodes to cut: the newest link of each circle through `from`. */
+  const circles = (from: Iterable<string>) =>
+    circleCuts(
+      from,
       (id) => {
-        const anchor = this.links.get(id)?.anchor;
-        return anchor && this.links.has(anchor) ? anchor : undefined;
+        const anchor = links.get(id)?.anchor;
+        return anchor && links.has(anchor) ? anchor : undefined;
       },
-      (circle) => this._newest(circle),
+      newest,
     );
-    const flip = (id: string, isCut: boolean) => {
-      this._removeKid(id);
-      if (isCut) this._cuts.add(id);
-      else this._cuts.delete(id);
-      this._addKid(id, this.links.get(id)!);
-      this._changedLink(id);
+
+  /**
+   * Hangs `id`, taken out with `ids`, with the cuts of circles found again:
+   * the nodes cut before and now are taken out too, and go back after them.
+   * Returns them all.
+   */
+  const recut = (id: string, ids: string[]) => {
+    // Each piece is in a box of its own, which has no node, until then.
+    const pieces = new Set<string>();
+    const aside = (each: string, piece = pull(each)) => {
+      pieces.add(each);
+      orders.set(`,${each}`, piece);
+      for (const node of piece) boxes.set(node, `,${each}`);
     };
-    for (const id of [...this._cuts]) if (!cuts.has(id)) flip(id, false);
-    for (const id of cuts) if (!this._cuts.has(id)) flip(id, true);
-  }
+    aside(id, ids);
+    for (const cut of anchorCuts) if (!pieces.has(cut)) aside(cut);
+    const cuts = circles(pieces);
+    for (const cut of cuts) if (!pieces.has(cut)) aside(cut);
+    anchorCuts = cuts;
+    for (const each of pieces) {
+      const piece = orders.get(`,${each}`)!;
+      orders.delete(`,${each}`);
+      hang(each, piece);
+    }
+    return [...pieces];
+  };
+
+  /** `anchorOf`, without the cuts of circles of boxes. */
+  const rawAnchorOf = (id: string) =>
+    anchorCuts.has(id) ? "" : (links.get(id)?.anchor ?? "");
 
   /**
    * Cuts each circle of boxes (A in B and B in A), as the links say without
    * these cuts: at its newest link, of its nodes or of what they hang from
    * in their boxes, whose node goes to the start of the root. The circles
-   * can only go through `changed` or the cuts there are. Returns whether a
-   * cut changed.
+   * can only go through `moved` or the cuts there are.
    */
-  private _boxCircles(changed: string[]) {
-    const root = this._doc.root.id;
-    const toRoot = this._toRoot;
+  const boxCircles = (moved: string[]) => {
     // The nodes that `id` hangs from in its box, it first: the last one's
     // link says the box.
     const pathOf = (id: string) => {
-      const path = [id];
-      for (let at = this._rawAnchorOf(id); at !== ""; )
-        at = this._rawAnchorOf(path[path.push(at) - 1]!);
+      const path: string[] = [];
+      for (let at = id; at !== ""; at = rawAnchorOf(at)) path.push(at);
       return path;
     };
-    // Where a cut is, a node is in the root (see `_boxFor`).
-    const boxOf = (id: string) => {
-      const box = this._boxOf.get(id);
-      return box === root && toRoot.size > 0
-        ? this.links.get(pathOf(id).at(-1)!)?.box
-        : box;
-    };
     const cuts = circleCuts(
-      [...changed, ...toRoot],
+      [...moved, ...toRoot],
       (id) => {
-        const box = boxOf(id);
+        let box = boxes.get(id);
+        // Where a cut is, a node is in the root (see `placeOf`).
+        if (box === root && toRoot.size > 0)
+          box = links.get(pathOf(id).at(-1)!)?.box;
         return box === root ? undefined : box;
       },
-      (circle) => this._newest(circle.flatMap(pathOf)),
+      (circle) => newest(circle.flatMap(pathOf)),
     );
-    let isChanged = false;
-    const flip = (id: string, isCut: boolean) => {
-      isChanged = true;
-      this._removeKid(id);
-      if (isCut) toRoot.add(id);
-      else toRoot.delete(id);
-      this._addKid(id, this.links.get(id)!);
-      this._changedLink(id);
-    };
-    for (const id of [...toRoot]) if (!cuts.has(id)) flip(id, false);
-    for (const id of cuts) if (!toRoot.has(id)) flip(id, true);
-    return isChanged;
-  }
+    for (const id of new Set([...toRoot, ...cuts])) {
+      if (toRoot.has(id) === cuts.has(id)) continue;
+      const ids = pull(id);
+      if (!toRoot.delete(id)) toRoot.add(id);
+      hang(id, ids);
+    }
+  };
 
-  /** The nodes whose link is cut, to break a circle (see `_circles`). */
-  cuts() {
-    this._flush();
-    return [...this._cuts, ...this._toRoot];
-  }
+  /** Sets the link of `id`. */
+  const put = (id: string, link: NodeLink) => {
+    const old = links.get(id);
+    const ids = old ? pull(id) : [id];
+    links.set(id, link);
+    let moved = [id];
+    if (anchorCuts.size + toRoot.size > 0 || ids.includes(link.anchor))
+      moved = recut(id, ids);
+    else hang(id, ids);
+    if (old) boxCircles(moved);
+    relinked.add(id);
+    record(() => {
+      if (old) return put(id, old);
+      pull(id);
+      links.delete(id);
+      boxes.delete(id);
+    });
+  };
 
   /** The order of `box`, deleted nodes too. */
-  orderOf(box: string): readonly string[] {
-    this._flush();
-    return this._order.get(box) ?? [];
-  }
-
-  /**
-   * Reads the order of the boxes now: after a load, so that a link that
-   * changes later takes its node out of the box it is in.
-   */
-  readOrders() {
-    this._flush();
-  }
-
-  /** What a load leaves for later (see `readLinks`). */
-  private _later: (() => void) | undefined = undefined;
-
-  /** Leaves `make` until the links are needed (see `ready`). */
-  later(make: () => void) {
-    this._later = make;
-  }
-
-  /** The links, after what a load left for later. */
-  ready() {
-    const make = this._later;
-    if (make) {
-      this._later = undefined;
-      make();
-    }
-    return this;
-  }
-
-  /**
-   * Links each node of the tree of a document being loaded right after the
-   * one before it, or at the start of its parent, since its insert: what
-   * `put` and a walk of each box would do, without them. The links that the
-   * stored document says come after, with `put`.
-   */
-  loadTree(root: DocNode) {
-    const { links, _after, _start, _order, _boxOf } = this;
-    const stack: DocNode[] = [root];
-    while (stack.length > 0) {
-      const box = stack.pop()!;
-      const boxId = box.id;
-      const order: string[] = [];
-      let prev = "";
-      for (let node = box.first; node; node = node.next) {
-        const id = node.id;
-        links.set(id, {
-          anchor: prev,
-          before: false,
-          box: boxId,
-          stamp: insertStamp(node),
-          moved: false,
-        });
-        if (prev === "") _start.set(boxId, [id]);
-        else _after.set(prev, [id]);
-        _boxOf.set(id, boxId);
-        order.push(id);
-        if (node.first) stack.push(node);
-        prev = id;
-      }
-      if (order.length > 0) _order.set(boxId, order);
-    }
-  }
-
-  /** The box of `id`, if it has a place. */
-  boxOf(id: string) {
-    this._flush();
-    return this._boxOf.get(id);
-  }
-
-  /** Whether node `id` is shown: in the tree. */
-  isVisible(id: string) {
-    const root = this._doc.root.id;
-    for (let at = id; at !== root; ) {
-      const box = this.dead.has(at) ? undefined : this.boxOf(at);
-      if (box === undefined) return false;
-      at = box;
-    }
-    return true;
-  }
-
-  /**
-   * Where something goes right after `left` in `box` ("" for its start):
-   * hanging after it, the newest of what hangs there (as letters). Not if
-   * the transaction linked the first of those: its stamp can be newer (an
-   * insert's stamp is its id, newer than a move of the same transaction).
-   * Then right before the node after `left`, which has nothing before it.
-   */
-  between(box: string, left: string, skip?: ReadonlySet<string>): Place {
-    const kids =
-      (left === "" ? this._start.get(box) : this._after.get(left)) ?? [];
-    const first = kids.find((kid) => !skip?.has(kid));
-    if (first === undefined || !this.relinked.has(first))
-      return { anchor: left, before: false };
-    const list = this.orderOf(box);
-    const from = left === "" ? 0 : list.lastIndexOf(left) + 1;
-    const next = list.slice(from).find((id) => !skip?.has(id))!;
-    return { anchor: next, before: true };
-  }
+  const orderOf = (box: string): readonly string[] => orders.get(box) ?? [];
 
   // ### Deletes
 
-  lifeOf(id: string) {
-    return this.lives.get(id)?.n ?? 0;
-  }
+  const lifeOf = (id: string) => lives.get(id)?.n ?? 0;
+
+  /** What waits for `id`, or for what gives it a life, may be ready now. */
+  const wake = (id: string) => {
+    for (const entry of waits.get(id) ?? []) woken.add(entry);
+    waits.delete(id);
+  };
 
   /**
-   * Whether `id` is past its life `life`, alive or, with `isDelete`, deleted:
-   * a delete or an insert of that life changes nothing.
+   * Sets the life of node `id`, and drops the stamps of its values. It
+   * keeps its link.
    */
-  isPast(id: string, life: number) {
-    const now = this.lifeOf(id);
-    return life < now || (life === now && this.dead.has(id));
-  }
-
-  /**
-   * Sets the life of node `id`, and drops the stamps of its values. Returns
-   * its box: it keeps its link.
-   */
-  private _setLife(id: string, life: Life | undefined) {
-    const box = this.boxOf(id)!;
-    const old = this.lives.get(id);
-    const stamps = this.stamps.get(id);
-    if (life) this.lives.set(id, life);
-    this.stamps.delete(id);
-    this._wake(id, 0, 0);
-    this._journal.push(() => {
-      if (old) this.lives.set(id, old);
-      else this.lives.delete(id);
-      if (stamps) this.stamps.set(id, stamps);
-      this.touched.add(box);
-    });
-    return box;
-  }
-
-  /** Gives node `id` the life `n`: the caller puts it where it goes. */
-  revive(id: string, n: number, stamp: Stamp) {
-    const isBack = this.dead.delete(id);
-    if (isBack) this._journal.push(() => this.dead.add(id));
-    this._setLife(id, { n, stamp });
-    this.revived.add(id);
-    // Made and deleted by the transaction, it is there again.
-    this._doc["_deletedNew"]?.delete(id);
-    // Sent even if no one sees it (its box can be deleted), unless the
-    // transaction made it.
-    if (!this.created.has(id)) this._doc["_crdt"]!.hasHiddenChanges = true;
-  }
-
-  /**
-   * Ends the life `life` of node `id`. `node`, if it is shown, comes back on
-   * abort.
-   */
-  kill(id: string, life: number, node?: DocNode) {
-    const ghost = this.ghosts.get(id);
-    // Its values are dropped: whichever came first, its delete or a value.
-    const box = this._setLife(
-      id,
-      life > 0 ? { n: life, stamp: undefined } : undefined,
-    );
-    this.dead.add(id);
-    this.ghosts.delete(id);
-    if (this._doc["_crdt"]!.isRemote) this.killed.add(id);
-    else this.touched.add(box);
-    this._journal.push(() => {
-      this.dead.delete(id);
-      // Out of the tree: it comes back as a ghost (see `sync`).
-      const back = ghost ?? node;
-      if (back && !this._doc["_nodeMap"].has(id)) this.ghosts.set(id, back);
-    });
-  }
-
-  // ### State values
-
-  /** The stamp of the value of `key` of `node`. */
-  stampOf(node: DocNode, key: string) {
-    const { id } = node;
-    return (
-      this.stamps.get(id)?.get(key) ??
-      this.lives.get(id)?.stamp ??
-      insertStamp(node)
-    );
-  }
-
-  /** Sets the stamp of the value of `key` of node `id`. */
-  setStamp(id: string, key: string, stamp: Stamp) {
-    let stamps = this.stamps.get(id);
-    if (!stamps) this.stamps.set(id, (stamps = new Map<string, Stamp>()));
-    const keys = stamps;
-    const old = keys.get(key);
-    keys.set(key, stamp);
-    this._journal.push(() => {
-      if (old) keys.set(key, old);
-      else keys.delete(key);
-    });
-  }
+  const setLife = (id: string, life: Life | undefined) => {
+    keepIn(lives, id, life);
+    keepIn(stamps, id, undefined);
+    wake(id);
+    record(() => changed.add(id));
+  };
 
   // ### Batches
-
-  /** `node` waits out of the tree until a sync shows it. */
-  addGhost(id: string, node: DocNode) {
-    this.ghosts.set(id, node);
-    this._journal.push(() => this.ghosts.delete(id));
-  }
-
-  /** Takes `id` out of the ghosts. */
-  removeGhost(id: string) {
-    const node = this.ghosts.get(id);
-    if (!node) return;
-    this.ghosts.delete(id);
-    this._journal.push(() => this.ghosts.set(id, node));
-  }
-
-  /** Whether the clocks `from` to `to` of session `s` were applied. */
-  covers(s: number, from: number, to = from) {
-    return this.gap(s, from, to) < 0;
-  }
-
-  /** The first clock from `from` to `to` of session `s` not applied, or -1. */
-  gap(s: number, from: number, to: number) {
-    const pairs = this.covered.get(s) ?? [];
-    for (let i = 0; i < pairs.length && pairs[i]! <= from; i += 2)
-      if (from <= pairs[i + 1]!)
-        return to <= pairs[i + 1]! ? -1 : pairs[i + 1]! + 1;
-    return from;
-  }
-
-  /** Records that the clocks `from` to `to` of session `s` were applied. */
-  cover(s: number, from: number, to: number) {
-    const old = this.covered.get(s);
-    const pairs = old ? [...old] : [];
-    let i = 0;
-    while (i < pairs.length && pairs[i + 1]! < from - 1) i += 2;
-    let start = from;
-    let end = to;
-    let j = i;
-    while (j < pairs.length && pairs[j]! <= to + 1) {
-      start = Math.min(start, pairs[j]!);
-      end = Math.max(end, pairs[j + 1]!);
-      j += 2;
-    }
-    pairs.splice(i, j - i, start, end);
-    this.covered.set(s, pairs);
-    this._wake(s, from, to);
-    this._journal.push(() => {
-      if (old) this.covered.set(s, old);
-      else this.covered.delete(s);
-    });
-  }
-
-  // ### Batches that wait
-
-  /**
-   * `batch` waits until `missing` is here, unless the same batch waits
-   * already. A stored one (without `missing`) is read when first needed.
-   * Not undone: a transaction that only keeps a batch changes nothing, and
-   * does not abort.
-   */
-  addPending(batch: Operations, draft?: CrdtDraft, missing?: Missing) {
-    const head = batch[0];
-    // Only batches without a tick can have the same head (see `isTickless`).
-    const list = this.pending.get(head) ?? [];
-    const json = list.length > 0 ? JSON.stringify(batch) : "";
-    if (list.some((entry) => JSON.stringify(entry.batch) === json)) return;
-    const entry = { batch, draft, seq: this._seq++, isReady: false };
-    this.pending.set(head, [...list, entry]);
-    if (missing) this.wait(entry, missing);
-    else this.woken.add(entry);
-  }
-
-  /**
-   * Takes `entry` out of the batches that wait. With `undo`, an abort puts
-   * it back.
-   */
-  removePending(entry: Waiting, undo: boolean) {
-    const head = entry.batch[0];
-    const old = this.pending.get(head)!;
-    const list = old.filter((other) => other !== entry);
-    if (list.length > 0) this.pending.set(head, list);
-    else this.pending.delete(head);
-    this.woken.delete(entry);
-    if (undo) this._journal.push(() => this.pending.set(head, old));
-  }
 
   /**
    * `entry` waits for `missing`: it is read again only when that is here, as
    * Yjs retries a pending struct when the clock it misses comes.
    */
-  wait(entry: Waiting, [key, c]: Missing) {
-    let clocks = this._waits.get(key);
-    if (!clocks) this._waits.set(key, (clocks = new Map<number, Waiting[]>()));
-    clocks.set(c, [...(clocks.get(c) ?? []), entry]);
-  }
+  const wait = (entry: Waiting, missing: string) => {
+    woken.delete(entry);
+    waits.set(missing, [...(waits.get(missing) ?? []), entry]);
+  };
 
-  /** What waits for clocks `from` to `to` of `key` may be ready now. */
-  private _wake(key: number | string, from: number, to: number) {
-    const clocks = this._waits.get(key);
-    if (!clocks) return;
-    for (let c = from; c <= to; c++) {
-      for (const entry of clocks.get(c) ?? []) this.woken.add(entry);
-      clocks.delete(c);
-    }
-    if (clocks.size === 0) this._waits.delete(key);
-  }
+  /** The first clock from `from` to `to` of session `s` not applied, or -1. */
+  const gap = (s: number, from: number, to: number) => {
+    const pairs = covered.get(s) ?? [];
+    for (let i = 0; i < pairs.length && pairs[i]! <= from; i += 2)
+      if (from <= pairs[i + 1]!)
+        return to <= pairs[i + 1]! ? -1 : pairs[i + 1]! + 1;
+    return from;
+  };
 
-  /** Records `undo`, which undoes a change, for `rollback`. */
-  record(undo: () => void) {
-    this._journal.push(undo);
-  }
+  return {
+    links,
+    dead,
+    lives,
+    ghosts,
+    stamps,
+    covered,
+    pending,
+    woken,
+    changed,
+    relinked,
+    created,
+    revived,
+    moveRows,
+    record,
+    keepIn,
+    put,
+    orderOf,
+    lifeOf,
+    gap,
+    wait,
 
-  /** Undoes what the transaction changed. */
-  rollback() {
-    // Nothing changed since the load that left the links for later.
-    if (this._later) return;
-    // Each node is first in the box it is in now: a node that leaves its box
-    // takes that box to read again.
-    this._flush();
-    const journal = this._journal;
-    this._journal = [];
-    for (let i = journal.length - 1; i >= 0; i--) journal[i]!();
-  }
+    /** The anchor of `id` as the order reads it: none if its link is cut. */
+    anchorOf: (id: string) => (toRoot.has(id) ? "" : rawAnchorOf(id)),
 
-  /** Starts the next transaction. */
-  reset() {
-    this._journal = [];
-    this.touched.clear();
-    this.added.clear();
-    this.killed.clear();
-    this.relinked.clear();
-    this.created.clear();
-    this.revived.clear();
-    this.moveRows.clear();
-  }
+    /** The nodes whose link is cut, to break a circle (see `circles`). */
+    cuts: () => [...anchorCuts, ...toRoot],
+
+    /** Leaves `make` until the links are needed (see `ready`). */
+    later(make: () => void) {
+      later = make;
+    },
+
+    /** Makes what a load left for later. */
+    ready() {
+      const make = later;
+      later = undefined;
+      make?.();
+    },
+
+    /**
+     * Links each node of the tree of a document being loaded, but the ones
+     * that have a stored link, right after the one before it, or at the start
+     * of its parent, since its insert. Then reads the order of every box.
+     */
+    load(root: DocNode) {
+      const stack: DocNode[] = [root];
+      for (let box; (box = stack.pop()); ) {
+        let anchor = "";
+        for (let node = box.first; node; node = node.next) {
+          const id = node.id;
+          if (!links.has(id))
+            links.set(id, {
+              anchor,
+              before: false,
+              box: box.id,
+              stamp: insertStamp(node),
+            });
+          if (node.first) stack.push(node);
+          anchor = id;
+        }
+      }
+      const moved: string[] = [];
+      for (const [id, link] of links) if (link.stamp.q > 0) moved.push(id);
+      anchorCuts = circles(moved);
+      for (const [id, link] of links) addKid(id, link);
+      for (const box of starts.keys()) walk(box);
+      boxCircles(moved);
+      changed.clear();
+    },
+
+    /** The box of `id`, if it has a place. */
+    boxOf: (id: string) => boxes.get(id),
+
+    /** Whether node `id` is shown: in the tree. */
+    isVisible(id: string) {
+      for (let at = id; at !== root; ) {
+        const box = dead.has(at) ? undefined : boxes.get(at);
+        if (box === undefined) return false;
+        at = box;
+      }
+      return true;
+    },
+
+    /**
+     * Where something goes right after `left` in `box` ("" for its start):
+     * hanging after it, the newest of what hangs there (as letters). Not if
+     * the transaction linked the first of those: its stamp can be newer (an
+     * insert's stamp is its id, newer than a move of the same transaction).
+     * Then right before the node after `left`, which has nothing before it.
+     */
+    between(box: string, left: string, skip?: ReadonlySet<string>): Place {
+      const kids = (left === "" ? starts.get(box) : after.get(left)) ?? [];
+      const first = kids.find((kid) => !skip?.has(kid));
+      if (first === undefined || !relinked.has(first))
+        return { anchor: left, before: false };
+      const list = orderOf(box);
+      const from = left === "" ? 0 : list.lastIndexOf(left) + 1;
+      const next = list.slice(from).find((id) => !skip?.has(id))!;
+      return { anchor: next, before: true };
+    },
+
+    /**
+     * Whether `id` is past its life `life`, alive or deleted:
+     * a delete or an insert of that life changes nothing.
+     */
+    isPast: (id: string, life: number) =>
+      life < lifeOf(id) || (life === lifeOf(id) && dead.has(id)),
+
+    /** Gives node `id` the life `n`: the caller puts it where it goes. */
+    revive(id: string, n: number, stamp: Stamp) {
+      if (dead.delete(id)) record(() => dead.add(id));
+      setLife(id, { n, stamp });
+      revived.add(id);
+      // Made and deleted by the transaction, it is there again.
+      doc["_deletedNew"]?.delete(id);
+      // Sent even if no one sees it (its box can be deleted), unless the
+      // transaction made it.
+      if (!created.has(id)) doc["_crdt"]!.hasHiddenChanges = true;
+    },
+
+    /**
+     * Ends the life `life` of node `id`. `node`, if it is shown, comes back on
+     * abort.
+     */
+    kill(id: string, life: number, node?: DocNode) {
+      const ghost = ghosts.get(id);
+      // Its values are dropped: whichever came first, its delete or a value.
+      setLife(id, life > 0 ? { n: life, stamp: undefined } : undefined);
+      dead.add(id);
+      ghosts.delete(id);
+      changed.add(id);
+      record(() => {
+        dead.delete(id);
+        // Out of the tree: it comes back as a ghost (see `sync`).
+        // Also if another one took its place since.
+        const back = ghost ?? node;
+        const map = doc["_nodeMap"];
+        const now = map.get(id);
+        if (!back || now === back) return;
+        if (now) detachRange(now, now);
+        map.delete(id);
+        ghosts.set(id, back);
+      });
+    },
+
+    // ### State values
+
+    /** The stamp of the value of `key` of `node`. */
+    stampOf: (node: DocNode, key: string) =>
+      stamps.get(node.id)?.get(key) ??
+      lives.get(node.id)?.stamp ??
+      insertStamp(node),
+
+    /** Sets the stamp of the value of `key` of node `id`. */
+    setStamp(id: string, key: string, stamp: Stamp) {
+      let keys = stamps.get(id);
+      if (!keys) stamps.set(id, (keys = new Map<string, Stamp>()));
+      keepIn(keys, key, stamp);
+    },
+
+    /** Records that the clocks `from` to `to` of session `s` were applied. */
+    cover(s: number, from: number, to: number) {
+      const pairs = [...(covered.get(s) ?? [])];
+      let i = 0;
+      while (i < pairs.length && pairs[i + 1]! < from - 1) i += 2;
+      let start = from;
+      let end = to;
+      let j = i;
+      while (j < pairs.length && pairs[j]! <= to + 1) {
+        start = Math.min(start, pairs[j]!);
+        end = Math.max(end, pairs[j + 1]!);
+        j += 2;
+      }
+      pairs.splice(i, j - i, start, end);
+      keepIn(covered, s, pairs);
+      for (let c = from; waits.size > 0 && c <= to; c++) wake(idOf(doc, s, c));
+    },
+
+    // ### Batches that wait
+
+    /**
+     * `batch` waits until `missing` is here, unless the same batch waits
+     * already. A stored one (without `missing`) is read when first needed.
+     * Not undone: a transaction that only keeps a batch changes nothing, and
+     * does not abort.
+     */
+    addPending(batch: Operations, draft?: CrdtDraft, missing?: string) {
+      // Not by its head: batches without a tick can have the same one (see
+      // `isTickless`).
+      const key = JSON.stringify(batch);
+      if (pending.has(key)) return;
+      const entry = { key, batch, draft, seq: seq++ };
+      pending.set(key, entry);
+      if (missing) wait(entry, missing);
+      else woken.add(entry);
+    },
+
+    /** Undoes what the transaction changed. */
+    rollback() {
+      // Nothing changed since the load that left the links for later.
+      if (later || journal.length === 0) return;
+      doc["_crdt"]!.letters = undefined;
+      const changes = journal;
+      journal = [];
+      for (let i = changes.length - 1; i >= 0; i--) changes[i]!();
+    },
+
+    /** Starts the next transaction. */
+    reset() {
+      journal = [];
+      changed.clear();
+      relinked.clear();
+      created.clear();
+      revived.clear();
+      moveRows.clear();
+    },
+  };
 }
+export type NodeLinks = ReturnType<typeof nodeLinks>;
 
 /** The links of `doc`, a document of `crdt()`. */
-const linksOf = (doc: Doc) => doc["_crdt"]!.links.ready();
+const linksOf = (doc: Doc) => {
+  const { links } = doc["_crdt"]!;
+  links.ready();
+  return links;
+};
 
 // ### The edits of this replica
 
-/** The stamp of the next move of the transaction (see "Stamps"). */
-function moveStamp(doc: Doc, id: string): Stamp {
-  const ordinal = doc["_crdt"]!.moves++;
-  const ids = doc["_crdt"]!.ids;
-  // By its id: the transaction can have deleted it already.
-  // Its place counts from 1: after its insert's (0), and never the same as
-  // another move of the edit, also of a new node.
-  if (linksOf(doc).created.has(id)) {
-    const s = ids.split(id);
-    return { t: ids.splitClock, s, q: ordinal + 1 };
-  }
-  return { t: doc["_crdt"]!.txMade, s: ids["_index"], q: ordinal + 1 };
-}
+/**
+ * The stamp of the move number `q` of an edit (see "Stamps"): its tick, but for
+ * a node that the edit made, whose id is newer: that.
+ */
+const moveStamp = (
+  { created, links }: NodeLinks,
+  id: string,
+  tick: { c: number; s: number },
+  q: number,
+): Stamp => {
+  const { c, s } = created.has(id) ? links.get(id)!.stamp : tick;
+  return { c, s, q };
+};
 
 /** The place of a row's `prev` and `next` (see `rowPlace`). */
 const placeOfRow = (prev: string | 0, next: string | 0): Place => ({
@@ -890,42 +723,35 @@ const placeOfRow = (prev: string | 0, next: string | 0): Place => ({
  * where it is seen, before an edit of this replica changes links: else a
  * newer link of the edit could cut the circle at another node, and the tree
  * here, which the edit changes itself, would not show it. It hangs right
- * after what is before it and what hangs from it, or right before what is
- * after them: never from one of them, which would close a circle again.
+ * after what is before it and what hangs from it, or from the start of its
+ * box. All the places are read before the first link: that one can move a
+ * cut to a node with its link given already.
  */
 function settleCuts(doc: Doc) {
   const links = linksOf(doc);
-  const settled = new Set<string>();
-  // The cuts as they are after each one: its link can end another circle.
-  const next = () => links.cuts().find((cut) => !settled.has(cut));
-  for (let id = next(); id !== undefined; id = next()) {
-    settled.add(id);
+  const places = links.cuts().map((id) => {
     const box = links.boxOf(id)!;
     const order = links.orderOf(box);
-    const under = order.filter(reacher(links, id));
-    const left = order[order.indexOf(under[0]!) - 1];
-    const right = order[order.indexOf(under.at(-1)!) + 1];
-    const place =
-      left !== undefined
-        ? { anchor: left, before: false }
-        : { anchor: right ?? "", before: right !== undefined };
-    relink(doc, id, box, place);
-  }
+    return [id, box, order[order.findIndex(under(links, id)) - 1] ?? ""];
+  });
+  for (const [id, box, anchor] of places)
+    relink(doc, id!, box!, { anchor: anchor!, before: false });
 }
 
-/** Whether a node reaches `id` through its anchors: it hangs from it. */
-function reacher(links: NodeLinks, id: string) {
-  const reaches = new Map<string, boolean>();
-  const reach = (x: string): boolean => {
-    let result = reaches.get(x);
-    if (result === undefined) {
-      const anchor = links.anchorOf(x);
-      result = x === id || (anchor !== "" && reach(anchor));
-      reaches.set(x, result);
-    }
+/** Whether a node hangs from `id` through its anchors, or is it. */
+function under(links: NodeLinks, id: string) {
+  const reaches = new Map([
+    ["", false],
+    [id, true],
+  ]);
+  return (start: string) => {
+    const path: string[] = [];
+    let at = start;
+    for (; !reaches.has(at); at = links.anchorOf(at)) path.push(at);
+    const result = reaches.get(at)!;
+    for (const passed of path) reaches.set(passed, result);
     return result;
   };
-  return reach;
 }
 
 /** Gives node `id` a new link at `place` in `box`: a row for the others. */
@@ -933,33 +759,18 @@ function relink(doc: Doc, id: string, box: string, place: Place) {
   const links = linksOf(doc);
   // Only the last move of a node in an edit counts: an earlier one leaves
   // the batch (Lexical moves a node twice when it joins paragraphs).
+  const ordered = doc["_operations"][0];
   const earlier = links.moveRows.get(id);
-  if (earlier) dropMove(doc, earlier);
+  if (earlier) ordered.splice(ordered.indexOf(earlier), 1);
   const parent = box === doc.root.id ? 0 : box;
   const row: MoveNodes = [2, id, 0, parent, ...rowPlace(place)];
-  doc["_operations"][0].push(row);
+  ordered.push(row);
   links.moveRows.set(id, row);
-  links.put(id, { ...place, box, stamp: moveStamp(doc, id), moved: true });
-}
-
-/**
- * Takes the move `row` out of the transaction's batch. The moves after it
- * take the place in the edit one less, as the others count them from the
- * batch (see `applyRemote`): an edit's moves keep their order.
- */
-function dropMove(doc: Doc, row: MoveNodes) {
-  const links = linksOf(doc);
-  const ordered = doc["_operations"][0];
-  const at = ordered.indexOf(row);
-  ordered.splice(at, 1);
-  doc["_crdt"]!.moves--;
-  for (let i = at; i < ordered.length; i++) {
-    const op = ordered[i]!;
-    if (op[0] !== 2) continue;
-    const link = links.links.get(op[1])!;
-    const { stamp } = link;
-    links.put(op[1], { ...link, stamp: { ...stamp, q: stamp.q - 1 } });
-  }
+  // Its place counts from 1: after its insert's (0).
+  const crdt = doc["_crdt"]!;
+  const tick = { c: crdt.txMade, s: crdt.ids["_index"] };
+  const stamp = moveStamp(links, id, tick, ++crdt.moves);
+  links.put(id, { ...place, box, stamp });
 }
 
 /**
@@ -992,7 +803,7 @@ function revive(doc: Doc, id: string, type: string) {
   if (last?.[0] === 0 && last[5] === life) last[1].push([id, type]);
   else rows.push([0, [[id, type]], 0, 0, 0, life]);
   const s = doc["_crdt"]!.ids["_index"];
-  links.revive(id, life, { t: doc["_crdt"]!.txMade, s, q: 0 });
+  links.revive(id, life, { c: doc["_crdt"]!.txMade, s, q: 0 });
 }
 
 /**
@@ -1013,7 +824,7 @@ export function putBack(
   const id = node.id;
   const inverse = doc["_inverseOperations"][0];
   const wasDead = links.dead.has(id);
-  links.removeGhost(id);
+  links.keepIn(links.ghosts, id, undefined);
   revive(doc, id, node.type);
   // Whether the one shown before it is the one that the app wants there.
   const order = links.orderOf(box);
@@ -1032,28 +843,14 @@ export function putBack(
  * was deleted (see `putBack`).
  */
 export function adopt(doc: Doc, box: DocNode) {
-  const links = linksOf(doc);
-  const kids = new Map<string, DocNode>();
-  box.children().forEach((kid) => kids.set(kid.id, kid));
-  const ghosts: DocNode[] = [];
-  let prev: DocNode | undefined;
-  for (const id of links.orderOf(box.id)) {
-    if (links.dead.has(id)) continue;
-    let node = kids.get(id);
-    if (!node) {
-      node = links.ghosts.get(id)!;
-      ghosts.push(node);
-      asRemote(doc, () => show(doc, node!));
-    }
-    node["_set"]("parent", box);
-    node["_set"]("prev", prev);
-    node["_set"]("next", undefined);
-    if (prev) prev["_set"]("next", node);
-    else box["_set"]("first", node);
-    prev = node;
-  }
-  box["_set"]("last", prev);
-  for (const ghost of ghosts) adopt(doc, ghost);
+  const { changed, ghosts } = linksOf(doc);
+  // The tree has the changes of this edit already, and the map of nodes takes
+  // the ones inserted after this.
+  changed.clear();
+  for (const node of subtreeOf(box)) doc["_nodeMap"].set(node.id, node);
+  for (const id of linksOf(doc).orderOf(box.id))
+    if (ghosts.has(id)) changed.add(id);
+  sync(doc);
 }
 
 /** Links the new nodes of an insert row: the first at `place`, each after the one before. */
@@ -1068,7 +865,7 @@ export function linkInserted(
   for (const node of nodes) {
     const id = node.id;
     links.created.add(id);
-    links.put(id, { ...at, box, stamp: insertStamp(node), moved: false });
+    links.put(id, { ...at, box, stamp: insertStamp(node) });
     at = { anchor: id, before: false };
   }
 }
@@ -1146,23 +943,13 @@ function pinStays(doc: Doc, id: string) {
   const links = linksOf(doc);
   const box = links.boxOf(id)!;
   const all = links.orderOf(box);
-  const under = new Set(all.filter(reacher(links, id)));
-  const prev = all[all.findIndex((x) => under.has(x)) - 1] ?? "";
-  const stays = all.filter((x) => x !== id && links.anchorOf(x) === id);
+  const piece = new Set(all.filter(under(links, id)));
   const seen = all.filter((x) => x !== id);
-  for (const [i, stay] of stays.entries()) {
-    // Right after what is seen before it: after the one before, also what
-    // hangs from that one, whose stamps can go before its new link.
-    const first = seen.findIndex(reacher(links, stay));
-    const at =
-      i === 0
-        ? links.between(box, prev, under)
-        : links.between(
-            box,
-            seen[first - 1]!,
-            new Set(all.filter(reacher(links, id))),
-          );
-    relink(doc, stay, box, at);
+  // Right after what is seen before it: after the one before, also what
+  // hangs from that one, whose stamps can go before its new link.
+  for (const stay of all.filter((x) => x !== id && links.anchorOf(x) === id)) {
+    const left = seen[seen.findIndex(under(links, stay)) - 1] ?? "";
+    relink(doc, stay, box, links.between(box, left, piece));
   }
 }
 
@@ -1200,7 +987,7 @@ export function killRows(doc: Doc, tops: readonly DocNode[]) {
       lives.get(node) === life &&
       end?.["_session"] === s &&
       isOld(end) === isOld(node) &&
-      (!isOld(node) || links.covers(s, end["_clock"], c));
+      (!isOld(node) || links.gap(s, end["_clock"], c) < 0);
     for (let k = end ? end["_clock"] + 1 : c; joins && k < c; k++)
       if (changes(idOf(doc, s, k), life)) joins = false;
     if (joins) end = node;
@@ -1228,7 +1015,7 @@ export function receive(
 ) {
   const links = linksOf(doc);
   const { s, t } = headOf(doc, operations, draft);
-  if (s >= 0 && links.covers(s, t)) return;
+  if (s >= 0 && links.gap(s, t, t) < 0) return;
   const missing = missingOf(doc, draft, s, t);
   if (!missing) return applyRemote(doc, draft, s, t);
   links.addPending(operations, draft, missing);
@@ -1236,37 +1023,32 @@ export function receive(
 
 /**
  * The first batch that waited and has now what it names, if any. Only the
- * ones whose missing ids came are read again (see `NodeLinks.wait`).
+ * ones whose missing ids came are read again (see `wait`).
  */
 export function readyBatch(doc: Doc) {
   const links = linksOf(doc);
-  let first: Waiting | undefined;
-  for (const entry of links.woken) {
-    if (!entry.isReady) {
-      const draft = (entry.draft ??= decodeCrdtOperations(entry.batch));
-      const { s, t } = headOf(doc, entry.batch, draft);
-      const missing = missingOf(doc, draft, s, t);
-      if (missing) {
-        links.woken.delete(entry);
-        links.wait(entry, missing);
-        continue;
-      }
-      entry.isReady = true;
-    }
-    if (!first || entry.seq < first.seq) first = entry;
+  for (;;) {
+    let first: Waiting | undefined;
+    for (const entry of links.woken)
+      if (!first || entry.seq < first.seq) first = entry;
+    if (!first) return undefined;
+    const draft = (first.draft ??= decodeCrdtOperations(first.batch));
+    const { s, t } = headOf(doc, first.batch, draft);
+    const missing = missingOf(doc, draft, s, t);
+    if (!missing) return first;
+    links.wait(first, missing);
   }
-  return first;
 }
 
-/** Applies `entry`, which waited (see `readyBatch`), if it is not yet. */
+/**
+ * Applies `entry`, which waited (see `readyBatch`), if it is not yet. If it
+ * fails, it does not wait any more.
+ */
 export function applyReady(doc: Doc, entry: Waiting) {
-  linksOf(doc).removePending(entry, true);
+  const { pending, woken } = linksOf(doc);
+  pending.delete(entry.key);
+  woken.delete(entry);
   receive(doc, entry.batch, entry.draft);
-}
-
-/** Forgets `entry`, which waited and failed: it does not wait any more. */
-export function dropBatch(doc: Doc, entry: Waiting) {
-  linksOf(doc).removePending(entry, false);
 }
 
 /**
@@ -1301,74 +1083,63 @@ function missingOf(
   [ordered, patch]: CrdtDraft,
   s: number,
   t: number,
-): Missing | undefined {
+) {
   const links = linksOf(doc);
   const ids = doc["_crdt"]!.ids;
   const root = doc.root.id;
-  let missing: Missing | undefined;
-  const has = (id: string | 0, length = 1) => {
-    if (id === 0 || id === root) return true;
+  let missing: string | undefined;
+  const name = (id: string | 0, length = 1) => {
+    if (missing || id === 0 || id === root) return;
     const session = ids.split(id);
     const from = ids.splitClock;
-    // The batch's own ids, from its tick on.
-    const to =
-      s >= 0 && session === s
-        ? Math.min(from + length, t) - 1
-        : from + length - 1;
+    // The batch's own ids, from its tick on, are not missing.
+    const end = from + length;
+    const to = (session === s ? Math.min(end, t) : end) - 1;
     const gap = to < from ? -1 : links.gap(session, from, to);
-    if (gap >= 0) missing = [session, gap];
-    return gap < 0;
+    if (gap >= 0) missing = idOf(doc, session, gap);
   };
-  // The ids from `start` to `end`, of one session (see `killRows`). A row
-  // whose ends are of two sessions names only them.
-  const hasRange = (start: string, end: string | 0) => {
-    if (end === 0) return has(start);
-    const session = ids.split(end);
-    const to = ids.splitClock;
-    if (ids.split(start) !== session) return has(start) && has(end);
-    return has(start, to - ids.splitClock + 1);
-  };
-  for (const op of ordered) {
-    let names: (string | 0)[];
+  for (const op of ordered)
     switch (op[0]) {
       case 0:
-        names = op[5] ? op[1].map(([id]) => id) : [op[2], op[3], op[4]];
+        if (op[5]) for (const [id] of op[1]) name(id);
+        else for (const id of [op[2], op[3], op[4]]) name(id);
+        break;
+      case 1:
+      case 8: {
+        // The ids from its start to its end, of one session (see `idsOf`). A
+        // row whose ends are of two sessions names only them.
+        const session = ids.split(op[2] || op[1]);
+        const to = ids.splitClock;
+        const isRange = ids.split(op[1]) === session;
+        name(op[1], isRange ? to - ids.splitClock + 1 : 1);
+        name(op[2]);
+        break;
+      }
+      case 2:
+        for (const id of [op[1], op[3], op[4], op[5]]) name(id);
         break;
       case 3: {
         // The lives of its values: they wait for what gives them.
         const late = op[1].find(([id, life]) => links.lifeOf(id) < life);
-        if (late) return [late[0], 0];
-        names = [];
+        if (late) missing ??= late[0];
         break;
       }
-      case 1:
-      case 8:
-        if (!hasRange(op[1], op[2])) return missing;
-        names = [];
-        break;
-      case 2:
-        names = [op[1], op[3], op[4], op[5]];
-        break;
       case 7: {
-        const [, start, text, parent, prev, next, life] = op;
-        if (life > 0 && !has(start, text.length)) return missing;
-        names = [parent === 0 ? 0 : parent[0], prev, next];
+        const [, start, text, life, place] = op;
+        if (life > 0) name(start, text.length);
+        name(typeof place === "object" ? place[0] : place);
         break;
       }
       case 9:
-        names = op[1].flatMap((link) => [
-          link.text[0],
-          link.letter,
-          link.parent,
-          link.slot,
-          link.real ?? 0,
-        ]);
-        break;
+        for (const { text, letter, length, parent, slot, real } of op[1]) {
+          // Every letter that it moves: one that came later would not know
+          // that this move took it, and an older one could win there.
+          name(letter, length);
+          for (const id of [text[0], letter, parent, slot, real ?? 0]) name(id);
+        }
     }
-    if (!names.every((id) => has(id))) return missing;
-  }
-  for (const id of patch.keys()) if (!has(id)) return missing;
-  return undefined;
+  for (const id of patch.keys()) name(id);
+  return missing;
 }
 
 /** The last clock of session `s` that a batch takes, from `t` on. */
@@ -1380,7 +1151,7 @@ function lastClock(doc: Doc, [ordered, patch]: DocDraft, s: number, t: number) {
   };
   for (const op of ordered)
     if (op[0] === 0) for (const [id] of op[1]) see(id);
-    else if (op[0] === 7 && op[6] === 0) see(op[1], op[2].length);
+    else if (op[0] === 7 && op[3] === 0) see(op[1], op[2].length);
     else if (op[0] === 9 && op[2] !== "") see(op[2], op[1].length);
   for (const id of patch.keys()) see(id);
   return last;
@@ -1392,12 +1163,11 @@ function lastClock(doc: Doc, [ordered, patch]: DocDraft, s: number, t: number) {
  * `text.ts` applies.
  */
 function applyRemote(doc: Doc, draft: CrdtDraft, s: number, t: number) {
-  const ids = doc["_crdt"]!.ids;
   const links = linksOf(doc);
   const root = doc.root.id;
   const [ordered, patch] = draft;
-  const created = links.fresh;
-  created.clear();
+  const { created } = links;
+  const tick: Stamp = { c: t, s, q: 0 };
   /** The lives that its values name, if not 0. */
   let lives = new Map<string, number>();
   // The tick of the batch's edit: its moves of letters have it too.
@@ -1416,7 +1186,7 @@ function applyRemote(doc: Doc, draft: CrdtDraft, s: number, t: number) {
         isSynced = false;
         if (life) {
           for (const [id, type] of list) {
-            giveLife(doc, id, type, life, patch.get(id) ?? {}, { t, s, q: 0 });
+            giveLife(doc, id, type, life, patch.get(id) ?? {}, tick);
             lives.set(id, -1);
           }
           break;
@@ -1425,11 +1195,10 @@ function applyRemote(doc: Doc, draft: CrdtDraft, s: number, t: number) {
         let place = placeOfRow(prev, next);
         for (const [id, type] of list) {
           const node = doc["_insertedNode"](id, type);
-          links.addGhost(id, node);
+          links.keepIn(links.ghosts, id, node);
           created.add(id);
-          links.created.add(id);
           const stamp = insertStamp(node);
-          links.put(id, { ...place, box, stamp, moved: false });
+          links.put(id, { ...place, box, stamp });
           place = { anchor: id, before: false };
         }
         break;
@@ -1443,29 +1212,17 @@ function applyRemote(doc: Doc, draft: CrdtDraft, s: number, t: number) {
         break;
       case 2: {
         const [, id, , parent, prev, next] = op;
-        const ordinal = moves++;
-        // A node of the batch: by its id, as its author gives it (see
-        // `moveStamp`), also if the batch deleted it already.
-        const stamp: Stamp = created.has(id)
-          ? { s: ids.split(id), t: ids.splitClock, q: ordinal + 1 }
-          : { t, s, q: ordinal + 1 };
+        const stamp = moveStamp(links, id, tick, ++moves);
         // Its link is here, also if it was deleted: none is dropped.
         const old = links.links.get(id)!;
         if (isNewer(doc, old.stamp, stamp)) break;
         const box = parent === 0 ? root : parent;
-        links.put(id, { ...placeOfRow(prev, next), box, stamp, moved: true });
+        links.put(id, { ...placeOfRow(prev, next), box, stamp });
         isSynced = false;
         break;
       }
-      case 7:
-        insertRow(doc, op);
-        break;
-      case 8:
-        deleteRow(doc, op[1], op[2], op[3]);
-        break;
-      case 9:
-        applyMove(doc, op);
-        break;
+      default:
+        applyLetters(doc, op);
     }
   }
   if (!isSynced) sync(doc);
@@ -1475,7 +1232,7 @@ function applyRemote(doc: Doc, draft: CrdtDraft, s: number, t: number) {
     if (!node || links.dead.has(id)) continue;
     // Of a life that ended, or given with the life (see `giveLife`).
     if ((lives.get(id) ?? 0) < links.lifeOf(id)) continue;
-    setValues(doc, node, state, created.has(id) ? undefined : { t, s, q: 0 });
+    setValues(doc, node, state, created.has(id) ? undefined : tick);
   }
   if (s < 0) return;
   const last = lastClock(doc, draft, s, t);
@@ -1486,16 +1243,10 @@ function applyRemote(doc: Doc, draft: CrdtDraft, s: number, t: number) {
 /** Ends the life `life` of the nodes `start` to `end` (see `killRows`). */
 function killRun(doc: Doc, start: string, end: string | 0, life: number) {
   const links = linksOf(doc);
-  const ids = doc["_crdt"]!.ids;
-  const s = ids.split(start);
-  const from = ids.splitClock;
-  ids.split(end || start);
-  const to = ids.splitClock;
-  for (let c = from; c <= to; c++) {
-    const id = idOf(doc, s, c);
+  for (const id of idsOf(doc, start, end)) {
     if (!links.links.has(id) || links.isPast(id, life)) continue;
     const node = doc.getNodeById(id);
-    if (!node && links.fresh.has(id)) forgetFresh(doc, id);
+    if (!node && links.created.has(id)) forgetFresh(doc, id);
     // With the node, for an abort to put it back.
     links.kill(id, life, node);
   }
@@ -1526,11 +1277,10 @@ function giveLife(
       if (isNewer(doc, own, stamp)) kept.set(key, own);
   }
   let node = doc.getNodeById(id) ?? links.ghosts.get(id);
-  if (node) links.touched.add(links.boxOf(id)!);
-  else {
+  if (!node) {
     node = doc["_insertedNode"](id, type);
-    links.addGhost(id, node);
-    links.added.add(id);
+    links.keepIn(links.ghosts, id, node);
+    links.changed.add(id);
   }
   links.revive(id, life, stamp);
   const textKeys = doc["_resolvedNodeDefs"].get(type)!.textKeys;
@@ -1549,10 +1299,11 @@ function giveLife(
  */
 function forgetFresh(doc: Doc, id: string) {
   (doc["_deletedNew"] ??= new Set()).add(id);
-  const hidden = doc["_crdt"]!.hiddenTexts;
-  if (!hidden || doc["_crdt"]!.oldLettersInto?.has(id)) return;
-  for (const name of hidden.keys())
-    if (name.slice(0, name.indexOf(" ")) === id) hidden.delete(name);
+  const { hiddenTexts, links, oldLettersInto } = doc["_crdt"]!;
+  if (oldLettersInto?.has(id)) return;
+  for (const name of hiddenTexts.keys())
+    if (name.slice(0, name.indexOf(" ")) === id)
+      links.keepIn(hiddenTexts, name, undefined);
 }
 
 /**
@@ -1612,121 +1363,57 @@ function setValue(
 // ### The tree
 
 /**
- * Makes the tree what the links say, in the boxes that changed: each box in
- * the tree has its nodes that are not deleted, in order. A node that leaves
- * the tree takes what is in it, and waits as a ghost unless it is deleted;
- * a ghost that comes back comes with its texts.
+ * Makes the tree what the links say, where they changed: each box in the tree
+ * has its nodes that are not deleted, in order. A node that leaves the tree
+ * takes what is in it, and waits as a ghost unless it is deleted; a ghost
+ * that comes back comes with its texts.
  */
 export function sync(doc: Doc) {
   const links = linksOf(doc);
-  const root = doc.root;
   const map = doc["_nodeMap"];
   const diff = doc["_diff"];
-  // Reading an order reads all that changed, and touches their boxes.
-  links.orderOf(root.id);
-  const queue: DocNode[] = [];
-  for (const id of links.touched) {
-    const box = map.get(id);
-    if (box && links.isVisible(id)) queue.push(box);
+  const { changed, dead } = links;
+  /** The changed nodes of the tree that are not in their place yet. */
+  const out = new Set<DocNode>();
+  for (const id of changed) {
+    const node = map.get(id);
+    // What is in a box that leaves the tree leaves with it, unless it moved.
+    if (!node || !links.isVisible(node.parent!.id)) continue;
+    out.add(node);
+    detachRange(node, node);
   }
-  // The others only take their new nodes in, or their deleted ones out.
-  const only = (id: string) => {
-    const box = links.boxOf(id)!;
-    return !links.touched.has(box) && map.has(box) && links.isVisible(box);
-  };
-  const added = [...links.added].filter(
-    (id) => !links.dead.has(id) && only(id),
-  );
-  const killed = [...links.killed].filter((id) => map.has(id) && only(id));
-  links.touched.clear();
-  links.added.clear();
-  links.killed.clear();
-  const floating = new Map<DocNode, DocNode>();
-  for (const box of queue) {
-    for (let child = box.first; child; child = child.next)
-      floating.set(child, box);
-    box["_set"]("first", undefined);
-    box["_set"]("last", undefined);
-  }
-  // Whether a node hangs, through its anchors, from one that the
-  // transaction gave a new link: it moves with it.
-  const follows = new Map<string, boolean>();
-  const isMovedWith = (id: string) => {
-    const path: string[] = [];
-    let is = false;
-    for (let at = id; ; at = links.anchorOf(at)) {
-      const known = follows.get(at);
-      if (known !== undefined) {
-        is = known;
-        break;
-      }
-      path.push(at);
-      if (links.relinked.has(at)) {
-        is = true;
-        break;
-      }
-      if (!links.links.has(at) || links.anchorOf(at) === "") break;
-    }
-    for (const at of path) follows.set(at, is);
-    return is;
-  };
+  let at = 0;
   asRemote(doc, () => {
-    for (const id of added) {
-      const node = links.ghosts.get(id)!;
-      const box = map.get(links.boxOf(id)!)!;
-      const order = links.orderOf(box.id);
-      let i = order.lastIndexOf(id) - 1;
-      while (i >= 0 && (links.dead.has(order[i]!) || !map.has(order[i]!))) i--;
-      const prev = i < 0 ? undefined : map.get(order[i]!);
-      show(doc, node);
-      queue.push(node);
-      const next = prev ? prev.next : box.first;
-      node["_set"]("parent", box);
-      node["_set"]("prev", prev);
-      node["_set"]("next", next);
-      if (prev) prev["_set"]("next", node);
-      else box["_set"]("first", node);
-      if (next) next["_set"]("prev", node);
-      else box["_set"]("last", node);
-    }
-    // It grows as ghosts come back: the loop reaches the new ones too.
-    for (const box of queue) {
+    // It grows as ghosts come back: the loop reaches what is in them too.
+    for (const id of changed) {
+      const boxId = links.boxOf(id) ?? "";
+      const box = map.get(boxId);
+      if (!box || dead.has(id) || !links.isVisible(boxId)) continue;
+      const order = links.orderOf(boxId);
+      // Mostly, right after the last one.
+      at = order[at + 1] === id ? at + 1 : order.lastIndexOf(id);
       let prev: DocNode | undefined;
-      for (const id of links.orderOf(box.id)) {
-        if (links.dead.has(id)) continue;
-        let node = map.get(id);
-        let from: DocNode | undefined;
-        if (node) {
-          from = floating.get(node);
-          if (from) floating.delete(node);
-          else {
-            // From a box that did not change.
-            from = node.parent!;
-            takeOut(node);
-          }
-        } else {
-          node = links.ghosts.get(id)!;
-          show(doc, node);
-          queue.push(node);
-        }
-        node["_set"]("parent", box);
-        node["_set"]("prev", prev);
-        node["_set"]("next", undefined);
-        if (prev) prev["_set"]("next", node);
-        else box["_set"]("first", node);
-        prev = node;
-        if (from && (from !== box || isMovedWith(id)) && !diff.inserted.has(id))
-          diff.moved.add(id);
+      for (let i = at; i > 0 && !prev; ) {
+        prev = map.get(order[--i]!);
+        if (prev && (prev.parent !== box || out.has(prev))) prev = undefined;
       }
-      box["_set"]("last", prev);
+      let node = map.get(id);
+      if (node) {
+        if (!diff.inserted.has(id)) diff.moved.add(id);
+        if (!out.delete(node)) detachRange(node, node);
+      } else {
+        node = links.ghosts.get(id)!;
+        show(doc, node);
+        for (const kid of links.orderOf(id)) {
+          changed.delete(kid);
+          changed.add(kid);
+        }
+      }
+      putIn(box, node, prev, prev ? prev.next : box.first);
     }
-    for (const node of floating.keys()) hide(doc, node);
-    for (const id of killed) {
-      const node = map.get(id)!;
-      takeOut(node);
-      hide(doc, node);
-    }
+    for (const node of out) hide(doc, node);
   });
+  changed.clear();
 }
 
 /** Runs `change`, of the tree: what it does to texts makes no operations. */
@@ -1741,13 +1428,20 @@ function asRemote(doc: Doc, change: () => void) {
   }
 }
 
-/** Takes `node` out of its siblings. */
-function takeOut(node: DocNode) {
-  const { prev, next, parent } = node;
-  if (prev) prev["_set"]("next", next);
-  else parent!["_set"]("first", next);
-  if (next) next["_set"]("prev", prev);
-  else parent!["_set"]("last", prev);
+/** Puts `node` in `box`, between `prev` and `next`. */
+function putIn(
+  box: DocNode,
+  node: DocNode,
+  prev: DocNode | undefined,
+  next: DocNode | undefined,
+) {
+  node["_set"]("parent", box);
+  node["_set"]("prev", prev);
+  node["_set"]("next", next);
+  if (prev) prev["_set"]("next", node);
+  else box["_set"]("first", node);
+  if (next) next["_set"]("prev", node);
+  else box["_set"]("last", node);
 }
 
 /** Puts a ghost in the tree (its children come with its box). */
@@ -1755,13 +1449,13 @@ function show(doc: Doc, node: DocNode) {
   const links = linksOf(doc);
   const id = node.id;
   const diff = doc["_diff"];
-  links.removeGhost(id);
+  links.keepIn(links.ghosts, id, undefined);
   node["_set"]("first", undefined);
   node["_set"]("last", undefined);
   // Its texts come back from the hidden ones before it is in the map: the
   // text engine tells a node that comes back from a loaded one by that.
   const textKeys = doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
-  if (textKeys) {
+  if (textKeys && !doc["_crdt"]!.isAborting) {
     // Not from the strings that the node has since it left (see `detach`).
     for (const key of textKeys) Reflect.deleteProperty(node["_values"](), key);
     doc["_textEngine"]!.attach(node, textKeys, []);
@@ -1791,11 +1485,12 @@ function hide(doc: Doc, node: DocNode) {
     // saw it, nor typed in it. Not two edits that come in one transaction:
     // others saw the first. Not one that is out only because its box is
     // deleted here: others can show it, and a move can bring it back.
-    const made = doc["_crdt"]!.isRemoteTx ? links.fresh : links.created;
-    if (made.has(id) && (links.dead.has(id) || !links.links.has(id)))
+    if (links.created.has(id) && (links.dead.has(id) || !links.links.has(id)))
       (doc["_deletedNew"] ??= new Set()).add(id);
     const textKeys = doc["_resolvedNodeDefs"].get(each.type)!.textKeys;
-    if (textKeys) doc["_textEngine"]!.detach(each, textKeys);
+    // An abort put its texts back already (see `rollback`).
+    if (textKeys && !doc["_crdt"]!.isAborting)
+      doc["_textEngine"]!.detach(each, textKeys);
     // A ghost also if the transaction aborts: the sync shows it again (see
     // `rollback`).
     if (!links.dead.has(id)) links.ghosts.set(id, each);
@@ -1834,8 +1529,8 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
           const values = node["_stateJson"](false);
           if (!isObjectEmpty(values)) doc["_operations"][1].set(id, values);
           revive(doc, id, type);
-          links.addGhost(id, node);
-          links.added.add(id);
+          links.keepIn(links.ghosts, id, node);
+          links.changed.add(id);
           back.add(id);
           // The delete of its box deletes it too.
           if (!back.has(links.boxOf(id)!)) inverse.push([1, id, 0]);
@@ -1844,12 +1539,7 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
         break;
       }
       case 1: {
-        const ids = doc["_crdt"]!.ids;
-        const s = ids.split(op[1]);
-        const from = ids.splitClock;
-        ids.split(op[2] || op[1]);
-        for (let c = from, to = ids.splitClock; c <= to; c++) {
-          const id = idOf(doc, s, c);
+        for (const id of idsOf(doc, op[1], op[2])) {
           const ghost = links.ghosts.get(id);
           if (ghost) deleteGhost(doc, ghost);
           else doc.getNodeById(id)?.delete();
@@ -1874,15 +1564,8 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
         sync(doc);
         break;
       }
-      case 7:
-        insertRow(doc, op);
-        break;
-      case 8:
-        deleteRow(doc, op[1], op[2], op[3]);
-        break;
-      case 9:
-        applyMove(doc, op);
-        break;
+      default:
+        applyLetters(doc, op);
     }
   }
   for (const [id, state] of patch) {
@@ -1919,53 +1602,38 @@ function setLocalValues(doc: Doc, node: DocNode, state: Record<string, Json>) {
 }
 
 /**
- * Rolls back the links of the transaction, and the tree as they say. Returns
- * what of `inverse` puts back the letters and values.
+ * Rolls back the transaction: the values that `patch`, of its inverse, has,
+ * then what the links recorded, and the tree as they say.
+ *
+ * A node that it made leaves the document, but the app can still have it, and
+ * insert it again: it keeps the letters typed in it, like its other values,
+ * and not the older ones that were moved to it. As in `ordered()`.
  */
-export function rollback(doc: Doc, [ordered, patch]: DocDraft): DocDraft {
-  linksOf(doc).rollback();
-  sync(doc);
-  // The letters that the transaction made go last (see `drop` in
-  // `text.ts`): what puts others back can need them.
-  const letters = ordered.filter((op) => op[0] >= 7);
-  const isMade = (op: DocOperation) => op[0] === 8 && op[3] === 0;
-  return [
-    [...letters.filter((op) => !isMade(op)), ...letters.filter(isMade)],
-    ownValues(patch, doc["_crdt"]!.prevValues),
-  ];
-}
-
-/**
- * The values of `patch` but the ones that batches of others changed, which
- * the links put back as they were before the transaction (see `setValue`):
- * `patch` has them as normalize found them, after those batches.
- */
-function ownValues(patch: StatePatch, prevValues: StatePatch | undefined) {
-  if (!prevValues) return patch;
-  const own: StatePatch = new Map();
-  for (const [id, values] of patch) {
-    const theirs = prevValues.get(id);
-    const kept: Record<string, Json> = {};
-    for (const key in values)
-      if (!theirs || !(key in theirs)) kept[key] = values[key]!;
-    own.set(id, kept);
+export function rollback(doc: Doc, [, patch]: DocDraft) {
+  const links = linksOf(doc);
+  const typed: [Record<string, unknown>, string, string][] = [];
+  for (const id of links.created) {
+    const values = doc.getNodeById(id)?.["_values"]();
+    for (const key in values) {
+      const state = values[key];
+      if (!(state instanceof TextState)) continue;
+      const own = state.tree
+        .runs()
+        .filter((run) => run.c >= doc["_crdt"]!.txMade);
+      typed.push([values, key, own.map((run) => run.text).join("")]);
+    }
   }
-  return own;
-}
-
-/**
- * After an abort: forgets the texts of the nodes that its transaction made,
- * which kept the letters moved into them. Those went back, and no one else
- * saw these nodes. The index of letters can still have theirs: it is built
- * again when needed.
- */
-export function forgetNew(doc: Doc) {
-  const { links } = linksOf(doc);
-  doc["_crdt"]!.letters = undefined;
-  const hidden = doc["_crdt"]!.hiddenTexts;
-  if (!hidden) return;
-  for (const name of hidden.keys())
-    if (!links.has(name.slice(0, name.indexOf(" ")))) hidden.delete(name);
+  // Set after the values of the batches of others, which the links put back.
+  for (const [id, state] of patch) {
+    const node = doc.getNodeById(id) ?? doc["_diff"].deleted.get(id);
+    // Not a ghost that an undo deleted: its values did not change.
+    if (node)
+      for (const key in state)
+        node["_values"]()[key] = parseStateKey(node, key, state[key]!);
+  }
+  links.rollback();
+  sync(doc);
+  for (const [values, key, text] of typed) values[key] = text;
 }
 
 /**
@@ -1988,10 +1656,15 @@ export function commit(doc: Doc) {
   const lives: [string, number][] = [];
   for (const [id, patch] of doc["_operations"][1]) {
     if (links.created.has(id) || links.revived.has(id)) continue;
-    for (const key in patch) links.setStamp(id, key, { t, s, q: 0 });
+    for (const key in patch) links.setStamp(id, key, { c: t, s, q: 0 });
     if (links.lifeOf(id) > 0) lives.push([id, links.lifeOf(id)]);
   }
   if (lives.length > 0) doc["_operations"][0].push([3, lives]);
+  // The place of each move in its edit, as the others count them from the
+  // batch: some left it (see `relink`).
+  let moves = 0;
+  for (const op of doc["_operations"][0])
+    if (op[0] === 2) links.links.get(op[1])!.stamp.q = ++moves;
   // What the others will cover when they apply the batch.
   linksOf(doc).cover(s, t, lastClock(doc, doc["_operations"], s, t));
   return idOf(doc, s, t);
@@ -2008,25 +1681,20 @@ export function hasLinks(doc: Doc) {
 }
 
 /**
- * The bits of the code of a stored link (see `JsonNodeLinks`), where it is
- * not a deleted node of the root that hangs after the last row before it in
- * its box, or from its start if there is none: its box is the node of the
- * row before, its box is in its columns, it hangs from the start of its box,
- * its anchor is in its columns, it goes before its anchor, its node is not
- * deleted, it is a ghost.
+ * The bits of the code of a stored link (see `JsonNodeLinks`): it hangs from
+ * the node of the last row of its box, its box is the node of the last row, it
+ * goes before its anchor, it is a ghost, its node is not deleted.
  */
-const IN_ROW = 1;
-const HAS_BOX = 2;
-const AT_START = 4;
-const HAS_ANCHOR = 8;
-const BEFORE = 16;
-const ALIVE = 32;
-const GHOST = 64;
+const AFTER_LAST = 1;
+const IN_LAST = 2;
+const BEFORE = 4;
+const GHOST = 8;
+const ALIVE = 16;
 
 /** The numbers of a row of links (see `JsonNodeLinks`). */
 const LINK_WIDTH = 10;
 /** The numbers of a row of stamps (see `JsonNodeLinks`). */
-const STAMP_WIDTH = 6;
+const STAMP_WIDTH = 5;
 
 /**
  * The values of a ghost, by key: the order in which they were set depends
@@ -2048,28 +1716,13 @@ function sortedValues(ghost: DocNode) {
 export function writeLinks(
   doc: Doc,
   sessionIndex: (session: number) => number,
-): JsonNodeLinks {
+) {
   const links = linksOf(doc);
   const ids = doc["_crdt"]!.ids;
   const root = doc.root.id;
-  // In the order of their ids, so that replicas with the same links write
-  // the same document: by session, then by clock.
-  const byId = (list: string[]) =>
-    list
-      .map((id) => {
-        const s = ids.split(id);
-        return { id, s, c: ids.splitClock, session: ids.session(s) };
-      })
-      .sort((a, b) =>
-        a.session === b.session ? a.c - b.c : a.session < b.session ? -1 : 1,
-      );
-  // An id as two numbers: the stored index of its session plus 1, and its
-  // clock, from `from` if it is of the same session.
-  const idColumns = (id: string, s: number, from: number) => {
-    const session = sessionIndex(ids.split(id)) + 1;
-    const c = ids.splitClock;
-    return [session, session === s ? from - c : c];
-  };
+  const write = nameWriter(sessionIndex);
+  const nameOf = (id: string) =>
+    id ? { s: ids.split(id), c: ids.splitClock } : undefined;
   const rows: number[] = [];
   const ghosts: [string, Record<string, Json>][] = [];
   const kept = [...links.links.keys()].filter((id) => {
@@ -2077,110 +1730,96 @@ export function writeLinks(
     const node = doc.getNodeById(id);
     return !(
       node &&
-      !link.moved &&
+      link.stamp.q === 0 &&
       !link.before &&
       link.anchor === (node.prev?.id ?? "") &&
       link.box === node.parent!.id
     );
   });
+  let last = 0;
+  /** The node of the last row, and the ones of the last row of each box. */
   let lastId = "";
-  const rowClock = writeClocks();
   const lastIn = new Map<string, string>();
-  for (const { id, s: own, c } of byId(kept)) {
-    const link = links.links.get(id)!;
+  for (const own of byId(doc, kept, (id) => id)) {
+    const { item: id, c } = own;
+    const { anchor, before, box, stamp } = links.links.get(id)!;
     const ghost = links.ghosts.get(id);
-    const s = sessionIndex(own) + 1;
-    const { anchor, box } = link;
-    const code =
-      (box === root ? 0 : box === lastId ? IN_ROW : HAS_BOX) |
-      (anchor === (lastIn.get(box) ?? "")
-        ? 0
-        : anchor === ""
-          ? AT_START
-          : HAS_ANCHOR) |
-      (link.before ? BEFORE : 0) |
-      (links.dead.has(id) ? 0 : ALIVE) |
-      (ghost ? GHOST : 0);
-    lastIn.set(box, id);
-    const { t, s: by, q } = link.stamp;
+    const isAfterLast = anchor === lastIn.get(box);
+    const isInLast = box === lastId;
+    write(rows, own, last);
     rows.push(
-      s,
-      rowClock(s, c),
-      code,
-      ...((code & HAS_ANCHOR) !== 0 ? idColumns(anchor, s, c) : [0, 0]),
-      ...((code & HAS_BOX) !== 0 ? idColumns(box, s, c) : [0, 0]),
-      ...(link.moved ? [t - c, sessionIndex(by) + 1, q] : [0, 0, 0]),
+      (isAfterLast ? AFTER_LAST : 0) |
+        (isInLast ? IN_LAST : 0) |
+        (before ? BEFORE : 0) |
+        (links.dead.has(id) ? 0 : ALIVE) |
+        (ghost ? GHOST : 0),
+      stamp.q,
     );
-    if (ghost) ghosts.push([ghost.type, sortedValues(ghost)]);
+    write(rows, isAfterLast ? undefined : nameOf(anchor), c);
+    write(rows, isInLast || box === root ? undefined : nameOf(box), c);
+    lastIn.set(box, id);
     lastId = id;
+    last = c;
+    write(rows, stamp.q > 0 ? stamp : undefined, c);
+    if (ghost) ghosts.push([ghost.type, sortedValues(ghost)]);
   }
   const stamps: number[] = [];
   const keys: string[] = [];
-  const stampClock = writeClocks();
-  // The root first, as session 0: its id need not be session.clock.
+  last = 0;
   const named = new Set([...links.stamps.keys(), ...links.lives.keys()]);
+  // The root first, without an id: its own need not be session.clock.
   named.delete(root);
-  const stamped = byId([...named]);
-  if (links.stamps.has(root))
-    stamped.unshift({ id: root, s: 0, c: 0, session: "" });
-  for (const { id, s: own, c } of stamped) {
-    const s = id === root ? 0 : sessionIndex(own) + 1;
-    const write = (index: number, stamp: Stamp | undefined, life: number) => {
-      stamps.push(
-        s,
-        stampClock(s, c),
-        index,
-        ...(stamp ? [stamp.t - c, sessionIndex(stamp.s) + 1] : [0, 0]),
-        life,
-      );
+  for (const own of [undefined, ...byId(doc, named, (id) => id)]) {
+    const id = own?.item ?? root;
+    const c = own?.c ?? 0;
+    const row = (index: number, stamp: Stamp | undefined) => {
+      write(stamps, own, last);
+      last = c;
+      stamps.push(index);
+      write(stamps, stamp, c);
     };
     // The life first, then the values set after it.
     const life = links.lives.get(id);
-    if (life) write(0, life.stamp, life.n);
-    const of = links.stamps.get(id) ?? new Map<string, Stamp>();
-    for (const key of [...of.keys()].sort()) {
+    if (life) row(-life.n, life.stamp);
+    for (const [key, stamp] of [...(links.stamps.get(id) ?? [])].sort(
+      ([a], [b]) => (a < b ? -1 : 1),
+    )) {
       let index = keys.indexOf(key);
       if (index < 0) index = keys.push(key) - 1;
-      write(index, of.get(key), 0);
+      row(index, stamp);
     }
   }
-  // By session: its index plus 1, how many pairs, then each pair from the
-  // end of the one before.
-  const covered: number[] = [];
-  const sessions = [...links.covered.keys()].sort((a, b) =>
-    ids.session(a) < ids.session(b) ? -1 : 1,
-  );
-  for (const s of sessions) {
-    const pairs = links.covered.get(s)!;
-    covered.push(sessionIndex(s) + 1, pairs.length / 2);
+  // It starts with a 0, which a column of before the format changed never
+  // does: that one throws, and is not read as this one.
+  const covered = links.covered.size > 0 ? [0] : [];
+  // The ones that no node or letter has get their index by name.
+  const sessions = [...links.covered]
+    .sort(([a], [b]) => (ids.session(a) < ids.session(b) ? -1 : 1))
+    .map(([s, pairs]) => ({ at: sessionIndex(s), pairs }))
+    .sort((a, b) => a.at - b.at);
+  let session = 0;
+  for (const { at, pairs } of sessions) {
     let end = 0;
     for (let i = 0; i < pairs.length; i += 2) {
-      covered.push(pairs[i]! - end, pairs[i + 1]! - pairs[i]!);
+      covered.push(at - session, pairs[i]! - end, pairs[i + 1]! - pairs[i]!);
+      session = at;
       end = pairs[i + 1]!;
     }
   }
-  // Batches without a tick can have the same head (see `isTickless`).
-  const pending = [...links.pending.values()]
-    .flat()
-    .map(({ batch }) => [JSON.stringify(batch), batch] as const)
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([, batch]) => batch);
+  const pending = [...links.pending.keys()]
+    .sort()
+    .map((key) => links.pending.get(key)!.batch);
   const stored: JsonNodeLinks = [
     writeColumn(covered),
-    rows.length > 0 ? writeColumns(rows, LINK_WIDTH) : "",
+    writeRows(rows, LINK_WIDTH),
     ghosts,
-    stamps.length > 0 ? writeColumns(stamps, STAMP_WIDTH) : "",
+    writeRows(stamps, STAMP_WIDTH),
     keys,
     pending,
   ];
-  // Without the parts at the end that are empty.
-  while (stored.length > 1 && stored[stored.length - 1]!.length === 0)
-    stored.pop();
+  trim(stored);
   return stored;
 }
-
-const invalidLinks = () =>
-  new Error("Invalid stored document: its node links are not valid.");
 
 /**
  * Reads what `writeLinks` wrote, after the tree of the document. `sessions`
@@ -2194,122 +1833,80 @@ export function readLinks(
   // Not through `linksOf`: the links of the tree are made later.
   const links = doc["_crdt"]!.links;
   const root = doc.root;
-  /** The stored links, put after the ones of the tree. */
-  const rowLinks: [id: string, link: NodeLink, isDead: boolean][] = [];
-  if (stored) {
-    const [covered, rowsText, ghosts = [], stampsText, keys = [], pending] =
-      stored;
-    // The index in `NodeIds` of a stored session plus 1.
-    const sessionOf = (index: number) => {
-      const s = sessions[index - 1];
-      if (s === undefined) throw invalidLinks();
-      return s;
+  const [covered = "", rows, ghosts = [], stamps, keys = [], pending = []] =
+    stored ?? [];
+  const linkRows = readRows(rows, LINK_WIDTH);
+  const rowLinks: [string, NodeLink][] = [];
+  const stampRows = readRows(stamps, STAMP_WIDTH);
+  const idAt = (name: Name | undefined, none: string) =>
+    name ? idOf(doc, name.s, name.c) : none;
+  let last = 0;
+  let lastId = "";
+  const lastIn = new Map<string, string>();
+  let ghost = 0;
+  for (let row = 0; row < linkRows[0]!.length; row++) {
+    const read = (at: number, from: number) =>
+      readName(doc, sessions, linkRows, row, at, from);
+    const own = must(read(0, last));
+    const { s, c } = own;
+    const code = linkRows[2]![row]!;
+    const id = idOf(doc, s, c);
+    const none = (code & IN_LAST) > 0 ? lastId : root.id;
+    const box = idAt(read(6, c), none);
+    const after = (code & AFTER_LAST) > 0 ? must(lastIn.get(box)) : "";
+    const anchor = idAt(read(4, c), after);
+    const stamp = read(8, c) ?? own;
+    const link = {
+      anchor,
+      before: (code & BEFORE) > 0,
+      box,
+      stamp: { c: stamp.c, s: stamp.s, q: linkRows[3]![row]! },
     };
-    const idOfColumns = (session: number, c: number) =>
-      idOf(doc, sessionOf(session), c);
-    // An id of `writeLinks`'s `idColumns`.
-    const idAt = (session: number, clock: number, s: number, c: number) =>
-      idOfColumns(session, session === s ? c - clock : clock);
-    const rows = readRows(rowsText, LINK_WIDTH);
-    // New ids and stamps come after all of these (see `CrdtIds`).
-    let seen = 0;
-    let lastId = "";
-    const lastIn = new Map<string, string>();
-    const rowClock = readClocks();
-    let ghost = 0;
-    for (const [s, dc, code, as, ac, bs, bc, t, by, q] of rows) {
-      const c = rowClock(s!, dc!);
-      const id = idOfColumns(s!, c);
-      const box =
-        (code! & HAS_BOX) !== 0
-          ? idAt(bs!, bc!, s!, c)
-          : (code! & IN_ROW) !== 0
-            ? lastId
-            : root.id;
-      const anchor =
-        (code! & HAS_ANCHOR) !== 0
-          ? idAt(as!, ac!, s!, c)
-          : (code! & AT_START) !== 0
-            ? ""
-            : (lastIn.get(box) ?? "");
-      lastIn.set(box, id);
-      const stamp =
-        by === 0
-          ? { t: c, s: sessionOf(s!), q: 0 }
-          : { t: t! + c, s: sessionOf(by!), q: q! };
-      const link = {
-        anchor,
-        before: (code! & BEFORE) !== 0,
-        box,
-        stamp,
-        moved: by !== 0,
-      };
-      seen = Math.max(seen, c + 1, stamp.t + 1);
-      rowLinks.push([id, link, (code! & ALIVE) === 0]);
-      if ((code! & GHOST) !== 0) {
-        const entry = ghosts[ghost++];
-        if (!entry) throw invalidLinks();
-        const [type, state] = entry;
-        const node = doc["_insertedNode"](id, type);
-        for (const key in state)
-          node["_values"]()[key] = parseStateKey(node, key, state[key]!);
-        links.ghosts.set(id, node);
-      }
-      lastId = id;
+    rowLinks.push([id, link]);
+    lastIn.set(box, id);
+    lastId = id;
+    last = c;
+    if ((code & ALIVE) === 0) links.dead.add(id);
+    if ((code & GHOST) > 0) {
+      const [type, state] = must(ghosts[ghost++]);
+      const node = doc["_insertedNode"](id, type);
+      for (const key in state)
+        node["_values"]()[key] = parseStateKey(node, key, state[key]!);
+      links.ghosts.set(id, node);
     }
-    const stampClock = readClocks();
-    for (const row of readRows(stampsText, STAMP_WIDTH)) {
-      const [s, dc, index, t, by, life] = row;
-      const c = stampClock(s!, dc!);
-      const id = s === 0 ? root.id : idOfColumns(s!, c);
-      const stamp =
-        life! > 0 && by === 0
-          ? undefined
-          : { t: t! + c, s: sessionOf(by!), q: 0 };
-      if (life! > 0) links.lives.set(id, { n: life!, stamp });
-      else {
-        const key = keys[index!];
-        if (key === undefined) throw invalidLinks();
-        let of = links.stamps.get(id);
-        if (!of) links.stamps.set(id, (of = new Map<string, Stamp>()));
-        of.set(key, stamp!);
-      }
-      seen = Math.max(seen, (stamp?.t ?? 0) + 1);
-    }
-    const numbers = readColumn(covered, MAX_STORED_NODES);
-    for (let i = 0; i < numbers.length; ) {
-      const s = sessionOf(numbers[i++]!);
-      const count = numbers[i++]!;
-      const pairs: number[] = [];
-      let end = 0;
-      for (let k = 0; k < count; k++) {
-        const from = end + numbers[i++]!;
-        end = from + numbers[i++]!;
-        pairs.push(from, end);
-      }
-      seen = Math.max(seen, end);
-      links.covered.set(s, pairs);
-    }
-    doc["_crdt"]!.ids.saw(seen);
-    for (const batch of pending ?? []) links.addPending(batch);
   }
+  last = 0;
+  for (let row = 0; row < stampRows[0]!.length; row++) {
+    const own = readName(doc, sessions, stampRows, row, 0, last);
+    last = own?.c ?? 0;
+    const id = idAt(own, root.id);
+    const index = stampRows[2]![row]!;
+    const at = readName(doc, sessions, stampRows, row, 3, last);
+    const stamp = at && { ...at, q: 0 };
+    if (index < 0) links.lives.set(id, { n: -index, stamp });
+    else {
+      let of = links.stamps.get(id);
+      if (!of) links.stamps.set(id, (of = new Map<string, Stamp>()));
+      of.set(must(keys[index]), must(stamp));
+    }
+  }
+  const numbers = readColumn(covered, MAX_STORED_NODES);
+  if (numbers[0]) throw invalidLinks();
+  let session = 0;
+  for (let i = 1; i < numbers.length; i += 3) {
+    const s = must(sessions[(session += numbers[i]!)]);
+    const pairs = links.covered.get(s) ?? [];
+    const from = (pairs.at(-1) ?? 0) + must(numbers[i + 1]);
+    const to = from + must(numbers[i + 2]);
+    pairs.push(from, to);
+    links.covered.set(s, pairs);
+    doc["_crdt"]!.ids.saw(to + 1);
+  }
+  for (const batch of pending) links.addPending(batch);
   // A load that is only read never needs the links of each node: they are
   // made before the first edit or the first use of the links.
   links.later(() => {
-    links.loadTree(root);
-    for (const [id, link, isDead] of rowLinks) {
-      links.put(id, link, true);
-      if (isDead) links.dead.add(id);
-    }
-    links.readOrders();
-    links.touched.clear();
+    for (const [id, link] of rowLinks) links.links.set(id, link);
+    links.load(root);
   });
-}
-
-/** The rows of `width` numbers of a column of `writeColumns`. */
-function readRows(text: string | undefined, width: number) {
-  if (text === undefined || text === "") return [];
-  const columns = readColumns(text, width, MAX_STORED_NODES);
-  if (!columns) throw invalidLinks();
-  return columns[0]!.map((_, i) => columns.map((column) => column[i]));
 }

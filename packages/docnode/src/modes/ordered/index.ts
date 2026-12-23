@@ -9,6 +9,8 @@ import {
 } from "../../operations.js";
 import { detachRange } from "../../utils.js";
 import { decodeOperations, encodeOperations } from "../../wire.js";
+import { applyLetters } from "./letters.js";
+import { orderedTexts } from "./text.js";
 
 /**
  * The nodes from `startId` to `endId` (`0`: `startId` alone), if the last one
@@ -124,7 +126,7 @@ function applyRows(doc: Doc, ordered: readonly OrderedOperation[]) {
       case 6:
         // With `text()` only: see `letters.ts`. Its engine, not that of a
         // mode with texts of its own, which never applies these rows.
-        text?.applyLetters!(doc, operation);
+        if (text) applyLetters(doc, operation);
         break;
     }
   }
@@ -291,7 +293,12 @@ function copyDeletedToDiff(node: DocNode) {
     // It takes them from the node it deleted before. The author's is the
     // same node.
     const before = doc["_reinserted"]?.get(node.id);
-    if (before && before !== node) node["_takeState"](before);
+    if (before && before !== node) {
+      const textKeys = doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
+      const values = before["_values"]();
+      for (const key in values)
+        if (!textKeys?.includes(key)) node["_values"]()[key] = values[key];
+    }
     // add to diff.deleted
     diff.deleted.set(node.id, node);
   }
@@ -343,6 +350,7 @@ const engine: ModeEngine = {
     insertRows(doc, nodes, parent, next ? next.prev : parent.last, next),
   delete: deleteRows,
   move: moveRows,
+  text: orderedTexts,
 };
 
 /**

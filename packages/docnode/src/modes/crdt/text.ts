@@ -1,6 +1,7 @@
 import type { Doc, DocNode } from "../../main.js";
 import type { DocOperation, TextRef } from "../../operations.js";
 import type {
+  CrdtDeleteLetters,
   CrdtInsertLetters,
   CrdtMoveLetters,
   LetterLink,
@@ -8,26 +9,20 @@ import type {
 } from "./types.js";
 import type { TextEngine } from "../../types.js";
 import { MAX_CLOCK, clockAt, numberToBase64 } from "../../idGenerator.js";
-import {
-  MAX_STORED_NODES,
-  readColumns,
-  readIdColumns,
-  writeColumns,
-} from "../../columns.js";
 import { addMovedInto, isAllNew } from "../../operations.js";
 import { follows } from "../../wire.js";
-import { gapOf } from "./wire.js";
+
+import { hiddenIn, hide, keepMarks, keepMove, show } from "./hidden.js";
 import {
-  hiddenIn,
-  hide,
-  keepMarks,
-  keepMove,
-  keptBy,
-  placeOf,
-  putBackDeleted,
-  restorePlaces,
-  show,
-} from "./hidden.js";
+  byId,
+  invalidLinks,
+  must,
+  nameWriter,
+  readName,
+  readRows,
+  trim,
+  writeRows,
+} from "./stored.js";
 import { TextTree, isLeaf, type Branch, type Leaf } from "../../text/tree.js";
 import {
   Letters,
@@ -41,7 +36,6 @@ import {
 } from "../../text/runs.js";
 import {
   TextMethods,
-  invalidLetters,
   isAttached,
   replace as replaceText,
   valueAt,
@@ -97,7 +91,7 @@ export class Run {
    * life it ends, and an undo of it gives the next one, so that they do the
    * same in any order, also if they come again later.
    */
-  life = 0;
+  life: number;
   owner: TextState;
   /** Its leaf in the owner's tree, while it is there. */
   leaf: Leaf<Run> | undefined = undefined;
@@ -116,7 +110,8 @@ export class Run {
   /** The run whose `befores` has it, while it goes before one. */
   target: Run | undefined = undefined;
 
-  constructor(s: number, c: number, text: string, owner: TextState) {
+  constructor(s: number, c: number, text: string, owner: TextState, life = 0) {
+    this.life = life;
     this.s = s;
     this.c = c;
     this.text = text;
@@ -124,66 +119,117 @@ export class Run {
   }
 }
 
-/** The first run under `node`, if any: a leaf can be empty. */
-function firstOf<R>(node: Branch<R>): R | undefined {
-  if (isLeaf(node)) return node.items[0];
-  for (const child of node.children) {
-    const first = firstOf(child);
-    if (first) return first;
-  }
-  return undefined;
+/** Records `undo`, which undoes a change of `state`, for an abort. */
+export function record(state: TextState, undo: () => void) {
+  state.node.doc["_crdt"]!.links.record(() => {
+    undo();
+    state.at = state.cached = undefined;
+  });
 }
 
-/** The last run under `node`, if any. */
-function lastOf<R>(node: Branch<R>): R | undefined {
-  if (isLeaf(node)) return node.items[node.items.length - 1];
-  for (let i = node.children.length - 1; i >= 0; i--) {
-    const last = lastOf(node.children[i]!);
-    if (last) return last;
-  }
-  return undefined;
+/**
+ * Sets the value of `node` for the key of `state`: `state`, or its string. An
+ * abort puts back what was there, but on a node that the transaction made
+ * and deleted: it keeps its string.
+ */
+export function setText(
+  state: TextState,
+  node: DocNode,
+  value: TextState | string,
+) {
+  const { key } = state;
+  const values = node["_values"]();
+  const old = values[key];
+  values[key] = value;
+  record(state, () => {
+    if (value === state ? values[key] !== state : isDeletedNew(state)) return;
+    if (old === undefined) Reflect.deleteProperty(values, key);
+    else values[key] = old;
+  });
 }
 
-/** The run right after `run` in `tree`, in its leaf or the next that has any. */
-function runAfter(tree: TextTree<Run>, run: Run): Run | undefined {
+/** An abort puts `run` back as it is now: before each change of it. */
+export function keep(run: Run) {
+  const { c, text, gone, life, owner } = run;
+  const { ps, pc, before, link, befores, target } = run;
+  record(owner, () => {
+    owner.tree.resize(run, text.length - run.text.length);
+    Object.assign(run, { c, text, gone, life, ps, pc, before, befores });
+    run.target = target;
+    setLink(run, link);
+  });
+}
+
+/** Puts `run` right after `left` in `state`, or first without it. */
+export function insertRun(state: TextState, left: Run | undefined, run: Run) {
+  const { owner } = run;
+  run.owner = state;
+  state.tree.insert(left, run);
+  record(state, () => {
+    state.tree.remove(run);
+    run.owner = owner;
+  });
+}
+
+/** Puts `runs` after `left` (see `insertRun`): returns their letters. */
+function insertRuns(state: TextState, left: Run | undefined, runs: Run[]) {
+  let text = "";
+  for (const run of runs) {
+    insertRun(state, left, run);
+    text += run.text;
+    left = run;
+  }
+  return text;
+}
+
+/** Takes `run` out of its text. */
+export function removeRun(run: Run) {
+  const { owner } = run;
+  const left = runBefore(owner.tree, run);
+  owner.tree.remove(run);
+  record(owner, () => owner.tree.insert(left, run));
+}
+
+/** Gives the first letter of `run` the link `link`, or none. */
+export function setLink(run: Run, link: Link | undefined) {
+  const { cuts } = run.owner.node.doc["_crdt"]!;
+  run.link = link;
+  if (link?.cut) cuts.add(run);
+  else cuts.delete(run);
+}
+
+/** The first run under `node`, or the last if `step` is -1. */
+function endRun(node: Branch<Run>, step: 1 | -1): Run | undefined {
+  if (isLeaf(node)) return node.items.at(step === 1 ? 0 : -1);
+  // A leaf can be empty.
+  const { children } = node;
+  let found: Run | undefined;
+  for (let i = step === 1 ? 0 : children.length - 1; children[i] && !found; )
+    found = endRun(children[(i += step) - step]!, step);
+  return found;
+}
+
+/** The run right after `run` in `tree`, or right before if `step` is -1. */
+function nextRun(tree: TextTree<Run>, run: Run, step: 1 | -1) {
   tree["_rootOf"]();
   const { items } = run.leaf!;
-  const next = items[items.indexOf(run) + 1];
-  if (next) return next;
+  let found = items[items.indexOf(run) + step];
   let node: Branch<Run> = run.leaf!;
-  for (let parent = node.parent; parent; parent = parent.parent) {
+  for (let up = node.parent; up && !found; node = up, up = up.parent)
     for (
-      let i = parent.children.indexOf(node) + 1;
-      i < parent.children.length;
-      i++
-    ) {
-      const first = firstOf(parent.children[i]!);
-      if (first) return first;
-    }
-    node = parent;
-  }
-  return undefined;
+      let i = up.children.indexOf(node) + step;
+      up.children[i] && !found;
+      i += step
+    )
+      found = endRun(up.children[i]!, step);
+  return found;
 }
 
-/** The run right before `run` in `tree`, if any. */
-export function runBefore(tree: TextTree<Run>, run: Run): Run | undefined {
-  tree["_rootOf"]();
-  const { items } = run.leaf!;
-  const at = items.indexOf(run);
-  if (at > 0) return items[at - 1];
-  let node: Branch<Run> = run.leaf!;
-  for (let parent = node.parent; parent; parent = parent.parent) {
-    for (let i = parent.children.indexOf(node) - 1; i >= 0; i--) {
-      const last = lastOf(parent.children[i]!);
-      if (last) return last;
-    }
-    node = parent;
-  }
-  return undefined;
-}
+const runAfter = (tree: TextTree<Run>, run: Run) => nextRun(tree, run, 1);
+const runBefore = (tree: TextTree<Run>, run: Run) => nextRun(tree, run, -1);
 
 /** The first run of `tree`, which can be a mark. */
-export const firstRun = (tree: TextTree<Run>) => firstOf(tree["_rootOf"]());
+export const firstRun = (tree: TextTree<Run>) => endRun(tree["_rootOf"](), 1);
 
 /** The letter `c` of session `s`. */
 type Letter = { readonly s: number; readonly c: number };
@@ -275,7 +321,7 @@ export const lettersOf = (doc: Doc) =>
   (doc["_crdt"]!.letters ??= Letters.of(
     doc,
     isState,
-    doc["_crdt"]!.hiddenTexts?.values(),
+    doc["_crdt"]!.hiddenTexts.values(),
   ));
 
 /**
@@ -297,7 +343,7 @@ export function stateOf(node: DocNode, key: string) {
       new Run(ids["_index"], ids.take(text.length), text, state),
     );
   }
-  node["_values"]()[key] = state;
+  setText(state, node, state);
   return state;
 }
 
@@ -333,10 +379,16 @@ function indexOf(doc: Doc, id: string) {
  * `offset`. The cursor stays right: no letter moves.
  */
 export function split(state: TextState, run: Run, offset: number) {
-  const right = new Run(run.s, run.c + offset, run.text.slice(offset), state);
-  right.life = run.life;
+  const right = new Run(
+    run.s,
+    run.c + offset,
+    run.text.slice(offset),
+    state,
+    run.life,
+  );
   right.ps = run.s;
   right.pc = run.c + offset - 1;
+  keep(run);
   if (run.gone) {
     right.gone = run.gone - offset;
     run.gone = offset;
@@ -344,7 +396,7 @@ export function split(state: TextState, run: Run, offset: number) {
     run.text = run.text.slice(0, offset);
     state.tree.resize(run, -right.text.length);
   }
-  state.tree.insert(run, right);
+  insertRun(state, run, right);
   state.node.doc["_crdt"]!.letters?.add(right);
   return right;
 }
@@ -398,7 +450,6 @@ function place(
   { left, ps, pc, before }: Origin,
   life: number,
 ) {
-  const tree = state.tree;
   const offset =
     left && !before && left.s === ps && pc >= left.c ? pc - left.c + 1 : 0;
   if (
@@ -410,92 +461,24 @@ function place(
   ) {
     // Typing after the letter typed before, the most common edit: the cursor
     // stays on the run.
+    keep(left);
     left.text += text;
-    tree.resize(left, text.length);
+    state.tree.resize(left, text.length);
     state.at = left;
     state.before = index - offset;
   } else {
     if (left && offset > 0 && offset < sizeOf(left)) split(state, left, offset);
-    const run = new Run(s, c, text, state);
-    run.life = life;
+    const run = new Run(s, c, text, state, life);
     run.ps = ps;
     run.pc = pc;
     run.before = before !== undefined;
-    tree.insert(left, run);
+    insertRun(state, left, run);
     state.node.doc["_crdt"]!.letters?.add(run);
     if (before) addBefore(state.node.doc, before, run);
     state.at = run;
     state.before = index;
   }
   state.cached = undefined;
-}
-
-/**
- * Takes the letters of `run` away with no mark: an abort of letters that its
- * transaction made, deleted or not. No one saw them, and a mark would be a
- * letter that only this replica has. The moves of the transaction went back
- * first, so none has a link. The letters typed right after them hang where
- * they did (see `takesPlaceOf`), and what went before them goes before those.
- * What else hung from them stays where it is, hanging from a letter that is
- * gone.
- */
-function drop(run: Run) {
-  const state = run.owner;
-  state.at = undefined;
-  state.cached = undefined;
-  const { target } = run;
-  const next = takesPlaceOf(run);
-  // What went before it goes before the run that takes its place, or before
-  // the one that it went before.
-  const befores = run.befores ?? [];
-  if (next) {
-    // The letters typed right after it hang where it hung.
-    next.ps = run.ps;
-    next.pc = run.pc;
-    next.before = run.before;
-    next.target = target;
-    for (const other of befores) {
-      other.target = next;
-      [other.ps, other.pc] = [next.s, next.c];
-    }
-    if (befores.length > 0)
-      next.befores = [...befores, ...(next.befores ?? [])];
-    if (target) target.befores![target.befores!.indexOf(run)] = next;
-  } else if (target) {
-    for (const other of befores) {
-      other.target = target;
-      [other.ps, other.pc] = [run.ps, run.pc];
-    }
-    const list = target.befores!;
-    list.splice(list.indexOf(run), 1, ...befores);
-  } else
-    for (const other of befores) {
-      other.before = false;
-      other.target = undefined;
-      other.ps = -1;
-    }
-  state.tree.remove(run);
-  state.node.doc["_crdt"]!.letters?.remove(run);
-}
-
-/**
- * The run right after `run` that has the letters typed right after it, and
- * hangs from it as typed, if any: when `run` is dropped, it hangs where `run`
- * did, so that it stays with the letters before it.
- */
-function takesPlaceOf(run: Run) {
-  const next = runAfter(run.owner.tree, run);
-  const end = run.c + sizeOf(run);
-  return next &&
-    !run.link &&
-    !next.link &&
-    !next.before &&
-    next.s === run.s &&
-    next.c === end &&
-    next.ps === run.s &&
-    next.pc === end - 1
-    ? next
-    : undefined;
 }
 
 /**
@@ -513,37 +496,25 @@ export const textRef = ({ node, key }: TextState): TextRef => [
  */
 function insertsOf(state: TextState, runs: readonly Run[]) {
   const doc = state.node.doc;
-  const inserts: CrdtInsertLetters[] = [];
   let prev: string | 0 = 0;
-  for (const run of runs) {
-    const start = idOf(doc, run, 0);
-    inserts.push(
-      prev === 0
-        ? [7, start, run.text, textRef(state), 0, 0, run.life]
-        : [7, start, run.text, 0, prev, 0, run.life],
-    );
+  return runs.map((run) => {
+    const place = prev || textRef(state);
     prev = idOf(doc, run, run.text.length - 1);
-  }
-  return inserts;
+    return insertOf(doc, run, run.life, place);
+  });
 }
+
+/** The insert of the letters of `run` (see `CrdtInsertLetters`). */
+const insertOf = (
+  doc: Doc,
+  run: Run,
+  life: number,
+  place: CrdtInsertLetters[4],
+): CrdtInsertLetters => [7, idOf(doc, run, 0), run.text, life, place, false];
 
 /** The inserts that put the deleted `runs` back where their marks are. */
 export const restoresOf = (doc: Doc, runs: readonly Run[]) =>
-  runs.map(
-    (run): CrdtInsertLetters => [
-      7,
-      idOf(doc, run, 0),
-      run.text,
-      0,
-      0,
-      0,
-      run.life + 1,
-    ],
-  );
-
-/** Whether an insert puts letters back where their marks are. */
-export const isRestore = ([, , , parent, prev, next]: CrdtInsertLetters) =>
-  parent === 0 && prev === 0 && next === 0;
+  runs.map((run) => insertOf(doc, run, run.life + 1, 0));
 
 /** Adds the node of a text that changes to `diff.updated`, if not new. */
 function addUpdated({ node, isOut }: TextState) {
@@ -587,31 +558,9 @@ function insertLetters(
 ) {
   const { doc } = state.node;
   const { ps, pc, before } = origin;
-  const from = ps < 0 ? 0 : letterId(doc, { s: ps, c: pc });
+  const at = ps < 0 ? textRef(state) : letterId(doc, { s: ps, c: pc });
   const start = letterId(doc, { s, c });
-  const row: CrdtInsertLetters =
-    from === 0
-      ? [7, start, text, textRef(state), 0, 0, life]
-      : before
-        ? // At the start, it names its text too: if another replica deletes
-          // that letter, they go at the start of the text (as in v0.5).
-          index === 0
-          ? [7, start, text, textRef(state), 0, from, life]
-          : [7, start, text, 0, 0, from, life]
-        : // New letters name the one after them too, as the format of
-          // `ordered()` does. Not when they go on with the letters typed
-          // right before them: few bytes for typing.
-          [
-            7,
-            start,
-            text,
-            0,
-            from,
-            life === 0 && index < state.length && !follows(from, start)
-              ? letterAt(state, index)
-              : 0,
-            life,
-          ];
+  const row: CrdtInsertLetters = [7, start, text, life, at, !!before];
   recordInsert(state, index, row);
   place(state, index, text, s, c, origin, life);
 }
@@ -624,21 +573,20 @@ function recordInsert(
 ) {
   const node = state.node;
   const doc = node.doc;
-  const [, start, text, , , , life] = operation;
-  doc["_operations"][0].push(operation);
+  const [, start, text, life, place] = operation;
+  const rows = doc["_operations"][0];
+  const last = rows.at(-1);
+  if (place !== 0 || last?.[0] !== 7 || last[4] !== 0 || last[3] !== life)
+    rows.push(operation);
+  // Letters that come back next to the ones before: one insert for them all.
+  else if (plus(last[1], last[2].length) === start)
+    rows[rows.length - 1] = [7, last[1], last[2] + text, life, 0, false];
+  else if (plus(start, text.length) === last[1])
+    rows[rows.length - 1] = [7, start, text + last[2], life, 0, false];
+  else rows.push(operation);
   if (!isAllNew(node)) {
     const end = text.length > 1 ? plus(start, text.length - 1) : 0;
-    const inverse = doc["_inverseOperations"][0];
-    const last = inverse[inverse.length - 1];
-    // Letters made right after the ones the delete before deletes (typing):
-    // one delete for them all.
-    if (
-      last?.[0] === 8 &&
-      last[3] === life &&
-      follows(last[2] || last[1], start)
-    )
-      inverse[inverse.length - 1] = [8, last[1], end || start, life];
-    else inverse.push([8, start, end, life]);
+    pushDelete(doc["_inverseOperations"][0], [8, start, end, life]);
   }
   addUpdated(state);
   addChange(state, [index, "", text]);
@@ -652,14 +600,14 @@ export function deleteLetters(state: TextState, index: number, length: number) {
   const node = state.node;
   const doc = node.doc;
   const taken = keepMarks(state, index, length);
-  const rows = doc["_operations"][0];
-  const before = rows.length;
-  pushDeletes(doc, taken, rows);
+  pushDeletes(doc, taken, doc["_operations"][0]);
   let deleted = "";
   for (const run of taken) deleted += run.text;
   // Nothing to put back if the node or the text is new.
   if (!isAllNew(node) && !isDeletedNew(state))
-    putBackDeleted(state, taken, before);
+    // From the last one: the undo reverses them.
+    for (const insert of restoresOf(doc, taken).reverse())
+      doc["_inverseOperations"][0].push(insert);
   addUpdated(state);
   addChange(state, [index, deleted, ""]);
 }
@@ -677,10 +625,19 @@ export const isDeletedNew = ({ isOut, node }: TextState) =>
   node.doc["_crdt"]!.oldLettersInto?.has(node.id) !== true;
 
 /**
- * Where the rows of the delete being applied start (see `crdtTexts.delete`): a
- * row of `pushDeletes` joins the one before only from there on.
+ * Adds `row` to `rows`: joined with the last one, if that is of the same
+ * life and its letters are right before or after.
  */
-let rowsFrom = Infinity;
+function pushDelete(rows: DocOperation[], row: CrdtDeleteLetters) {
+  const last = rows.at(-1);
+  const [, start, end, life] = row;
+  if (last?.[0] !== 8 || last[3] !== life) rows.push(row);
+  else if (follows(last[2] || last[1], start))
+    rows[rows.length - 1] = [8, last[1], end || start, life];
+  else if (follows(end || start, last[1]))
+    rows[rows.length - 1] = [8, start, last[2] || last[1], life];
+  else rows.push(row);
+}
 
 /** A delete for each of `runs`: it names the ids of its letters, no others. */
 export function pushDeletes(
@@ -688,24 +645,10 @@ export function pushDeletes(
   runs: readonly Run[],
   ordered: DocOperation[],
 ) {
-  // Only with the rows of the same delete: one row that another replica
-  // applies in parts (see `crdtTexts.delete`).
-  const from = ordered === doc["_operations"][0] ? rowsFrom : ordered.length;
   for (const run of runs) {
     const { length } = run.text;
-    const start = idOf(doc, run, 0);
     const end = length > 1 ? idOf(doc, run, length - 1) : 0;
-    // Right after the letters of the delete before, in the same life (a
-    // delete over letters that others split): one delete for them all.
-    const last =
-      ordered.length > from ? ordered[ordered.length - 1] : undefined;
-    if (
-      last?.[0] === 8 &&
-      last[3] === run.life &&
-      follows(last[2] || last[1], start)
-    )
-      ordered[ordered.length - 1] = [8, last[1], end || start, run.life];
-    else ordered.push([8, start, end, run.life]);
+    pushDelete(ordered, [8, idOf(doc, run, 0), end, run.life]);
   }
 }
 
@@ -796,10 +739,17 @@ export const buried = new WeakMap<
   Map<string, { text: string; inserts: CrdtInsertLetters[] }>
 >();
 
-/** Whether letter (or stamp) `a` is newer than `b`. */
-function isNewer(doc: Doc, a: Letter, b: Letter) {
+/**
+ * Whether letter or stamp `a` is newer than `b`: by clock, then session, then
+ * its place in its edit.
+ */
+export function isNewer(
+  doc: Doc,
+  a: Letter & { q?: number },
+  b: Letter & { q?: number },
+) {
   if (a.c !== b.c) return a.c > b.c;
-  if (a.s === b.s) return false;
+  if (a.s === b.s) return (a.q ?? 0) > (b.q ?? 0);
   const ids = doc["_crdt"]!.ids;
   return ids.session(a.s) > ids.session(b.s);
 }
@@ -829,8 +779,7 @@ function insertMissing(
   s: number,
   c: number,
 ) {
-  const [, , text, , , , life] = operation;
-  const restores = isRestore(operation);
+  const [, , text, life, where] = operation;
   const end = c + text.length;
   let at = c;
   let run: Run | undefined = here;
@@ -839,22 +788,16 @@ function insertMissing(
     if (from > at) {
       const left = at > c ? letterId(doc, { s, c: at - 1 }) : undefined;
       const place: CrdtInsertLetters = left
-        ? [7, "", "", 0, left, 0, life]
+        ? [7, "", "", life, left, false]
         : operation;
       insertAt(doc, place, text.slice(at - c, from - c), s, at);
     }
     if (!run || from === end) return;
     const to = Math.min(end, run.c + sizeOf(run));
     // An undo made here restores the letters from the life that they have now.
-    // An abort, in the life they had: no one saw them deleted here.
-    const isBack = restores && !doc["_crdt"]!.isRemote;
-    const isAbort = restores && doc["_crdt"]!.isAborting;
-    const given = isAbort
-      ? run.life
-      : isBack
-        ? run.life + Math.min(run.gone, 1)
-        : life;
-    if (given > run.life || (isAbort && run.gone > 0))
+    const isBack = where === 0 && !doc["_crdt"]!.isRemote;
+    const given = isBack ? run.life + Math.min(run.gone, 1) : life;
+    if (given > run.life)
       revive(run, from, to, text.slice(from - c, to - c), given);
     at = to;
     run = at < end ? letters.from(s, at) : undefined;
@@ -864,21 +807,16 @@ function insertMissing(
 /** Puts new letters where `operation` says, if what it names is here. */
 function insertAt(
   doc: Doc,
-  [, , , parent, prev, next, life]: CrdtInsertLetters,
+  [, , , life, place, isBefore]: CrdtInsertLetters,
   text: string,
   s: number,
   c: number,
 ) {
-  // After `prev`, or else before `next`.
-  const from = prev || next;
-  const letter = from === 0 ? undefined : find(doc, from);
-  const isBefore = prev === 0;
+  const letter = typeof place === "string" ? find(doc, place) : undefined;
   const run = letter && headOrTail(letter, isBefore);
-  let state: TextState | undefined;
-  if (run) state = run.owner;
   // It names no letter: at the start of its text, if it names it.
-  else if (parent === 0) return;
-  else state = textIn(doc, parent);
+  const state =
+    run?.owner ?? (typeof place === "object" ? textIn(doc, place) : undefined);
   if (!state) return;
   const left = leftFor(doc, state, run, isBefore, typedRank({ s, c }));
   const origin = {
@@ -921,15 +859,15 @@ function revive(
 ) {
   const run = partOf(whole, from, to);
   const state = run.owner;
+  keep(run);
   run.life = life;
   if (!run.gone) return;
   const start = idOf(state.node.doc, run, 0);
-  recordInsert(state, startOf(state, run), [7, start, text, 0, 0, 0, life]);
+  recordInsert(state, startOf(state, run), [7, start, text, life, 0, false]);
   run.text = text;
   run.gone = 0;
   state.tree.resize(run, text.length);
-  state.at = undefined;
-  state.cached = undefined;
+  state.at = state.cached = undefined;
 }
 
 // ## Links: letters that move without a log
@@ -959,27 +897,22 @@ function revive(
 // move made here writes the cut down as a repair: the piece would jump if the
 // circle went away.
 
-/** A stamp of a link: `seq` is the index of its row in its move. */
-type Stamp = { s: number; c: number; seq: number };
+/**
+ * Which of two edits is newer: the clock of its tick, its session, and `q`,
+ * the place of a change in its edit.
+ */
+export type Stamp = { s: number; c: number; q: number };
+
+/** What a link has of its move (see `Link`). */
+type Move = Pick<Link, "real" | "pin" | "seq">;
 
 /** What says where a letter goes among the ones at the same place. */
 type Rank = { slot: Letter; stamp: Stamp; low: boolean };
 
 /** The stamp of a link: of its repair if it has one, as that came later. */
-const stampOf = ({ real, pin, seq }: Link): Stamp => ({
-  ...(pin ?? real)!,
-  seq,
-});
-
-/**
- * Whether stamp `a` is newer than `b`: by the clock of their move, then their
- * session, then their row.
- */
-function isNewerStamp(doc: Doc, a: Stamp, b: Stamp) {
-  const [at, bt] = [a.c - a.seq, b.c - b.seq];
-  if (at !== bt) return at > bt;
-  if (a.s !== b.s) return isNewer(doc, { s: a.s, c: 0 }, { s: b.s, c: 0 });
-  return a.seq > b.seq;
+function stampOf({ real, pin, seq }: Move): Stamp {
+  const { s, c } = (pin ?? real)!;
+  return { s, c: c - seq, q: seq };
 }
 
 /** The rank of `run`: its link's, or else its letter's, as typed. */
@@ -993,16 +926,15 @@ function rankOf(run: Run): Rank {
 /** The rank of letters typed with the id of `letter`. */
 const typedRank = ({ s, c }: Letter): Rank => ({
   slot: { s, c },
-  stamp: { s, c, seq: 0 },
+  stamp: { s, c, q: 0 },
   low: false,
 });
 
 /** Whether `a` goes before `b`, both hanging from the same letter. */
 function goesFirst(doc: Doc, a: Rank, b: Rank) {
   if (a.low !== b.low) return b.low;
-  if (a.slot.c !== b.slot.c || a.slot.s !== b.slot.s)
-    return isNewer(doc, a.slot, b.slot);
-  return isNewerStamp(doc, a.stamp, b.stamp);
+  if (!sameLetter(a.slot, b.slot)) return isNewer(doc, a.slot, b.slot);
+  return isNewer(doc, a.stamp, b.stamp);
 }
 
 /**
@@ -1080,6 +1012,16 @@ function lastOfPiece(doc: Doc, run: Run) {
 }
 
 /**
+ * The run right after `left` (the first of `tree` without it), or the one that
+ * it goes before.
+ */
+function topAfter(doc: Doc, tree: TextTree<Run>, left: Run | undefined) {
+  let next = left ? runAfter(tree, left) : firstRun(tree);
+  while (next && isBefore(next)) next = parentOf(doc, next)!;
+  return next;
+}
+
+/**
  * The run that letters of `rank` go after if they hang from `parent` (from
  * the start of `state` without it), or first if undefined.
  */
@@ -1097,10 +1039,8 @@ function leftFor(
     return runBefore(tree, next ? firstOfPiece(next) : parent);
   }
   for (let left = parent; ; ) {
-    let next = left ? runAfter(tree, left) : firstRun(tree);
-    if (!next) return left;
-    while (isBefore(next)) next = parentOf(doc, next)!;
-    if (!isAfter(next, parent) || goesFirst(doc, rank, rankOf(next)))
+    const next = topAfter(doc, tree, left);
+    if (!next || !isAfter(next, parent) || goesFirst(doc, rank, rankOf(next)))
       return left;
     left = lastOfPiece(doc, next);
   }
@@ -1108,81 +1048,71 @@ function leftFor(
 
 /** `run` goes before the first letter of `parent`. */
 function addBefore(doc: Doc, parent: Run, run: Run) {
-  const befores = (parent.befores ??= []);
+  const befores = [...(parent.befores ?? [])];
   const rank = rankOf(run);
   const at = befores.findIndex((other) => goesFirst(doc, rank, rankOf(other)));
   befores.splice(at < 0 ? befores.length : at, 0, run);
+  keep(parent);
+  parent.befores = befores;
+  keep(run);
   run.target = parent;
 }
 
-/** The runs whose first letter was moved, and the ones whose link is cut. */
-export class TextLinks {
-  readonly linked = new Set<Run>();
-  cuts = new Set<Run>();
+/** The runs of the piece of `run`, in the order of the text. */
+function pieceOf(doc: Doc, run: Run) {
+  const runs: Run[] = [];
+  const last = lastOfPiece(doc, run);
+  for (let at = firstOfPiece(run); ; at = runAfter(run.owner.tree, at)!) {
+    runs.push(at);
+    if (at === last) return runs;
+  }
 }
 
-export const textLinksOf = (doc: Doc) =>
-  (doc["_crdt"]!.textLinks ??= new TextLinks());
-
 /** Takes the piece of `run` out of its text. */
-export function pull(doc: Doc, run: Run) {
+function pull(doc: Doc, run: Run) {
   const state = run.owner;
   if (isBefore(run)) {
-    const befores = parentOf(doc, run)!.befores!;
-    befores.splice(befores.indexOf(run), 1);
+    const parent = parentOf(doc, run)!;
+    keep(parent);
+    parent.befores = parent.befores!.filter((other) => other !== run);
   }
+  keep(run);
   run.target = undefined;
-  const runs: Run[] = [];
-  const first = firstOfPiece(run);
-  const last = lastOfPiece(doc, run);
-  const index = startOf(state, first);
-  for (let at = first; ; at = runAfter(state.tree, at)!) {
-    runs.push(at);
-    if (at === last) break;
-  }
+  const runs = pieceOf(doc, run);
+  const index = startOf(state, runs[0]!);
   let text = "";
-  for (const at of runs) {
-    state.tree.remove(at);
-    text += at.text;
+  // From the last one: the one before it, which `removeRun` looks for, is
+  // then right there, and not past the leaves that this empties.
+  for (const at of [...runs].reverse()) {
+    removeRun(at);
+    text = at.text + text;
   }
   changed(state, [index, text, ""]);
   return runs;
 }
 
 /**
- * Puts `runs`, the piece of `run`, where its link says, or at the start of
- * `into` if it hangs from there with no link.
+ * Puts `runs`, the piece of `run`, where its link says.
  */
-export function put(doc: Doc, run: Run, runs: Run[], into?: TextState) {
+function put(doc: Doc, run: Run, runs: Run[]) {
   // Cut there: while the link was cut, marks could be joined over it.
   const to = parentOf(doc, run);
   const parent =
     to && headOrTail({ run: to, offset: run.pc - to.c }, run.before);
   // Else the text its move names: there (see `movePart`), or hidden.
-  const state = parent ? parent.owner : (into ?? textIn(doc, run.link!.text)!);
-  let left = leftFor(doc, state, parent, run.before, rankOf(run));
+  const state = parent ? parent.owner : textIn(doc, run.link!.text)!;
+  const left = leftFor(doc, state, parent, run.before, rankOf(run));
   if (parent && run.before) addBefore(doc, parent, run);
   const index = left ? endOf(state, left) : 0;
-  let text = "";
-  for (const at of runs) {
-    at.owner = state;
-    state.tree.insert(left, at);
-    text += at.text;
-    left = at;
-  }
+  const text = insertRuns(state, left, runs);
   changed(state, [index, "", text]);
 }
 
 /** Keeps `runs`, the piece of `run`, until its place is known. */
-export function setAside(run: Run, runs: readonly Run[]) {
+function setAside(run: Run, runs: Run[]) {
   const state = new TextState(run.owner.node, run.owner.key, [], "");
   state.isOut = true;
-  let left: Run | undefined;
-  for (const at of runs) {
-    at.owner = state;
-    state.tree.insert(left, at);
-    left = at;
-  }
+  insertRuns(state, undefined, runs);
 }
 
 /**
@@ -1216,45 +1146,19 @@ export function circleCuts<T>(
  * hangs from the letter before it, as typed (see `Link`), and a circle has
  * one with a slot at least.
  */
-const circlesOf = (doc: Doc, linked: ReadonlySet<Run>) =>
+const circlesOf = (doc: Doc, starts: ReadonlySet<Run>) =>
   circleCuts(
-    linked,
+    starts,
     (run) => linkedTo(doc, run),
     (circle) =>
       circle
         .filter((run) => run.link?.slot !== undefined)
         .reduce((newest, run) =>
-          isNewerStamp(doc, stampOf(run.link!), stampOf(newest.link!))
+          isNewer(doc, stampOf(run.link!), stampOf(newest.link!))
             ? run
             : newest,
         ),
   );
-
-/**
- * Writes ids as their session and clock, each clock from the one before if
- * it is of the same session (see `readClocks`). Returns the clock to write.
- */
-export function writeClocks() {
-  let lastS = 0;
-  let lastC = 0;
-  return (s: number, c: number) => {
-    const written = s === lastS ? c - lastC : c;
-    lastS = s;
-    lastC = c;
-    return written;
-  };
-}
-
-/** Reads what `writeClocks` wrote: returns the clock of each id. */
-export function readClocks() {
-  let lastS = 0;
-  let lastC = 0;
-  return (s: number, written: number) => {
-    lastC = s === lastS ? lastC + written : written;
-    lastS = s;
-    return lastC;
-  };
-}
 
 /**
  * Hangs the piece of `run` from where `link` says. Only its piece moves,
@@ -1268,51 +1172,46 @@ function connect(
   before: boolean,
   isRest = false,
 ) {
-  const links = textLinksOf(doc);
-  const set = (own: Link | undefined) => {
-    run.link = own;
-    run.ps = parent ? parent.s : -1;
-    run.pc = parent ? parent.c : -1;
-    run.before = before;
-    if (own) links.linked.add(run);
-    else links.linked.delete(run);
-  };
   const to = parent && lettersOf(doc).find(parent.s, parent.c);
   const runs = pull(doc, run);
-  const isCircle = to !== undefined && runs.includes(to);
+  const cut =
+    doc["_crdt"]!.cuts.size > 0 || (to !== undefined && runs.includes(to));
+  run.ps = parent ? parent.s : -1;
+  run.pc = parent ? parent.c : -1;
+  run.before = before;
   // Letters that go on after the ones before them keep no link (see
-  // `movePart`): a circle is not cut there (see `circlesOf`).
-  set(isRest ? undefined : link);
-  if (links.cuts.size === 0 && !isCircle) return put(doc, run, runs);
+  // `movePart`): a circle is not cut there (see `circlesOf`). They have it
+  // while they are set aside: it is cut, so what they go after does not take
+  // them with it.
+  setLink(run, isRest && !cut ? undefined : { ...link, cut });
+  if (!cut) return put(doc, run, runs);
   setAside(run, runs);
-  if (!isRest) link.cut = true;
-  recut(doc, new Set([run]));
+  recut(doc, new Set([run]), isRest ? run : undefined);
 }
 
 /**
  * Puts back `pieces`, set aside, with the cuts found again: the pieces cut
- * before and now are set aside too, and go back after them. A piece without
- * a link goes in its text of `into`.
+ * before and now are set aside too, and go back after them. `rest` goes back
+ * without its link (see `connect`).
  */
-export function recut(
-  doc: Doc,
-  pieces: Set<Run>,
-  into?: ReadonlyMap<Run, TextState | undefined>,
-) {
-  const links = textLinksOf(doc);
+function recut(doc: Doc, pieces: Set<Run>, rest?: Run) {
   const aside = (other: Run) => {
     if (pieces.has(other)) return;
     pieces.add(other);
     setAside(other, pull(doc, other));
-    other.link!.cut = true;
+    setLink(other, { ...other.link!, cut: true });
   };
-  links.cuts.forEach(aside);
-  links.cuts = circlesOf(doc, links.linked);
-  links.cuts.forEach(aside);
+  [...doc["_crdt"]!.cuts].forEach(aside);
+  // A new circle goes through a link that changed.
+  const now = circlesOf(doc, pieces);
+  now.forEach(aside);
   for (const piece of pieces) {
     const runs = pull(doc, piece);
-    if (piece.link) piece.link.cut = links.cuts.has(piece);
-    put(doc, piece, runs, into?.get(piece));
+    setLink(
+      piece,
+      piece === rest ? undefined : { ...piece.link!, cut: now.has(piece) },
+    );
+    put(doc, piece, runs);
   }
 }
 
@@ -1338,12 +1237,7 @@ function linksOf(
 ): CrdtMoveLetters {
   const { doc } = source.node;
   const { tree } = source;
-  const letterBefore = (text: TextState, place: number): Letter | undefined => {
-    if (place === 0) return undefined;
-    const run = seek(text, place - 1);
-    return { s: run.s, c: run.c + place - 1 - text.before };
-  };
-  const target = letterBefore(state, at);
+  const target = at > 0 ? letterAt(state, at - 1) : 0;
   const isWhole = index === 0 && length === source.length;
   // To the last letter, with the marks after it.
   const toEnd = index + length === source.length;
@@ -1385,57 +1279,54 @@ function linksOf(
     stay.push(run);
     next = runAfter(tree, lastOfPiece(doc, run));
   }
-  const old = hole && { s: hole.s, c: hole.c + sizeOf(hole) - 1 };
+  const old = hole ? idOf(doc, hole, sizeOf(hole) - 1) : 0;
   // They take the place among the others of the last top, if it is there.
   const top = tops[tops.length - 1]!;
   const place = rankOf(top);
   let inherits = stay.length > 0 && isAfter(top, hole);
   if (inherits)
     for (let left = hole; ; ) {
-      let next = left ? runAfter(tree, left) : firstRun(tree);
-      if (!next) break;
-      while (isBefore(next)) next = parentOf(doc, next)!;
-      if (!isAfter(next, hole)) break;
+      const next = topAfter(doc, tree, left);
+      if (!next || !isAfter(next, hole)) break;
       const { slot } = rankOf(next);
-      if (next !== top && slot.c === place.slot.c && slot.s === place.slot.s)
-        inherits = false;
+      if (next !== top && sameLetter(slot, place.slot)) inherits = false;
       if (isNewer(doc, place.slot, slot)) break;
       left = lastOfPiece(doc, next);
     }
   // At the end of a text, after what others type there at the same time.
   const size = state.length - (state === source ? length : 0);
-  let low = targetIndex === size && target !== undefined;
-  if (low) {
+  let low = targetIndex === size;
+  if (!target) low = false;
+  else if (low) {
     // The letters after the target are not moved ones: a move to the same
     // place moves nothing.
-    const letter = find(doc, letterId(doc, target!))!;
+    const letter = find(doc, target)!;
     const parent = headOrTail(letter, false);
-    let next = runAfter(state.tree, parent);
-    while (next && isBefore(next)) next = parentOf(doc, next)!;
+    const next = topAfter(doc, state.tree, parent);
     if (next && isAfter(next, parent)) low = rankOf(next).low;
   }
-  const idOfLetter = (letter: Letter | undefined) =>
-    letter ? letterId(doc, letter) : 0;
+  const link = (
+    run: Run,
+    length: number,
+    text: TextState,
+    parent: string | 0,
+  ) => ({ text: textRef(text), letter: letterId(doc, run), length, parent });
   const links: LetterLink[] = [];
-  for (const run of stay.reverse())
+  for (const run of stay.reverse()) {
+    const real = run.link?.real;
     links.push({
-      text: textRef(source),
       // Only the letter that hung from one that moves: what hangs from it
       // stays with it.
-      letter: letterId(doc, run),
-      length: 1,
-      parent: idOfLetter(old),
+      ...link(run, 1, source, old),
       before: false,
       low: inherits && place.low,
       slot: inherits ? letterId(doc, place.slot) : 0,
-      real: idOfLetter(run.link?.real),
+      real: real ? letterId(doc, real) : 0,
     });
+  }
   for (const run of tops.reverse())
     links.push({
-      text: textRef(state),
-      letter: letterId(doc, run),
-      length: sizeOf(run),
-      parent: idOfLetter(target),
+      ...link(run, sizeOf(run), state, target),
       before: false,
       low,
       slot: 0,
@@ -1470,22 +1361,13 @@ const linkOf = (
 });
 
 /** Applies a move of letters (see `CrdtMoveLetters`). */
-export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
-  if (doc["_crdt"]!.isAborting) return restorePlaces(doc, operation);
+function applyMove(doc: Doc, operation: CrdtMoveLetters) {
   const ids = doc["_crdt"]!.ids;
   const isNew = operation[2] === "";
-  // A link of others that leaves out its length goes up to the letter of
-  // the link before it (see `gapOf`).
-  const rows = !isNew
-    ? operation[1].map((row, i) => {
-        const previous = operation[1][i - 1];
-        const gap = previous && gapOf(row.letter, previous.letter);
-        return row.length === 0 && gap ? { ...row, length: gap } : row;
-      })
-    : [...operation[1]];
+  const rows = [...operation[1]];
   if (isNew)
     // What is cut now stays so, also when the circle goes away.
-    for (const run of textLinksOf(doc).cuts)
+    for (const run of doc["_crdt"]!.cuts)
       if (!rows.some(({ letter }) => letter === letterId(doc, run)))
         rows.push(linkOf(doc, run, true, 1));
   const letterOf = (id: string): Letter => ({
@@ -1500,23 +1382,9 @@ export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
     if (text[0] !== 0 && (s !== session || c < doc["_crdt"]!.txMade))
       (doc["_crdt"]!.oldLettersInto ??= new Set()).add(text[0]);
   }
-  // A move right after another one of the same edit goes on with it: an
-  // edit has one clock, and wins or loses as a whole (see "Links").
-  const ordered = doc["_operations"][0];
-  const before = ordered[ordered.length - 1];
-  const goesOn =
-    isNew &&
-    before?.[0] === 9 &&
-    before[2] !== "" &&
-    ids.split(before[2]) === ids["_index"] &&
-    ids.splitClock + before[1].length === ids["_made"];
-  const base = goesOn ? before[1].length : 0;
-  const first = !isNew
-    ? letterOf(operation[2])
-    : goesOn
-      ? letterOf(before[2])
-      : { s: ids["_index"], c: ids.take(rows.length) };
-  if (goesOn) ids.take(rows.length);
+  const first = isNew
+    ? { s: ids["_index"], c: ids.take(rows.length) }
+    : letterOf(operation[2]);
   if (!isNew) {
     const last = { s: first.s, c: first.c + rows.length - 1 };
     if (ids.collides(letterId(doc, last))) ids.renew();
@@ -1525,35 +1393,29 @@ export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
   const applied: LetterLink[] = [];
   let inverse: LetterLink[] = [];
   const ties = isNew ? tiesOf(doc, rows) : [];
-  /** The runs that `keepMove` gave a link. */
-  const kept: Run[] = [];
+
   rows.forEach((row, i) => {
     const isRepair = row.real !== undefined;
-    // Its first letter is here: no one drops a letter that others can name
-    // (see `isDeletedNew`).
+    // Its letters are here: the batch waited for them (see `missingOf`), and
+    // no one drops a letter that others can name (see `isDeletedNew`).
     const head = find(doc, row.letter)!;
-    // It counts its letters: another person can move the ones after them at
-    // the same time.
-    const count = row.length;
+
     // The tick of its edit, as nodes and values have it: an edit wins or
     // loses as a whole (see `nodes.ts`). `seq` is its clock in the edit.
-    const c = first.c + base + i;
+    const c = first.c + i;
     const seq = c - doc["_crdt"]!.txMade;
-    const stamp = { s: first.s, c, seq };
+    const own = { s: first.s, c };
     const real = !isRepair
-      ? { s: stamp.s, c: stamp.c }
+      ? own
       : isNew
         ? headOrTail(head, true).link?.real
         : row.real
           ? letterOf(row.real)
           : undefined;
     applied.push(
-      isRepair
-        ? { ...row, real: real ? letterId(doc, real) : 0 }
-        : { ...row, length: count },
+      isRepair ? { ...row, real: real ? letterId(doc, real) : 0 } : row,
     );
-    row = { ...row, length: count };
-    const pin = isRepair ? { s: stamp.s, c: stamp.c } : undefined;
+    const pin = isRepair ? own : undefined;
     // The letter after the ones that it names, if the last move that named
     // it named these too (see `keepMove`).
     const next = plus(row.letter, row.length);
@@ -1564,9 +1426,7 @@ export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
     // before it, as they were.
     for (let k = 0; k < row.length; ) {
       const id = k === 0 ? row.letter : plus(row.letter, k);
-      // A letter that a repair names can be gone here.
-      const letter = k === 0 && !isRepair ? head : find(doc, id);
-      if (!letter) return;
+      const letter = k === 0 && !isRepair ? head : find(doc, id)!;
       const run = headOrTail(letter, true);
       // The letters of the run that the last move of its first one did not
       // name are a part of their own: the move can win on them and not on it
@@ -1594,7 +1454,7 @@ export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
         doc,
         run,
         part,
-        { stamp, real, pin },
+        { real, pin, seq },
         letterOf,
         part !== row,
         isTaken,
@@ -1602,17 +1462,12 @@ export function applyMove(doc: Doc, operation: CrdtMoveLetters) {
       isTaken = back !== false;
       if (typeof back === "object") inverse.push(back);
     }
-    if (last && !lastMoveOfLetter(doc, next))
-      kept.push(keepMove(doc, next, last));
+    if (last && !lastMoveOfLetter(doc, next)) keepMove(doc, next, last);
   });
-  if (goesOn) before[1].push(...applied);
-  // An inverse can have no links, only what `keepMove` keeps.
-  else if (applied.length > 0) ordered.push([9, applied, letterId(doc, first)]);
-  if (inverse.length === 0 && kept.length === 0) return;
+  doc["_operations"][0].push([9, applied, letterId(doc, first)]);
+  if (inverse.length === 0) return;
   for (const tie of ties) inverse = withTie(inverse, tie);
-  const back: CrdtMoveLetters = [9, inverse, ""];
-  if (kept.length > 0) keptBy.set(back, kept);
-  doc["_inverseOperations"][0].push(back);
+  doc["_inverseOperations"][0].push([9, inverse, ""]);
 }
 
 /**
@@ -1682,18 +1537,14 @@ function movePart(
   doc: Doc,
   run: Run,
   row: LetterLink,
-  {
-    stamp,
-    real,
-    pin,
-  }: Record<"stamp", Stamp> & Record<"real" | "pin", Letter | undefined>,
+  move: Move,
   letterOf: (id: string) => Letter,
   isPart: boolean,
   isAfterTaken: boolean,
 ): LetterLink | boolean {
   // The newest link wins: the same one again changes nothing.
   const current = lastLinkOf(doc, run);
-  if (current && !isNewerStamp(doc, stamp, stampOf(current))) return false;
+  if (current && !isNewer(doc, stampOf(move), stampOf(current))) return false;
   const parent = row.parent === 0 ? undefined : letterOf(row.parent);
   const at = parent && lettersOf(doc).find(parent.s, parent.c);
   if (at) headOrTail({ run: at, offset: parent.c - at.c }, row.before);
@@ -1705,7 +1556,7 @@ function movePart(
   const back = linkOf(
     doc,
     run,
-    pin !== undefined,
+    move.pin !== undefined,
     Math.min(sizeOf(run), row.length),
   );
   // A part that is not the first of its row is as typed, as where the move
@@ -1718,11 +1569,9 @@ function movePart(
       ? undefined
       : row.slot !== 0
         ? letterOf(row.slot)
-        : { s: stamp.s, c: stamp.c },
+        : (move.pin ?? move.real),
     low: row.low,
-    real,
-    pin,
-    seq: stamp.seq,
+    ...move,
     text: row.text,
     cut: false,
     length: row.length,
@@ -1732,9 +1581,6 @@ function movePart(
   // names them too (see `lastLinkOf`), is theirs. So they are as where no
   // other link was.
   const isRest = isTyped && isAfterTaken;
-  const { ps, pc, before } = run;
-  const text = textRef(run.owner);
-  placeOf.set(back, { link: run.link, ps, pc, before, text });
   connect(doc, run, link, parent, row.before, isRest);
   const to = run.owner;
   addMovedInto(to.node, from.node);
@@ -1743,12 +1589,7 @@ function movePart(
   if (!isFromNew) return back;
   // New letters that move to a text that was there are as inserted there.
   if (isAllNew(to.node)) return true;
-  const runs: Run[] = [];
-  const last = lastOfPiece(doc, run);
-  for (let at = firstOfPiece(run); ; at = runAfter(to.tree, at)!) {
-    if (isThere(at)) runs.push(at);
-    if (at === last) break;
-  }
+  const runs = pieceOf(doc, run).filter(isThere);
   pushDeletes(doc, runs, doc["_inverseOperations"][0]);
   return true;
 }
@@ -1798,18 +1639,11 @@ function deleteIds(
     if (!run || run.c > last) return;
     const from = Math.max(at, run.c);
     at = Math.min(last + 1, run.c + sizeOf(run));
-    const { isRemote, isAborting } = doc["_crdt"]!;
-    // Letters in their first life that an abort deletes: its transaction
-    // made them (an undo gives the next life to the ones it puts back).
-    if (isAborting && life === 0) {
-      drop(partOf(run, from, at));
-      continue;
-    }
-    // An abort takes back the life that its transaction gave. An undo made
-    // here ends the life that they have now.
-    const ended = isAborting ? life - 1 : isRemote ? life : run.life;
-    if (ended < run.life && !isAborting) continue;
+    // An undo made here ends the life that they have now.
+    const ended = doc["_crdt"]!.isRemote ? life : run.life;
+    if (ended < run.life) continue;
     const part = ended === run.life ? run : partOf(run, from, at);
+    keep(part);
     part.life = ended;
     if (!part.gone)
       deleteLetters(
@@ -1854,14 +1688,14 @@ export const crdtTexts: TextEngine = {
     // `stateOf`); one being inserted is not in it yet.
     const { doc } = node;
     const isLoaded = isAttached(node);
-    const hidden = isLoaded ? undefined : doc["_crdt"]!.hiddenTexts;
+    const { hiddenTexts } = doc["_crdt"]!;
     // The index is made now if one of these can need it (see `show`): the
     // nodes of this insert are not in the document yet, for it to find them.
-    if (hidden && hidden.size > 0) lettersOf(doc);
+    if (!isLoaded && hiddenTexts.size > 0) lettersOf(doc);
     const letters = isLoaded ? undefined : doc["_crdt"]!.letters;
     for (const key of keys) {
       const name = hiddenKey(node.id, key);
-      const back = hidden?.get(name);
+      const back = isLoaded ? undefined : hiddenTexts.get(name);
       if (back) {
         show(node, key, back);
         continue;
@@ -1888,8 +1722,9 @@ export const crdtTexts: TextEngine = {
       const state = stateOf(node, key);
       // The deleted node keeps its text, as a string.
       const text = textOf(state);
-      node["_values"]()[key] = text;
       state.isOut = true;
+      record(state, () => (state.isOut = false));
+      setText(state, node, text);
       const inserts = hide(state, text);
       restores.set(key, { text, inserts });
       // Not of a node that the edit made: no undo brings it back.
@@ -1915,7 +1750,7 @@ export const crdtTexts: TextEngine = {
    * writes its values (the root's, then each node's in preorder, by key),
    * the runs of its letters, as Loro stores a text: its string and its id
    * runs. The runs are written in the three columns of the id runs of nodes
-   * (`writeIdColumns`, `IdsWriter`): each run's session minus the previous
+   * (`writeIdColumns`, `idsWriter`): each run's session minus the previous
    * run's (0 before the first run), its first clock minus the clock that
    * follows the last letter written of its session (0 before any), and its
    * length, `0` in the last run of a text: the rest of its string. A mark
@@ -1935,6 +1770,7 @@ export const crdtTexts: TextEngine = {
    * so the column is `"-32-,15,F311"`.
    */
   lettersWriter: (sessionIndex) => {
+    const writeName = nameWriter(sessionIndex);
     const runs: number[] = [];
     const nextClocks: number[] = [];
     let lastSession = 0;
@@ -1958,11 +1794,6 @@ export const crdtTexts: TextEngine = {
       const at = runs.length / 3;
       const isOwnText = !link || sameRef(link.text, textRef(run.owner));
       if (!isOwnText) texts.push(link.text);
-      const session = (letter: Letter | undefined) =>
-        letter && letter.s >= 0 ? sessionIndex(letter.s) + 1 : 0;
-      const clock = (letter: Letter | undefined) =>
-        letter && letter.s >= 0 ? letter.c - run.c : 0;
-      const parent = { s: run.ps, c: run.pc };
       const slot = link?.slot;
       // Its own place, its clock (see `movePart`): written as a flag.
       const own = link?.real;
@@ -1976,16 +1807,15 @@ export const crdtTexts: TextEngine = {
           (link?.cut ? 16 : 0) +
           (isOwnSlot ? 32 : 0) +
           (link ? link.seq * 64 : 0),
-        session(parent),
-        clock(parent),
-        session(link?.real),
-        clock(link?.real),
-        session(link?.pin),
-        clock(link?.pin),
-        isOwnSlot ? 0 : session(slot),
-        isOwnSlot ? 0 : clock(slot),
+        link?.length ?? 0,
       );
-      rows.push(link ? link.length : 0);
+      for (const letter of [
+        { s: run.ps, c: run.pc },
+        link?.real,
+        link?.pin,
+        isOwnSlot ? undefined : slot,
+      ])
+        writeName(rows, letter, run.c);
       lastRow = at;
     };
     const writeText = (state: TextState) => {
@@ -2040,42 +1870,30 @@ export const crdtTexts: TextEngine = {
         value instanceof TextState && firstRun(value.tree) !== undefined,
       links: () => {
         const parts: StoredLinks = [
-          rows.length > 0 ? writeColumns(rows, LINK_COLUMNS + 1) : "",
+          writeRows(rows, LINK_COLUMNS),
+          texts,
+          writeRows(lives, 2),
+          writeRows(hidden, 3),
+          hiddenKeys,
+          hiddenTexts,
         ];
-        if (texts.length + lives.length + hidden.length > 0) parts.push(texts);
-        if (lives.length + hidden.length > 0)
-          parts.push(lives.length > 0 ? writeColumns(lives, 2) : "");
-        if (hidden.length > 0) {
-          const columns = writeColumns(hidden, 3);
-          parts.push(
-            hiddenTexts.length > 0
-              ? [columns, hiddenKeys, hiddenTexts]
-              : [columns, hiddenKeys],
-          );
-        }
-        return parts.length === 1 && parts[0] === "" ? undefined : parts;
+        trim(parts);
+        return parts.length > 0 ? parts : undefined;
       },
       hidden(doc) {
-        // By id, then key: replicas that got the same edits in other orders
-        // save the same.
-        const ids = doc["_crdt"]!.ids;
-        const states = [...doc["_crdt"]!.hiddenTexts!.values()]
+        // By id, then key.
+        const states = [...doc["_crdt"]!.hiddenTexts.values()]
           .filter((state) => firstRun(state.tree))
-          .map((state) => {
-            const s = ids.split(state.node.id);
-            const c = ids.splitClock;
-            const clock = String(c).padStart(16, "0");
-            const order = `${ids.session(s)} ${clock} ${state.key}`;
-            return { state, s, c, order };
-          })
-          .sort((a, b) => (a.order < b.order ? -1 : 1));
-        const clockOf = writeClocks();
-        for (const { state, s: own, c } of states) {
-          const s = sessionIndex(own) + 1;
+          .sort((a, b) => (a.key < b.key ? -1 : 1));
+        let last = 0;
+        for (const own of byId(doc, states, (state) => state.node.id)) {
+          const { item: state, c } = own;
           let index = hiddenKeys.indexOf(state.key);
           if (index < 0) index = hiddenKeys.push(state.key) - 1;
           const text = textOf(state);
-          hidden.push(s, clockOf(s, c), 2 * index + (text ? 1 : 0));
+          writeName(hidden, own, last);
+          last = c;
+          hidden.push(2 * index + (text ? 1 : 0));
           if (text) hiddenTexts.push(text);
           writeText(state);
         }
@@ -2085,36 +1903,21 @@ export const crdtTexts: TextEngine = {
   },
 
   lettersReader: (column, sessions, stored) => {
-    const list: unknown[] = Array.isArray(stored) ? stored : [];
-    const links =
-      list[0] === undefined || list[0] === ""
-        ? []
-        : readColumns(list[0], LINK_COLUMNS + 1, MAX_STORED_NODES);
-    if (!links) throw invalidLetters("its links are not valid");
-    const refs: unknown[] = Array.isArray(list[1]) ? list[1] : [];
-    // An empty text: no lives, before the hidden texts.
-    const livesText = list[2] === undefined || list[2] === "" ? "," : list[2];
-    const lives = readColumns(livesText, 2, MAX_STORED_NODES);
-    const hidden = list[3];
-    if (!lives) throw invalidLetters("its links are not valid");
-    let lifeRow = 0;
-    let lifeRun = lives[0]![0] ?? -1;
+    const parts = listOf(stored);
+    const links = readRows(parts[0], LINK_COLUMNS);
+    const lives = readRows(parts[2], 2);
+    // The next row of each, and the run it is of, if any.
     let row = 0;
-    let rowRun = links[0]?.[0] ?? -1;
+    let rowRun = links[0]![0];
+    let lifeRow = 0;
+    let lifeRun = lives[0]![0];
     let ref = 0;
     const befores: Run[] = [];
     /** The runs of each text with runs in `befores`. */
     const runsOf = new Map<TextState, Run[]>();
-    const linked: Run[] = [];
-    // Each run has a letter at least, and a stored document no more runs
-    // than nodes: a few characters cannot ask for more than memory holds.
-    const columns =
-      // An empty column ("") is as if it were not there.
-      column === undefined || column === ""
-        ? { sessions: [], clocks: [], lengths: [] }
-        : readIdColumns(column, MAX_STORED_NODES);
-    if (!columns) throw invalidLetters("its letters are not valid");
-    const { sessions: sessionSteps, clocks, lengths } = columns;
+    // The runs, by column and not by row, for a faster load: the step of its
+    // session, of its clock, and its length.
+    const [steps, skips, lengths] = readRows(column, 3);
     const nextClocks = sessions.map(() => 0);
     let at = 0;
     let session = 0;
@@ -2130,30 +1933,23 @@ export const crdtTexts: TextEngine = {
           before.pc = run.c;
           return false;
         });
-      if (lifeRun === at) {
-        run.life = lives[1]![lifeRow]!;
-        lifeRow++;
-        lifeRun = lifeRow < lives[0]!.length ? at + lives[0]![lifeRow]! : -1;
+      if (at === lifeRun) {
+        run.life = lives[1]![lifeRow++]!;
+        lifeRun = at + (lives[0]![lifeRow] ?? NaN);
       }
       const inferred = parentIn(doc, open, run);
       open.push(run);
-      if (rowRun !== at) {
+      if (at !== rowRun) {
         if (inferred) {
           run.ps = inferred.s;
           run.pc = inferred.c + sizeOf(inferred) - 1;
         }
         return;
       }
-      const value = (column: number) => links[column]![row]!;
-      const letter = (column: number): Letter | undefined => {
-        const index = value(column);
-        if (index === 0) return undefined;
-        const s = sessions[index - 1];
-        if (s === undefined) throw invalidLetters("its links are not valid");
-        return { s, c: run.c + value(column + 1) };
-      };
-      const flags = value(1);
-      const parent = letter(2);
+      const letter = (column: number) =>
+        readName(doc, sessions, links, row, column, run.c);
+      const flags = links[1]![row]!;
+      const parent = letter(3);
       if (parent) {
         run.ps = parent.s;
         run.pc = parent.c;
@@ -2162,14 +1958,15 @@ export const crdtTexts: TextEngine = {
       if (run.before) befores.push(run);
       if (run.before && !parent && (flags & 2) === 0) beforeNext.push(run);
       if ((flags & 2) > 0) {
-        const real = letter(4);
-        const pin = letter(6);
+        const real = letter(5);
+        const pin = letter(7);
         const seq = Math.floor(flags / 64);
-        const slot = (flags & 32) > 0 ? real : letter(8);
-        const text = (flags & 8) > 0 ? refs[ref++] : textRef(run.owner);
-        if (!isTextRef(text) || !(real ?? pin))
-          throw invalidLetters("its links are not valid");
-        run.link = {
+        const slot = (flags & 32) > 0 ? real : letter(9);
+        const text =
+          (flags & 8) > 0 ? listOf(parts[1])[ref++] : textRef(run.owner);
+        must(real ?? pin);
+        if (!isTextRef(text)) throw invalidLinks();
+        setLink(run, {
           slot,
           real,
           pin,
@@ -2177,74 +1974,49 @@ export const crdtTexts: TextEngine = {
           low: (flags & 4) > 0,
           cut: (flags & 16) > 0,
           text,
-          length: value(LINK_COLUMNS),
-        };
-        linked.push(run);
-        // New stamps come after these too.
-        for (const stamp of [real, pin])
-          if (stamp) doc["_crdt"]!.ids.saw(stamp.c + 1);
+          length: links[2]![row]!,
+        });
       }
-      row++;
-      rowRun = row < links[0]!.length ? at + links[0]![row]! : -1;
+      rowRun = at + (links[0]![++row] ?? NaN);
     };
     const read = (node: DocNode, key: string, text: string) => {
-      if (at === lengths.length)
-        throw invalidLetters("it has fewer letter runs than texts");
+      const { ids } = node.doc["_crdt"]!;
       // The runs are read after their owner is made.
       const runs: Run[] = [];
       const open: Run[] = [];
       const state = new TextState(node, key, runs, text);
       const beforesFrom = befores.length;
       for (let start = 0, isLast = false; !isLast; at++) {
-        if (at === lengths.length)
-          throw invalidLetters("it has a letter run that is not valid");
-        session += sessionSteps[at]!;
-        const length = lengths[at]!;
+        session += must(steps![at]);
+        const length = lengths![at]!;
+        const s = must(sessions[session]);
+        const c = nextClocks[session]! + skips![at]!;
         const left = text.length - start;
-        const clock = nextClocks[session]! + clocks[at]!;
         // A mark: a negative length, or a positive one after all the
         // letters, in the mark that ends its text.
-        isLast = length === 0 || (length > 0 && left === 0);
+        const isEnd = length > 0 && left === 0;
+        const isMark = length < 0 || isEnd;
+        isLast = length === 0 || isEnd;
+        const size = Math.abs(length) || left;
+        const end = c + size;
         if (
-          (length < 0 || (isLast && length > 0)) &&
-          session in sessions &&
-          clock >= 0
-        ) {
-          const mark = new Run(sessions[session]!, clock, "", state);
-          mark.gone = Math.abs(length);
-          nextClocks[session] = clock + mark.gone;
-          hang(mark, open);
-          runs.push(mark);
-          continue;
-        }
-        const size = length === 0 ? left : length;
-        if (
-          !(session in sessions) ||
-          size <= 0 ||
-          size > left ||
-          clock < 0 ||
-          clock + size - 1 > MAX_CLOCK
+          size === 0 ||
+          (!isMark && size > left) ||
+          c < 0 ||
+          end - 1 > MAX_CLOCK
         )
-          throw invalidLetters("it has a letter run that is not valid");
-        nextClocks[session] = clock + size;
-        const end = start + size;
-        const run = new Run(
-          sessions[session]!,
-          clock,
-          text.slice(start, end),
-          state,
-        );
+          throw invalidLinks();
+        nextClocks[session] = end;
+        const letters = isMark ? "" : text.slice(start, (start += size));
+        const run = new Run(s, c, letters, state);
+        if (isMark) run.gone = size;
         hang(run, open);
         runs.push(run);
-        start = end;
+        // New letters come after all of these (see `CrdtIds.saw`).
+        ids.saw(end);
       }
-      if (beforeNext.length > 0)
-        throw invalidLetters("its links are not valid");
+      if (beforeNext.length > 0) throw invalidLinks();
       if (befores.length > beforesFrom) runsOf.set(state, runs);
-      // New letters come after all of these (see `NodeIds.saw`).
-      let seen = 0;
-      for (const run of runs) seen = Math.max(seen, run.c + sizeOf(run));
-      node.doc["_crdt"]!.ids.saw(seen);
       return state;
     };
     return {
@@ -2255,47 +2027,26 @@ export const crdtTexts: TextEngine = {
         // Nothing to do here: `finish` reads them.
       },
       finish: (doc) => {
-        const parts: unknown[] = Array.isArray(hidden) ? hidden : [];
-        const [columns, keys = [], texts = []] = parts;
-        const rows =
-          columns === undefined
-            ? [[], [], []]
-            : readColumns(columns, 3, MAX_STORED_NODES);
-        if (!rows || !Array.isArray(keys) || !Array.isArray(texts))
-          throw invalidLetters("its hidden texts are not valid");
-        const ids = doc["_crdt"]!.ids;
-        const clockOf = readClocks();
+        const keys = listOf(parts[4]);
+        const texts = listOf(parts[5]);
         let textAt = 0;
-        for (let i = 0; i < rows[0]!.length; i++) {
-          const s = rows[0]![i]!;
-          const c = clockOf(s, rows[1]![i]!);
-          const code = rows[2]![i]!;
-          const key: unknown = keys[code >> 1];
-          const text: unknown = code & 1 ? texts[textAt++] : "";
-          if (
-            !(s - 1 in sessions) ||
-            typeof key !== "string" ||
-            typeof text !== "string"
-          )
-            throw invalidLetters("its hidden texts are not valid");
-          const id = `${ids.session(sessions[s - 1]!)}.${numberToBase64(c)}`;
+        let last = 0;
+        const hidden = readRows(parts[3], 3);
+        for (let i = 0; i < hidden[0]!.length; i++) {
+          const { s, c } = must(readName(doc, sessions, hidden, i, 0, last));
+          last = c;
+          const code = hidden[2]![i]!;
+          const key = keys[code >> 1];
+          const text = code & 1 ? texts[textAt++] : "";
+          if (typeof key !== "string" || typeof text !== "string")
+            throw invalidLinks();
+          const id = `${doc["_crdt"]!.ids.session(s)}.${numberToBase64(c)}`;
           const node = doc["_storedNode"](id, doc.root.type, -1, 0);
           const state = read(node, key, text);
           state.isOut = true;
-          (doc["_crdt"]!.hiddenTexts ??= new Map()).set(
-            hiddenKey(id, key),
-            state,
-          );
+          doc["_crdt"]!.hiddenTexts.set(hiddenKey(id, key), state);
         }
-        if (at !== lengths.length)
-          throw invalidLetters("it has more letter runs than texts");
-        if (linked.length > 0) {
-          const all = textLinksOf(doc);
-          for (const run of linked) {
-            all.linked.add(run);
-            if (run.link!.cut) all.cuts.add(run);
-          }
-        }
+        if (at !== steps!.length) throw invalidLinks();
         // They are in the order of the texts.
         for (const run of befores) {
           // Most hang from a letter of their own text: without the index of
@@ -2309,7 +2060,7 @@ export const crdtTexts: TextEngine = {
             run.target = parent;
           }
         }
-        return lengths.length > 0;
+        return at > 0;
       },
     };
   },
@@ -2322,7 +2073,10 @@ export const crdtTexts: TextEngine = {
  * last repair and its slot: the index of the session plus 1, `0` for none, and
  * the clock from the one of the run.
  */
-const LINK_COLUMNS = 10;
+const LINK_COLUMNS = 11;
+
+const listOf = (value: unknown): unknown[] =>
+  Array.isArray(value) ? value : [];
 
 /**
  * The runs of `befores` that go before the first letter of `run`, the next
@@ -2339,7 +2093,7 @@ function beforeFound(
   return befores.filter((before) => {
     if (isNewer(doc, run, before.run)) return true;
     if (before.run.ps === run.s && before.run.pc === run.c)
-      rows[before.row + 2] = rows[before.row + 3] = 0;
+      rows[before.row + 3] = rows[before.row + 4] = 0;
     return false;
   });
 }
@@ -2388,22 +2142,24 @@ export function insertRow(doc: Doc, operation: CrdtInsertLetters) {
   insertAt(doc, operation, text, s, c);
 }
 
+/** Applies a row of letters. */
+export function applyLetters(doc: Doc, row: DocOperation) {
+  switch (row[0]) {
+    case 7:
+      return insertRow(doc, row);
+    case 8:
+      return deleteRow(doc, row);
+    case 9:
+      return applyMove(doc, row);
+  }
+}
+
 /** Applies a delete of letters: `life` is the one it ends. */
-export function deleteRow(
-  doc: Doc,
-  start: string,
-  end: string | 0,
-  life: number,
-) {
+function deleteRow(doc: Doc, [, start, end, life]: CrdtDeleteLetters) {
   // The letters of its ids that are there, wherever they are now.
   const ids = doc["_crdt"]!.ids;
   const s = ids.split(start);
   const at = ids.splitClock;
   const last = end === 0 ? at : ids.split(end) === s ? ids.splitClock : -1;
-  rowsFrom = doc["_operations"][0].length;
-  try {
-    deleteIds(doc, s, at, last, life);
-  } finally {
-    rowsFrom = Infinity;
-  }
+  deleteIds(doc, s, at, last, life);
 }

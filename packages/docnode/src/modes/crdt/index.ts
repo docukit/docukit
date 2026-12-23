@@ -7,49 +7,35 @@ import type {
 } from "../../operations.js";
 import type { JsonDoc, TextEngine, TransactionFlags } from "../../types.js";
 import { Mode } from "../mode.js";
-import { NodeIds, numberToBase64 } from "../../idGenerator.js";
+import { NodeIds } from "../../idGenerator.js";
 import {
   addMovedInto,
   copyInsertedToDiff,
   isAllNew,
-  onApplyOperations,
 } from "../../operations.js";
+import { detachRange, withTransaction } from "../../utils.js";
 import {
-  detachRange,
-  equalJson,
-  isObjectEmpty,
-  withTransaction,
-} from "../../utils.js";
-import {
-  NodeLinks,
+  type NodeLinks,
   adopt,
   applyLocal,
   applyReady,
   commit,
-  dropBatch,
-  forgetNew,
   hasLinks,
   insertLeft,
   killRows,
   linkInserted,
   linkMoved,
+  nodeLinks,
   readLinks,
   putBack,
   readyBatch,
   receive,
   rollback,
   rowPlace,
+  sync,
   writeLinks,
 } from "./nodes.js";
-import {
-  applyMove,
-  crdtTexts,
-  deleteRow,
-  insertRow,
-  type Run,
-  type TextLinks,
-  type TextState,
-} from "./text.js";
+import { crdtTexts, type Run, type TextState } from "./text.js";
 import {
   decodeCrdtOperations,
   encodeCrdtOperations,
@@ -57,7 +43,7 @@ import {
   markInverse,
 } from "./wire.js";
 import type { Letters } from "../../text/runs.js";
-import type { CrdtDraft, CrdtOperation } from "./types.js";
+import type { CrdtDraft } from "./types.js";
 
 // `crdt()`: documents that sync without a central order. Every replica
 // applies the batches of the others in any order, also more than once, and
@@ -76,9 +62,7 @@ export class CrdtIds extends NodeIds {
    * of this session come after it.
    */
   saw(clock: number) {
-    if (clock <= this._made) return;
-    this._made = clock;
-    this._clock = numberToBase64(clock);
+    this._made = Math.max(this._made, clock);
   }
 
   /** A new session, whose clocks go on from the ones of the last. */
@@ -86,7 +70,6 @@ export class CrdtIds extends NodeIds {
     const made = this._made;
     super.renew();
     this._made = made;
-    this._clock = numberToBase64(made);
   }
 }
 
@@ -106,7 +89,7 @@ export class CrdtDoc {
   /** The letters of the texts by id, made when needed (see `text.ts`). */
   letters: Letters<Run> | undefined;
   /** The texts of deleted nodes (see `hiddenIn` in `hidden.ts`). */
-  hiddenTexts: Map<string, TextState> | undefined;
+  readonly hiddenTexts = new Map<string, TextState>();
   /** Whether the transaction changed one of `hiddenTexts`. */
   hasHiddenChanges = false;
   /**
@@ -117,24 +100,13 @@ export class CrdtDoc {
   prevValues: StatePatch | undefined;
   /** Whether what is applied now was made by another replica. */
   isRemote = false;
-  /** The links that moves gave to letters (see `text.ts`). */
-  textLinks: TextLinks | undefined;
+  /** The runs whose link is cut. */
+  readonly cuts = new Set<Run>();
   /**
    * The nodes whose texts the edit moved letters older than it into (see
    * `isDeletedNew` in `text.ts`).
    */
   oldLettersInto: Set<string> | undefined;
-  /**
-   * Where the inverse of the last delete of nodes starts: the letters that
-   * its rows of deleted letters put back go there, after the nodes.
-   */
-  buriedAt = 0;
-  /**
-   * Where the inserts that undo the deletes of letters right before go, and
-   * how many rows the transaction had after them (see `putBackDeleted`).
-   */
-  restoresAt = 0;
-  restoresAfter = -1;
   /** The tick of the transaction (see `nodes.ts`). */
   txMade = 0;
   /** How many moves of nodes the transaction made. */
@@ -150,16 +122,13 @@ export class CrdtDoc {
    * of this replica, and takes no tick.
    */
   isLoadOnly = false;
-  /**
-   * What `Doc._recordLoad` recorded: how many rows, and the values of the
-   * nodes it loaded (see `recorded`).
-   */
-  loadRecord: { rows: number; values: StatePatch } | undefined;
+  /** What `Doc._recordLoad` recorded (see `recorded`). */
+  loaded: DocDraft | undefined;
 
   constructor(doc: Doc, ids: CrdtIds) {
     this._doc = doc;
     this.ids = ids;
-    this.links = new NodeLinks(doc);
+    this.links = nodeLinks(doc);
   }
 
   /** An insert right after `target`, or at its start (`isStart`). */
@@ -195,7 +164,6 @@ export class CrdtDoc {
         this._receive(flags, () => applyReady(doc, ready));
       } catch (error) {
         failed ??= { error };
-        dropBatch(doc, ready);
       }
     }
     if (failed) throw failed.error;
@@ -235,8 +203,7 @@ export class CrdtDoc {
     try {
       // The links go back as they were, and so does the tree: only letters
       // and values are left (see `nodes.ts`).
-      onApplyOperations(doc, rollback(doc, inverse));
-      forgetNew(doc);
+      rollback(doc, inverse);
     } finally {
       this.isAborting = false;
     }
@@ -244,13 +211,10 @@ export class CrdtDoc {
 
   /** Clears what the transaction recorded, to start the next one. */
   reset() {
-    this.loadRecord = undefined;
+    this.loaded = undefined;
     this.hasHiddenChanges = false;
     this.prevValues = undefined;
     this.oldLettersInto = undefined;
-    this.buriedAt = 0;
-    this.restoresAt = 0;
-    this.restoresAfter = -1;
     this.isLoadOnly = false;
     this.links.reset();
     this.moves = 0;
@@ -260,11 +224,9 @@ export class CrdtDoc {
 
   /**
    * Applies operations of this replica that are not made through the API (an
-   * undo or a redo), unless it aborts: then `false`, and the document
-   * applies them (see `abort`).
+   * undo or a redo).
    */
   applyLocal(operations: DocDraft) {
-    if (this.isAborting) return false;
     applyLocal(this._doc, operations);
     return true;
   }
@@ -279,7 +241,6 @@ export class CrdtDoc {
     // Not through `ready`: a commit of nothing after a load does not make
     // the links that it left for later.
     this.links.rollback();
-    if (this.links.created.size > 0) forgetNew(this._doc);
   }
 
   /**
@@ -289,39 +250,27 @@ export class CrdtDoc {
    */
   commit() {
     const doc = this._doc;
+    if (this.isLoadOnly && this.loaded) doc["_operations"] = this.loaded;
     const [ordered, patch] = doc["_operations"];
-    const record = this.loadRecord;
-    // Normalize changed what it loaded: the batch has only those edits, as
-    // after a load of its own. The others have what it loaded, whose values
-    // its batch would set again, newer than theirs.
-    if (record && !this.isLoadOnly) {
-      ordered.splice(0, record.rows);
-      for (const [id, values] of record.values) {
-        const now = patch.get(id);
-        if (!now) continue;
-        for (const key in values)
-          if (equalJson(now[key], values[key]))
-            Reflect.deleteProperty(now, key);
-        if (isObjectEmpty(now)) patch.delete(id);
-      }
-    }
     const isOwn = this.isRemoteTx
       ? ordered.length > 0 || patch.size > 0
       : !this.isLoadOnly;
     heads.set(doc["_operations"], isOwn ? commit(doc) : undefined);
   }
 
-  /** `Doc._recordLoad` recorded the load: what it wrote is not an edit. */
+  /**
+   * `Doc._recordLoad` recorded the load. If normalize changes what it loaded,
+   * the batch has only those edits, as after a load of its own: the others
+   * have what it loaded.
+   */
   recorded() {
-    const [ordered, patch] = this._doc["_operations"];
-    const values: StatePatch = new Map();
-    for (const [id, state] of patch) values.set(id, { ...state });
-    this.loadRecord = { rows: ordered.length, values };
+    this.loaded = this._doc["_operations"];
+    this._doc["_operations"] = [[], new Map()];
   }
 
   /** Whether a stored document needs the long form for what this keeps. */
   stores() {
-    return (this.hiddenTexts?.size ?? 0) > 0 || hasLinks(this._doc);
+    return this.hiddenTexts.size > 0 || hasLinks(this._doc);
   }
 
   /**
@@ -333,7 +282,7 @@ export class CrdtDoc {
     ids: { index(session: number): number },
   ) {
     const doc = this._doc;
-    if ((this.hiddenTexts?.size ?? 0) > 0) letters?.hidden?.(doc);
+    if (this.hiddenTexts.size > 0) letters?.hidden?.(doc);
     // Always: a stored document with nodes or letters and no links is of
     // another mode (see `read`).
     const nodeLinks = writeLinks(doc, (session) => ids.index(session));
@@ -341,10 +290,8 @@ export class CrdtDoc {
       const links = json.length === 12 ? letters?.links?.() : undefined;
       if (links !== undefined) json.push(links);
       // The columns before it that are not there, empty.
-      if (json.length === 9) json.push("");
-      if (json.length === 10) json.push([]);
-      if (json.length === 11) json.push("");
-      if (json.length === 12) json.push(0);
+      const empty: ("" | [] | 0)[] = ["", [], "", 0];
+      json.push(...empty.slice(json.length - 9));
       json.push(nodeLinks);
     };
   }
@@ -361,21 +308,17 @@ export class CrdtDoc {
     const doc = this._doc;
     // The links of the nodes that the document had before (what normalize
     // made when it was created) are of a tree that is gone.
-    this.links = new NodeLinks(doc);
+    this.links = nodeLinks(doc);
     // Its links name nodes by session and clock (see `nodes.ts`). New
     // ids come after all of these (see `CrdtIds`).
-    let seen = 0;
     for (const node of doc["_nodeMap"].values()) {
       if (node === doc.root) continue;
       if (node["_session"] < 0)
         throw new Error(
           `A document of crdt() needs node ids of the form session.clock, not '${node.id}'.`,
         );
-      seen = Math.max(seen, node["_clock"] + 1);
+      this.ids.saw(node["_clock"] + 1);
     }
-    this.ids.saw(seen);
-    // What normalize changes after the load is an edit, newer than them.
-    this.txMade = this.ids["_made"];
     const hasLetters = letters?.finish?.(doc) ?? false;
     // Nodes or letters without links: a document of another mode, whose ids
     // no batch of crdt() covers.
@@ -384,6 +327,9 @@ export class CrdtDoc {
         "A stored document of ordered() does not load in crdt(): every copy of a document must use the same mode.",
       );
     readLinks(doc, stored, sessions);
+    // What normalize changes after the load is an edit, newer than what it
+    // loaded, stamps included.
+    this.txMade = this.ids["_made"];
     this.isLoadOnly = true;
   }
 }
@@ -418,6 +364,8 @@ function insertRows(
       putBack(doc, first, parent.id, left, prev?.id, undo);
       place = links.between(parent.id, first.id);
       copyInsertedToDiff(first);
+      // Now: the box that it had can go in it here (see `adopt`).
+      first["_set"]("parent", parent);
       // What the edit changes in it needs an inverse (see `isAllNew`).
       addMovedInto(first, doc.root);
     } else {
@@ -516,7 +464,6 @@ function deleteRows(doc: Doc, startNode: DocNode, endNode: DocNode) {
       if (textKeys)
         crdtTexts.detach(node, textKeys, undo ? textInserts : undefined);
     });
-  doc["_crdt"]!.buriedAt = inverseOperations.length;
   // From the last one: the undo reverses them (see `deleteRows` in
   // `../ordered/`).
   for (let i = textInserts.length - 1; i >= 0; i--)
@@ -532,7 +479,7 @@ const engine = {
   // A draft of this mode has only its own rows (see `types.ts`).
   encode: (draft: CrdtDraft) =>
     heads.has(draft)
-      ? encodeCrdtOperations(draft, heads.get(draft), true)
+      ? encodeCrdtOperations(draft, heads.get(draft))
       : markInverse(encodeCrdtOperations(draft)),
   decode: decodeCrdtOperations,
   insert: (
@@ -566,21 +513,10 @@ const engine = {
     for (const node of nodes)
       if (!diff.inserted.has(node.id)) diff.moved.add(node.id);
   },
-  applyRows: (doc: Doc, rows: readonly CrdtOperation[]) => {
-    // Only an abort applies rows here, which are of letters (see `abort`).
-    for (const row of rows)
-      switch (row[0]) {
-        case 7:
-          insertRow(doc, row);
-          break;
-        case 8:
-          deleteRow(doc, row[1], row[2], row[3]);
-          break;
-        case 9:
-          applyMove(doc, row);
-      }
-  },
-  text: crdtTexts,
+  // Nothing gets here: `applyLocal` applies the operations of an undo, and
+  // `abort` applies none.
+  applyRows: sync,
+  text: () => crdtTexts,
   init: (doc: Doc) => {
     if (!doc["_compactIds"])
       throw new Error(

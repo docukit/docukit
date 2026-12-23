@@ -229,7 +229,7 @@ export function idAfter(id: string, count: number) {
  * The node of a text (`0` for the root) as a string row names it (see the
  * format above).
  */
-export function textNodeOf(node: string | 0, batch: Batch) {
+function textNodeOf(node: string | 0, batch: Batch) {
   const ref = node === 0 ? 0 : refOf(node, batch);
   // An id of a custom generator can have no `.`, or the characters that
   // split a row (`,`, `|`, `>` and `"`), also when it looks like

@@ -22,15 +22,17 @@ import {
 } from "./types.js";
 import {
   detachRange,
+  checkWritable,
   withTransaction,
-  isObjectEmpty,
   freezeInDev,
   equalJson,
   ULID_REGEX,
   defineNode,
   ownId,
   ownKey,
-  textEngines,
+  textKits,
+  updatedId,
+  invalidStored,
 } from "./utils.js";
 import * as ops from "./operations.js";
 import { readInts, writeInts } from "./ints.js";
@@ -80,6 +82,30 @@ const stateClass = (type: string) => {
 };
 /** What `node.state[key]` gives. */
 type StateKeyMethods = NodeState.Methods<UnsafeDefinition>[string];
+
+/** The node after `node` in preorder, in the tree of `root`. */
+function nextIn(root: DocNode, node: DocNode) {
+  if (node.first) return node.first;
+  while (node !== root && !node.next) node = node.parent!;
+  return node === root ? undefined : node.next;
+}
+
+/** Where `position` of `target` is: in `parent`, before `next` or at its end. */
+function placeAt(
+  target: DocNode,
+  position: "append" | "prepend" | "before" | "after",
+) {
+  switch (position) {
+    case "append":
+      return { parent: target, next: undefined };
+    case "prepend":
+      return { parent: target, next: target.first };
+    case "before":
+      return { parent: target.parent, next: target };
+    case "after":
+      return { parent: target.parent, next: target.next };
+  }
+}
 
 export class DocNode<T extends NodeDefinition = NodeDefinition> {
   /** The node's id, or undefined until it is inserted into the document. */
@@ -437,26 +463,11 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
           if (target.ancestors().find((node) => nodes.has(node)))
             throw new Error("Target is descendant of the range");
 
-          const newPrev =
-            position === "append"
-              ? target.last
-              : position === "before"
-                ? target.prev
-                : position === "after"
-                  ? target
-                  : undefined;
-          const newNext =
-            position === "prepend"
-              ? target.first
-              : position === "after"
-                ? target.next
-                : position === "before"
-                  ? target
-                  : undefined;
-          const newParent =
-            position === "append" || position === "prepend"
-              ? target
-              : target.parent!;
+          const { parent: newParent, next: newNext } = placeAt(
+            target,
+            position,
+          );
+          const newPrev = newNext ? newNext.prev : newParent?.last;
 
           if (!newParent)
             throw new Error("You can't move before or after the root");
@@ -497,7 +508,8 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
         position: "append" | "prepend" | "before" | "after",
       ) => {
         withTransaction(doc, () => {
-          const clone = (node: DocNode) => {
+          /** A copy of `node` and its descendants, not in the document. */
+          const clone = (node: DocNode): DocNode => {
             const newNode = new DocNode(doc, node.type);
             for (const key in node["_state"]) {
               // A copy, through its JSON text.
@@ -505,29 +517,15 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
               const parsed = ops.parseStateKey(newNode, key, copy);
               newNode["_values"]()[key] = parsed;
             }
+            const children: DocNode[] = [];
+            node.children().forEach((child) => children.push(clone(child)));
+            doc["_insertRange"](newNode, "append", children);
             return newNode;
           };
 
-          const traverse = (parent: DocNode, newParent: DocNode): void => {
-            if (!parent.first) return;
-
-            const clonedChildren: DocNode[] = [];
-            let current: DocNode | undefined = parent.first;
-            while (current) {
-              const newNode = clone(current);
-              clonedChildren.push(newNode);
-              traverse(current, newNode);
-              current = current.next;
-            }
-
-            doc["_insertRange"](newParent, "append", clonedChildren);
-          };
-
           const topLevelClonedNodes: DocNode[] = [];
-          this.to(laterSibling).forEach((topLevelNode) => {
-            const newTopLevelNode = clone(topLevelNode);
-            topLevelClonedNodes.push(newTopLevelNode);
-            traverse(topLevelNode, newTopLevelNode);
+          this.to(laterSibling).forEach((node) => {
+            topLevelClonedNodes.push(clone(node));
           });
 
           doc["_insertRange"](target, position, topLevelClonedNodes);
@@ -690,16 +688,6 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
   }
 
   /**
-   * Takes the values of `node`, but not its texts (see `copyDeletedToDiff`).
-   */
-  private _takeState(node: DocNode) {
-    const textKeys = this.doc["_resolvedNodeDefs"].get(this.type)!.textKeys;
-    const values = node._values();
-    for (const key in values)
-      if (!textKeys?.includes(key)) this._values()[key] = values[key];
-  }
-
-  /**
    * Each value that is not the default, as JSON (see `ops.stateKeyToJson`).
    * Without `withText`, it leaves out the texts: operations insert their
    * letters instead (see `modes/ordered/text.ts`).
@@ -815,7 +803,6 @@ export class Doc {
         type: nodeDef.type,
         state: {},
         defaultState: {},
-        defaultStrings: {},
         defaultJson: {},
         methods: undefined as unknown as ResolvedNodeDefinition["methods"],
         textKeys: undefined,
@@ -824,32 +811,25 @@ export class Doc {
 
       for (const key in nodeDef.state) {
         const state = nodeDef.state[key]!;
-        if (resolvedNodeDef.state[key] !== undefined) {
+        if (resolvedNodeDef.state[key] !== undefined)
           throw new Error(
-            [
-              `Collision error: attempt to register 2 node definitions of type`,
-              `'${nodeDef.type}' that share the state property ${key}. Remove`,
-              `that and any other repeated states in either of the two node definitions.`,
-            ].join(" "),
+            `Collision error: attempt to register 2 node definitions of type '${nodeDef.type}' that share the state property ${key}. Remove that and any other repeated states in either of the two node definitions.`,
           );
-        } else {
-          resolvedNodeDef.state[key] = state;
-          const defaults = defaultOf(state, nodeDef.type, key);
-          resolvedNodeDef.defaultState[key] = defaults.value;
-          resolvedNodeDef.defaultStrings[key] = defaults.stringified;
-          resolvedNodeDef.defaultJson[key] = defaults.json;
-          const textEngine = textEngines.get(state);
-          if (textEngine) {
-            // An insert at the start of a text names the key:
-            // `next@node,key|text`, after the `N>` of letters that start
-            // elsewhere.
-            if (key.includes(",") || key.includes("|") || key.includes(">"))
-              throw new Error(
-                `The text key '${key}' of node type '${nodeDef.type}' cannot contain ',', '|' or '>'.`,
-              );
-            (resolvedNodeDef.textKeys ??= []).push(key);
-            this._textEngine = this._mode.text ?? textEngine;
-          }
+        resolvedNodeDef.state[key] = state;
+        const defaults = defaultOf(state, nodeDef.type, key);
+        resolvedNodeDef.defaultState[key] = defaults.value;
+        resolvedNodeDef.defaultJson[key] = defaults.json;
+        const kit = textKits.get(state);
+        if (kit) {
+          // An insert at the start of a text names the key:
+          // `next@node,key|text`, after the `N>` of letters that start
+          // elsewhere.
+          if (/[,|>]/.test(key))
+            throw new Error(
+              `The text key '${key}' of node type '${nodeDef.type}' cannot contain ',', '|' or '>'.`,
+            );
+          (resolvedNodeDef.textKeys ??= []).push(key);
+          this._textEngine = this._mode.text(kit);
         }
       }
 
@@ -882,7 +862,7 @@ export class Doc {
       }
       for (const key in resolvedNodeDef.state) {
         const definition = resolvedNodeDef.state[key]!;
-        const textEngine = textEngines.get(definition) && this._textEngine;
+        const textEngine = textKits.has(definition) && this._textEngine;
         const methodsOf = textEngine
           ? (node: DocNode) => textEngine.methods(node, key)
           : stateKeyMethods(key, definition, resolvedNodeDef.defaultState[key]);
@@ -1052,48 +1032,20 @@ export class Doc {
         (isBeside && target.parent?.["_isAttached"]())
       )
         target = this._live(target);
-      switch (position) {
-        case "append": {
-          const attached = target["_isAttached"]();
-          if (attached) this._mode.insert(this, nodes, target, undefined);
-          let current = target.last;
-          for (const node of nodes) {
-            node["_attachNode"](target, current, undefined, attached);
-            if (current) current["_set"]("next", node);
-            else target["_set"]("first", node);
-            current = node;
-          }
-          target["_set"]("last", current);
-          break;
-        }
-        case "prepend": {
-          this._crdt?.after(target, true);
-          if (target.first) this._insertRange(target.first, "before", nodes);
-          else this._insertRange(target, "append", nodes);
-          break;
-        }
-        case "before": {
-          const parent = target.parent!;
-          const attached = parent["_isAttached"]();
-          if (attached) this._mode.insert(this, nodes, parent, target);
-          let current = target;
-          for (let i = nodes.length - 1; i >= 0; i--) {
-            const node = nodes[i]!;
-            node["_attachNode"](parent, current.prev, current, attached);
-            if (current.prev) current.prev["_set"]("next", node);
-            current["_set"]("prev", node);
-            current = node;
-          }
-          if (parent.first === target) parent["_set"]("first", nodes[0]);
-          break;
-        }
-        case "after": {
-          this._crdt?.after(target, false);
-          if (target.next) this._insertRange(target.next, "before", nodes);
-          else this._insertRange(target.parent!, "append", nodes);
-          break;
-        }
+      const { parent, next } = placeAt(target, position);
+      if (position === "prepend" || position === "after")
+        this._crdt?.after(target, position === "prepend");
+      const attached = parent!["_isAttached"]();
+      if (attached) this._mode.insert(this, nodes, parent!, next);
+      let prev = next ? next.prev : parent!.last;
+      for (const node of nodes) {
+        node["_attachNode"](parent!, prev, next, attached);
+        if (prev) prev["_set"]("next", node);
+        else parent!["_set"]("first", node);
+        prev = node;
       }
+      if (next) next["_set"]("prev", prev);
+      else parent!["_set"]("last", prev);
     });
   }
 
@@ -1213,22 +1165,8 @@ export class Doc {
 
   /** `applyOperations` of operations as this document records them. */
   private _applyDraft(operations: ops.DocDraft, flags?: TransactionFlags) {
-    const hasOperations = operations[0].length > 0 || operations[1].size > 0;
-    if (!hasOperations) {
-      if (
-        this._lifeCycleStage === "change" ||
-        this._lifeCycleStage === "disposed"
-      )
-        throw new Error(
-          `You can't trigger an update inside a ${this._lifeCycleStage} stage`,
-        );
-      if (this._lifeCycleStage === "normalize2") {
-        throw new Error(
-          "Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass.",
-        );
-      }
-      return;
-    }
+    if (operations[0].length === 0 && operations[1].size === 0)
+      return checkWritable(this);
     if (this._lifeCycleStage === "update") this.forceCommit();
     let didApplyOperations = false;
     if (flags) this._transactionFlags = flags;
@@ -1353,13 +1291,7 @@ export class Doc {
       this._lifeCycleStage !== "change"
     ) {
       throw new Error(
-        [
-          "Cannot serialize a document during an active transaction.",
-          "Its state may still change or be rolled back, so the output",
-          "is not reliable for persistence. Prefer calling toJSON when",
-          "the document is idle or in a change stage. Alternatively, use",
-          "`toJSON({ unsafe: true })` for debugging.",
-        ].join(" "),
+        "Cannot serialize a document during an active transaction. Its state may still change or be rolled back, so the output is not reliable for persistence. Prefer calling toJSON when the document is idle or in a change stage. Alternatively, use `toJSON({ unsafe: true })` for debugging.",
       );
     }
     return this._writeJson();
@@ -1390,13 +1322,10 @@ export class Doc {
     writeValues(root, rootType, values, rootMasks, letters);
     const rootState: Record<string, Json> = {};
     let at = 0;
-    for (let c = 0; c < rootMasks.length; c++)
-      for (
-        let k = c * MASK_BITS, mask = rootMasks[c]!;
-        mask > 0;
-        k++, mask >>>= 1
-      )
-        if ((mask & 1) === 1) rootState[rootType.keys[k]!] = values[at++]!;
+    // Not `forEach`: a closure that reads `values` slows the loop below.
+    for (let k = 0; k < rootType.keys.length; k++)
+      if ((rootMasks[Math.floor(k / MASK_BITS)]! >> (k % MASK_BITS)) & 1)
+        rootState[rootType.keys[k]!] = values[at++]!;
     // The letters of a text of the root are in a column of the long form.
     if (!root.first && !letters?.runs.length && !this._crdt?.stores())
       return [root.type, rootState];
@@ -1432,21 +1361,7 @@ export class Doc {
         lastTypeIndex = index;
       }
       typeColumn.push(lastTypeIndex);
-      states.push(
-        writeMask(node, lastType, values, 0, lastType.firstEnd, ints, letters),
-      );
-      for (let k = MASK_BITS; k < lastType.keys.length; k += MASK_BITS)
-        states.push(
-          writeMask(
-            node,
-            lastType,
-            values,
-            k,
-            Math.min(k + MASK_BITS, lastType.keys.length),
-            ints,
-            letters,
-          ),
-        );
+      writeValues(node, lastType, values, states, letters, ints);
       children.push(0);
       if (node.first) {
         open.push(children.length - 1);
@@ -1505,7 +1420,6 @@ export class Doc {
       texts: textKeys && keys.map((key) => textKeys.includes(key)),
       definitions: keys.map((key) => ops.definitionOf(definition, key)!),
       defaults: keys.map((key) => ops.defaultJsonOf(definition, key)!),
-      firstEnd: Math.min(keys.length, MASK_BITS),
     };
   }
 
@@ -1522,38 +1436,16 @@ export class Doc {
     for (const definition of definitions.values())
       if (definition.additional) additional = true;
     if (!additional) return stored;
-    const knownOf = new Map<string, Set<string>>();
-    let lastType = "";
-    let stores: AdditionalState["stores"] | undefined;
-    let known = new Set<string>();
-    let names = known;
     const root = this.root;
     let node: DocNode | undefined = root;
-    while (node) {
-      const type = node.type;
-      if (type !== lastType) {
-        lastType = type;
-        const definition = definitions.get(type)!;
-        stores = definition.additional?.stores;
-        known = knownOf.get(type) ?? new Set(Object.keys(definition.state));
-        knownOf.set(type, known);
-        names = stored.get(type) ?? new Set<string>();
-        stored.set(type, names);
-      }
-      if (stores) {
-        const state: Record<string, unknown> = node["_state"];
-        for (const key in state)
-          if (!known.has(key) && stores(key, state[key])) {
-            known.add(key);
-            names.add(key);
-          }
-      }
-      if (node.first) {
-        node = node.first;
-        continue;
-      }
-      while (node !== root && !node.next) node = node.parent!;
-      node = node === root ? undefined : node.next;
+    for (; node; node = nextIn(root, node)) {
+      const stores = definitions.get(node.type)!.additional?.stores;
+      if (!stores) continue;
+      let names = stored.get(node.type);
+      if (!names) stored.set(node.type, (names = new Set()));
+      const state: Record<string, unknown> = node["_state"];
+      for (const key in state)
+        if (!names.has(key) && stores(key, state[key])) names.add(key);
     }
     return stored;
   }
@@ -1670,9 +1562,7 @@ export class Doc {
     const count = typeColumn.length;
     const children = readColumn(json[4], count + 1);
     if (children.length !== count + 1)
-      throw new Error(
-        "Invalid stored document: its columns do not have matching lengths.",
-      );
+      throw invalidStored("its columns do not have matching lengths");
     const types = storedTypes.map(([name, ...keys]) => {
       if (name === rootType)
         throw new Error("You cannot insert nodes of type 'root'");
@@ -1695,9 +1585,7 @@ export class Doc {
       lengths: runLengths,
     } = readIds(idColumns, count);
     if (!Array.isArray(custom))
-      throw new Error(
-        "Invalid stored document: it has an id that is not valid.",
-      );
+      throw invalidStored("it has an id that is not valid");
     // The clock that follows the last one read of each stored session.
     const nextClocks = sessions.map(() => 0);
     let run = 0;
@@ -1730,29 +1618,21 @@ export class Doc {
       }
       left--;
       if (index === count)
-        throw new Error(
-          "Invalid stored document: it counts more children than it has nodes.",
-        );
+        throw invalidStored("it counts more children than it has nodes");
       let nodeId: string;
       let session = -1;
       let clock = 0;
       if (runLeft === 0) {
         if (run === runLengths.length)
-          throw new Error(
-            "Invalid stored document: it has fewer ids than nodes.",
-          );
+          throw invalidStored("it has fewer ids than nodes");
         const length = runLengths[run]!;
         if (length === 0) {
           // An id written as it is (see `IdsWriter`).
           if (customAt === custom.length)
-            throw new Error(
-              "Invalid stored document: it has fewer ids than nodes.",
-            );
+            throw invalidStored("it has fewer ids than nodes");
           const entry: unknown = custom[customAt++];
           if (typeof entry !== "string")
-            throw new Error(
-              "Invalid stored document: it has an id that is not valid.",
-            );
+            throw invalidStored("it has an id that is not valid");
           nodeId = entry;
           if (nodeIds) {
             session = nodeIds.split(entry);
@@ -1761,9 +1641,7 @@ export class Doc {
         } else {
           runSession += runSessions[run]!;
           if (!(runSession in sessions))
-            throw new Error(
-              "Invalid stored document: it has an id run that is not valid.",
-            );
+            throw invalidStored("it has an id run that is not valid");
           runPrefix = `${sessions[runSession]}.`;
           runClock = nextClocks[runSession]! + runClocks[run]!;
           runStep = length < 0 ? -1 : 1;
@@ -1777,9 +1655,7 @@ export class Doc {
             runClock > MAX_CLOCK ||
             lastClock > MAX_CLOCK
           )
-            throw new Error(
-              "Invalid stored document: it has an id run that is not valid.",
-            );
+            throw invalidStored("it has an id run that is not valid");
           nextClocks[runSession] = lastClock + 1;
         }
         run++;
@@ -1798,8 +1674,8 @@ export class Doc {
         );
       const type = types[typeColumn[index]!];
       if (!type)
-        throw new Error(
-          `Invalid stored document: node '${nodeId!}' has type ${typeColumn[index]}, which is not in its types.`,
+        throw invalidStored(
+          `node '${nodeId!}' has type ${typeColumn[index]}, which is not in its types`,
         );
       // @ts-expect-error - private constructor
       const node = new DocNode(
@@ -1814,14 +1690,12 @@ export class Doc {
       const textKeys = type.definition.textKeys;
       for (let base = 0; ; base += MASK_BITS) {
         if (maskAt === states.length)
-          throw new Error(
-            "Invalid stored document: it has fewer masks than its nodes need.",
-          );
+          throw invalidStored("it has fewer masks than its nodes need");
         let mask = states[maskAt++]!;
         if (mask !== 0) {
           if (mask >= 2 ** Math.min(MASK_BITS, keyCount - base))
-            throw new Error(
-              `Invalid stored document: node '${nodeId!}' has a mask that is not valid.`,
+            throw invalidStored(
+              `node '${nodeId!}' has a mask that is not valid`,
             );
           const state = node["_values"]();
           for (let k = base; mask > 0; k++, mask >>>= 1) {
@@ -1830,9 +1704,7 @@ export class Doc {
             let json: Json | undefined;
             if (places === 0) {
               if (valueAt === values.length)
-                throw new Error(
-                  "Invalid stored document: it has fewer values than its masks say.",
-                );
+                throw invalidStored("it has fewer values than its masks say");
               json = values[valueAt++];
               // `0` holds the place of the next value of the integer column,
               // and `-n` of the next n (see `_writeJson`).
@@ -1847,8 +1719,8 @@ export class Doc {
             if (places > 0) {
               places--;
               if (intAt === ints!.length)
-                throw new Error(
-                  "Invalid stored document: it has fewer integers than its values say.",
+                throw invalidStored(
+                  "it has fewer integers than its values say",
                 );
               json = ints![intAt++]!;
             }
@@ -1879,27 +1751,19 @@ export class Doc {
       }
     }
     if (index !== count)
-      throw new Error(
-        "Invalid stored document: it has nodes that no parent counts.",
-      );
+      throw invalidStored("it has nodes that no parent counts");
     if (
       run !== runLengths.length ||
       runLeft !== 0 ||
       customAt !== custom.length
     )
-      throw new Error("Invalid stored document: it has more ids than nodes.");
+      throw invalidStored("it has more ids than nodes");
     if (valueAt !== values.length || places !== 0)
-      throw new Error(
-        "Invalid stored document: it has more values than its masks say.",
-      );
+      throw invalidStored("it has more values than its masks say");
     if (maskAt !== states.length)
-      throw new Error(
-        "Invalid stored document: it has more masks than its nodes need.",
-      );
+      throw invalidStored("it has more masks than its nodes need");
     if (ints && intAt !== ints.length)
-      throw new Error(
-        "Invalid stored document: it has more integers than its values say.",
-      );
+      throw invalidStored("it has more integers than its values say");
     nodeIds?.forgetIndexes();
   }
 
@@ -1917,20 +1781,10 @@ export class Doc {
     this._unrecordedLoad = false;
     const root = this.root;
     const inserts = this._operations[0];
-    const patch = this._operations[1];
-    const inserted = this._diff.inserted;
     // A walk along the links, as in `_writeJson`.
     let node: DocNode | undefined = root;
     while (node) {
-      if (node !== root) {
-        inserted.add(node.id);
-        if (node["_state"] !== NO_STATE) {
-          const state = node["_stateJson"](false);
-          if (!isObjectEmpty(state)) patch.set(node.id, state);
-          const textKeys = this._resolvedNodeDefs.get(node.type)!.textKeys;
-          if (textKeys) this._textEngine!.attach(node, textKeys, inserts);
-        }
-      }
+      if (node !== root) ops.copyInsertedToDiff(node);
       if (node.first) {
         const list: [string, string][] = [];
         for (
@@ -1940,11 +1794,8 @@ export class Doc {
         )
           list.push([child.id, child.type]);
         inserts.push([0, list, node === root ? 0 : node.id, 0, 0]);
-        node = node.first;
-        continue;
       }
-      while (node !== root && !node.next) node = node.parent!;
-      node = node === root ? undefined : node.next;
+      node = nextIn(root, node);
     }
     const { first, last } = root;
     this._inverseOperations[0].push([
@@ -2107,8 +1958,6 @@ type StoredType = {
   defaults: Json[];
   /** Whether each key is a text, if the type has texts. */
   texts: boolean[] | undefined;
-  /** The end of the keys of its first mask. */
-  firstEnd: number;
 };
 
 /**
@@ -2162,22 +2011,15 @@ function writeValues(
   values: Json[],
   masks: number[],
   letters: LettersWriter | undefined,
+  ints?: Ints,
 ) {
-  masks.push(
-    writeMask(node, type, values, 0, type.firstEnd, undefined, letters),
-  );
-  for (let k = MASK_BITS; k < type.keys.length; k += MASK_BITS)
-    masks.push(
-      writeMask(
-        node,
-        type,
-        values,
-        k,
-        Math.min(k + MASK_BITS, type.keys.length),
-        undefined,
-        letters,
-      ),
-    );
+  // One mask at least, also for a type without keys.
+  let k = 0;
+  do {
+    const to = Math.min(k + MASK_BITS, type.keys.length);
+    masks.push(writeMask(node, type, values, k, to, ints, letters));
+    k += MASK_BITS;
+  } while (k < type.keys.length);
 }
 
 /** The mask of the keys `from` up to `to` (see `writeValues`). */
@@ -2234,7 +2076,7 @@ function defaultOf(definition: StateDefinition, type: string, key: string) {
       `JSON serialization of the default value for state '${key}' of node type '${type}' is 'undefined', which is not allowed.`,
     );
   }
-  return { value, stringified, json: JSON.parse(stringified) as Json };
+  return { value, json: JSON.parse(stringified) as Json };
 }
 
 /**
@@ -2247,7 +2089,7 @@ function additionalStateOf(
   definition: StateDefinition,
   declared: Record<string, StateDefinition>,
 ): AdditionalState {
-  if (textEngines.has(definition))
+  if (textKits.has(definition))
     throw new Error(
       `The additionalState of node type '${type}' cannot be a text().`,
     );
@@ -2375,15 +2217,7 @@ function defaultMethods(key: string, defaultValue: unknown) {
       // It means the user is likely dirty-checking all nodes.
       // But shouldn't it still not throw an error and leave it up to the user's decision?
       const doc = node.doc;
-      const id = node["_id"];
-      if (id === undefined || !doc["_diff"].updated.has(id))
-        throw new Error(
-          [
-            "getPrev cannot be used on nodes that are not attached or that",
-            "have been inserted in the current transaction. Usually, you",
-            "will want to use getPrev with nodes from diff.updated.",
-          ].join(" "),
-        );
+      const id = updatedId(node);
       // In `crdt()`, a value that a batch of others changed has no inverse.
       const theirs = doc["_crdt"]?.prevValues?.get(id);
       const maybePrevState =
@@ -2431,9 +2265,7 @@ function readStoredSessions(text: unknown) {
       (session) => session === "" || session.length > MAX_SESSION_LENGTH,
     )
   )
-    throw new Error(
-      "Invalid stored document: it has a session that is not valid.",
-    );
+    throw invalidStored("it has a session that is not valid");
   return sessions;
 }
 
@@ -2441,10 +2273,7 @@ function readStoredSessions(text: unknown) {
 function readIds(columns: unknown, count: number) {
   // At most one run per node.
   const ids = readIdColumns(columns, count);
-  if (!ids)
-    throw new Error(
-      "Invalid stored document: it has a column that is not valid.",
-    );
+  if (!ids) throw invalidStored("it has a column that is not valid");
   return ids;
 }
 

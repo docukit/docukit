@@ -662,21 +662,23 @@ describe("crdt(), saved and loaded", () => {
   /** A row of `width` columns: one number in each. */
   const row = (...numbers: number[]) =>
     numbers.map((number) => signedColumn([number])).join(",");
-  // The first session: its index plus 1.
-  const own = column([1, 0]);
+  // A clock of the first session.
+  const own = column([0, 0, 0, 0]);
 
   test.each([
     // The clocks it has of a session that is not there.
-    [[column([9, 0])]],
+    [[column([0, 9, 0, 0])]],
+    // The clocks as they were written before (session, ranges, start, length).
+    [[column([1, 1, 0, 0])]],
     // A row of a link: not 10 columns.
     [[own, "-,-"]],
     // Of a node out of the tree (at the start of the root), without it.
-    [[own, row(1, 0, 4 + 32 + 64, 0, 0, 0, 0, 0, 0, 0)]],
+    [[own, row(1, 0, 8 + 16, 0, 0, 0, 0, 0, 0, 0)]],
     // The stamp of a value whose key is not there.
-    [[own, "", [], row(1, 0, 3, 0, 1, 0), []]],
+    [[own, "", [], row(1, 0, 3, 1, 0), []]],
   ])("node links %j that do not fit throw", (links) => {
     expect(() => loadWithNodeLinks(links)).toThrowError(
-      "Invalid stored document: its node links are not valid.",
+      "Invalid stored document: its links are not valid.",
     );
   });
 

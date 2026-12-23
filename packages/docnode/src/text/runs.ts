@@ -48,7 +48,7 @@ const hasLetter = (
  */
 export class Letters<R extends RunLike<R>> {
   private readonly _sessions: Map<number, R[]>;
-  /** The run `find` found last. */
+  /** The run `from` found last. */
   private _last: R | undefined;
 
   /** The runs of each session, sorted by clock. */
@@ -73,37 +73,21 @@ export class Letters<R extends RunLike<R>> {
 
   /** The run that has the letter at clock `c` of session `s`. */
   find(s: number, c: number) {
-    if (hasLetter(this._last, s, c)) return this._last;
-    const runs = this._sessions.get(s);
-    if (!runs) return undefined;
-    let low = 0;
-    let high = runs.length - 1;
-    while (low < high) {
-      const mid = (low + high + 1) >> 1;
-      if (runs[mid]!.c <= c) low = mid;
-      else high = mid - 1;
-    }
-    const run = runs[low];
-    if (!hasLetter(run, s, c)) return undefined;
-    this._last = run;
-    return run;
+    const run = this.from(s, c);
+    return hasLetter(run, s, c) ? run : undefined;
   }
 
   /** The first run of session `s` with a letter at clock `c` or after it. */
   from(s: number, c: number) {
-    // The run `find` or this found last, if it has that letter (as `find`).
+    // The run it found last, if it has that letter.
     if (hasLetter(this._last, s, c)) return this._last;
     const runs = this._sessions.get(s);
     if (!runs) return undefined;
-    let low = 0;
-    let high = runs.length;
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      const run = runs[mid]!;
-      if (run.c + sizeOf(run) <= c) low = mid + 1;
-      else high = mid;
-    }
-    const run = runs[low];
+    // The last run that starts at `c` or before it can have the letter.
+    let at = lowerBound(runs, c + 1);
+    const before = runs[at - 1];
+    if (hasLetter(before, s, c)) at--;
+    const run = runs[at];
     if (run) this._last = run;
     return run;
   }

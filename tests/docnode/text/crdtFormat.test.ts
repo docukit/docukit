@@ -27,37 +27,45 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", "a.1"), "its row 1 is not an operation"],
     [batch("s.0", "1+x>|a"), "its row 1 is not an operation"],
     [batch("s.0", "1+-1>|a"), "its row 1 is not an operation"],
-    [batch("s.0", "a.1|"), "its row 1 does not insert letters of a session"],
-    [batch("s.0", "a.|x"), "its row 1 names a letter that is not valid"],
-    [batch("s.0", "1+1>a.1^a.2|x"), "its row 1 is not an operation"],
+    [batch("s.0", "a.1|"), "its row 1 is not an operation"],
+    [batch("s.0", "a.|x"), "its row 1 names 'a.', not a session.clock"],
+    // Letters past the last clock.
+    [batch("s.0", "a.zzzzzzzz>a.1|xy"), "its row 1 is not an operation"],
+    // A life that is not a safe integer: it would be another one.
+    [batch("s.0", "a.1+9007199254740993>|x"), "its row 1 is not an operation"],
+    // A move of nodes of before its row changed (now a `4`).
+    [batch("s.0", [2, 1, 0, -2], [1, 1]), "its row 1 is not an operation"],
     // Letters that come back are never after a letter (see `insertsOf`).
     [batch("s.0", "a.1+2>b.3|x"), "its row 1 is not an operation"],
-    [batch("s.0", "a.1^a.2@|x"), "its row 1 is not an operation"],
+    [batch("s.0", "@|x"), "its row 1 is not an operation"],
+    [batch("s.0", "a.1@a.2,body|x"), "its row 1 is not an operation"],
     [batch("s.0", [0, []], [1, 1]), "its row 1 is not an operation"],
     [batch("s.0", [5, 1, 0, -1], [1, 1]), "its row 1 is not an operation"],
     [batch("s.0", [5, 1, 0, 0.5], [1, 1]), "its row 1 is not an operation"],
-    [batch("s.0", [2, [1], 0, 0, 0], [1, 1]), "its row 1 is not an operation"],
     [batch("s.0", [6, [[[1, "body"], 1], 5]]), "its row 1 is not an operation"],
     [
       batch("s.0", [6, [[[1, "body"], 1, 0, 0.5]]]),
       "its row 1 is not an operation",
     ],
     [batch("s.0", [6, 5], [1, 1]), "its row 1 is not an operation"],
-    [batch("", [6, [[["n.1", "body"], "a.1"]], "x"]), "its row 1 has no stamp"],
+    [
+      batch("", [6, [[["n.1", "body"], "a.1"]], "x"]),
+      "names 'x', not a session.clock",
+    ],
     [batch("s.0", [7], [1, 1]), "its row 1 is not an operation"],
-    [batch("s.0", [1, 1, 0, 0, 0], [1, 1]), "its row 1 has items after"],
+    [batch("s.0", [1, 1, 0, 0, 0], [1, 1]), "its row 1 is not an operation"],
     // The life of a node: which one it gets, ends, or was given a value in.
     [batch("s.0", [0, 0, [[1, "p"]]], [1, 1]), "its row 1 is not an operation"],
     [batch("s.0", [0, 1, []], [1, 1]), "its row 1 is not an operation"],
     [batch("s.0", [0, 1, "p"], [1, 1]), "its row 1 is not an operation"],
     [batch("s.0", [0, 0.5, [[1, "p"]]]), "its row 1 is not an operation"],
-    [batch("s.0", [0, 1, [[1, "p"]], 0]), "its row 1 has items after"],
+    [batch("s.0", [0, 1, [[1, "p"]], 0]), "its row 1 is not an operation"],
     [batch("s.0", [1, 1, 0, -1], [1, 1]), "its row 1 is not an operation"],
     [batch("s.0", [3, 1], [3, 1, "title", "x"]), "its row 1 is not an"],
-    [batch("s.0", [3, "x", 1], [3, 1, "title", "x"]), "its row 1 is not an"],
+    [batch("s.0", [3, "x", 1], [3, 1, "title", "x"]), "names 'x', not a"],
     [batch("s.0", "a.1|x", 5), "its row 2 is not an operation"],
     // Its links name nodes by session and clock (see `modes/crdt/nodes.ts`).
-    [batch("", [0, [["a,b|c", "p"]]]), "inserts 'a,b|c', not a session.clock"],
+    [batch("", [0, [["a,b|c", "p"]]]), "names 'a,b|c', not a session.clock"],
     [batch("s.0", '@"a,b|c",body|x'), "names '\"a', which is not a node"],
   ])("%j throws and changes nothing", (operations, message) => {
     const doc = textDoc({}, true);
@@ -73,7 +81,7 @@ describe("a crdt() batch that does not follow the format", () => {
 describe("rows of letters of crdt()", () => {
   test("a text of the root is the node 0", () => {
     const [[insert]] = decode(["s.0", "@0,title|x"]);
-    expect(insert).toStrictEqual([7, "s.0", "x", [0, "title"], 0, 0, 0]);
+    expect(insert).toStrictEqual([7, "s.0", "x", 0, [0, "title"], false]);
   });
 });
 
@@ -153,71 +161,34 @@ describe("a stored document of crdt() that is not valid", () => {
     (json[12] as unknown[])[at] = value;
   };
 
-  test.each<[string, (json: unknown[]) => void, string]>([
-    ["links that are not text", part(0, 5), "its links are not valid"],
-    ["lives of one column", part(2, "2"), "its links are not valid"],
-    [
-      "letters that are not columns",
-      (json) => (json[11] = "2"),
-      "its letters are not valid",
-    ],
-    [
-      "no letter runs",
-      runs((c) => c.forEach((column) => (column.length = 0))),
-      "it has fewer letter runs than texts",
-    ],
-    [
-      "one letter run",
-      runs((c) => c.forEach((column) => (column.length = 1))),
-      "it has a letter run that is not valid",
-    ],
-    [
-      "a run of no session",
-      runs(([sessions]) => (sessions![0]! -= 3)),
-      "it has a letter run that is not valid",
-    ],
-    [
-      "one more run",
-      runs((c) => c.forEach((column) => column.push(0))),
-      "it has more letter runs than texts",
-    ],
-    [
-      "a link to no session",
-      links(([, , session]) => (session![0]! -= 50)),
-      "its links are not valid",
-    ],
+  test.each<[string, (json: unknown[]) => void]>([
+    ["links that are not text", part(0, 5)],
+    ["lives of one column", part(2, "2")],
+    ["letters that are not columns", (json) => (json[11] = "2")],
+    ["no letter runs", runs((c) => c.forEach((column) => (column.length = 0)))],
+    ["one letter run", runs((c) => c.forEach((column) => (column.length = 1)))],
+    ["a run of no session", runs(([sessions]) => (sessions![0]! -= 3))],
+    ["a run past its text", runs(([, , lengths]) => (lengths![0]! += 50))],
+    ["one more run", runs((c) => c.forEach((column) => column.push(0)))],
+    ["a link to no session", links(([, , , session]) => (session![0]! -= 50))],
     [
       "a link to a text it does not have",
       links(([, flags]) => (flags![0]! += 8)),
-      "its links are not valid",
     ],
     [
       "a run before a next one it does not have",
       links(([, flags]) => (flags![0]! -= 1)),
-      "its links are not valid",
     ],
-    [
-      "hidden texts without keys",
-      part(3, ["3,J,3", "body", ["Q"]]),
-      "its hidden texts are not valid",
-    ],
-    [
-      "a hidden text with a key that is not text",
-      part(3, ["3,J,3", [5], ["Q"]]),
-      "its hidden texts are not valid",
-    ],
-    [
-      "no hidden texts",
-      part(3, undefined),
-      "it has more letter runs than texts",
-    ],
-  ])("%s throws", (_, edit, message) => {
+    ["hidden texts without keys", part(4, "body")],
+    ["a hidden text with a key that is not text", part(4, [5])],
+    ["no hidden texts", part(3, "")],
+  ])("%s throws", (_, edit) => {
     const { doc, json } = stored();
     const broken = structuredClone(json);
     edit(broken);
     expect(() =>
       Doc.fromJSON({ ...config, mode: crdt(), id: doc.root.id }, broken),
-    ).toThrowError(`Invalid stored document: ${message}`);
+    ).toThrowError("Invalid stored document: its links are not valid.");
   });
 });
 

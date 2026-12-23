@@ -857,17 +857,13 @@ export function checkUndoManager(
         }
         case 7: {
           // INSERT LETTERS, OF CRDT()
-          const [, start, letters, parent, prev, next, life] = op;
+          const [, start, letters, life, place] = op;
           expect(start).toMatch(DOCNODE_ID());
           expect(letters).not.toBe("");
-          // Their text, the letter before them or the one after them, or two
-          // of them. Letters that come back to their marks need none.
-          const places = [parent, prev, next].filter((p) => p !== 0).length;
-          if (life > 0 && places === 0) break;
-          expect(places).toBeGreaterThanOrEqual(1);
-          expect(places).toBeLessThanOrEqual(2);
-          for (const id of [parent && parent[0], prev, next])
-            if (id !== 0) expect(id).toMatch(DOCNODE_ID());
+          // Letters that come back are where their marks are.
+          if (place === 0) expect(life).toBeGreaterThan(0);
+          const id = typeof place === "object" ? place[0] : place;
+          if (id !== 0) expect(id).toMatch(DOCNODE_ID());
           break;
         }
         default:
