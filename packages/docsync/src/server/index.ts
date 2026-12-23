@@ -1,7 +1,6 @@
 import { Server } from "socket.io";
 import type {
   ClientToServerEvents,
-  DeleteDocRequest,
   DocBinding,
   Presence,
   ServerToClientEvents,
@@ -10,6 +9,7 @@ import type {
   AuthenticatedSocketData,
   ClientConnectEventListener,
   ClientDisconnectEventListener,
+  DeletionActor,
   DocSubscribeEventListener,
   DocUnsubscribeEventListener,
   ServerConfig,
@@ -214,15 +214,7 @@ export class DocSyncServer<
     return this._deleteDoc(docId, { source: "server", userId });
   }
 
-  protected async _deleteDoc(
-    docId: string,
-    actor:
-      | { source: "server"; userId: string }
-      | ({ source: "client"; userId: string } & Omit<
-          DeleteDocRequest,
-          "docId"
-        >),
-  ) {
+  protected async _deleteDoc(docId: string, actor: DeletionActor) {
     if (typeof docId !== "string" || !docId || !actor.userId)
       return "denied" as const;
     const deleted = await this._provider.transaction(

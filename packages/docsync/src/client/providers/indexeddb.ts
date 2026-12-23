@@ -6,13 +6,8 @@ import type { ClientProvider, Identity, DeletionRecord } from "../types.js";
 interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
   deletions: {
     key: string;
-    value: DeletionRecord;
+    value: DeletionRecord<S>;
     indexes: { status: string };
-  };
-  recovery: {
-    key: number;
-    value: { docId: string; serializedDoc: S };
-    indexes: { docId_idx: string };
   };
   docs: {
     key: string; // docId
@@ -37,10 +32,6 @@ export function indexedDBProvider<S extends object, O extends object>(
   const dbPromise = openDB<DocNodeIDB<S, O>>(dbName, 2, {
     upgrade(db, oldVersion) {
       db.createObjectStore("deletions").createIndex("status", "status");
-      db.createObjectStore("recovery", { autoIncrement: true }).createIndex(
-        "docId_idx",
-        "docId",
-      );
       if (oldVersion > 0) return;
       const docs = db.createObjectStore("docs", { keyPath: "docId" });
       docs.createIndex("clock_idx", "clock");
@@ -57,7 +48,7 @@ export function indexedDBProvider<S extends object, O extends object>(
 
       // Cast as readwrite to support all context operations in compile time
       const tx = db.transaction(
-        ["docs", "operations", "deletions", "recovery"],
+        ["docs", "operations", "deletions"],
         mode as "readwrite",
       );
 
@@ -67,29 +58,10 @@ export function indexedDBProvider<S extends object, O extends object>(
             get: (docId) => tx.objectStore("deletions").get(docId),
             listPending: () =>
               tx.objectStore("deletions").index("status").getAllKeys("pending"),
-            async saveRequest(record) {
+            async save(record) {
               await tx.objectStore("deletions").put(record, record.docId);
-            },
-            async markDeleted(docId) {
-              await tx
-                .objectStore("deletions")
-                .put({ status: "deleted" }, docId);
-              await tx.objectStore("docs").delete(docId);
-            },
-            async saveRecovery(docId, serializedDoc) {
-              await tx.objectStore("recovery").add({ docId, serializedDoc });
-            },
-            async readRecovery(docId) {
-              const copies = await tx
-                .objectStore("recovery")
-                .index("docId_idx")
-                .getAll(docId);
-              return copies.map((copy) => copy.serializedDoc);
-            },
-            async discardRecovery(docId) {
-              const store = tx.objectStore("recovery");
-              const keys = await store.index("docId_idx").getAllKeys(docId);
-              await Promise.all(keys.map((key) => store.delete(key)));
+              if (record.status === "deleted")
+                await tx.objectStore("docs").delete(record.docId);
             },
           },
           async listClocks(arg) {

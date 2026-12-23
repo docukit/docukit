@@ -40,35 +40,35 @@ export function handleSync<
       const { docId, operations, serializedDoc, clock } = req;
       const startTime = Date.now();
 
-      if (typeof docId !== "string" || !docId) {
-        cb({
-          error: { type: "ValidationError", message: "Invalid document ID" },
-        });
-        return;
-      }
-
-      const authorized = server["_authorize"]
-        ? await server["_authorize"]({ type: "sync", req, userId, context })
-        : true;
-      if (!authorized) {
-        const errorEvent = {
-          type: "AuthorizationError" as const,
-          message: "Access denied",
-        };
-
+      const fail = (
+        error: NonNullable<SyncResponse["error"]>,
+        cause?: unknown,
+      ) => {
         server["_emit"](server["_syncRequestEventListeners"], {
           userId,
           deviceId,
           clientId,
           status: "error",
           req,
-          error: { ...errorEvent, stack: null },
+          error: {
+            ...error,
+            stack: cause instanceof Error ? (cause.stack ?? null) : null,
+          },
           durationMs: Date.now() - startTime,
         });
+        cb({ error });
+      };
+      if (typeof docId !== "string" || !docId)
+        return fail({
+          type: "ValidationError",
+          message: "Invalid document ID",
+        });
 
-        cb({ error: errorEvent });
-        return;
-      }
+      const authorized = server["_authorize"]
+        ? await server["_authorize"]({ type: "sync", req, userId, context })
+        : true;
+      if (!authorized)
+        return fail({ type: "AuthorizationError", message: "Access denied" });
 
       const io = server["_io"];
       const provider = server["_provider"];
@@ -172,21 +172,7 @@ export function handleSync<
               reason: "doc-deleted",
             });
           }
-          const error = {
-            type: "DocDeleted" as const,
-            message: "Document deleted",
-          };
-          cb({ error });
-          server["_emit"](server["_syncRequestEventListeners"], {
-            userId,
-            deviceId,
-            clientId,
-            status: "error",
-            req,
-            error: { ...error, stack: null },
-            durationMs: Date.now() - startTime,
-          });
-          return;
+          return fail({ type: "DocDeleted", message: "Document deleted" });
         }
         cb({
           data: {
@@ -269,28 +255,13 @@ export function handleSync<
           );
         }
       } catch (error) {
-        const errorMessage =
-          error instanceof Error ? error.message : String(error);
-
-        const errorEvent = {
-          type: "DatabaseError" as const,
-          message: errorMessage,
-        };
-
-        server["_emit"](server["_syncRequestEventListeners"], {
-          userId,
-          deviceId,
-          clientId,
-          status: "error",
-          req,
-          error: {
-            ...errorEvent,
-            stack: error instanceof Error ? (error.stack ?? null) : null,
+        fail(
+          {
+            type: "DatabaseError",
+            message: error instanceof Error ? error.message : String(error),
           },
-          durationMs: Date.now() - startTime,
-        });
-
-        cb({ error: errorEvent });
+          error,
+        );
       }
     },
   );

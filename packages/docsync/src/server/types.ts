@@ -151,6 +151,10 @@ export type ServerConfig<
 // Server Provider
 // ============================================================================
 
+export type DeletionActor =
+  | { source: "server"; userId: string; condition?: never; requestId?: never }
+  | ({ source: "client"; userId: string } & Omit<DeleteDocRequest, "docId">);
+
 /**
  * Context passed to server transaction callbacks.
  * All operations share the same underlying transaction.
@@ -165,10 +169,7 @@ export type ServerProviderContext<S extends object, O extends object> = {
      * snapshot and log with a permanent tombstone, or return false without
      * writes. Authorized replays must return true without repeating effects.
      */
-    deleteDoc(actor:
-      | { source: "server"; userId: string }
-      | ({ source: "client"; userId: string } & Omit<DeleteDocRequest, "docId">)
-    ): Promise<boolean>;
+    deleteDoc(actor: DeletionActor): Promise<boolean>;
   };
   getSerializedDoc(arg: { docId: string }): Promise<{ serializedDoc: S; clock: number } | undefined>;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;

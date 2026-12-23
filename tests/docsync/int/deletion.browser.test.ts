@@ -1,7 +1,12 @@
 import { expect, test } from "vitest";
 import { commands } from "vitest/browser";
 import { seedMetadata } from "../metadataUtils.js";
-import { commitEdits, runWorkerClient, testWrapper } from "./utils.js";
+import {
+  commitEdits,
+  expectDeletion,
+  runWorkerClient,
+  testWrapper,
+} from "./utils.js";
 import "./serverCommands.js";
 
 const deleted = { status: "error", error: { type: "DocDeleted" } };
@@ -15,7 +20,7 @@ test("a committed deletion reaches a subscribed device and its disconnected tab"
     await otherDevice.loadDoc({ createIfMissing: false });
     otherTab.disconnect();
     await commands.deleteServerDoc(docId);
-    for (const { client } of [reference, otherTab, otherDevice]) {
+    for (const { client, assertIDBDoc } of [reference, otherTab, otherDevice]) {
       const query = client.getDocObserver({
         id: docId,
         type: "test",
@@ -23,17 +28,11 @@ test("a committed deletion reaches a subscribed device and its disconnected tab"
       });
       await expect.poll(query.getSnapshot).toMatchObject(deleted);
       expect(query.getSnapshot().data).toBeUndefined();
-      const { provider } = await client["_localPromise"];
-      await provider.transaction("readonly", async (ctx) => {
-        expect(await ctx.getSerializedDoc({ docId })).toBeUndefined();
-        expect(await ctx.getOperations({ docId })).toStrictEqual([]);
+      await assertIDBDoc();
+      expect(await client.getDeletion({ docId })).toMatchObject({
+        status: "deleted",
+        copies: [],
       });
-      expect(
-        await client.recoverDeletedDoc({
-          docId,
-          newDocId: crypto.randomUUID(),
-        }),
-      ).toStrictEqual([]);
     }
     otherTab.connect();
     await expect.poll(() => otherTab.client["_socket"].connected).toBe(true);
@@ -61,17 +60,47 @@ test("a first upload after deletion becomes a detached recovery copy, even after
     await expect(reload.loadDoc()).rejects.toMatchObject({
       type: "DocDeleted",
     });
-    const recovery = { docId, newDocId: "01kfpgjsabrpdcw0qgh5evhy2n" };
-    const [copy] = await reload.client.recoverDeletedDoc(recovery);
-    expect(copy?.root.id).toBe(recovery.newDocId);
-    expect(JSON.stringify(copy?.toJSON())).toContain("unsent");
-    expect(copy?.undoManager.canUndo()).toBe(false);
-    expect(await otherDevice.client.recoverDeletedDoc(recovery)).toStrictEqual(
-      [],
-    );
-    await reload.client.discardDeletedDocRecovery({ docId });
-    expect(await reload.client.recoverDeletedDoc(recovery)).toStrictEqual([]);
-    copy?.dispose();
+    const result = await reload.client.getDeletion({ docId });
+    if (result?.status !== "deleted")
+      throw new Error("Expected committed deletion");
+    const [snapshot] = result.copies;
+    if (!snapshot) throw new Error("Missing local copy");
+    const newId = "01kfpgjsabrpdcw0qgh5evhy2n";
+    const copy = reload.client["_docBinding"].deserialize(snapshot, newId);
+    expect(copy.root.id).toBe(newId);
+    expect(JSON.stringify(copy.toJSON())).toContain("unsent");
+    expect(copy.undoManager.canUndo()).toBe(false);
+    expect(await otherDevice.client.getDeletion({ docId })).toBeUndefined();
+    await result.discard();
+    expect(await reload.client.getDeletion({ docId })).toMatchObject({
+      status: "deleted",
+      copies: [],
+    });
+    copy.dispose();
+  });
+});
+
+test("discarding reviewed copies preserves a later edit from a disconnected tab", async () => {
+  await testWrapper(async ({ reference, otherTab, docId }) => {
+    await reference.loadDoc();
+    await otherTab.loadDoc();
+    otherTab.disconnect();
+    otherTab.client["_bcHelper"]?.close();
+    reference.disconnect();
+    commitEdits(reference, ["first"]);
+    await reference.assertIDBDoc({ doc: [], ops: ["first"] });
+    await commands.deleteServerDoc(docId);
+    reference.connect();
+    await expectDeletion(reference, docId);
+    const reviewed = await reference.client.getDeletion({ docId });
+    if (reviewed?.status !== "deleted") throw new Error("Expected deletion");
+    expect(reviewed.copies).toHaveLength(1);
+    commitEdits(otherTab, ["later"]);
+    await otherTab.client["_flushLocalOperations"](docId);
+    await reviewed.discard();
+    const remaining = await reference.client.getDeletion({ docId });
+    expect(remaining?.copies).toHaveLength(1);
+    expect(JSON.stringify(remaining?.copies)).toContain("later");
   });
 });
 
@@ -95,14 +124,8 @@ test.each(["request", "response"] as const)(
         held.release();
         await reference.client["_syncQueue"].get(docId)?.settled;
         expect(query.getSnapshot()).toMatchObject(deleted);
-        const copies = await reference.client.recoverDeletedDoc({
-          docId,
-          newDocId: "01kfpgjsabrpdcw0qgh5evhy2n",
-        });
-        expect(JSON.stringify(copies.map((doc) => doc.toJSON()))).toContain(
-          "late",
-        );
-        for (const copy of copies) copy.dispose();
+        const result = await reference.client.getDeletion({ docId });
+        expect(JSON.stringify(result?.copies)).toContain("late");
       } finally {
         held.restore();
       }
@@ -141,18 +164,20 @@ test("two offline requests survive restart and drain once without opening the do
         first.client.deleteDoc(intent),
       ]),
     ).toStrictEqual(["pending", "pending"]);
-    expect(await first.client.getDeletionStatus(intent)).toBe("pending");
-    expect(await reference.client.getDeletionStatus(intent)).toBeUndefined();
+    expect(await first.client.getDeletion(intent)).toMatchObject({
+      status: "pending",
+    });
+    expect(await reference.client.getDeletion(intent)).toBeUndefined();
     expect(first.reqSpy).not.toHaveBeenCalled();
     const reload = await addNewDevice(userId);
-    await expect
-      .poll(() => reload.client.getDeletionStatus(intent))
-      .toBe("deleted");
+    await expectDeletion(reload, docId);
     expect(
       reload.reqSpy.mock.calls.filter(([event]) => event === "delete-doc"),
     ).toHaveLength(1);
     expect(await reload.client.deleteDoc(intent)).toBe("deleted");
-    expect(await reload.client.getDeletionStatus(intent)).toBe("deleted");
+    expect(await reload.client.getDeletion(intent)).toMatchObject({
+      status: "deleted",
+    });
   });
 });
 
@@ -162,11 +187,11 @@ test("losing the ACK while closed retries the same request on reconnect", async 
     const ackLost = owner.loseNextDeletionAck();
     await owner.client.deleteDoc({ docId });
     await ackLost;
-    expect(await owner.client.getDeletionStatus({ docId })).toBe("pending");
+    expect(await owner.client.getDeletion({ docId })).toMatchObject({
+      status: "pending",
+    });
     owner.connect();
-    await expect
-      .poll(() => owner.client.getDeletionStatus({ docId }))
-      .toBe("deleted");
+    await expectDeletion(owner, docId);
     const requests = owner.reqSpy.mock.calls
       .filter(([event]) => event === "delete-doc")
       .map(([, payload]) => payload);
@@ -175,29 +200,26 @@ test("losing the ACK while closed retries the same request on reconnect", async 
   });
 });
 
-test("authorization and a restored trash entry can both veto a queued deletion", async () => {
+test("missing permission or a stale condition can veto a queued deletion", async () => {
   await testWrapper(async ({ docId, reference, addNewDevice }) => {
     const owner = await addNewDevice("owner-" + docId);
     await owner.loadDoc();
     commitEdits(owner, ["preserved"]);
     await owner.assertIDBDoc({ doc: ["preserved"], ops: [] });
-    for (const { client } of [reference, owner]) {
-      client.disconnect();
-      await client.deleteDoc({ docId, condition: "expired" });
-      client.connect();
-      await expect
-        .poll(() => client.getDeletionStatus({ docId }))
-        .toBe("denied");
+    for (const device of [reference, owner]) {
+      device.disconnect();
+      await device.client.deleteDoc({ docId, condition: "expired" });
+      device.connect();
+      await expectDeletion(device, docId, "denied");
     }
     await reference.loadDoc({ createIfMissing: false });
     await reference.assertMemoryDoc(["preserved"]);
+    const statuses: string[] = [];
+    owner.client.on("deletion", (event) => statuses.push(event.status));
     await owner.client.deleteDoc({ docId, condition: "current" });
-    await expect
-      .poll(() => owner.client.getDeletionStatus({ docId }))
-      .toBe("deleted");
-    await expect
-      .poll(() => reference.client.getDeletionStatus({ docId }))
-      .toBe("deleted");
+    await expectDeletion(owner, docId);
+    await expectDeletion(reference, docId);
+    expect(statuses).toStrictEqual(["pending", "deleted"]);
   });
 });
 
@@ -208,33 +230,27 @@ test("a provider failure keeps the intent and unsent edits until confirmed on re
     await owner.loadDoc();
     commitEdits(owner, ["unpublished"]);
     const failures: Error[] = [];
-    owner.client.on("deletionError", ({ error }) => failures.push(error));
+    owner.client.on("deletion", (event) => {
+      if (event.status === "error") failures.push(event.error);
+    });
     await owner.client.deleteDoc({ docId, condition: "fail-once" });
-    const { provider } = await owner.client["_localPromise"];
-    const batches = await provider.transaction("readonly", (ctx) =>
-      ctx.getOperations({ docId }),
-    );
-    expect(batches).toHaveLength(1);
+    await owner.assertIDBDoc({ doc: [], ops: ["unpublished"] });
     owner.connect();
     await expect
       .poll(() => failures)
       .toMatchObject([{ type: "DatabaseError" }]);
-    expect(await owner.client.getDeletionStatus({ docId })).toBe("pending");
+    expect(await owner.client.getDeletion({ docId })).toMatchObject({
+      status: "pending",
+    });
     await owner.assertIDBDoc({ doc: [], ops: ["unpublished"] });
     expect(
       owner.reqSpy.mock.calls.filter(([event]) => event === "sync"),
     ).toHaveLength(0);
     owner.disconnect();
     owner.connect();
-    await expect
-      .poll(() => owner.client.getDeletionStatus({ docId }))
-      .toBe("deleted");
-    const [copy] = await owner.client.recoverDeletedDoc({
-      docId,
-      newDocId: "01kfpgjsabrpdcw0qgh5evhy2p",
-    });
-    expect(JSON.stringify(copy?.toJSON())).toContain("unpublished");
-    copy?.dispose();
+    await expectDeletion(owner, docId);
+    const result = await owner.client.getDeletion({ docId });
+    expect(JSON.stringify(result?.copies)).toContain("unpublished");
   });
 });
 
@@ -246,9 +262,7 @@ test("two tabs share delivery of a pending request", async () => {
       first.client.deleteDoc({ docId }),
       second.client.deleteDoc({ docId }),
     ]);
-    await expect
-      .poll(() => second.client.getDeletionStatus({ docId }))
-      .toBe("deleted");
+    await expectDeletion(second, docId);
     const sent = [
       ...first.reqSpy.mock.calls,
       ...second.reqSpy.mock.calls,

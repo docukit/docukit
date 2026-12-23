@@ -27,7 +27,7 @@ export async function enqueueDeletion<
         throw new Error("Another deletion is pending for this ID");
       return previous.status;
     }
-    await store.saveRequest({
+    await store.save({
       docId,
       requestId: crypto.randomUUID(),
       status: "pending",
@@ -38,7 +38,7 @@ export async function enqueueDeletion<
   if (status === "pending") {
     client["_bcHelper"]?.broadcast({ type: "DELETION_CHANGED", docId });
     sendDeletion(client, docId);
-    client["_events"].emit("deletionRequested", { docId });
+    client["_events"].emit("deletion", { docId, status });
   }
   return status;
 }
@@ -60,6 +60,11 @@ async function deliver<D extends object, S extends object, O extends object>(
   )
     return;
   const { requestId, condition } = record;
+  const intent = {
+    docId,
+    requestId,
+    ...(condition !== undefined && { condition }),
+  };
   // Release the cross-tab lock immediately if this connection dies, even
   // when the acknowledgement callback never runs.
   let off: (() => void) | undefined;
@@ -67,11 +72,7 @@ async function deliver<D extends object, S extends object, O extends object>(
     off = client.on("disconnect", () => resolve(undefined));
   });
   const response = await Promise.race([
-    request(socket, "delete-doc", {
-      docId,
-      requestId,
-      ...(condition !== undefined && { condition }),
-    }),
+    request(socket, "delete-doc", intent),
     disconnected,
   ])
     .finally(() => off?.())
@@ -96,13 +97,13 @@ async function deliver<D extends object, S extends object, O extends object>(
       current.requestId !== requestId
     )
       return false;
-    await store.saveRequest({ ...current, status: "denied" });
+    await store.save({ docId, status: "denied" });
     return true;
   });
   if (denied) {
     client["_bcHelper"]?.broadcast({ type: "DELETION_CHANGED", docId });
     void handleSync(client, docId);
-    client["_events"].emit("deletionDenied", { docId });
+    client["_events"].emit("deletion", { docId, status: "denied" });
   }
 }
 
@@ -122,7 +123,7 @@ function sendDeletion<D extends object, S extends object, O extends object>(
     .catch((cause: unknown) => {
       if (generation !== client["_connectionGeneration"]) return;
       const error = cause instanceof Error ? cause : new Error(String(cause));
-      client["_events"].emit("deletionError", { docId, error });
+      client["_events"].emit("deletion", { docId, status: "error", error });
     })
     .finally(() => {
       if (running.get(docId) === task) running.delete(docId);
@@ -130,50 +131,35 @@ function sendDeletion<D extends object, S extends object, O extends object>(
   running.set(docId, task);
 }
 
-/** Broadcasts are hints. Only the account's store can establish the result. */
-export async function refreshDeletion<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>, docId: string) {
-  const status = await client
-    .getDeletionStatus({ docId })
-    .catch((cause: unknown) => {
-      const error = new DocSyncError(
-        "DatabaseError",
-        "Cannot read deletion status",
-        { cause },
-      );
-      client["_events"].emit("deletionError", { docId, error });
-    });
-  if (status === "deleted") await receiveDeletion(client, docId);
-  if (status === "pending") {
-    sendDeletion(client, docId);
-    client["_events"].emit("deletionRequested", { docId });
-  }
-  if (status === "denied") {
-    void handleSync(client, docId);
-    client["_events"].emit("deletionDenied", { docId });
-  }
-}
-
+/** On connect drain the queue. A broadcast only asks us to recheck one ID. */
 export async function resumeDeletions<
   D extends object,
   S extends object,
   O extends object,
->(client: DocSyncClient<D, S, O>) {
+>(client: DocSyncClient<D, S, O>, docId?: string) {
   try {
-    const { provider } = await client["_localPromise"];
-    const pending = await provider.transaction("readonly", async (ctx) =>
-      ctx.deletion?.listPending(),
-    );
-    for (const docId of pending ?? []) sendDeletion(client, docId);
+    if (docId === undefined) {
+      const { provider } = await client["_localPromise"];
+      const pending = await provider.transaction("readonly", async (ctx) =>
+        ctx.deletion?.listPending(),
+      );
+      for (const id of pending ?? []) sendDeletion(client, id);
+      return;
+    }
+    const status = (await client.getDeletion({ docId }))?.status;
+    if (!status) return;
+    if (status === "deleted") return receiveDeletion(client, docId);
+    if (status === "pending") sendDeletion(client, docId);
+    else void handleSync(client, docId);
+    client["_events"].emit("deletion", { docId, status });
   } catch (cause) {
-    const error = new DocSyncError(
-      "DatabaseError",
-      "Cannot read pending deletions",
-      { cause },
-    );
-    client["_events"].emit("deletionError", { error });
+    const error = new DocSyncError("DatabaseError", "Cannot read deletions", {
+      cause,
+    });
+    client["_events"].emit("deletion", {
+      ...(docId && { docId }),
+      status: "error",
+      error,
+    });
   }
 }

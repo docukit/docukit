@@ -688,6 +688,16 @@ const createClientUtils = async (
   };
 };
 
+export const expectDeletion = async (
+  { client }: ClientUtils,
+  docId: string,
+  status: "deleted" | "denied" = "deleted",
+) => {
+  await expect
+    .poll(() => client.getDeletion({ docId }))
+    .toMatchObject({ status });
+};
+
 export const emptyIDB = { doc: [], ops: [] };
 
 /** One commit per text, so each text is one operation on the server. */

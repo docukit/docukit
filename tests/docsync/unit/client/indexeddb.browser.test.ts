@@ -183,12 +183,15 @@ test("a failed local purge rolls the recovery, marker and operation removal back
   await expect(
     provider.transaction("readwrite", async (ctx) => {
       const batches = await ctx.getOperations({ docId });
-      await ctx.deletion?.saveRecovery(docId, { text: "draft" });
       await ctx.deleteOperations({
         docId,
         ids: batches.map((batch) => batch.id),
       });
-      await ctx.deletion?.markDeleted(docId);
+      await ctx.deletion?.save({
+        docId,
+        status: "deleted",
+        copies: [{ id: "copy", snapshot: { text: "draft" } }],
+      });
       throw new Error("abort");
     }),
   ).rejects.toThrow("abort");
@@ -196,6 +199,5 @@ test("a failed local purge rolls the recovery, marker and operation removal back
     expect(await ctx.getSerializedDoc({ docId })).toStrictEqual(stored);
     expect(await ctx.getOperations({ docId })).toHaveLength(1);
     expect(await ctx.deletion?.get(docId)).toBeUndefined();
-    expect(await ctx.deletion?.readRecovery(docId)).toStrictEqual([]);
   });
 });

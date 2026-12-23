@@ -37,10 +37,9 @@ export type ClientEventMap<O = unknown, S = unknown> = {
   sync: SyncEvent<O, S>;
   docLoad: DocLoadEvent;
   docUnload: DocUnloadEvent;
-  deletionRequested: { docId: string };
-  deletionDenied: { docId: string };
-  docDeleted: { docId: string };
-  deletionError: { docId?: string; error: Error };
+  deletion:
+    | { docId: string; status: "pending" | "denied" | "deleted" }
+    | { docId?: string; status: "error"; error: Error };
   /**
    * The server runs another DocSync version and rejected this client. The
    * client stops trying to connect and keeps working offline. Ask the user
@@ -79,10 +78,7 @@ export function createClientEventEmitter<
     sync: new Set(),
     docLoad: new Set(),
     docUnload: new Set(),
-    deletionRequested: new Set(),
-    deletionDenied: new Set(),
-    docDeleted: new Set(),
-    deletionError: new Set(),
+    deletion: new Set(),
     versionMismatch: new Set(),
   };
 

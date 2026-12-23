@@ -1,5 +1,5 @@
 import type { DocSyncClient } from "../index.js";
-import { refreshDeletion } from "../handlers/clientInitiated/deleteDoc.js";
+import { resumeDeletions } from "../handlers/clientInitiated/deleteDoc.js";
 import { applyPresencePatch } from "./applyPresencePatch.js";
 import { getOwnPresencePatch } from "./getOwnPresencePatch.js";
 
@@ -16,7 +16,6 @@ type BroadcastMessage<O> =
     }
   | { type: "PRESENCE"; docId: string; presence: Record<string, unknown> }
   | { type: "DELETION_CHANGED"; docId: string }
-  | { type: "DELETED"; docId: string }
   | { type: "PRESENCE_REQUEST"; docId: string };
 
 export class BCHelper<
@@ -36,8 +35,8 @@ export class BCHelper<
     this._channel.onmessage = (ev: MessageEvent<BroadcastMessage<O>>) => {
       const msg = ev.data;
       if (client["_docsCache"].get(msg.docId)?.deleted) return;
-      if (msg.type === "DELETION_CHANGED" || msg.type === "DELETED") {
-        void refreshDeletion(client, msg.docId);
+      if (msg.type === "DELETION_CHANGED") {
+        void resumeDeletions(client, msg.docId);
         return;
       }
       if (msg.type === "OPERATIONS") {

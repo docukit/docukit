@@ -25,19 +25,7 @@ type ServerProvider<S, O> = {
 };
 
 type ServerProviderContext<S, O> = {
-  deletion?: {
-    isDeleted(): Promise<boolean>;
-    deleteDoc(
-      actor:
-        | { source: "server"; userId: string }
-        | {
-            source: "client";
-            userId: string;
-            requestId: string;
-            condition?: string;
-          },
-    ): Promise<boolean>;
-  };
+  // Optional deletion methods are described below.
   getSerializedDoc(arg: {
     docId: string;
   }): Promise<{ serializedDoc: S; clock: number } | undefined>;
@@ -314,6 +302,16 @@ An isolation level is not enough on its own, because a write can take a lower cl
   <dd>Replace the snapshot for the doc. Called during squashing.</dd>
 </dl>
 
+### Permanent deletion
+
+To support deletion, provide `ctx.deletion` on every transaction, including the first write to a missing ID.
+
+- `deleteDoc(actor)` checks ownership and eligibility under the same lock as sync and compaction. The actor has `source` (`"client"` or `"server"`) and `userId`. Client requests include a stable `requestId` and optional `condition`. Treat both as untrusted. Never let a client reserve an unknown ID.
+- Return `false` without writing on denial. Otherwise replace the snapshot and log with a permanent marker, commit related app changes atomically and return `true`. Authorized retries must succeed without repeating side effects. Throw on failure.
+- `isDeleted()` must see that marker immediately and across restarts. Keep it through compaction so late uploads cannot recreate the document.
+
+The in-memory provider denies deletion unless you pass a `canDelete` callback. Its markers last only for the lifetime of the provider.
+
 ### In-memory provider
 
 ```ts
@@ -332,13 +330,6 @@ Stores everything in process memory — data is lost when the process exits. Use
 ### Interface
 
 ```ts
-type DeleteRecord = {
-  docId: string;
-  requestId: string;
-  condition?: string;
-  status: "pending" | "denied";
-};
-
 type ClientProvider<S, O> = {
   transaction<T>(
     mode: "readonly" | "readwrite",
@@ -347,17 +338,7 @@ type ClientProvider<S, O> = {
 };
 
 type ClientProviderContext<S, O> = {
-  deletion?: {
-    get(
-      docId: string,
-    ): Promise<DeleteRecord | { status: "deleted" } | undefined>;
-    listPending(): Promise<string[]>;
-    saveRequest(record: DeleteRecord): Promise<void>;
-    markDeleted(docId: string): Promise<void>;
-    saveRecovery(docId: string, serializedDoc: S): Promise<void>;
-    readRecovery(docId: string): Promise<S[]>;
-    discardRecovery(docId: string): Promise<void>;
-  };
+  // Optional deletion methods are described below.
   getSerializedDoc(arg: {
     docId: string;
   }): Promise<{ serializedDoc: S; clock: number } | undefined>;
@@ -377,7 +358,9 @@ type ClientProviderContext<S, O> = {
 };
 ```
 
-The shape mirrors `ServerProviderContext` with two differences: `getOperations` does not take a `clock` (the client always loads everything it has locally), and `saveOperations` returns `void` (the client doesn't assign clocks — those come from the server).
+The client loads all local batches with their IDs and removes only acknowledged IDs. The server assigns clocks.
+
+For permanent deletion, provide `ctx.deletion.get(docId)`, `listPending()` (pending IDs) and `save(record)` in the same transaction as the snapshot and batches. Saving a deleted record must remove the active snapshot. Keep records and recovery copies isolated per account.
 
 In the client config, `provider` is a **factory** that receives an `Identity` and returns the provider instance:
 
@@ -403,7 +386,7 @@ new DocSyncClient({
 });
 ```
 
-Each user gets an isolated IndexedDB database named `docsync:v4:${userId}`. See [Permanent deletion](./deletion) for the protocol v5 upgrade.
+Deploy matching v5 clients and servers. IndexedDB upgrades each user’s `docsync:v4:${userId}` database in place, preserving unsent edits. Close older tabs and workers if the upgrade is blocked.
 The built-in provider stores plaintext local docs and operations. Its `listClocks`
 method reads an index without loading document contents. Omit `docIds` to list
 all stored documents, or provide IDs to filter the result. Missing documents are

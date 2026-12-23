@@ -1,4 +1,8 @@
-import type { ServerProvider, ServerProviderContext } from "../types.js";
+import type {
+  DeletionActor,
+  ServerProvider,
+  ServerProviderContext,
+} from "../types.js";
 
 /**
  * In-memory server provider for testing.
@@ -9,13 +13,7 @@ export function inMemoryServerProvider<
   S extends object = never,
   O extends object = never,
 >(options?: {
-  canDelete: (args: {
-    docId: string;
-    userId: string;
-    source: "client" | "server";
-    condition?: string;
-    requestId?: string;
-  }) => boolean;
+  canDelete: (args: DeletionActor & { docId: string }) => boolean;
 }): ServerProvider<S, O> {
   const deleted = new Set<string>();
   const docs = new Map<string, { serializedDoc: S; clock: number }>();

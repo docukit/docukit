@@ -39,8 +39,6 @@ const server = new DocSyncServer({
 });
 ```
 
-See [Permanent deletion](./deletion) for `server.deleteDoc` and the transaction and authorization requirements.
-
 See [Providers](./providers) to bring your own storage backend (Postgres, MySQL, etc.).
 
 ### Props
@@ -152,7 +150,7 @@ Called for each operation after authentication. Use this to implement fine-grain
 
 ```ts
 async authorize({ type, req, userId, context }) {
-  if (type === "sync") {
+  if (type === "sync" || type === "delete-doc") {
     const { docId } = req;
     return await canUserAccessDoc(userId, docId, context.orgId);
   }
@@ -192,6 +190,12 @@ async authorize({ type, req, userId, context }) {
 Return `true` to allow the operation, `false` to deny.
 
 ---
+
+## deleteDoc
+
+A server job can call `await server.deleteDoc({ docId, userId })`. It returns `"deleted"` or `"denied"` and throws on storage failure. DocSync notifies subscribers after commit.
+
+Client requests also require explicit authorization for `delete-doc`. In both cases the [provider](./providers#permanent-deletion) checks eligibility inside the transaction. For example, if your app requires a matching revision, reject a missing `condition` or one that differs from the app's current revision. A request queued at revision 7 then fails if another device has saved revision 8.
 
 ## Events
 

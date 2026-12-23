@@ -1,7 +1,6 @@
 import type { DocSyncClient } from "../../index.js";
 import { DocSyncError } from "../../utils/DocSyncError.js";
 import { dispatchLocalQueryError } from "../../utils/dispatchDocQueryAction.js";
-import { clearSyncRetry } from "../../utils/syncRetry.js";
 
 /** The marker, removal and any local rescue copy must commit together. */
 async function persistDeletion<
@@ -16,9 +15,10 @@ async function persistDeletion<
     const store = ctx.deletion;
     if (!store) throw new Error("Local provider does not support deletion");
     if ((await store.get(docId))?.status === "deleted") return false;
-    const stored = await ctx.getSerializedDoc({ docId });
     const batches = await ctx.getOperations({ docId });
+    const copies = [];
     if (batches.length) {
+      const stored = await ctx.getSerializedDoc({ docId });
       if (!stored) throw new Error("Pending edits have no base snapshot");
       const copy = binding.deserialize(stored.serializedDoc, docId);
       try {
@@ -26,7 +26,10 @@ async function persistDeletion<
           for (const operation of batch.operations)
             binding.applyOperations(copy, operation, { skipUndo: true });
         }
-        await store.saveRecovery(docId, binding.serialize(copy));
+        copies.push({
+          id: crypto.randomUUID(),
+          snapshot: binding.serialize(copy),
+        });
       } finally {
         binding.dispose(copy);
       }
@@ -35,7 +38,7 @@ async function persistDeletion<
         ids: batches.map((batch) => batch.id),
       });
     }
-    await store.markDeleted(docId);
+    await store.save({ docId, status: "deleted", copies });
     return true;
   });
 }
@@ -50,12 +53,7 @@ export function invalidateDeletedDoc<
   entry.deleted = true;
   const previous = entry.promisedDoc;
   entry.promisedDoc = Promise.resolve(undefined);
-  clearSyncRetry(client, docId);
-  clearTimeout(client["_syncDebounceState"].get(docId)?.timeout);
-  client["_syncDebounceState"].delete(docId);
-  clearTimeout(client["_presenceDebounceState"].get(docId)?.timeout);
-  client["_presenceDebounceState"].delete(docId);
-  client["_collabDocIds"].delete(docId);
+  client["_clearDocState"](docId);
   entry.presence = {};
   void previous.then(
     (doc) => {
@@ -84,7 +82,8 @@ export function receiveDeletion<
   const task = (async () => {
     try {
       const changed = await persistDeletion(client, docId);
-      if (changed) client["_bcHelper"]?.broadcast({ type: "DELETED", docId });
+      if (changed)
+        client["_bcHelper"]?.broadcast({ type: "DELETION_CHANGED", docId });
       // A tab may have committed the deletion while another was still editing.
       // Save its last live state before disposing the document.
       while (
@@ -100,11 +99,11 @@ export function receiveDeletion<
         { cause },
       );
       dispatchLocalQueryError(client, docId, error);
-      client["_events"].emit("deletionError", { docId, error });
+      client["_events"].emit("deletion", { docId, status: "error", error });
       return;
     }
     invalidateDeletedDoc(client, docId);
-    client["_events"].emit("docDeleted", { docId });
+    client["_events"].emit("deletion", { docId, status: "deleted" });
   })().finally(() => active.delete(docId));
   active.set(docId, task);
   return task;
