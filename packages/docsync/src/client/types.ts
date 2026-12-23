@@ -1,6 +1,6 @@
+import type { Doc, DocConfig, JsonDoc, Operations } from "@docukit/docnode";
 import type {
   ClientToServerEvents,
-  DocBinding,
   MaybePromise,
   ServerToClientEvents,
   SerializedDocPayload,
@@ -31,7 +31,7 @@ export type GetDocArgs = {
   createIfMissing?: boolean;
 };
 
-export type DocData<D> = { doc: D; docId: string };
+export type DocData = { doc: Doc; docId: string };
 
 /**
  * Observable document query state. Read the current value with `getSnapshot`
@@ -94,12 +94,9 @@ export type RequestClientAuthConfig = {
 
 export type ClientAuthConfig = TokenClientAuthConfig | RequestClientAuthConfig;
 
-export type ClientConfig<
-  D extends object = object,
-  S extends object = object,
-  O extends object = object,
-> = {
-  docBinding: DocBinding<D, S, O>;
+export type ClientConfig = {
+  /** The config of each document type that the client opens. */
+  docConfigs: DocConfig[];
   server: { url: string; auth: ClientAuthConfig };
   timing?: {
     /**
@@ -123,9 +120,7 @@ export type ClientConfig<
      */
     singleClientMaxDebounce?: number;
   };
-  local: {
-    provider: (identity: Identity) => ClientProvider<NoInfer<S>, NoInfer<O>>;
-  };
+  local: { provider: (identity: Identity) => ClientProvider };
 };
 
 // ============================================================================
@@ -133,23 +128,23 @@ export type ClientConfig<
 // ============================================================================
 
 /** A batch of operations as stored, identified by the id the store assigned. */
-export type OperationsBatch<O extends object> = { id: number; operations: O[] };
+export type OperationsBatch = { id: number; operations: Operations[] };
 
 /**
  * Context passed to client transaction callbacks.
  * All operations share the same underlying transaction.
  */
-export type ClientProviderContext<S extends object, O extends object> = {
+export type ClientProviderContext = {
   getSerializedDoc(arg: {
     docId: string;
-  }): Promise<{ serializedDoc: S; clock: number } | undefined>;
+  }): Promise<{ serializedDoc: JsonDoc; clock: number } | undefined>;
   /**
    * Pending batches in insertion order. Each carries the id the store assigned
    * it, so a sync can later acknowledge exactly the batches it sent: clients
    * in other tabs or workers share this store and append to it concurrently,
    * which makes a positional acknowledgement delete the wrong batch.
    */
-  getOperations(arg: { docId: string }): Promise<OperationsBatch<O>[]>;
+  getOperations(arg: { docId: string }): Promise<OperationsBatch[]>;
   /**
    * Deletes exactly these batches. An id must never be reused, even after its
    * batch was deleted: a sync acknowledges ids it read before a network round
@@ -158,8 +153,11 @@ export type ClientProviderContext<S extends object, O extends object> = {
    * have acknowledged the same batch first.
    */
   deleteOperations(arg: { docId: string; ids: number[] }): Promise<void>;
-  saveOperations(arg: { docId: string; operations: O[] }): Promise<void>;
-  saveSerializedDoc(arg: SerializedDocPayload<S>): Promise<void>;
+  saveOperations(arg: {
+    docId: string;
+    operations: Operations[];
+  }): Promise<void>;
+  saveSerializedDoc(arg: SerializedDocPayload): Promise<void>;
   /**
    * Read stored document clocks without loading document contents.
    * Optional for providers that cannot read clocks separately. Omitting
@@ -174,10 +172,10 @@ export type ClientProviderContext<S extends object, O extends object> = {
  * Storage provider for the client.
  * All operations must be performed within a transaction.
  */
-export type ClientProvider<S extends object, O extends object> = {
+export type ClientProvider = {
   transaction<T>(
     mode: "readonly" | "readwrite",
-    callback: (ctx: ClientProviderContext<S, O>) => Promise<T>,
+    callback: (ctx: ClientProviderContext) => Promise<T>,
   ): Promise<T>;
 };
 
@@ -186,7 +184,7 @@ export type ClientProvider<S extends object, O extends object> = {
 // ============================================================================
 
 // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- type-only reference to socket.io-client
-export type ClientSocket<S, O> = import("socket.io-client").Socket<
+export type ClientSocket = import("socket.io-client").Socket<
   ServerToClientEvents,
-  ClientToServerEvents<S, O>
+  ClientToServerEvents
 >;

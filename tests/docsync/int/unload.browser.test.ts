@@ -144,7 +144,9 @@ test("close, reopen and close during one write only disposes the latest close", 
     reference.disconnect();
     const { provider } = await reference.client["_localPromise"];
     const held = holdNextWrite(provider);
-    const dispose = vi.spyOn(reference.client["_docBinding"], "dispose");
+    const { doc } = reference;
+    if (!doc) throw new Error("Doc not loaded");
+    const dispose = vi.spyOn(doc, "dispose");
     try {
       reference.addChild("first close");
       reference.unLoadDoc();

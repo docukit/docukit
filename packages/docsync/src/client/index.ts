@@ -1,9 +1,7 @@
+import type { Doc, Operations, TransactionFlags } from "@docukit/docnode";
 import { io } from "socket.io-client";
-import type {
-  DocBinding,
-  Presence,
-  TransactionFlags,
-} from "../shared/types.js";
+import type { Presence } from "../shared/types.js";
+import { DocTypes } from "../shared/docTypes.js";
 import type {
   ClientConfig,
   ClientProvider,
@@ -45,14 +43,9 @@ import { DocSyncError } from "./utils/DocSyncError.js";
 import { VERSION } from "../shared/version.js";
 
 // TODO: review this type!
-type LocalResolved<S extends object, O extends object> = {
-  provider: ClientProvider<S, O>;
-  identity: Identity;
-};
+type LocalResolved = { provider: ClientProvider; identity: Identity };
 
-type LocalOpsBatchState<O extends object> = DeferredState<O[]> & {
-  startedAt: number;
-};
+type LocalOpsBatchState = DeferredState<Operations[]> & { startedAt: number };
 
 type SyncDebounceState = {
   timeout?: ReturnType<typeof setTimeout>;
@@ -72,15 +65,15 @@ type SyncQueueSlot = {
 };
 type ChangeOrigin = "local" | "network" | "local-broadcast";
 type LocalLoadMode = "load" | "loadOrCreate";
-type QueryListener = (result: QueryResult<DocData<object> | undefined>) => void;
-type DocCacheEntry<D> = {
-  promisedDoc: Promise<D | undefined>;
+type QueryListener = (result: QueryResult<DocData | undefined>) => void;
+type DocCacheEntry = {
+  promisedDoc: Promise<Doc | undefined>;
   refCount: number;
   localVersion: number;
   closing?: symbol;
   type: string;
   localLoadMode?: LocalLoadMode;
-  queryResult: QueryResult<DocData<D> | undefined>;
+  queryResult: QueryResult<DocData | undefined>;
   queryListeners: Set<QueryListener>;
   presence: Presence;
   presenceListeners: Set<(presence: Presence) => void>;
@@ -88,20 +81,16 @@ type DocCacheEntry<D> = {
 
 const LOCAL_IDB_MAX_DEBOUNCE = 50;
 
-export class DocSyncClient<
-  D extends object = object,
-  S extends object = object,
-  O extends object = object,
-> {
-  protected _docBinding: DocBinding<D, S, O>;
-  protected _docsCache = new Map<string, DocCacheEntry<D>>();
-  protected _localPromise: Promise<LocalResolved<S, O>>;
+export class DocSyncClient {
+  protected _docTypes: DocTypes;
+  protected _docsCache = new Map<string, DocCacheEntry>();
+  protected _localPromise: Promise<LocalResolved>;
   /** Client-generated id for presence (works offline; sent in auth so server uses same key) */
   protected _clientId: string;
   /** Sent at login and part of the BroadcastChannel name. See `VERSION`. */
   protected _version = VERSION;
-  protected _bcHelper?: BCHelper<D, S, O>;
-  protected _socket: ClientSocket<S, O>;
+  protected _bcHelper?: BCHelper;
+  protected _socket: ClientSocket;
   protected _connectionError: Error | undefined;
   protected _connectionAttempt?: symbol;
   /**
@@ -114,7 +103,7 @@ export class DocSyncClient<
   protected _changeOrigin: ChangeOrigin = "local";
 
   // Flow control state (batching, debouncing, push queueing)
-  protected _localOpsBatchState = new Map<string, LocalOpsBatchState<O>>();
+  protected _localOpsBatchState = new Map<string, LocalOpsBatchState>();
   protected _localWrites = new Map<string, Promise<void>>();
   protected _syncDebounceState = new Map<string, SyncDebounceState>();
   protected _collabMaxDebounce: number;
@@ -131,12 +120,10 @@ export class DocSyncClient<
   protected _connectionGeneration = 0;
   protected _syncRetryState = new Map<string, SyncRetryState>();
 
-  /** Typed as unknown so DocSyncClient remains covariant in O, S (assignable to DocSyncClient base). */
   protected _events = createClientEventEmitter();
 
-  constructor(config: ClientConfig<D, S, O>) {
-    const { docBinding, local } = config;
-    this._docBinding = docBinding;
+  constructor(config: ClientConfig) {
+    this._docTypes = new DocTypes(config.docConfigs);
     this._clientId = crypto.randomUUID();
     const { timing } = config;
     this._collabMaxDebounce = Math.max(0, timing?.collabMaxDebounce ?? 50);
@@ -194,7 +181,7 @@ export class DocSyncClient<
 
     this._localPromise = setupLocalPromise({
       client: this,
-      providerFactory: local.provider,
+      providerFactory: config.local.provider,
       cachedIdentity: metadata.then(({ identity }) => identity),
     });
 
@@ -247,7 +234,7 @@ export class DocSyncClient<
     return clearStoredLocalIdentity();
   }
 
-  private _initialQueryResult(): QueryResult<DocData<D> | undefined> {
+  private _initialQueryResult(): QueryResult<DocData | undefined> {
     const fetchStatus = this._connectionFetchStatus;
     return this._connectionError
       ? { status: "error", fetchStatus, error: this._connectionError }
@@ -287,11 +274,11 @@ export class DocSyncClient<
   getDocObserver<T extends GetDocArgs>(
     args: T,
   ): DocObserver<
-    T extends { createIfMissing: true } ? DocData<D> : DocData<D> | undefined
+    T extends { createIfMissing: true } ? DocData : DocData | undefined
   > {
     type ObserverData = T extends { createIfMissing: true }
-      ? DocData<D>
-      : DocData<D> | undefined;
+      ? DocData
+      : DocData | undefined;
 
     let currentResult = (this._docsCache.get(args.id)?.queryResult ??
       this._initialQueryResult()) as QueryResult<ObserverData>;
@@ -339,7 +326,7 @@ export class DocSyncClient<
 
   private _subscribeDoc(
     args: GetDocArgs,
-    onChange: (result: QueryResult<DocData<D> | undefined>) => void,
+    onChange: (result: QueryResult<DocData | undefined>) => void,
   ): () => void {
     const type = args.type;
     const docId = args.id;
@@ -376,7 +363,7 @@ export class DocSyncClient<
         createIfMissing ? type : undefined,
       );
       const queryResult = this._initialQueryResult();
-      const cacheEntry: DocCacheEntry<D> = {
+      const cacheEntry: DocCacheEntry = {
         promisedDoc,
         refCount: 1,
         localVersion: 0,
@@ -408,7 +395,7 @@ export class DocSyncClient<
 
   protected _emitQueryResult(
     docId: string,
-    result: QueryResult<DocData<D> | undefined>,
+    result: QueryResult<DocData | undefined>,
   ): void {
     this._emitQueryResults([{ docId, result }]);
   }
@@ -416,12 +403,12 @@ export class DocSyncClient<
   protected _emitQueryResults(
     updates: ReadonlyArray<{
       docId: string;
-      result: QueryResult<DocData<D> | undefined>;
+      result: QueryResult<DocData | undefined>;
     }>,
   ): void {
     const notifications: Array<{
       listeners: QueryListener[];
-      result: QueryResult<DocData<D> | undefined>;
+      result: QueryResult<DocData | undefined>;
     }> = [];
 
     // Commit every snapshot before calling user code. A listener that reads a
@@ -448,7 +435,7 @@ export class DocSyncClient<
 
   private _observePromisedDoc(
     docId: string,
-    promisedDoc: Promise<D | undefined>,
+    promisedDoc: Promise<Doc | undefined>,
     localLoadMode: LocalLoadMode,
   ): void {
     void (async () => {
@@ -531,13 +518,13 @@ export class DocSyncClient<
 
   protected _applyOperationsFrom(
     origin: Exclude<ChangeOrigin, "local">,
-    doc: D,
-    operations: O,
+    doc: Doc,
+    operations: Operations,
     flags?: TransactionFlags,
   ): void {
     this._changeOrigin = origin;
     try {
-      this._docBinding.applyOperations(doc, operations, flags);
+      doc.applyOperations(operations, flags);
     } finally {
       this._changeOrigin = "local";
     }
@@ -546,7 +533,7 @@ export class DocSyncClient<
   private async _loadOrCreateDoc(
     docId: string,
     type?: string,
-  ): Promise<D | undefined> {
+  ): Promise<Doc | undefined> {
     const local = await this._localPromise;
     if (!local) return undefined;
 
@@ -556,12 +543,10 @@ export class DocSyncClient<
       const localOperations = await ctx.getOperations({ docId });
 
       if (stored) {
-        const doc = this._docBinding.deserialize(stored.serializedDoc, docId);
+        const doc = this._docTypes.load(stored.serializedDoc, docId);
         localOperations.forEach(({ operations: operationsBatch }) => {
           operationsBatch.forEach((operations) => {
-            this._docBinding.applyOperations(doc, operations, {
-              skipUndo: true,
-            });
+            doc.applyOperations(operations, { skipUndo: true });
           });
         });
         return doc;
@@ -569,14 +554,14 @@ export class DocSyncClient<
 
       // Create new doc if type provided
       if (type) {
-        const { doc } = this._docBinding.create(type, docId);
+        const doc = this._docTypes.create(type, docId);
         if (localOperations.length)
           throw new Error(
             `Doc ${docId} has operations stored locally but no serialized doc found`,
           );
         // Save the new doc to IDB
         await ctx.saveSerializedDoc({
-          serializedDoc: this._docBinding.serialize(doc),
+          serializedDoc: doc.toJSON({ unsafe: true }),
           docId,
           clock: 0,
         });
@@ -649,13 +634,19 @@ export class DocSyncClient<
         clearSyncRetry(this, docId);
         if (doc) {
           await handleUnsubscribe(this._socket, { docId });
-          this._docBinding.dispose(doc);
+          doc.dispose();
         }
       }
     }
   }
 
-  onLocalOperations({ docId, operations }: { docId: string; operations: O[] }) {
+  onLocalOperations({
+    docId,
+    operations,
+  }: {
+    docId: string;
+    operations: Operations[];
+  }) {
     // Get or create the batch state for this document
     let state = this._localOpsBatchState.get(docId);
     const now = Date.now();
@@ -776,11 +767,8 @@ export class DocSyncClient<
    */
   on<K extends ClientEventName>(
     event: K,
-    listener: (payload: ClientEventMap<O, S>[K]) => void,
+    listener: (payload: ClientEventMap[K]) => void,
   ): () => void {
-    return this._events.on(
-      event,
-      listener as (payload: ClientEventMap<unknown, unknown>[K]) => void,
-    );
+    return this._events.on(event, listener);
   }
 }

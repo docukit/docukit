@@ -1,3 +1,4 @@
+import type { Operations } from "@docukit/docnode";
 import type { SyncRequest, SyncResponse } from "../../shared/types.js";
 
 // ============================================================================
@@ -6,15 +7,15 @@ import type { SyncRequest, SyncResponse } from "../../shared/types.js";
 
 export type DisconnectEvent = { reason: string };
 
-export type ChangeEvent<O = unknown> = {
+export type ChangeEvent = {
   docId: string;
   origin: "local" | "network" | "local-broadcast";
-  operation: O;
+  operation: Operations;
 };
 
 /** Emitted once after sync completes (success or error). */
-export type SyncEvent<O = unknown, S = unknown> = { req: SyncRequest<S, O> } & (
-  | SyncResponse<S, O>
+export type SyncEvent = { req: SyncRequest } & (
+  | SyncResponse
   | { error: { type: "NetworkError"; message: string }; data?: never }
 );
 
@@ -30,11 +31,11 @@ export type DocUnloadEvent = { docId: string; refCount: number };
 // Event map and emitter
 // ============================================================================
 
-export type ClientEventMap<O = unknown, S = unknown> = {
+export type ClientEventMap = {
   connect: undefined;
   disconnect: DisconnectEvent;
-  change: ChangeEvent<O>;
-  sync: SyncEvent<O, S>;
+  change: ChangeEvent;
+  sync: SyncEvent;
   docLoad: DocLoadEvent;
   docUnload: DocUnloadEvent;
   /**
@@ -48,26 +49,20 @@ export type ClientEventMap<O = unknown, S = unknown> = {
 
 export type ClientEventName = keyof ClientEventMap;
 
-export type ClientEventEmitter<O = unknown, S = unknown> = {
+export type ClientEventEmitter = {
   listeners: {
-    [K in ClientEventName]: Set<(payload: ClientEventMap<O, S>[K]) => void>;
+    [K in ClientEventName]: Set<(payload: ClientEventMap[K]) => void>;
   };
   on<K extends ClientEventName>(
     event: K,
-    cb: (payload: ClientEventMap<O, S>[K]) => void,
+    cb: (payload: ClientEventMap[K]) => void,
   ): () => void;
-  emit<K extends ClientEventName>(
-    event: K,
-    payload?: ClientEventMap<O, S>[K],
-  ): void;
+  emit<K extends ClientEventName>(event: K, payload?: ClientEventMap[K]): void;
 };
 
-export function createClientEventEmitter<
-  O = unknown,
-  S = unknown,
->(): ClientEventEmitter<O, S> {
+export function createClientEventEmitter(): ClientEventEmitter {
   const listeners: {
-    [K in ClientEventName]: Set<(payload: ClientEventMap<O, S>[K]) => void>;
+    [K in ClientEventName]: Set<(payload: ClientEventMap[K]) => void>;
   } = {
     connect: new Set(),
     disconnect: new Set(),
@@ -80,22 +75,22 @@ export function createClientEventEmitter<
 
   function on<K extends ClientEventName>(
     event: K,
-    cb: (payload: ClientEventMap<O, S>[K]) => void,
+    cb: (payload: ClientEventMap[K]) => void,
   ): () => void {
     const set = listeners[event];
-    set.add(cb as (p: ClientEventMap<O, S>[ClientEventName]) => void);
+    set.add(cb as (p: ClientEventMap[ClientEventName]) => void);
     return () => {
-      set.delete(cb as (p: ClientEventMap<O, S>[ClientEventName]) => void);
+      set.delete(cb as (p: ClientEventMap[ClientEventName]) => void);
     };
   }
 
   function emit<K extends ClientEventName>(
     event: K,
-    payload?: ClientEventMap<O, S>[K],
+    payload?: ClientEventMap[K],
   ): void {
     const set = listeners[event];
     for (const fn of set) {
-      (fn as (p: ClientEventMap<O, S>[K] | undefined) => void)(payload);
+      (fn as (p: ClientEventMap[K] | undefined) => void)(payload);
     }
   }
 

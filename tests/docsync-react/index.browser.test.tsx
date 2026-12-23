@@ -4,7 +4,6 @@ import {
   createDocSyncClient,
   indexedDBProvider,
 } from "@docukit/docsync-react/client";
-import { DocNodeBinding } from "@docukit/docsync-react/docnode";
 import type { Doc } from "@docukit/docnode";
 import type { DocData, QueryResult } from "@docukit/docsync/client";
 import { renderHook } from "vitest-browser-react";
@@ -37,11 +36,11 @@ test("createDocSyncClient", async () => {
       auth: { mode: "token", getToken: () => `test-token-${reactUserId}` },
     },
     local: { provider: indexedDBProvider },
-    docBinding: DocNodeBinding([docConfig]),
+    docConfigs: [docConfig],
   });
 
-  type DocResult = QueryResult<DocData<Doc>>;
-  type MaybeDocResult = QueryResult<DocData<Doc> | undefined>;
+  type DocResult = QueryResult<DocData>;
+  type MaybeDocResult = QueryResult<DocData | undefined>;
 
   // Type check: useDoc returns QueryResult<Doc>
   expectTypeOf<ReturnType<typeof useDoc>>().toEqualTypeOf<MaybeDocResult>();
@@ -115,7 +114,7 @@ test("createDocSyncClient", async () => {
   );
   expectTypeOf(_4.current).toEqualTypeOf<MaybeDocResult>();
 
-  // Type check: QueryResult<DocData<Doc>> has the expected structure
+  // Type check: QueryResult<DocData> has the expected structure
   expectTypeOf<DocResult>().toEqualTypeOf<
     | {
         status: "pending";
@@ -126,13 +125,13 @@ test("createDocSyncClient", async () => {
     | {
         status: "success";
         fetchStatus: "fetching" | "paused" | "idle";
-        data: DocData<Doc>;
+        data: DocData;
         error?: never;
       }
     | {
         status: "error";
         fetchStatus: "fetching" | "paused" | "idle";
-        data?: DocData<Doc> | undefined;
+        data?: DocData | undefined;
         error: Error;
       }
   >();
@@ -148,7 +147,7 @@ test("useDoc never renders the previous document after its id changes", async ()
       auth: { mode: "token", getToken: () => "test-token-id-change" },
     },
     local: { provider: indexedDBProvider },
-    docBinding: DocNodeBinding([docConfig]),
+    docConfigs: [docConfig],
   });
   if (!client) throw new Error("Expected browser client");
 
@@ -201,7 +200,7 @@ test("client keeps own presence for debounced outgoing sync", async () => {
     },
     local: { provider: indexedDBProvider },
     timing: { singleClientMaxDebounce: 200 },
-    docBinding: DocNodeBinding([docConfig]),
+    docConfigs: [docConfig],
   });
 
   if (!client) {
@@ -261,7 +260,7 @@ test("useDoc rerenders with the server doc after replacing an optimistic local d
     },
     local: { provider: indexedDBProvider },
     timing: { singleClientMaxDebounce: 0 },
-    docBinding: DocNodeBinding([docConfig]),
+    docConfigs: [docConfig],
   });
 
   if (!source.client) {
@@ -315,7 +314,7 @@ test("useDoc rerenders with the server doc after replacing an optimistic local d
       auth: { mode: "token", getToken: () => `test-token-reader-${docId}` },
     },
     local: { provider: indexedDBProvider },
-    docBinding: DocNodeBinding([docConfig]),
+    docConfigs: [docConfig],
   });
 
   if (!reader.client) {

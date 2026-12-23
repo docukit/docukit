@@ -3,7 +3,7 @@ title: How It Works
 description: A short tour of the DocSync sync model
 ---
 
-DocSync's job is to keep every client's document consistent without dictating how your documents are structured. It's a sync protocol, not a document library — the document library you plug in (DocNode, Yjs, Loro, custom OT, etc.) is what actually understands operations. DocSync's job is to assign them a single global order and shuttle them between clients.
+DocSync's job is to keep every client's copy of a [DocNode](/docnode) document consistent. DocNode defines the documents and their operations. DocSync assigns those operations a single global order, stores them and shuttles them between clients.
 
 ## Vocabulary
 
@@ -54,7 +54,7 @@ The server confirms, but also returns `serverOps` — operations from other clie
 
 The UI re-renders to reflect the merged state.
 
-This is what makes DocSync agnostic to the document library you choose: it guarantees that every client applies operations in the same total order — the order the server assigns. That's a stronger guarantee than what protocols like Hocuspocus give, which lean on CRDT-specific properties to converge. Because DocSync enforces order at the protocol level, it works equally well with CRDT libraries (where operations commute naturally) and with OT-style libraries (where the library handles re-application via transformation).
+Every client ends up applying the operations in the same total order — the order the server assigns. That's a stronger guarantee than what protocols like Hocuspocus give, which lean on CRDT-specific properties to converge.
 
 ## The server
 

@@ -1,3 +1,4 @@
+import type { JsonDoc } from "@docukit/docnode";
 import type { SyncRequest, SyncResponse } from "../../shared/types.js";
 import type { ServerConnectionSocket } from "../types.js";
 import type { DocSyncServer } from "../index.js";
@@ -6,17 +7,12 @@ import { presenceOnJoin } from "../utils/applyPresenceUpdate.js";
 
 const OPERATION_THRESHOLD = 100;
 
-export type SyncHandler<S = unknown, O = unknown> = (
-  payload: SyncRequest<S, O>,
-  cb: (res: SyncResponse<S, O>) => void,
+export type SyncHandler = (
+  payload: SyncRequest,
+  cb: (res: SyncResponse) => void,
 ) => void | Promise<void>;
 
-export function handleSync<
-  TContext = unknown,
-  D extends object = object,
-  S extends object = object,
-  O extends object = object,
->({
+export function handleSync<TContext = unknown>({
   server,
   socket,
   userId,
@@ -24,8 +20,8 @@ export function handleSync<
   clientId,
   context,
 }: {
-  server: DocSyncServer<TContext, D, S, O>;
-  socket: ServerConnectionSocket<TContext, S, O>;
+  server: DocSyncServer<TContext>;
+  socket: ServerConnectionSocket<TContext>;
   userId: string;
   deviceId: string;
   clientId: string;
@@ -34,8 +30,8 @@ export function handleSync<
   socket.on(
     "sync",
     async (
-      req: SyncRequest<S, O>,
-      cb: (res: SyncResponse<S, O>) => void,
+      req: SyncRequest,
+      cb: (res: SyncResponse) => void,
     ): Promise<void> => {
       const { docId, operations, serializedDoc, clock } = req;
       const startTime = Date.now();
@@ -67,7 +63,6 @@ export function handleSync<
 
       const io = server["_io"];
       const provider = server["_provider"];
-      const docBinding = server["_docBinding"];
       const socketToDocsMap = server["_socketToDocsMap"];
       const presenceByDoc = server["_presenceByDoc"];
 
@@ -127,7 +122,7 @@ export function handleSync<
             // clock 0 without one comes from a client with no local copy. Any
             // other client only needs the doc when it is behind the snapshot.
             const clientHasDoc = serializedDoc !== null || clock > 0;
-            let responseSerializedDoc: S | null = null;
+            let responseSerializedDoc: JsonDoc | null = null;
             let operationsClock = clock;
             if (
               serverDoc !== undefined &&
@@ -217,13 +212,16 @@ export function handleSync<
               });
               if (batches.length === 0) return;
 
-              const doc = docBinding.deserialize(current.serializedDoc, docId);
+              const doc = server["_docTypes"].load(
+                current.serializedDoc,
+                docId,
+              );
               batches.flat().forEach((operation) => {
-                docBinding.applyOperations(doc, operation);
+                doc.applyOperations(operation);
               });
               await ctx.saveSerializedDoc({
                 docId,
-                serializedDoc: docBinding.serialize(doc),
+                serializedDoc: doc.toJSON({ unsafe: true }),
                 // Read here, not taken from the response: a sync that landed in
                 // between is part of `batches` and must be covered by the clock.
                 clock: await ctx.saveOperations({ docId, operations: [] }),

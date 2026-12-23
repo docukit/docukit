@@ -2,11 +2,11 @@ import type { DocSyncClient } from "../../index.js";
 import { emitCurrentServerPresence } from "../clientInitiated/presence.js";
 import { handleSync } from "../clientInitiated/sync/sync.js";
 
-export function handleCollaboration<
-  D extends object = object,
-  S extends object = object,
-  O extends object = object,
->({ client }: { client: DocSyncClient<D, S, O> }): void {
+export function handleCollaboration({
+  client,
+}: {
+  client: DocSyncClient;
+}): void {
   client["_socket"].on("collaboration", ({ docId, hasCollaborators }) => {
     if (hasCollaborators) {
       client["_collabDocIds"].add(docId);

@@ -6,7 +6,6 @@ import type {
   DocLoadEvent,
   DocUnloadEvent,
 } from "@docukit/docsync/client";
-import type { JsonDoc, Operations } from "@docukit/docnode";
 import {
   createClient,
   generateDocId,
@@ -89,11 +88,10 @@ describe("Client Events", () => {
         changeOrigin = event.origin;
       });
 
-      const testOperations = [ops({ test: "data" })];
       client["_events"].emit("change", {
         docId,
         origin: "network",
-        operation: testOperations[0],
+        operation: ops({ test: "data" }),
       });
       await expect.poll(() => changeOrigin).toBe("network");
     });
@@ -212,17 +210,17 @@ describe("Client Events", () => {
       });
     });
 
-    test('on("change") listener payload is ChangeEvent<Operations>', async () => {
+    test('on("change") listener payload is ChangeEvent', async () => {
       const client = await createClient();
       client.on("change", (ev) => {
-        expectTypeOf(ev).toEqualTypeOf<ChangeEvent<Operations>>();
+        expectTypeOf(ev).toEqualTypeOf<ChangeEvent>();
       });
     });
 
-    test('on("sync") listener payload is SyncEvent<Operations, JsonDoc>', async () => {
+    test('on("sync") listener payload is SyncEvent', async () => {
       const client = await createClient();
       client.on("sync", (ev) => {
-        expectTypeOf(ev).toEqualTypeOf<SyncEvent<Operations, JsonDoc>>();
+        expectTypeOf(ev).toEqualTypeOf<SyncEvent>();
       });
     });
 

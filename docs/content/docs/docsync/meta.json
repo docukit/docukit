@@ -1,6 +1,6 @@
 {
   "title": "DocSync",
-  "description": "Agnostic sync engine",
+  "description": "Sync engine for DocNode",
   "root": true,
   "pages": [
     "index",

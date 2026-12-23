@@ -1,7 +1,6 @@
 // Server unit tests - run in Node process for coverage
 // (integration tests run server in globalSetup, excluded from coverage)
 
-/* eslint-disable @typescript-eslint/no-empty-object-type */
 import { describe, test, expect, expectTypeOf } from "vitest";
 import {
   testWrapper,
@@ -11,10 +10,9 @@ import {
   createTestOperation,
 } from "./utils.js";
 import { DocSyncServer, inMemoryServerProvider } from "@docukit/docsync/server";
-import { DocNodeBinding } from "@docukit/docsync/docnode";
 import { DocSyncClient } from "@docukit/docsync/client";
 import type { ClientAuthConfig } from "@docukit/docsync/client";
-import type { Doc, JsonDoc, Operations } from "@docukit/docnode";
+import { Doc } from "@docukit/docnode";
 import { testDocConfig } from "../../int/utils.js";
 
 const validAuth: ClientAuthConfig = {
@@ -88,7 +86,7 @@ describe("authentication", () => {
 
     let sawClaimedUserId = false;
     const server = new DocSyncServer({
-      docBinding: DocNodeBinding([]),
+      docConfigs: [],
       port,
       provider: inMemoryServerProvider(),
       authenticate: (input) => {
@@ -118,7 +116,7 @@ describe("authentication", () => {
     let sawRequest = false;
     let sawToken = false;
     const server = new DocSyncServer({
-      docBinding: DocNodeBinding([]),
+      docConfigs: [],
       port,
       provider: inMemoryServerProvider(),
       authenticate: ({ request, token }) => {
@@ -150,7 +148,7 @@ describe("collaboration", () => {
     mockBrowserGlobals("device-id");
 
     const server = new DocSyncServer({
-      docBinding: DocNodeBinding([]),
+      docConfigs: [],
       port,
       provider: inMemoryServerProvider(),
       authenticate: ({ token }) => {
@@ -290,7 +288,7 @@ describe("presence", () => {
     mockBrowserGlobals("device-id");
 
     const server = new DocSyncServer({
-      docBinding: DocNodeBinding([]),
+      docConfigs: [],
       port,
       provider: inMemoryServerProvider(),
       authenticate: ({ token }) => {
@@ -416,7 +414,7 @@ describe("presence", () => {
     mockBrowserGlobals("device-id");
 
     const server = new DocSyncServer({
-      docBinding: DocNodeBinding([]),
+      docConfigs: [],
       port,
       provider: inMemoryServerProvider(),
       authenticate: ({ token }) => {
@@ -486,11 +484,11 @@ function createMockDocSyncClient(
   port: number,
   token: string,
   auth: ClientAuthConfig = { mode: "token", getToken: () => token },
-): DocSyncClient<Doc, JsonDoc, Operations> {
+): DocSyncClient {
   return new DocSyncClient({
     server: { url: `ws://localhost:${port}`, auth },
     local: { provider: () => createTestClientProvider() },
-    docBinding: DocNodeBinding([]),
+    docConfigs: [],
   });
 }
 
@@ -524,13 +522,12 @@ describe("sync", () => {
       await T.waitForConnect();
 
       const docId = "01kfpgjsabrpdcw0qgh5evhy2h";
-      const docBinding = DocNodeBinding([testDocConfig]);
       const childNodeDef = testDocConfig.extensions[0]?.nodes?.[0];
       if (!childNodeDef) throw new Error("Missing child node definition");
 
-      const { doc } = docBinding.create("test", docId);
+      const doc = new Doc({ ...testDocConfig, id: docId });
       doc.root.append(doc.createNode(childNodeDef));
-      const serializedDoc = docBinding.serialize(doc);
+      const serializedDoc = doc.toJSON({ unsafe: true });
 
       const saveRes = await T.sync({ docId, serializedDoc, clock: 0 });
       expect("error" in saveRes).toBe(false);
@@ -552,9 +549,8 @@ describe("sync", () => {
       await T.waitForConnect();
 
       const docId = "01kfpgjsabrpdcw0qgh5evhy2j";
-      const docBinding = DocNodeBinding([testDocConfig]);
-      const { doc } = docBinding.create("test", docId);
-      const serializedDoc = docBinding.serialize(doc);
+      const doc = new Doc({ ...testDocConfig, id: docId });
+      const serializedDoc = doc.toJSON({ unsafe: true });
 
       const saveRes = await T.sync({ docId, serializedDoc, clock: 0 });
       expect("error" in saveRes).toBe(false);
@@ -731,7 +727,7 @@ describe("authenticate/authorize: different function syntaxes", () => {
   test("method shorthand syntax: fn() { ... }", async () => {
     // Using method shorthand in object literal
     const server = new DocSyncServer({
-      docBinding: DocNodeBinding([]),
+      docConfigs: [],
       port: 0, // Let OS assign available port
       provider: inMemoryServerProvider(),
 
@@ -755,7 +751,7 @@ describe("authenticate/authorize: different function syntaxes", () => {
     // Verify type inference
     type InferredServer = typeof server;
     type InferredContext =
-      InferredServer extends DocSyncServer<infer C, {}, {}, {}> ? C : never;
+      InferredServer extends DocSyncServer<infer C> ? C : never;
 
     expectTypeOf<InferredContext>().toEqualTypeOf<{
       role: "admin";
@@ -769,7 +765,7 @@ describe("authenticate/authorize: different function syntaxes", () => {
   test("function expression syntax: fn: function() { ... }", async () => {
     // Using function keyword with property syntax
     const server = new DocSyncServer({
-      docBinding: DocNodeBinding([]),
+      docConfigs: [],
       port: 0, // Let OS assign available port
       provider: inMemoryServerProvider(),
 
@@ -790,7 +786,7 @@ describe("authenticate/authorize: different function syntaxes", () => {
     // Verify type inference
     type InferredServer = typeof server;
     type InferredContext =
-      InferredServer extends DocSyncServer<infer C, {}, {}, {}> ? C : never;
+      InferredServer extends DocSyncServer<infer C> ? C : never;
 
     expectTypeOf<InferredContext>().toEqualTypeOf<{
       isAdmin: boolean;
@@ -804,7 +800,7 @@ describe("authenticate/authorize: different function syntaxes", () => {
   test("arrow function syntax: fn: () => { ... }", async () => {
     // Using arrow function
     const server = new DocSyncServer({
-      docBinding: DocNodeBinding([]),
+      docConfigs: [],
       port: 0, // Let OS assign available port
       provider: inMemoryServerProvider(),
 
@@ -831,7 +827,7 @@ describe("authenticate/authorize: different function syntaxes", () => {
     // Verify type inference
     type InferredServer = typeof server;
     type InferredContext =
-      InferredServer extends DocSyncServer<infer C, {}, {}, {}> ? C : never;
+      InferredServer extends DocSyncServer<infer C> ? C : never;
 
     expectTypeOf<InferredContext>().toEqualTypeOf<{
       tenantId: string;
@@ -844,7 +840,7 @@ describe("authenticate/authorize: different function syntaxes", () => {
 
   test("mixed syntaxes work together", async () => {
     const server = new DocSyncServer({
-      docBinding: DocNodeBinding([]),
+      docConfigs: [],
       port: 0, // Let OS assign available port
       provider: inMemoryServerProvider(),
 
@@ -872,7 +868,7 @@ describe("authenticate/authorize: different function syntaxes", () => {
     // Verify complex nested type inference
     type InferredServer = typeof server;
     type InferredContext =
-      InferredServer extends DocSyncServer<infer C, {}, {}, {}> ? C : never;
+      InferredServer extends DocSyncServer<infer C> ? C : never;
 
     expectTypeOf<InferredContext>().toEqualTypeOf<{
       org: string;
@@ -894,7 +890,7 @@ describe("DocSyncServer assignability", () => {
     void (() => {
       // Server with specific context type
       const specificServer = new DocSyncServer({
-        docBinding: DocNodeBinding([]),
+        docConfigs: [],
         port: 0, // Let OS assign available port
         provider: inMemoryServerProvider(),
         authenticate({ token: _token }) {
@@ -909,7 +905,7 @@ describe("DocSyncServer assignability", () => {
       });
 
       type SpecificServer = typeof specificServer;
-      type GenericServer = DocSyncServer<unknown, {}, {}, {}>;
+      type GenericServer = DocSyncServer<unknown>;
 
       // Specific server should be assignable to server with unknown context
       expectTypeOf<SpecificServer>().toMatchTypeOf<GenericServer>();
@@ -925,7 +921,7 @@ describe("DocSyncServer assignability", () => {
     void (() => {
       // Server with narrow literal types
       const _narrowServer = new DocSyncServer({
-        docBinding: DocNodeBinding([]),
+        docConfigs: [],
         port: 0, // Let OS assign available port
         provider: inMemoryServerProvider(),
         authenticate({ token: _token }) {
@@ -942,12 +938,10 @@ describe("DocSyncServer assignability", () => {
       type NarrowServer = typeof _narrowServer;
 
       // Should be assignable to server with wider types
-      type WiderServer = DocSyncServer<
-        { role: string; permissions: readonly string[] },
-        {},
-        {},
-        {}
-      >;
+      type WiderServer = DocSyncServer<{
+        role: string;
+        permissions: readonly string[];
+      }>;
 
       expectTypeOf<NarrowServer>().toMatchTypeOf<WiderServer>();
     });
@@ -957,7 +951,7 @@ describe("DocSyncServer assignability", () => {
     void (() => {
       // Server without authorize
       const serverWithoutAuth = new DocSyncServer({
-        docBinding: DocNodeBinding([]),
+        docConfigs: [],
         port: 0, // Let OS assign available port
         provider: inMemoryServerProvider(),
         authenticate({ token: _token }) {
@@ -967,7 +961,7 @@ describe("DocSyncServer assignability", () => {
 
       // Server with authorize
       const serverWithAuth = new DocSyncServer({
-        docBinding: DocNodeBinding([]),
+        docConfigs: [],
         port: 0, // Let OS assign available port
         provider: inMemoryServerProvider(),
         authenticate({ token: _token }) {
@@ -982,7 +976,7 @@ describe("DocSyncServer assignability", () => {
       type ServerWithAuth = typeof serverWithAuth;
 
       // Both should be assignable to the base type
-      type BaseServer = DocSyncServer<{ premium: boolean }, {}, {}, {}>;
+      type BaseServer = DocSyncServer<{ premium: boolean }>;
 
       expectTypeOf<ServerWithoutAuth>().toMatchTypeOf<BaseServer>();
       expectTypeOf<ServerWithAuth>().toMatchTypeOf<BaseServer>();
@@ -995,7 +989,7 @@ describe("DocSyncServer assignability", () => {
   test("complex nested context types maintain assignability", () => {
     void (() => {
       const complexServer = new DocSyncServer({
-        docBinding: DocNodeBinding([]),
+        docConfigs: [],
         port: 0, // Let OS assign available port
         provider: inMemoryServerProvider(),
         authenticate({ token: _token }) {
@@ -1019,25 +1013,15 @@ describe("DocSyncServer assignability", () => {
       type ComplexServer = typeof complexServer;
 
       // Should be assignable to server with simplified nested structure
-      type SimplifiedServer = DocSyncServer<
-        {
-          org: { id: string; name: string; tier: string };
-          user: { roles: readonly string[]; flags: Record<string, boolean> };
-        },
-        {},
-        {},
-        {}
-      >;
+      type SimplifiedServer = DocSyncServer<{
+        org: { id: string; name: string; tier: string };
+        user: { roles: readonly string[]; flags: Record<string, boolean> };
+      }>;
 
       expectTypeOf<ComplexServer>().toMatchTypeOf<SimplifiedServer>();
 
       // And also to very generic structure
-      type VeryGenericServer = DocSyncServer<
-        { org: object; user: object },
-        {},
-        {},
-        {}
-      >;
+      type VeryGenericServer = DocSyncServer<{ org: object; user: object }>;
 
       expectTypeOf<ComplexServer>().toMatchTypeOf<VeryGenericServer>();
 
@@ -1048,7 +1032,7 @@ describe("DocSyncServer assignability", () => {
   test("empty context {} is assignable to unknown", () => {
     void (() => {
       const emptyContextServer = new DocSyncServer({
-        docBinding: DocNodeBinding([]),
+        docConfigs: [],
         port: 0, // Let OS assign available port
         provider: inMemoryServerProvider(),
         authenticate({ token: _token }) {
@@ -1057,7 +1041,7 @@ describe("DocSyncServer assignability", () => {
       });
 
       type EmptyContextServer = typeof emptyContextServer;
-      type UnknownContextServer = DocSyncServer<unknown, {}, {}, {}>;
+      type UnknownContextServer = DocSyncServer<unknown>;
 
       // Empty context should be assignable to unknown
       expectTypeOf<EmptyContextServer>().toMatchTypeOf<UnknownContextServer>();
@@ -1069,7 +1053,7 @@ describe("DocSyncServer assignability", () => {
   test("type inference preserves literal types", () => {
     void (() => {
       const literalServer = new DocSyncServer({
-        docBinding: DocNodeBinding([]),
+        docConfigs: [],
         port: 0, // Let OS assign available port
         provider: inMemoryServerProvider(),
         authenticate({ token: _token }) {
@@ -1087,7 +1071,7 @@ describe("DocSyncServer assignability", () => {
 
       type LiteralServer = typeof literalServer;
       type ExtractedContext =
-        LiteralServer extends DocSyncServer<infer C, {}, {}, {}> ? C : never;
+        LiteralServer extends DocSyncServer<infer C> ? C : never;
 
       // Verify literal types are preserved
       expectTypeOf<ExtractedContext>().toEqualTypeOf<{
@@ -1105,17 +1089,5 @@ describe("DocSyncServer assignability", () => {
 
       void literalServer.close();
     });
-  });
-
-  test("DocSyncServer<C,D,S,O> is assignable to DocSyncServer (base type)", () => {
-    // Specific DocSyncServer with all type parameters should be assignable to base DocSyncServer
-    type SpecificServer = DocSyncServer<
-      { role: string; permissions: string[] },
-      { root: unknown },
-      { root: unknown },
-      { type: string }
-    >;
-
-    expectTypeOf<SpecificServer>().toExtend<DocSyncServer>();
   });
 });

@@ -1,7 +1,6 @@
 import { Server } from "socket.io";
 import type {
   ClientToServerEvents,
-  DocBinding,
   Presence,
   ServerToClientEvents,
 } from "../shared/types.js";
@@ -22,6 +21,7 @@ import { handlePresence } from "./handlers/presence.js";
 import { handleSync } from "./handlers/sync.js";
 import { handleUnsubscribeDoc } from "./handlers/unsubscribe.js";
 import { startupLog } from "./utils/startupLog.js";
+import { DocTypes } from "../shared/docTypes.js";
 import { VERSION, VERSION_MISMATCH } from "../shared/version.js";
 import { localPresenceRoom } from "./utils/applyPresenceUpdate.js";
 
@@ -37,17 +37,12 @@ type HandshakeAuth = {
 const isHandshakeAuth = (value: unknown): value is HandshakeAuth =>
   typeof value === "object" && value !== null;
 
-export class DocSyncServer<
-  TContext = unknown,
-  D extends object = object,
-  S extends object = object,
-  O extends object = object,
-> {
-  private _io: ServerSocket<TContext, S, O>;
-  private _docBinding: DocBinding<D, S, O>;
-  private _provider: ServerProvider<S, O>;
-  private _authenticate: ServerConfig<TContext, D, S, O>["authenticate"];
-  private _authorize?: ServerConfig<TContext, D, S, O>["authorize"];
+export class DocSyncServer<TContext = unknown> {
+  private _io: ServerSocket<TContext>;
+  private _docTypes: DocTypes;
+  private _provider: ServerProvider;
+  private _authenticate: ServerConfig<TContext>["authenticate"];
+  private _authorize?: ServerConfig<TContext>["authorize"];
   // TODO: see comment in sync
   private _LRUCache = new Map<string, { deviceId: string; clock: number }>();
   // Track presence state per document: docId -> Record<clientId, presence data>
@@ -56,7 +51,7 @@ export class DocSyncServer<
   private _socketToDocsMap = new Map<string, Set<string>>();
 
   // Event listeners (observers); distinct from socket request/response handlers
-  // ClientConnectEventListener and SyncRequestEventListener use default (unknown) to allow covariance
+  // ClientConnectEventListener uses default (unknown) to allow covariance
   private _clientConnectEventListeners = new Set<ClientConnectEventListener>();
   private _clientDisconnectEventListeners =
     new Set<ClientDisconnectEventListener>();
@@ -65,11 +60,13 @@ export class DocSyncServer<
     new Set<DocUnsubscribeEventListener>();
   private _syncRequestEventListeners = new Set<SyncRequestEventListener>();
 
-  constructor(config: ServerConfig<TContext, D, S, O>) {
+  constructor(config: ServerConfig<TContext>) {
+    // Before the port opens: it throws if two configs have the same type.
+    this._docTypes = new DocTypes(config.docConfigs);
     const port = config.port ?? 8080;
 
     this._io = new Server<
-      ClientToServerEvents<S, O>,
+      ClientToServerEvents,
       ServerToClientEvents,
       Record<string, never>,
       AuthenticatedSocketData<TContext>
@@ -80,7 +77,6 @@ export class DocSyncServer<
     });
     console.log(startupLog(port));
 
-    this._docBinding = config.docBinding;
     this._provider = config.provider;
     this._authenticate = config.authenticate.bind(config);
     this._authorize = config.authorize?.bind(config);
@@ -271,12 +267,10 @@ export class DocSyncServer<
    * Register a listener for sync request events.
    * @returns Unsubscribe function
    */
-  onSyncRequest(listener: SyncRequestEventListener<O, S>): () => void {
-    this._syncRequestEventListeners.add(listener as SyncRequestEventListener);
+  onSyncRequest(listener: SyncRequestEventListener): () => void {
+    this._syncRequestEventListeners.add(listener);
     return () => {
-      this._syncRequestEventListeners.delete(
-        listener as SyncRequestEventListener,
-      );
+      this._syncRequestEventListeners.delete(listener);
     };
   }
 

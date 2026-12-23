@@ -1,7 +1,6 @@
 import { describe, test, expect } from "vitest";
 import { testWrapper, testPort, createTestOperation } from "./utils.js";
 import { DocSyncServer, inMemoryServerProvider } from "@docukit/docsync/server";
-import { DocNodeBinding } from "@docukit/docsync/docnode";
 import type { ClientAuthConfig } from "@docukit/docsync/client";
 import type {
   ClientConnectEvent,
@@ -38,7 +37,7 @@ describe("Server Events", () => {
 
     test("should include custom context from authenticate", async () => {
       const server = new DocSyncServer({
-        docBinding: DocNodeBinding([]),
+        docConfigs: [],
         port: testPort(1),
         provider: inMemoryServerProvider(),
         authenticate: ({ token }) => {
@@ -95,7 +94,7 @@ describe("Server Events", () => {
 
     test("should allow unsubscribing", async () => {
       const server = new DocSyncServer({
-        docBinding: DocNodeBinding([]),
+        docConfigs: [],
         port: testPort(2),
         provider: inMemoryServerProvider(),
         authenticate: ({ token }) => {
@@ -409,7 +408,7 @@ describe("Server Events", () => {
 
     test("should emit with error on authorization failure", async () => {
       const server = new DocSyncServer({
-        docBinding: DocNodeBinding([]),
+        docConfigs: [],
         port: testPort(4),
         provider: inMemoryServerProvider(),
         authenticate: ({ token }) => {
@@ -625,7 +624,7 @@ describe("Server Events", () => {
   describe("Wide Events Philosophy", () => {
     test("onSyncRequest should include partial response data even on error", async () => {
       const server = new DocSyncServer({
-        docBinding: DocNodeBinding([]),
+        docConfigs: [],
         port: testPort(5),
         provider: inMemoryServerProvider(),
         authenticate: ({ token }) => {

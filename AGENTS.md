@@ -23,9 +23,10 @@
 
 ## DocSync Architecture Rules
 
-**CRDT Agnostic:** DocSync must remain completely CRDT-agnostic. It should work with Yjs, Loro, DocNode, or any other CRDT library without inspecting or understanding the structure of operations or documents.
+**DocNode only:** `packages/docsync` syncs DocNode documents and nothing else. It uses DocNode's types (`Doc`, `JsonDoc`, `Operations`) and calls its public API directly.
 
-- **NEVER** inspect node IDs, operation contents, or document structure
+- Do not add type parameters or a binding layer to support other CRDT libraries.
+- Do not read the format of operations or stored documents in DocSync. If it needs something from them, use DocNode's public API, or add it there.
 
 ### DocSync Cleanup Rules
 

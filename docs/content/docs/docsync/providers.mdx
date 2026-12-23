@@ -17,29 +17,32 @@ For a production server, you implement a `ServerProvider` against the database y
 ### Interface
 
 ```ts
-type ServerProvider<S, O> = {
+type ServerProvider = {
   transaction<T>(
     options: { mode: "readonly" | "readwrite"; docId: string },
-    callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,
+    callback: (ctx: ServerProviderContext) => Promise<T>,
   ): Promise<T>;
 };
 
-type ServerProviderContext<S, O> = {
+type ServerProviderContext = {
   getSerializedDoc(arg: {
     docId: string;
-  }): Promise<{ serializedDoc: S; clock: number } | undefined>;
-  getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
+  }): Promise<{ serializedDoc: JsonDoc; clock: number } | undefined>;
+  getOperations(arg: { docId: string; clock: number }): Promise<Operations[][]>;
   deleteOperations(arg: { docId: string; count: number }): Promise<void>;
-  saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
+  saveOperations(arg: {
+    docId: string;
+    operations: Operations[];
+  }): Promise<number>;
   saveSerializedDoc(arg: {
     docId: string;
-    serializedDoc: S;
+    serializedDoc: JsonDoc;
     clock: number;
   }): Promise<void>;
 };
 ```
 
-`S` and `O` (serialized doc and operation shapes) are derived from the `docBinding` you pass to `DocSyncServer`. If your provider's `S`/`O` don't match the binding's, TypeScript will error at the config call-site.
+`JsonDoc` (a stored document) and `Operations` (the operations of one change) are types from `@docukit/docnode`. Both are plain JSON.
 
 ### Reference: Postgres provider
 
@@ -163,7 +166,7 @@ import type { ServerProvider } from "@docukit/docsync-react/server";
 import { db } from "./db.ts";
 import * as schema from "./postgres-schema.ts";
 
-export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
+export const postgresProvider: ServerProvider = {
   async transaction({ mode, docId }, callback) {
     const accessMode = mode === "readonly" ? "read only" : "read write";
     return await db.transaction(
@@ -259,7 +262,7 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
 };
 ```
 
-The CRUD methods are inlined directly into `callback({...})`. This way TypeScript flows the contextual type from `transaction`'s callback signature into each method, so parameters like `docId`, `clock`, and `operations` are inferred — no `ctx: ServerProviderContext<S, O>` annotation needed.
+The CRUD methods are inlined directly into `callback({...})`. This way TypeScript flows the contextual type from `transaction`'s callback signature into each method, so parameters like `docId`, `clock`, and `operations` are inferred — no `ctx: ServerProviderContext` annotation needed.
 
 The two `as JsonDoc` / `as Operations[]` casts on the read path exist because Drizzle returns the `text` column as `string`, you can type your columns with `.$type<JsonDoc>()` or validate as well.
 
@@ -319,23 +322,28 @@ Stores everything in process memory — data is lost when the process exits. Use
 ### Interface
 
 ```ts
-type ClientProvider<S, O> = {
+type ClientProvider = {
   transaction<T>(
     mode: "readonly" | "readwrite",
-    callback: (ctx: ClientProviderContext<S, O>) => Promise<T>,
+    callback: (ctx: ClientProviderContext) => Promise<T>,
   ): Promise<T>;
 };
 
-type ClientProviderContext<S, O> = {
+type ClientProviderContext = {
   getSerializedDoc(arg: {
     docId: string;
-  }): Promise<{ serializedDoc: S; clock: number } | undefined>;
-  getOperations(arg: { docId: string }): Promise<O[][]>;
-  deleteOperations(arg: { docId: string; count: number }): Promise<void>;
-  saveOperations(arg: { docId: string; operations: O[] }): Promise<void>;
+  }): Promise<{ serializedDoc: JsonDoc; clock: number } | undefined>;
+  getOperations(arg: {
+    docId: string;
+  }): Promise<Array<{ id: number; operations: Operations[] }>>;
+  deleteOperations(arg: { docId: string; ids: number[] }): Promise<void>;
+  saveOperations(arg: {
+    docId: string;
+    operations: Operations[];
+  }): Promise<void>;
   saveSerializedDoc(arg: {
     docId: string;
-    serializedDoc: S;
+    serializedDoc: JsonDoc;
     clock: number;
   }): Promise<void>;
   listClocks?(arg?: {
@@ -344,13 +352,17 @@ type ClientProviderContext<S, O> = {
 };
 ```
 
-The shape mirrors `ServerProviderContext` with two differences: `getOperations` does not take a `clock` (the client always loads everything it has locally), and `saveOperations` returns `void` (the client doesn't assign clocks — those come from the server).
+The shape mirrors `ServerProviderContext` with three differences:
+
+- `getOperations` does not take a `clock` (the client always loads everything it has locally), and returns each batch with an `id` that your provider assigns.
+- `deleteOperations` takes the `ids` of the batches to delete. Never reuse an id, and ignore ids that are already gone: other tabs share the same storage.
+- `saveOperations` returns `void` (the client doesn't assign clocks — those come from the server).
 
 In the client config, `provider` is a **factory** that receives an `Identity` and returns the provider instance:
 
 ```ts
 local: {
-  provider: (identity: Identity) => ClientProvider<S, O>;
+  provider: (identity: Identity) => ClientProvider;
 }
 ```
 
@@ -385,11 +397,8 @@ If you want to back the client with something other than IndexedDB (OPFS, SQLite
 
 ```ts
 import type { ClientProvider, Identity } from "@docukit/docsync/client";
-import type { JsonDoc, Operations } from "@docukit/docnode";
 
-export const myProvider = (
-  identity: Identity,
-): ClientProvider<JsonDoc, Operations> => ({
+export const myProvider = (identity: Identity): ClientProvider => ({
   async transaction(mode, callback) {
     return callback({
       getSerializedDoc: async ({ docId }) => {
@@ -404,7 +413,7 @@ export const myProvider = (
       saveOperations: async ({ docId, operations }) => {
         /* ... */
       },
-      deleteOperations: async ({ docId, count }) => {
+      deleteOperations: async ({ docId, ids }) => {
         /* ... */
       },
     });

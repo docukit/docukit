@@ -11,12 +11,8 @@ import {
  * still retrying, so that flag is what separates a temporary interruption from
  * a rejection the client will never recover from on its own.
  */
-export function pauseQueries<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+export function pauseQueries(
+  client: DocSyncClient,
   connectionError: DocSyncError | undefined,
 ): void {
   client["_connectionFetchStatus"] = "paused";

@@ -3,12 +3,8 @@ import type { DocSyncClient } from "../../index.js";
 import { request } from "../../utils/request.js";
 
 /** Set presence for a document: debounce outgoing updates, then emit to active channels. */
-export function handlePresence<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+export function handlePresence(
+  client: DocSyncClient,
   args: { docId: string; presence: unknown },
 ): void {
   const { docId, presence } = args;
@@ -48,12 +44,8 @@ export function handlePresence<
   client["_presenceDebounceState"].set(docId, state);
 }
 
-export function flushPresenceDebounce<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+export function flushPresenceDebounce(
+  client: DocSyncClient,
   docId: string,
   args?: { timeoutBeforeChange: ReturnType<typeof setTimeout> | undefined },
 ): void {
@@ -66,11 +58,10 @@ export function flushPresenceDebounce<
   emitPresence(client, { docId, presence: state.data });
 }
 
-export function emitCurrentServerPresence<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>, docId: string): void {
+export function emitCurrentServerPresence(
+  client: DocSyncClient,
+  docId: string,
+): void {
   if (!client["_collabDocIds"].has(docId)) return;
 
   const state = client["_presenceDebounceState"].get(docId);
@@ -80,8 +71,8 @@ export function emitCurrentServerPresence<
   emitServerPresence(client, { docId, presence: state.data });
 }
 
-function emitPresence<D extends object, S extends object, O extends object>(
-  client: DocSyncClient<D, S, O>,
+function emitPresence(
+  client: DocSyncClient,
   args: { docId: string; presence: unknown },
 ): void {
   const { docId, presence } = args;
@@ -92,12 +83,8 @@ function emitPresence<D extends object, S extends object, O extends object>(
   emitServerPresence(client, { docId, presence });
 }
 
-function emitServerPresence<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+function emitServerPresence(
+  client: DocSyncClient,
   args: { docId: string; presence: unknown },
 ): void {
   const { docId, presence } = args;

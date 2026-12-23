@@ -33,11 +33,11 @@ export type SyncRetryState = {
  * scheduled: `false` means the document exhausted its attempts, so the caller
  * must settle the query instead of leaving it looking busy.
  */
-export function scheduleSyncRetry<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>, docId: string, retry: () => void): boolean {
+export function scheduleSyncRetry(
+  client: DocSyncClient,
+  docId: string,
+  retry: () => void,
+): boolean {
   const retryStates = client["_syncRetryState"];
   const previousState = retryStates.get(docId);
   const attempts = (previousState?.attempts ?? 0) + 1;
@@ -67,11 +67,10 @@ export function scheduleSyncRetry<
 }
 
 /** Cancels a pending timer without resetting how far backoff has progressed. */
-export function cancelPendingSyncRetry<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>, docId: string): void {
+export function cancelPendingSyncRetry(
+  client: DocSyncClient,
+  docId: string,
+): void {
   const retryState = client["_syncRetryState"].get(docId);
   if (!retryState?.timeout) return;
   clearTimeout(retryState.timeout);
@@ -79,11 +78,7 @@ export function cancelPendingSyncRetry<
 }
 
 /** Forgets the backoff for a document, so the next failure starts over. */
-export function clearSyncRetry<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>, docId: string): void {
+export function clearSyncRetry(client: DocSyncClient, docId: string): void {
   const retryState = client["_syncRetryState"].get(docId);
   if (!retryState) return;
   clearTimeout(retryState.timeout);
@@ -91,11 +86,7 @@ export function clearSyncRetry<
 }
 
 /** Forgets every pending backoff, e.g. when the connection drops. */
-export function clearAllSyncRetries<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>): void {
+export function clearAllSyncRetries(client: DocSyncClient): void {
   for (const retryState of client["_syncRetryState"].values()) {
     clearTimeout(retryState.timeout);
   }

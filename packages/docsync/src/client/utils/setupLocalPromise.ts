@@ -3,24 +3,17 @@ import type { ClientConfig, ClientProvider, Identity } from "../types.js";
 import { BCHelper } from "./BCHelper.js";
 import { saveLocalIdentity } from "./localIdentity.js";
 
-type ResolvedLocal<S extends object, O extends object> = {
-  provider: ClientProvider<S, O>;
-  identity: Identity;
-};
+type ResolvedLocal = { provider: ClientProvider; identity: Identity };
 
-export const setupLocalPromise = async <
-  D extends object,
-  S extends object,
-  O extends object,
->({
+export const setupLocalPromise = async ({
   client,
   providerFactory,
   cachedIdentity,
 }: {
-  client: DocSyncClient<D, S, O>;
-  providerFactory: ClientConfig<D, S, O>["local"]["provider"];
+  client: DocSyncClient;
+  providerFactory: ClientConfig["local"]["provider"];
   cachedIdentity: Promise<Identity | undefined>;
-}): Promise<ResolvedLocal<S, O>> => {
+}): Promise<ResolvedLocal> => {
   // Register before awaiting IDB so a fast handshake cannot lose identity.
   const serverIdentity = new Promise<Identity>((resolve) => {
     client["_socket"].on("identity", (payload) => {

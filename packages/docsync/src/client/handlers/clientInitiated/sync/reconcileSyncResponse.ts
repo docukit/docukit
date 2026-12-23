@@ -1,54 +1,42 @@
-import type {
-  SyncResponse,
-  TransactionFlags,
-} from "../../../../shared/types.js";
+import type { Doc, Operations } from "@docukit/docnode";
+import type { SyncResponse } from "../../../../shared/types.js";
 import type { DocSyncClient } from "../../../index.js";
 import type { ClientProvider, OperationsBatch } from "../../../types.js";
 import { getLocalDocVersion } from "../../../utils/localDocVersion.js";
 
-export type ReconcileSyncResult<D extends object, O extends object> =
+export type ReconcileSyncResult =
   | { type: "none" }
-  | { type: "replaceDoc"; doc: D }
-  | { type: "applyServerOperations"; operations: O[] };
+  | { type: "replaceDoc"; doc: Doc }
+  | { type: "applyServerOperations"; operations: Operations[] };
 
-type PreparedSyncReconciliation<D extends object, O extends object> = {
+type PreparedSyncReconciliation = {
   didConsolidate: boolean;
   shouldReplaceDoc: boolean;
-  pendingProviderOperations: O[];
-  replacementDoc?: D;
-  serverOperations: O[];
+  pendingProviderOperations: Operations[];
+  replacementDoc?: Doc;
+  serverOperations: Operations[];
 };
 
-function applyOperations<D extends object, S extends object, O extends object>(
-  client: DocSyncClient<D, S, O>,
-  doc: D,
-  operations: O[],
-  flags?: TransactionFlags,
-): void {
-  for (const op of operations) {
-    client["_docBinding"].applyOperations(doc, op, flags);
-  }
+/** Applies operations that the undo history does not record. */
+function applyOperations(doc: Doc, operations: Operations[]): void {
+  for (const op of operations) doc.applyOperations(op, { skipUndo: true });
 }
 
 /**
  * Performs the asynchronous provider transaction and prepares a possible
  * replacement. The live in-memory document is intentionally left untouched.
  */
-export async function prepareSyncReconciliation<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+export async function prepareSyncReconciliation(
+  client: DocSyncClient,
   args: {
-    provider: ClientProvider<S, O>;
+    provider: ClientProvider;
     docId: string;
-    operationsBatches: OperationsBatch<O>[];
-    localOperations: O[];
-    data: Extract<SyncResponse<S, O>, { data: unknown }>["data"];
+    operationsBatches: OperationsBatch[];
+    localOperations: Operations[];
+    data: Extract<SyncResponse, { data: unknown }>["data"];
     isCurrent: () => boolean;
   },
-): Promise<PreparedSyncReconciliation<D, O>> {
+): Promise<PreparedSyncReconciliation> {
   const {
     provider,
     docId,
@@ -59,8 +47,8 @@ export async function prepareSyncReconciliation<
   } = args;
   const hasServerSnapshot = data.serializedDoc !== null;
   let didConsolidate = false;
-  let pendingProviderOperations: O[] = [];
-  let replacementDoc: D | undefined;
+  let pendingProviderOperations: Operations[] = [];
+  let replacementDoc: Doc | undefined;
 
   const acknowledgedIds = new Set(operationsBatches.map((batch) => batch.id));
 
@@ -103,10 +91,10 @@ export async function prepareSyncReconciliation<
       .filter((batch) => !acknowledgedIds.has(batch.id))
       .flatMap((batch) => batch.operations);
 
-    const doc = client["_docBinding"].deserialize(baseSerializedDoc, docId);
-    applyOperations(client, doc, data.operations, { skipUndo: true });
-    applyOperations(client, doc, localOperations, { skipUndo: true });
-    const serializedDoc = client["_docBinding"].serialize(doc);
+    const doc = client["_docTypes"].load(baseSerializedDoc, docId);
+    applyOperations(doc, data.operations);
+    applyOperations(doc, localOperations);
+    const serializedDoc = doc.toJSON({ unsafe: true });
 
     const recheckStored = await ctx.getSerializedDoc({ docId });
     if (!isCurrent()) return;
@@ -144,19 +132,15 @@ export async function prepareSyncReconciliation<
  * client here: exporting the undo history force-commits the live doc, which can
  * flush and delete the in-memory batch in the same synchronous turn.
  */
-export function finalizeSyncReconciliation<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+export function finalizeSyncReconciliation(
+  client: DocSyncClient,
   args: {
     docId: string;
-    prepared: PreparedSyncReconciliation<D, O>;
+    prepared: PreparedSyncReconciliation;
     requestLocalVersion: number;
-    pendingMemoryOperations: O[];
+    pendingMemoryOperations: Operations[];
   },
-): ReconcileSyncResult<D, O> {
+): ReconcileSyncResult {
   const { docId, prepared, requestLocalVersion, pendingMemoryOperations } =
     args;
 
@@ -177,14 +161,10 @@ export function finalizeSyncReconciliation<
     }
 
     applyOperations(
-      client,
       prepared.replacementDoc,
       prepared.pendingProviderOperations,
-      { skipUndo: true },
     );
-    applyOperations(client, prepared.replacementDoc, pendingMemoryOperations, {
-      skipUndo: true,
-    });
+    applyOperations(prepared.replacementDoc, pendingMemoryOperations);
     return { type: "replaceDoc", doc: prepared.replacementDoc };
   }
 

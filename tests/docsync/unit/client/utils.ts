@@ -1,5 +1,4 @@
 import { seedMetadata, readMetadata } from "../../metadataUtils.js";
-/* eslint-disable @typescript-eslint/no-empty-object-type */
 import { vi, onTestFinished, type Mock } from "vitest";
 import {
   DocSyncClient,
@@ -10,13 +9,7 @@ import {
   type Identity,
   type GetDocArgs,
 } from "@docukit/docsync/client";
-import { DocNodeBinding } from "@docukit/docsync/docnode";
-import {
-  type Doc,
-  type JsonDoc,
-  type Operations,
-  defineNode,
-} from "@docukit/docnode";
+import { type Operations, defineNode } from "@docukit/docnode";
 
 // ============================================================================
 // Node Definitions
@@ -29,40 +22,28 @@ export const ChildNode = defineNode({ type: "child" });
 // Config Factories
 // ============================================================================
 
-/**
- * Helper to create a ClientConfig with type inference and excess property checking.
- *
- * Using this wrapper forces inline object literals, which enables TypeScript's
- * excess property checking - catching typos and invalid properties at compile time.
- */
-const createClientConfig = <D extends {}, S extends {}, O extends {}>(
-  config: ClientConfig<D, S, O>,
-): ClientConfig<D, S, O> => config;
-
-const createDocBinding = () =>
-  DocNodeBinding([
-    { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
-  ]);
+export const docConfigs = [
+  { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
+];
 
 export const cacheLocalIdentity = (userId: string) => seedMetadata(userId);
 export const clearCachedLocalIdentity = () => seedMetadata();
 export const readCachedLocalIdentity = () => readMetadata("userId");
 
-const createValidConfig = () =>
-  createClientConfig({
-    server: {
-      url: "ws://localhost:8081",
-      auth: { mode: "token", getToken: () => "test-token" },
-    },
-    docBinding: createDocBinding(),
-    local: { provider: indexedDBProvider },
-  });
+const createValidConfig = (): ClientConfig => ({
+  server: {
+    url: "ws://localhost:8081",
+    auth: { mode: "token", getToken: () => "test-token" },
+  },
+  docConfigs,
+  local: { provider: indexedDBProvider },
+});
 
 // ============================================================================
 // Client Factory
 // ============================================================================
 
-const createTestClient = (config: ReturnType<typeof createValidConfig>) => {
+const createTestClient = (config: ClientConfig) => {
   const client = new DocSyncClient(config);
   // Keep construction synchronous, but finish initialization before the next
   // test clears identity storage. Otherwise a late write could contaminate it.
@@ -74,48 +55,20 @@ const createTestClient = (config: ReturnType<typeof createValidConfig>) => {
 
 export const createClient = () => createTestClient(createValidConfig());
 
-/**
- * Creates a client with a spy on docBinding.dispose.
- * Useful for testing that listeners are properly cleaned up.
- */
-export const createClientWithDisposeSpy = () => {
-  const docBinding = createDocBinding();
-  const disposeSpy = vi.spyOn(docBinding, "dispose");
-
-  const config = createClientConfig({
-    server: {
-      url: "ws://localhost:8081",
-      auth: { mode: "token", getToken: () => "test-token" },
-    },
-    docBinding,
-    local: { provider: indexedDBProvider },
-  });
-
-  const client = createTestClient(config);
-  return { client, disposeSpy };
-};
-
 // ============================================================================
 // Test Helpers
 // ============================================================================
 
-type DocCallback = Mock<
-  (result: QueryResult<DocData<Doc> | undefined>) => void
->;
+type DocCallback = Mock<(result: QueryResult<DocData | undefined>) => void>;
 
 export const createCallback = () => vi.fn() as DocCallback;
 
-export const subscribeToDoc = <
-  D extends object,
-  S extends object,
-  O extends object,
-  T extends GetDocArgs,
->(
-  client: DocSyncClient<D, S, O>,
+export const subscribeToDoc = <T extends GetDocArgs>(
+  client: DocSyncClient,
   args: T,
   onChange: (
     result: QueryResult<
-      T extends { createIfMissing: true } ? DocData<D> : DocData<D> | undefined
+      T extends { createIfMissing: true } ? DocData : DocData | undefined
     >,
   ) => void,
 ): (() => void) => {
@@ -124,6 +77,20 @@ export const subscribeToDoc = <
   const unsubscribe = observer.subscribe(notify);
   notify();
   return unsubscribe;
+};
+
+/** The operations of another client that adds a child to the document. */
+export const createRemoteEdit = (client: DocSyncClient, docId: string) => {
+  const doc = client["_docTypes"].create("test", docId);
+  const edits: Operations[] = [];
+  doc.onChange(({ operations }) => {
+    edits.push(operations);
+  });
+  doc.root.append(doc.createNode(ChildNode));
+  doc.forceCommit();
+  const [edit] = edits;
+  if (!edit) throw new Error("Expected an operation");
+  return edit;
 };
 
 /**
@@ -155,20 +122,19 @@ export const createFailingProvider = (errorMessage: string) => {
  * Creates a client with a custom provider class.
  */
 export const createClientWithProvider = async (
-  ProviderClass: ClientConfig<Doc, JsonDoc, Operations>["local"]["provider"],
+  ProviderClass: ClientConfig["local"]["provider"],
   localUserId?: string,
 ) => {
   if (localUserId !== undefined) {
     await cacheLocalIdentity(localUserId);
   }
 
-  const config = createClientConfig({
+  return new DocSyncClient({
     server: {
       url: "ws://localhost:8081",
       auth: { mode: "token", getToken: () => "test-token" },
     },
-    docBinding: createDocBinding(),
+    docConfigs,
     local: { provider: ProviderClass },
   });
-  return new DocSyncClient(config);
 };

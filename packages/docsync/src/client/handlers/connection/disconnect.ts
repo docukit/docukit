@@ -5,11 +5,7 @@ import { clearAllSyncRetries } from "../../utils/syncRetry.js";
 import { VERSION_MISMATCH } from "../../../shared/version.js";
 
 /** Tells the other tabs this client is gone from every document it had open. */
-function broadcastPresenceLeft<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>): void {
+function broadcastPresenceLeft(client: DocSyncClient): void {
   for (const docId of client["_docsCache"].keys()) {
     client["_bcHelper"]?.broadcast({
       type: "PRESENCE",
@@ -19,11 +15,7 @@ function broadcastPresenceLeft<
   }
 }
 
-export function handleDisconnect<
-  D extends object = object,
-  S extends object = object,
-  O extends object = object,
->({ client }: { client: DocSyncClient<D, S, O> }): void {
+export function handleDisconnect({ client }: { client: DocSyncClient }): void {
   client["_socket"].on("disconnect", (reason) => {
     delete client["_connectionAttempt"];
     // In-flight syncs belong to the connection that just dropped. Moving the

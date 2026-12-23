@@ -2,11 +2,11 @@ import type { DocSyncClient } from "../index.js";
 import type { DocData } from "../types.js";
 import { createQueryResultReducer } from "./queryResultReducer.js";
 
-export function dispatchLocalDocFound<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>, docId: string, data: DocData<D>): void {
+export function dispatchLocalDocFound(
+  client: DocSyncClient,
+  docId: string,
+  data: DocData,
+): void {
   const cacheEntry = client["_docsCache"].get(docId);
   if (!cacheEntry) return;
 
@@ -17,11 +17,11 @@ export function dispatchLocalDocFound<
   if (next !== cacheEntry.queryResult) client["_emitQueryResult"](docId, next);
 }
 
-export function dispatchLocalQueryError<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>, docId: string, error: Error): void {
+export function dispatchLocalQueryError(
+  client: DocSyncClient,
+  docId: string,
+  error: Error,
+): void {
   const cacheEntry = client["_docsCache"].get(docId);
   if (!cacheEntry) return;
 
@@ -32,11 +32,7 @@ export function dispatchLocalQueryError<
   if (next !== cacheEntry.queryResult) client["_emitQueryResult"](docId, next);
 }
 
-export function dispatchAllDocQueriesConnected<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>): void {
+export function dispatchAllDocQueriesConnected(client: DocSyncClient): void {
   const updates = [...client["_docsCache"]].map(([docId, cacheEntry]) => ({
     docId,
     result: createQueryResultReducer({
@@ -46,11 +42,10 @@ export function dispatchAllDocQueriesConnected<
   client["_emitQueryResults"](updates);
 }
 
-export function dispatchAllDocQueriesConnectionError<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>, error: Error): void {
+export function dispatchAllDocQueriesConnectionError(
+  client: DocSyncClient,
+  error: Error,
+): void {
   const updates = [...client["_docsCache"]].map(([docId, cacheEntry]) => ({
     docId,
     result: createQueryResultReducer({
@@ -60,11 +55,7 @@ export function dispatchAllDocQueriesConnectionError<
   client["_emitQueryResults"](updates);
 }
 
-export function dispatchAllDocQueriesDisconnected<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>): void {
+export function dispatchAllDocQueriesDisconnected(client: DocSyncClient): void {
   const updates = [...client["_docsCache"]].map(([docId, cacheEntry]) => ({
     docId,
     result: createQueryResultReducer({
@@ -74,11 +65,11 @@ export function dispatchAllDocQueriesDisconnected<
   client["_emitQueryResults"](updates);
 }
 
-export function dispatchNetworkDocFound<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>, docId: string, data: DocData<D>): void {
+export function dispatchNetworkDocFound(
+  client: DocSyncClient,
+  docId: string,
+  data: DocData,
+): void {
   const cacheEntry = client["_docsCache"].get(docId);
   if (!cacheEntry) return;
 
@@ -89,12 +80,8 @@ export function dispatchNetworkDocFound<
   if (next !== cacheEntry.queryResult) client["_emitQueryResult"](docId, next);
 }
 
-export function dispatchNetworkDocNotFound<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+export function dispatchNetworkDocNotFound(
+  client: DocSyncClient,
   docId: string,
   payload: { createIfMissing: boolean },
 ): void {
@@ -108,11 +95,11 @@ export function dispatchNetworkDocNotFound<
   if (next !== cacheEntry.queryResult) client["_emitQueryResult"](docId, next);
 }
 
-export function dispatchNetworkQueryError<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>, docId: string, error: Error): void {
+export function dispatchNetworkQueryError(
+  client: DocSyncClient,
+  docId: string,
+  error: Error,
+): void {
   const cacheEntry = client["_docsCache"].get(docId);
   if (!cacheEntry) return;
 

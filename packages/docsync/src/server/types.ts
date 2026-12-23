@@ -1,6 +1,6 @@
+import type { DocConfig, JsonDoc, Operations } from "@docukit/docnode";
 import type {
   ClientToServerEvents,
-  DocBinding,
   DocSyncEventName,
   MaybePromise,
   ServerToClientEvents,
@@ -52,7 +52,7 @@ export type DocUnsubscribeEvent = {
 };
 
 /** Emitted once after sync request completes. */
-export type SyncRequestEvent<O = unknown, S = unknown> = {
+export type SyncRequestEvent = {
   userId: string;
   deviceId: string;
   clientId: string;
@@ -61,12 +61,16 @@ export type SyncRequestEvent<O = unknown, S = unknown> = {
   req: {
     type: string;
     docId: string;
-    operations: O[];
-    serializedDoc: S | null;
+    operations: Operations[];
+    serializedDoc: JsonDoc | null;
     clock: number;
   };
 
-  res?: { operations: O[]; clock: number | null; serializedDoc: S | null };
+  res?: {
+    operations: Operations[];
+    clock: number | null;
+    serializedDoc: JsonDoc | null;
+  };
 
   durationMs?: number;
   devicesCount?: number;
@@ -87,9 +91,7 @@ export type ClientDisconnectEventListener = (
 ) => void;
 export type DocSubscribeEventListener = (event: DocSubscribeEvent) => void;
 export type DocUnsubscribeEventListener = (event: DocUnsubscribeEvent) => void;
-export type SyncRequestEventListener<O = unknown, S = unknown> = (
-  event: SyncRequestEvent<O, S>,
-) => void;
+export type SyncRequestEventListener = (event: SyncRequestEvent) => void;
 
 export type AuthenticateInput = {
   /**
@@ -120,15 +122,11 @@ export type AuthenticateResult<TContext = unknown> = {
  * @typeParam TContext - Application-defined context shape returned by authenticate
  *                       and passed to authorize. Defaults to empty object.
  */
-export type ServerConfig<
-  TContext,
-  D extends object,
-  S extends object,
-  O extends object,
-> = {
-  docBinding: DocBinding<D, S, O>;
+export type ServerConfig<TContext> = {
+  /** The config of each document type that the server syncs. */
+  docConfigs: DocConfig[];
   port?: number;
-  provider: ServerProvider<NoInfer<S>, NoInfer<O>>;
+  provider: ServerProvider;
 
   authenticate(
     ev: AuthenticateInput,
@@ -151,12 +149,12 @@ export type ServerConfig<
  * All operations share the same underlying transaction.
  */
 // prettier-ignore
-export type ServerProviderContext<S extends object, O extends object> = {
-  getSerializedDoc(arg: { docId: string }): Promise<{ serializedDoc: S; clock: number } | undefined>;
-  getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
+export type ServerProviderContext = {
+  getSerializedDoc(arg: { docId: string }): Promise<{ serializedDoc: JsonDoc; clock: number } | undefined>;
+  getOperations(arg: { docId: string; clock: number }): Promise<Operations[][]>;
   deleteOperations(arg: { docId: string; count: number }): Promise<void>;
-  saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
-  saveSerializedDoc(arg: SerializedDocPayload<S>): Promise<void>;
+  saveOperations(arg: { docId: string; operations: Operations[] }): Promise<number>;
+  saveSerializedDoc(arg: SerializedDocPayload): Promise<void>;
 };
 
 /**
@@ -170,10 +168,10 @@ export type ServerProviderContext<S extends object, O extends object> = {
  * is not enough: in a database, a write can take a lower clock and commit
  * after a higher one was already read.
  */
-export type ServerProvider<S extends object, O extends object> = {
+export type ServerProvider = {
   transaction<T>(
     options: { mode: "readonly" | "readwrite"; docId: string },
-    callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,
+    callback: (ctx: ServerProviderContext) => Promise<T>,
   ): Promise<T>;
 };
 
@@ -191,24 +189,16 @@ export type AuthenticatedSocketData<TContext = unknown> = {
   context: TContext;
 };
 
-export type ServerSocket<
-  TContext = unknown,
-  S extends object = object,
-  O extends object = object,
-> = Server<
-  ClientToServerEvents<S, O>,
+export type ServerSocket<TContext = unknown> = Server<
+  ClientToServerEvents,
   ServerToClientEvents,
   Record<string, never>,
   AuthenticatedSocketData<TContext>
 >;
 
 /** Per-connection socket on the server (has .id, .join, .emit, .on, etc.). */
-export type ServerConnectionSocket<
-  TContext = unknown,
-  S extends object = object,
-  O extends object = object,
-> = Socket<
-  ClientToServerEvents<S, O>,
+export type ServerConnectionSocket<TContext = unknown> = Socket<
+  ClientToServerEvents,
   ServerToClientEvents,
   Record<string, never>,
   AuthenticatedSocketData<TContext>

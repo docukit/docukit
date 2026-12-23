@@ -4,13 +4,7 @@ import {
   indexedDBProvider,
   type ClientConfig,
 } from "@docukit/docsync/client";
-import { DocNodeBinding } from "@docukit/docsync/docnode";
-import {
-  defineNode,
-  type Doc,
-  type JsonDoc,
-  type Operations,
-} from "@docukit/docnode";
+import { defineNode, type JsonDoc, type Operations } from "@docukit/docnode";
 import { ulid } from "ulid";
 import { vi, type Mock } from "vitest";
 
@@ -35,13 +29,12 @@ const generateTestUserId = () =>
 export const generateDocId = () => ulid().toLowerCase();
 
 // ============================================================================
-// Doc Binding
+// Doc Configs
 // ============================================================================
 
-const createDocBinding = () =>
-  DocNodeBinding([
-    { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
-  ]);
+const docConfigs = [
+  { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
+];
 
 // ============================================================================
 // Operations Factory
@@ -76,16 +69,15 @@ export const emptyOps = (): Operations => [""];
  * Creates a DocSyncClient for testing.
  */
 export const createClient = async () => {
-  const docBinding = createDocBinding();
   const userId = generateTestUserId();
   await seedMetadata(userId);
 
-  const config: ClientConfig<Doc, JsonDoc, Operations> = {
+  const config: ClientConfig = {
     server: {
       url: "ws://localhost:8081",
       auth: { mode: "token", getToken: () => "test-token" },
     },
-    docBinding,
+    docConfigs,
     local: { provider: indexedDBProvider },
   };
 
@@ -135,18 +127,18 @@ export const s = (payload: Partial<SyncPayload> = {}): SyncPayload => ({
  * This is the common setup pattern used across most tests.
  */
 export const setupDocWithOperations = async (
-  client: DocSyncClient<Doc, JsonDoc, Operations>,
+  client: DocSyncClient,
   docId: string,
   options: { clock?: number; operations?: Operations[] } = {},
 ) => {
   const { clock = 0, operations = [emptyOps()] } = options;
-  const docBinding = client["_docBinding"];
+  const docTypes = client["_docTypes"];
   const provider = (await client["_localPromise"]).provider;
-  const { doc } = docBinding.create("test", docId);
+  const doc = docTypes.create("test", docId);
 
   await provider.transaction("readwrite", async (ctx) => {
     await ctx.saveSerializedDoc({
-      serializedDoc: docBinding.serialize(doc),
+      serializedDoc: doc.toJSON({ unsafe: true }),
       docId,
       clock,
     });
@@ -161,7 +153,7 @@ export const setupDocWithOperations = async (
  * Used when testing operations-only scenarios.
  */
 export const saveOperations = async (
-  client: DocSyncClient<Doc, JsonDoc, Operations>,
+  client: DocSyncClient,
   docId: string,
   operations: Operations[] = [emptyOps()],
 ) => {
@@ -175,7 +167,7 @@ export const saveOperations = async (
  * Gets operations count from provider.
  */
 export const getOperationsCount = async (
-  client: DocSyncClient<Doc, JsonDoc, Operations>,
+  client: DocSyncClient,
   docId: string,
 ) => {
   const provider = (await client["_localPromise"]).provider;
@@ -188,10 +180,7 @@ export const getOperationsCount = async (
 /**
  * Gets stored doc clock from provider.
  */
-export const getStoredClock = async (
-  client: DocSyncClient<Doc, JsonDoc, Operations>,
-  docId: string,
-) => {
+export const getStoredClock = async (client: DocSyncClient, docId: string) => {
   const provider = (await client["_localPromise"]).provider;
   const stored = await provider.transaction("readonly", (ctx) =>
     ctx.getSerializedDoc({ docId }),
@@ -199,10 +188,31 @@ export const getStoredClock = async (
   return stored?.clock;
 };
 
+/**
+ * The next document that the client loads fails to import an undo history.
+ * `onImport` runs right before it fails.
+ */
+export const failNextHistoryImport = (
+  client: DocSyncClient,
+  error: Error,
+  onImport?: () => void,
+) => {
+  const docTypes = client["_docTypes"];
+  const load = docTypes.load.bind(docTypes);
+  vi.spyOn(docTypes, "load").mockImplementationOnce((...args) => {
+    const doc = load(...args);
+    vi.spyOn(doc.undoManager, "importHistory").mockImplementation(() => {
+      onImport?.();
+      throw error;
+    });
+    return doc;
+  });
+};
+
 export const cacheDoc = (
-  client: DocSyncClient<Doc, JsonDoc, Operations>,
+  client: DocSyncClient,
   docId: string,
-  doc = client["_docBinding"].create("test", docId).doc,
+  doc = client["_docTypes"].create("test", docId),
 ) => {
   client["_docsCache"].set(docId, {
     promisedDoc: Promise.resolve(doc),
@@ -230,10 +240,7 @@ export const cacheDoc = (
  * "idle" when nothing is in flight, "pushing" while one sync runs, and
  * "pushing-with-pending" when another sync was requested during that run.
  */
-export const syncStatus = (
-  client: DocSyncClient<Doc, JsonDoc, Operations>,
-  docId: string,
-) => {
+export const syncStatus = (client: DocSyncClient, docId: string) => {
   const slot = client["_syncQueue"].get(docId);
   if (!slot) return "idle";
   return slot.rerun ? "pushing-with-pending" : "pushing";
@@ -248,10 +255,7 @@ export const syncStatus = (
  * the client registers when the server says the doc has pending ops.
  * Calls the handler directly so sync runs without going through socket.emit.
  */
-export const triggerSync = (
-  client: DocSyncClient<Doc, JsonDoc, Operations>,
-  docId: string,
-): void => {
+export const triggerSync = (client: DocSyncClient, docId: string): void => {
   // Ensure a cache entry exists so handleSync can read the type
   if (!client["_docsCache"].has(docId)) {
     cacheDoc(client, docId);
@@ -274,9 +278,7 @@ export const triggerSync = (
  * Creates a request spy by intercepting socket emit calls.
  * Keeps the old testing API shape: (event, payload) => Promise<response>.
  */
-export const spyOnRequest = (
-  client: DocSyncClient<Doc, JsonDoc, Operations>,
-) => {
+export const spyOnRequest = (client: DocSyncClient) => {
   type RequestFn = (
     event: string,
     payload: { docId: string; [key: string]: unknown },

@@ -12,20 +12,15 @@ export type UnsubscribeDocHandler = (
   cb: (res: UnsubscribeDocResponse) => void,
 ) => void | Promise<void>;
 
-export function handleUnsubscribeDoc<
-  TContext = unknown,
-  D extends object = object,
-  S extends object = object,
-  O extends object = object,
->({
+export function handleUnsubscribeDoc<TContext = unknown>({
   server,
   socket,
   userId,
   deviceId,
   clientId,
 }: {
-  server: DocSyncServer<TContext, D, S, O>;
-  socket: ServerConnectionSocket<TContext, S, O>;
+  server: DocSyncServer<TContext>;
+  socket: ServerConnectionSocket<TContext>;
   userId: string;
   deviceId: string;
   clientId: string;

@@ -7,23 +7,17 @@ import {
   type ClientConfig,
   type ClientProvider,
   type DocData,
-  type DocBinding,
   type Identity,
   type QueryResult,
 } from "@docukit/docsync/client";
-import { DocNodeBinding } from "@docukit/docsync/docnode";
-import {
-  defineNode,
-  type Doc,
-  type JsonDoc,
-  type Operations,
-} from "@docukit/docnode";
+import { defineNode, type JsonDoc, type Operations } from "@docukit/docnode";
 import { ulid } from "ulid";
 import {
   TestNode,
   ChildNode,
   createClient,
-  createClientWithDisposeSpy,
+  createRemoteEdit,
+  docConfigs,
   createClientWithProvider,
   createFailingProvider,
   createCallback,
@@ -33,6 +27,7 @@ import {
   readCachedLocalIdentity,
   subscribeToDoc,
 } from "./utils.js";
+import { ops } from "../client2/utils.js";
 
 type SocketAuthPayload = {
   deviceId: string;
@@ -148,45 +143,23 @@ describe("DocSyncClient", () => {
     await clearCachedLocalIdentity();
   });
 
-  type DebounceTestDoc = { docId: string };
-  type DebounceTestSerializedDoc = { docId: string };
-  type DebounceTestOperation = { value: string };
   type SaveOperations = (arg: {
     docId: string;
-    operations: DebounceTestOperation[];
+    operations: Operations[];
   }) => Promise<void>;
 
-  const createDebounceTestClient = ({
+  const createDocSyncClient = ({
     saveOperations,
     timing,
   }: {
     saveOperations: SaveOperations;
     timing?: { collabMaxDebounce?: number; singleClientMaxDebounce?: number };
   }) => {
-    const docBinding: DocBinding<
-      DebounceTestDoc,
-      DebounceTestSerializedDoc,
-      DebounceTestOperation
-    > = {
-      create: (_type, id) => {
-        const docId = id ?? ulid().toLowerCase();
-        return { doc: { docId }, docId };
-      },
-      deserialize: (serializedDoc) => ({ docId: serializedDoc.docId }),
-      serialize: (doc) => ({ docId: doc.docId }),
-      onChange: () => undefined,
-      applyOperations: () => undefined,
-      dispose: () => undefined,
-    };
-
-    const provider: ClientProvider<
-      DebounceTestSerializedDoc,
-      DebounceTestOperation
-    > = {
+    const serializedDoc: JsonDoc = ["test", {}];
+    const provider: ClientProvider = {
       transaction: (_mode, callback) =>
         callback({
-          getSerializedDoc: ({ docId }) =>
-            Promise.resolve({ serializedDoc: { docId }, clock: 0 }),
+          getSerializedDoc: () => Promise.resolve({ serializedDoc, clock: 0 }),
           getOperations: () => Promise.resolve([]),
           deleteOperations: () => Promise.resolve(undefined),
           saveOperations,
@@ -194,16 +167,12 @@ describe("DocSyncClient", () => {
         }),
     };
 
-    const config: ClientConfig<
-      DebounceTestDoc,
-      DebounceTestSerializedDoc,
-      DebounceTestOperation
-    > = {
+    const config: ClientConfig = {
       server: {
         url: "ws://localhost:8081",
         auth: { mode: "token", getToken: () => "test-token" },
       },
-      docBinding,
+      docConfigs,
       local: { provider: () => provider },
     };
 
@@ -225,7 +194,7 @@ describe("DocSyncClient", () => {
 
     const client = new DocSyncClient({
       server: { url: "ws://localhost:8081", auth: { mode: "request" } },
-      docBinding: DocNodeBinding([]),
+      docConfigs: [],
       local: { provider: indexedDBProvider },
     });
 
@@ -252,49 +221,25 @@ describe("DocSyncClient", () => {
     expect(authPayload.claimedUserId).toBe(null);
   });
 
-  type DebounceTestClient = DocSyncClient<
-    DebounceTestDoc,
-    DebounceTestSerializedDoc,
-    DebounceTestOperation
-  >;
-
-  const getSocketOnMock = <
-    D extends object,
-    S extends object,
-    O extends object,
-  >(
-    client: DocSyncClient<D, S, O>,
-  ) => {
+  const getSocketOnMock = (client: DocSyncClient) => {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- socket is a Vitest mock in this test file.
     const onMock = vi.mocked(client["_socket"].on);
     return onMock;
   };
 
-  const getSocketEmitMock = <
-    D extends object,
-    S extends object,
-    O extends object,
-  >(
-    client: DocSyncClient<D, S, O>,
-  ) => {
+  const getSocketEmitMock = (client: DocSyncClient) => {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- socket is a Vitest mock in this test file.
     const emitMock = vi.mocked(client["_socket"].emit);
     return emitMock;
   };
 
-  const getSocketConnectMock = <
-    D extends object,
-    S extends object,
-    O extends object,
-  >(
-    client: DocSyncClient<D, S, O>,
-  ) => {
+  const getSocketConnectMock = (client: DocSyncClient) => {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- socket is a Vitest mock in this test file.
     const connectMock = vi.mocked(client["_socket"].connect);
     return connectMock;
   };
 
-  const emitMockedConnect = (client: DebounceTestClient) => {
+  const emitMockedConnect = (client: DocSyncClient) => {
     const onMock = getSocketOnMock(client);
     const eventCall = onMock.mock.calls.find(([event]) => event === "connect");
     if (!eventCall) {
@@ -306,8 +251,8 @@ describe("DocSyncClient", () => {
   };
 
   /** Drives the socket flags the query state machine reads. */
-  const setSocketState = <D extends object, S extends object, O extends object>(
-    client: DocSyncClient<D, S, O>,
+  const setSocketState = (
+    client: DocSyncClient,
     state: { active: boolean; connected: boolean },
   ) => {
     Object.defineProperties(client["_socket"], {
@@ -316,12 +261,8 @@ describe("DocSyncClient", () => {
     });
   };
 
-  const emitMockedSocketEvent = <
-    D extends object,
-    S extends object,
-    O extends object,
-  >(
-    client: DocSyncClient<D, S, O>,
+  const emitMockedSocketEvent = (
+    client: DocSyncClient,
     event: "connect" | "connect_error" | "disconnect",
     payload?: unknown,
   ) => {
@@ -338,7 +279,7 @@ describe("DocSyncClient", () => {
   };
 
   const emitMockedCollaboration = (
-    client: DebounceTestClient,
+    client: DocSyncClient,
     payload: { docId: string; hasCollaborators: boolean },
   ) => {
     const onMock = getSocketOnMock(client);
@@ -354,16 +295,13 @@ describe("DocSyncClient", () => {
   };
 
   const createIndexedDBProviderSpy = () => {
-    const providerFactory: ClientConfig<
-      Doc,
-      JsonDoc,
-      Operations
-    >["local"]["provider"] = (identity) => indexedDBProvider(identity);
+    const providerFactory: ClientConfig["local"]["provider"] = (identity) =>
+      indexedDBProvider(identity);
     return vi.fn(providerFactory);
   };
 
-  const cacheDebounceTestDoc = (client: DebounceTestClient, docId: string) => {
-    const doc = { docId };
+  const cacheDebounceTestDoc = (client: DocSyncClient, docId: string) => {
+    const doc = client["_docTypes"].create("test", docId);
     client["_docsCache"].set(docId, {
       promisedDoc: Promise.resolve(doc),
       refCount: 1,
@@ -388,11 +326,16 @@ describe("DocSyncClient", () => {
     test("should throw error when duplicate type is provided", () => {
       const DuplicateNode = defineNode({ type: "test" });
 
-      expect(() =>
-        DocNodeBinding([
-          { type: "test", extensions: [{ nodes: [TestNode] }] },
-          { type: "test", extensions: [{ nodes: [DuplicateNode] }] },
-        ]),
+      expect(
+        () =>
+          new DocSyncClient({
+            server: { url: "ws://localhost:8081", auth: { mode: "request" } },
+            docConfigs: [
+              { type: "test", extensions: [{ nodes: [TestNode] }] },
+              { type: "test", extensions: [{ nodes: [DuplicateNode] }] },
+            ],
+            local: { provider: indexedDBProvider },
+          }),
       ).toThrow("Duplicate doc type: test");
     });
 
@@ -420,9 +363,7 @@ describe("DocSyncClient", () => {
             url: "ws://localhost:8081",
             auth: { mode: "token", getToken },
           },
-          docBinding: DocNodeBinding([
-            { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
-          ]),
+          docConfigs,
           local: { provider: indexedDBProvider },
         });
         setSocketState(client, { active: true, connected: false });
@@ -469,9 +410,7 @@ describe("DocSyncClient", () => {
               }),
           },
         },
-        docBinding: DocNodeBinding([
-          { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
-        ]),
+        docConfigs,
         local: { provider: indexedDBProvider },
       });
       setSocketState(client, { active: true, connected: false });
@@ -744,13 +683,13 @@ describe("DocSyncClient", () => {
         const saveOperations = vi.fn<SaveOperations>(() =>
           Promise.resolve(undefined),
         );
-        const client = createDebounceTestClient({
+        const client = createDocSyncClient({
           saveOperations,
           timing: { collabMaxDebounce: 50, singleClientMaxDebounce: 3000 },
         });
         await client["_localPromise"];
 
-        const docId = "doc-1";
+        const docId = ulid().toLowerCase();
         cacheDebounceTestDoc(client, docId);
 
         const bcHelper = client["_bcHelper"];
@@ -790,13 +729,13 @@ describe("DocSyncClient", () => {
         const saveOperations = vi.fn<SaveOperations>(() =>
           Promise.resolve(undefined),
         );
-        const client = createDebounceTestClient({
+        const client = createDocSyncClient({
           saveOperations,
           timing: { collabMaxDebounce: 50 },
         });
         await client["_localPromise"];
 
-        const docId = "doc-1";
+        const docId = ulid().toLowerCase();
         cacheDebounceTestDoc(client, docId);
 
         client.setPresence({ docId, presence: { anchor: 1 } });
@@ -827,13 +766,13 @@ describe("DocSyncClient", () => {
         const saveOperations = vi.fn<SaveOperations>(() =>
           Promise.resolve(undefined),
         );
-        const client = createDebounceTestClient({
+        const client = createDocSyncClient({
           saveOperations,
           timing: { collabMaxDebounce: 50 },
         });
         await client["_localPromise"];
 
-        const docId = "doc-1";
+        const docId = ulid().toLowerCase();
         cacheDebounceTestDoc(client, docId);
 
         client.setPresence({ docId, presence: { anchor: 1 } });
@@ -866,13 +805,13 @@ describe("DocSyncClient", () => {
         const saveOperations = vi.fn<SaveOperations>(() =>
           Promise.resolve(undefined),
         );
-        const client = createDebounceTestClient({
+        const client = createDocSyncClient({
           saveOperations,
           timing: { collabMaxDebounce: 50 },
         });
         await client["_localPromise"];
 
-        const docId = "doc-1";
+        const docId = ulid().toLowerCase();
         cacheDebounceTestDoc(client, docId);
 
         client.setPresence({ docId, presence: { anchor: 1 } });
@@ -899,54 +838,18 @@ describe("DocSyncClient", () => {
     });
 
     test("remote changes flush only presence recalculated by that change", async () => {
-      type FakeDoc = { id: string };
-      type FakeSerializedDoc = { id: string };
-      type FakeOperation = { value: string };
-      type FakeChangeListener = (ev: { operations: FakeOperation }) => void;
-
-      const changeListeners = new Set<FakeChangeListener>();
-      const docBinding: DocBinding<FakeDoc, FakeSerializedDoc, FakeOperation> =
-        {
-          create: (_type, id) => {
-            const docId = id ?? ulid().toLowerCase();
-            return { doc: { id: docId }, docId };
-          },
-          deserialize: (serializedDoc) => ({ id: serializedDoc.id }),
-          serialize: (doc) => ({ id: doc.id }),
-          onChange: (_doc, cb) => {
-            changeListeners.add(cb);
-          },
-          applyOperations: (_doc, operations) => {
-            changeListeners.forEach((listener) => listener({ operations }));
-          },
-          dispose: vi.fn(),
-        };
-      const config: ClientConfig<FakeDoc, FakeSerializedDoc, FakeOperation> = {
-        server: {
-          url: "ws://localhost:8081",
-          auth: { mode: "token", getToken: () => "test-token" },
-        },
-        docBinding,
-        local: { provider: indexedDBProvider },
-      };
-      const client = new DocSyncClient(config);
+      const client = createClient();
       await client["_localPromise"];
 
       const docId = ulid().toLowerCase();
-      let latestResult: QueryResult<DocData<FakeDoc>> | undefined;
+      const callback = createCallback();
       subscribeToDoc(
         client,
         { type: "test", id: docId, createIfMissing: true },
-        (result) => {
-          latestResult = result;
-        },
+        callback,
       );
-      await expect.poll(() => latestResult?.status).toBe("success");
-      await expect.poll(() => changeListeners.size).toBe(1);
-      if (latestResult?.status !== "success") {
-        throw new Error("Expected fake document to load successfully");
-      }
-      const doc = latestResult.data.doc;
+      await expect.poll(() => getSuccessData(callback)).toBeDefined();
+      const { doc } = getSuccessData(callback)!;
 
       const bcHelper = client["_bcHelper"];
       if (!bcHelper) {
@@ -958,9 +861,14 @@ describe("DocSyncClient", () => {
       const firstTimeout = client["_presenceDebounceState"].get(docId)?.timeout;
       expect(firstTimeout).toBeDefined();
 
-      client["_applyOperationsFrom"]("network", doc, {
-        value: "unrelated-remote-change",
-      });
+      const applyRemoteEdit = () =>
+        client["_applyOperationsFrom"](
+          "network",
+          doc,
+          createRemoteEdit(client, docId),
+        );
+
+      applyRemoteEdit();
       await Promise.resolve();
 
       expect(client["_presenceDebounceState"].get(docId)?.timeout).toBe(
@@ -968,13 +876,12 @@ describe("DocSyncClient", () => {
       );
       expect(broadcastSpy).not.toHaveBeenCalled();
 
-      changeListeners.add(() => {
+      // Like an editor whose selection moves with the remote change.
+      doc.onChange(() => {
         client.setPresence({ docId, presence: { anchor: 2 } });
       });
 
-      client["_applyOperationsFrom"]("network", doc, {
-        value: "selection-changing-remote-change",
-      });
+      applyRemoteEdit();
       await Promise.resolve();
 
       expect(client["_presenceDebounceState"].get(docId)?.timeout).toBe(
@@ -992,6 +899,8 @@ describe("DocSyncClient", () => {
   });
 
   describe("local operations debounce", () => {
+    const docId = ulid().toLowerCase();
+
     test("persists collaborative local operations every fixed IDB debounce while server sync waits for collab debounce", async () => {
       vi.useFakeTimers();
 
@@ -999,38 +908,32 @@ describe("DocSyncClient", () => {
         const saveOperations = vi.fn<SaveOperations>(() =>
           Promise.resolve(undefined),
         );
-        const client = createDebounceTestClient({
+        const client = createDocSyncClient({
           saveOperations,
           timing: { collabMaxDebounce: 1000 },
         });
         await client["_localPromise"];
-        cacheDebounceTestDoc(client, "doc-1");
-        client["_collabDocIds"].add("doc-1");
+        cacheDebounceTestDoc(client, docId);
+        client["_collabDocIds"].add(docId);
 
-        client.onLocalOperations({
-          docId: "doc-1",
-          operations: [{ value: "A" }],
-        });
+        client.onLocalOperations({ docId, operations: [ops({ value: "A" })] });
         await vi.advanceTimersByTimeAsync(49);
         expect(saveOperations).not.toHaveBeenCalled();
 
-        client.onLocalOperations({
-          docId: "doc-1",
-          operations: [{ value: "B" }],
-        });
+        client.onLocalOperations({ docId, operations: [ops({ value: "B" })] });
         await vi.advanceTimersByTimeAsync(1);
         await flushMicrotasks();
 
         expect(saveOperations).toHaveBeenCalledOnce();
         expect(saveOperations).toHaveBeenCalledWith({
-          docId: "doc-1",
-          operations: [{ value: "A" }, { value: "B" }],
+          docId,
+          operations: [ops({ value: "A" }), ops({ value: "B" })],
         });
 
         const emitMock = getSocketEmitMock(client);
         expect(emitMock).not.toHaveBeenCalledWith(
           "sync",
-          expect.objectContaining({ docId: "doc-1" }),
+          expect.objectContaining({ docId }),
           expect.any(Function),
         );
 
@@ -1038,7 +941,7 @@ describe("DocSyncClient", () => {
         await flushMicrotasks();
         expect(emitMock).not.toHaveBeenCalledWith(
           "sync",
-          expect.objectContaining({ docId: "doc-1" }),
+          expect.objectContaining({ docId }),
           expect.any(Function),
         );
 
@@ -1050,7 +953,7 @@ describe("DocSyncClient", () => {
           () =>
             expect(emitMock).toHaveBeenCalledWith(
               "sync",
-              expect.objectContaining({ docId: "doc-1" }),
+              expect.objectContaining({ docId }),
               expect.any(Function),
             ),
           { interval: 1 },
@@ -1068,22 +971,16 @@ describe("DocSyncClient", () => {
         const saveOperations = vi.fn<SaveOperations>(() =>
           Promise.resolve(undefined),
         );
-        const client = createDebounceTestClient({
+        const client = createDocSyncClient({
           saveOperations,
           timing: { collabMaxDebounce: 50, singleClientMaxDebounce: 1000 },
         });
         await client["_localPromise"];
 
-        client.onLocalOperations({
-          docId: "doc-1",
-          operations: [{ value: "A" }],
-        });
+        client.onLocalOperations({ docId, operations: [ops({ value: "A" })] });
         await vi.advanceTimersByTimeAsync(40);
 
-        client.onLocalOperations({
-          docId: "doc-1",
-          operations: [{ value: "B" }],
-        });
+        client.onLocalOperations({ docId, operations: [ops({ value: "B" })] });
         await vi.advanceTimersByTimeAsync(9);
         await flushMicrotasks();
         expect(saveOperations).not.toHaveBeenCalled();
@@ -1093,14 +990,11 @@ describe("DocSyncClient", () => {
 
         expect(saveOperations).toHaveBeenCalledOnce();
         expect(saveOperations).toHaveBeenCalledWith({
-          docId: "doc-1",
-          operations: [{ value: "A" }, { value: "B" }],
+          docId,
+          operations: [ops({ value: "A" }), ops({ value: "B" })],
         });
 
-        client.onLocalOperations({
-          docId: "doc-1",
-          operations: [{ value: "C" }],
-        });
+        client.onLocalOperations({ docId, operations: [ops({ value: "C" })] });
         await vi.advanceTimersByTimeAsync(49);
         await flushMicrotasks();
         expect(saveOperations).toHaveBeenCalledOnce();
@@ -1110,8 +1004,8 @@ describe("DocSyncClient", () => {
 
         expect(saveOperations).toHaveBeenCalledTimes(2);
         expect(saveOperations).toHaveBeenLastCalledWith({
-          docId: "doc-1",
-          operations: [{ value: "C" }],
+          docId,
+          operations: [ops({ value: "C" })],
         });
         client.disconnect();
       } finally {
@@ -1126,22 +1020,21 @@ describe("DocSyncClient", () => {
         const saveOperations = vi.fn<SaveOperations>(() =>
           Promise.resolve(undefined),
         );
-        const client = createDebounceTestClient({
+        const client = createDocSyncClient({
           saveOperations,
           timing: { collabMaxDebounce: 50, singleClientMaxDebounce: 3000 },
         });
         await client["_localPromise"];
 
-        const docId = "doc-1";
         cacheDebounceTestDoc(client, docId);
-        client.onLocalOperations({ docId, operations: [{ value: "A" }] });
+        client.onLocalOperations({ docId, operations: [ops({ value: "A" })] });
 
         await vi.advanceTimersByTimeAsync(50);
         await flushMicrotasks();
 
         expect(saveOperations).toHaveBeenCalledWith({
           docId,
-          operations: [{ value: "A" }],
+          operations: [ops({ value: "A" })],
         });
 
         const emitMock = getSocketEmitMock(client);
@@ -1173,25 +1066,26 @@ describe("DocSyncClient", () => {
   });
 
   describe("connect", () => {
+    const docId = ulid().toLowerCase();
+
     test("flushes pending local operations before syncing on reconnect", async () => {
       const saveOperations = vi.fn<SaveOperations>(() =>
         Promise.resolve(undefined),
       );
-      const client = createDebounceTestClient({
+      const client = createDocSyncClient({
         saveOperations,
         timing: { singleClientMaxDebounce: 1000 },
       });
       await client["_localPromise"];
 
-      const docId = "doc-1";
       cacheDebounceTestDoc(client, docId);
-      client.onLocalOperations({ docId, operations: [{ value: "A" }] });
+      client.onLocalOperations({ docId, operations: [ops({ value: "A" })] });
 
       emitMockedConnect(client);
 
       await expect
         .poll(() => saveOperations)
-        .toHaveBeenCalledWith({ docId, operations: [{ value: "A" }] });
+        .toHaveBeenCalledWith({ docId, operations: [ops({ value: "A" })] });
 
       const emitMock = getSocketEmitMock(client);
       await expect
@@ -1214,13 +1108,12 @@ describe("DocSyncClient", () => {
       const saveOperations = vi.fn<SaveOperations>(() =>
         Promise.resolve(undefined),
       );
-      const client = createDebounceTestClient({
+      const client = createDocSyncClient({
         saveOperations,
         timing: { singleClientMaxDebounce: 1000 },
       });
       await client["_localPromise"];
 
-      const docId = "doc-1";
       cacheDebounceTestDoc(client, docId);
       client.onLocalOperations({ docId, operations: [] });
 
@@ -1242,8 +1135,8 @@ describe("DocSyncClient", () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe("getDocObserver types", () => {
-    type DocResult = QueryResult<DocData<Doc>>;
-    type MaybeDocResult = QueryResult<DocData<Doc> | undefined>;
+    type DocResult = QueryResult<DocData>;
+    type MaybeDocResult = QueryResult<DocData | undefined>;
 
     // These tests only verify types at compile time, no runtime assertions needed
     test("callback receives correct types based on args", () => {
@@ -1309,13 +1202,13 @@ describe("DocSyncClient", () => {
         | {
             status: "success";
             fetchStatus: "fetching" | "paused" | "idle";
-            data: DocData<Doc>;
+            data: DocData;
             error?: never;
           }
         | {
             status: "error";
             fetchStatus: "fetching" | "paused" | "idle";
-            data?: DocData<Doc> | undefined;
+            data?: DocData | undefined;
             error: Error;
           }
       >();
@@ -1329,14 +1222,10 @@ describe("DocSyncClient", () => {
   describe("getDocObserver", () => {
     const createDocWithChild = (client: ReturnType<typeof createClient>) => {
       const docId = ulid().toLowerCase();
-      const { doc } = client["_docBinding"].create("test", docId);
+      const doc = client["_docTypes"].create("test", docId);
       doc.root.append(doc.createNode(ChildNode));
       doc.forceCommit();
-      return {
-        docId,
-        doc,
-        serializedDoc: client["_docBinding"].serialize(doc),
-      };
+      return { docId, doc, serializedDoc: doc.toJSON({ unsafe: true }) };
     };
 
     describe("Get existing document", () => {
@@ -2494,7 +2383,7 @@ describe("DocSyncClient", () => {
 
     describe("Unsubscribe", () => {
       test("should remove doc from cache and call dispose when last subscriber unsubscribes", async () => {
-        const { client, disposeSpy } = createClientWithDisposeSpy();
+        const client = createClient();
         const callback = createCallback();
         const createdId = ulid().toLowerCase();
 
@@ -2505,6 +2394,7 @@ describe("DocSyncClient", () => {
         );
         await expect.poll(() => getSuccessData(callback)).toBeDefined();
         const doc = getSuccessData(callback)!.doc;
+        const disposeSpy = vi.spyOn(doc, "dispose");
         const docId = getSuccessData(callback)!.docId;
         const cache = client["_docsCache"];
 
@@ -2515,11 +2405,10 @@ describe("DocSyncClient", () => {
         unsubscribe();
         await expect.poll(() => !cache.has(docId)).toBe(true);
         expect(disposeSpy).toHaveBeenCalledOnce();
-        expect(disposeSpy).toHaveBeenCalledWith(doc);
       });
 
       test("should NOT call dispose when non-last subscriber unsubscribes", async () => {
-        const { client, disposeSpy } = createClientWithDisposeSpy();
+        const client = createClient();
         const callback1 = createCallback();
         const callback2 = createCallback();
         const createdId = ulid().toLowerCase();
@@ -2532,6 +2421,7 @@ describe("DocSyncClient", () => {
         );
         await expect.poll(() => getSuccessData(callback1)).toBeDefined();
         const doc = getSuccessData(callback1)!.doc;
+        const disposeSpy = vi.spyOn(doc, "dispose");
         const docId = getSuccessData(callback1)!.docId;
 
         // Second subscription to same doc
@@ -2553,7 +2443,6 @@ describe("DocSyncClient", () => {
         unsubscribe2();
         await expect.poll(() => !cache.has(docId)).toBe(true);
         expect(disposeSpy).toHaveBeenCalledOnce();
-        expect(disposeSpy).toHaveBeenCalledWith(doc);
       });
     });
 
@@ -3126,7 +3015,7 @@ describe("DocSyncClient", () => {
       }
     });
 
-    test("should emit error status when docBinding.new throws for unknown type", async () => {
+    test("should emit error status for an unknown type", async () => {
       const client = createClient();
       const callback = createCallback();
 
@@ -3137,7 +3026,7 @@ describe("DocSyncClient", () => {
       window.addEventListener("unhandledrejection", handler);
 
       try {
-        // "unknown-type" is not registered in the docBinding
+        // "unknown-type" is not in the docConfigs
         subscribeToDoc(
           client,
           { type: "unknown-type", id: "test-id", createIfMissing: true },
@@ -3398,18 +3287,6 @@ describe("DocSyncClient", () => {
       } finally {
         globalThis.BroadcastChannel = originalBroadcastChannel;
       }
-    });
-  });
-
-  describe("types", () => {
-    test("DocSyncClient<D,S,O> is assignable to DocSyncClient (base type)", () => {
-      const client = createClient();
-      expectTypeOf(client).toEqualTypeOf<
-        DocSyncClient<Doc, JsonDoc, Operations>
-      >();
-      expectTypeOf<
-        DocSyncClient<Doc, JsonDoc, Operations>
-      >().toExtend<DocSyncClient>();
     });
   });
 });

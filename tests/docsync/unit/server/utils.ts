@@ -1,6 +1,5 @@
 import { expect, vi } from "vitest";
 
-import { DocNodeBinding } from "@docukit/docsync/docnode";
 import { DocSyncServer, inMemoryServerProvider } from "@docukit/docsync/server";
 import {
   DocSyncClient,
@@ -33,7 +32,7 @@ vi.mock(
   }),
 );
 
-type TestClient = DocSyncClient<Doc, JsonDoc, Operations>;
+type TestClient = DocSyncClient;
 
 // Auto-assign unique port range based on Vitest worker ID
 // This allows test files to run in parallel without port conflicts
@@ -86,14 +85,11 @@ const createMockDocSyncClient = (serverOverrides?: {
       },
     },
     local: { provider: () => createTestClientProvider() },
-    docBinding: DocNodeBinding([]),
+    docConfigs: [],
   });
 };
 
-export const createTestClientProvider = (): ClientProvider<
-  JsonDoc,
-  Operations
-> => ({
+export const createTestClientProvider = (): ClientProvider => ({
   transaction: (_mode, callback) =>
     callback({
       getSerializedDoc: () => Promise.resolve(undefined),
@@ -108,7 +104,7 @@ type TestServerProvider = ReturnType<typeof inMemoryServerProvider>;
 
 const createServer = (port: number, provider: TestServerProvider) => {
   return new DocSyncServer({
-    docBinding: DocNodeBinding([testDocConfig]),
+    docConfigs: [testDocConfig],
     port,
     provider,
     authenticate: ({ token }) => {
@@ -237,10 +233,7 @@ export async function testWrapper(
   };
 
   const seedDocument = async (docId: string, count: number) => {
-    const docBinding = DocNodeBinding([testDocConfig]);
-    const serializedDoc = docBinding.serialize(
-      docBinding.create("test", docId).doc,
-    );
+    const serializedDoc = new Doc({ ...testDocConfig, id: docId }).toJSON();
     await sync({ docId, serializedDoc, clock: 0 });
     await syncOperations(docId, count);
     return serializedDoc;

@@ -1,5 +1,4 @@
 import { defineNode, string } from "@docukit/docnode";
-import { DocNodeBinding } from "@docukit/docsync/docnode";
 import { DocSyncClient, indexedDBProvider } from "@docukit/docsync/client";
 
 const ChildNode = defineNode({ type: "child", state: { value: string("") } });
@@ -24,9 +23,7 @@ self.addEventListener(
         auth: { mode: "token", getToken: () => token },
       },
       local: { provider: indexedDBProvider },
-      docBinding: DocNodeBinding([
-        { type: "test", extensions: [{ nodes: [ChildNode] }] },
-      ]),
+      docConfigs: [{ type: "test", extensions: [{ nodes: [ChildNode] }] }],
     });
     if (offline) client.disconnect();
     const observer = client.getDocObserver({ type: "test", id: docId });

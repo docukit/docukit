@@ -1,3 +1,4 @@
+import type { JsonDoc, Operations } from "@docukit/docnode";
 // TODO: review this line! Importing socket.io and socket.io-client
 // as dynamic imports produces environment pollution errors.
 import type { DeleteDocHandler } from "../server/handlers/deleteDoc.js";
@@ -10,36 +11,6 @@ import type { UnsubscribeDocHandler } from "../server/handlers/unsubscribe.js";
  *
  * This file contains all type definitions for the DocSync library.
  */
-
-// TO-DECIDE: should params in fn's be objects?
-type DocBindingHistory<D extends object> =
-  | {
-      exportHistory(doc: D): unknown;
-      importHistory(doc: D, history: unknown): void;
-    }
-  | { exportHistory?: never; importHistory?: never };
-
-export type DocBinding<
-  D extends object = object,
-  S extends object = object,
-  O extends object = object,
-> = {
-  // method syntax is required to avoid type errors
-  create(type: string, id?: string): { doc: D; docId: string };
-  /** Loads a stored document. `docId` is the id it is stored with. */
-  deserialize(serializedDoc: S, docId: string): D;
-  serialize(doc: D): S;
-  onChange(
-    doc: D,
-    cb: (ev: { operations: O; flags?: TransactionFlags }) => void,
-  ): void;
-  applyOperations(doc: D, operations: O, flags?: TransactionFlags): void;
-  dispose(doc: D): void;
-} & DocBindingHistory<D>;
-
-// Keep this local instead of importing from @docukit/docnode because DocNode is
-// an optional peer dependency of @docukit/docsync.
-export type TransactionFlags = { skipUndo?: boolean };
 
 // ============================================================================
 // Utility Types
@@ -60,20 +31,20 @@ export type Result<D, E = Error> =
 // ============================================================================
 
 /** Shared request payload for the sync event (client sends, server receives). */
-export type SyncRequest<S = unknown, O = unknown> = {
+export type SyncRequest = {
   type: string;
   docId: string;
-  operations: O[];
-  serializedDoc: S | null;
+  operations: Operations[];
+  serializedDoc: JsonDoc | null;
   clock: number;
 };
 
 /** Shared response for the sync event (server sends, client receives). */
-export type SyncResponse<S = unknown, O = unknown> = Result<
+export type SyncResponse = Result<
   {
     docId: string;
-    operations: O[];
-    serializedDoc: S | null;
+    operations: Operations[];
+    serializedDoc: JsonDoc | null;
     clock: number;
     /**
      * The server has no copy of a doc the client already synced. Nothing was
@@ -122,8 +93,8 @@ export type Presence<T = unknown> = Record<string, T>;
 // Provider Types (shared payload only; Provider/Context are in client/types and server/types)
 // ============================================================================
 
-export type SerializedDocPayload<S> = {
-  serializedDoc: S;
+export type SerializedDocPayload = {
+  serializedDoc: JsonDoc;
   docId: string;
   clock: number;
 };
@@ -138,8 +109,8 @@ export type IdentityPayload = { userId: string };
  * Socket.IO type definitions derived from DocSync events.
  */
 
-export type ClientToServerEvents<S, O> = {
-  sync: SyncHandler<S, O>;
+export type ClientToServerEvents = {
+  sync: SyncHandler;
   presence: PresenceHandler;
   "delete-doc": DeleteDocHandler;
   "unsubscribe-doc": UnsubscribeDocHandler;

@@ -16,6 +16,7 @@ import {
   syncStatus,
   triggerSync,
   cacheDoc,
+  failNextHistoryImport,
 } from "./utils.js";
 import type { Operations } from "@docukit/docnode";
 
@@ -130,12 +131,12 @@ describe("Client 2", () => {
 
       const testOperations = [ops({ test: "data1" }), ops({ test: "data2" })];
 
-      const docBinding = client["_docBinding"];
+      const docTypes = client["_docTypes"];
       const provider = (await client["_localPromise"]).provider;
-      const { doc } = docBinding.create("test", docId);
+      const doc = docTypes.create("test", docId);
       await provider.transaction("readwrite", async (ctx) => {
         await ctx.saveSerializedDoc({
-          serializedDoc: docBinding.serialize(doc),
+          serializedDoc: doc.toJSON({ unsafe: true }),
           docId,
           clock: 0,
         });
@@ -258,12 +259,12 @@ describe("Client 2", () => {
       const docId = generateDocId();
 
       // Setup a document without pending operations (pure pull scenario)
-      const docBinding = client["_docBinding"];
+      const docTypes = client["_docTypes"];
       const provider = (await client["_localPromise"]).provider;
-      const { doc: initialDoc } = docBinding.create("test", docId);
+      const initialDoc = docTypes.create("test", docId);
       await provider.transaction("readwrite", async (ctx) => {
         await ctx.saveSerializedDoc({
-          serializedDoc: docBinding.serialize(initialDoc),
+          serializedDoc: initialDoc.toJSON({ unsafe: true }),
           docId,
           clock: 0,
         });
@@ -283,8 +284,8 @@ describe("Client 2", () => {
       const docId = generateDocId();
 
       // Create server operations by modifying a doc
-      const docBinding = client["_docBinding"];
-      const { doc: serverDoc } = docBinding.create("test", docId);
+      const docTypes = client["_docTypes"];
+      const serverDoc = docTypes.create("test", docId);
       const serverChild1 = serverDoc.createNode(ChildNode);
       const serverChild2 = serverDoc.createNode(ChildNode);
 
@@ -308,10 +309,10 @@ describe("Client 2", () => {
 
       // Setup a document without pending operations (pure pull scenario)
       const provider = (await client["_localPromise"]).provider;
-      const { doc: initialDoc } = docBinding.create("test", docId);
+      const initialDoc = docTypes.create("test", docId);
       await provider.transaction("readwrite", async (ctx) => {
         await ctx.saveSerializedDoc({
-          serializedDoc: docBinding.serialize(initialDoc),
+          serializedDoc: initialDoc.toJSON({ unsafe: true }),
           docId,
           clock: 0,
         });
@@ -330,7 +331,7 @@ describe("Client 2", () => {
       const storedDoc = await provider.transaction("readonly", async (ctx) => {
         const stored = await ctx.getSerializedDoc({ docId });
         if (!stored) return null;
-        return docBinding.deserialize(stored.serializedDoc, docId);
+        return docTypes.load(stored.serializedDoc, docId);
       });
 
       if (!storedDoc) throw new Error("Stored doc not found");
@@ -349,13 +350,13 @@ describe("Client 2", () => {
     test("keeps the replacement doc and resets status when history import throws", async () => {
       const client = await createClient();
       const docId = generateDocId();
-      const docBinding = client["_docBinding"];
+      const docTypes = client["_docTypes"];
       const { doc: liveDoc } = await setupDocWithOperations(client, docId, {
         operations: [],
       });
       cacheDoc(client, docId, liveDoc);
 
-      const { doc: serverDoc } = docBinding.create("test", docId);
+      const serverDoc = docTypes.create("test", docId);
       serverDoc.root.append(serverDoc.createNode(ChildNode));
       serverDoc.forceCommit();
 
@@ -365,23 +366,15 @@ describe("Client 2", () => {
           data: s({
             docId,
             clock: 1,
-            serializedDoc: docBinding.serialize(serverDoc),
+            serializedDoc: serverDoc.toJSON({ unsafe: true }),
           }),
         })
         .mockResolvedValue({ data: s({ docId, clock: 2 }) });
 
-      const importHistory = docBinding.importHistory;
-      if (!importHistory) throw new Error("Expected history support");
       const importError = new Error("history import failed");
-      docBinding.importHistory = () => {
-        throw importError;
-      };
+      failNextHistoryImport(client, importError);
 
-      try {
-        await expect(client["_sync"](docId)).rejects.toBe(importError);
-      } finally {
-        docBinding.importHistory = importHistory;
-      }
+      await expect(client["_sync"](docId)).rejects.toBe(importError);
 
       expect(syncStatus(client, docId)).toBe("idle");
       const replacementDoc = await client["_docsCache"].get(docId)?.promisedDoc;
@@ -406,13 +399,13 @@ describe("Client 2", () => {
     test("runs a queued sync when history import throws", async () => {
       const client = await createClient();
       const docId = generateDocId();
-      const docBinding = client["_docBinding"];
+      const docTypes = client["_docTypes"];
       const { doc: liveDoc } = await setupDocWithOperations(client, docId, {
         operations: [],
       });
       cacheDoc(client, docId, liveDoc);
 
-      const { doc: serverDoc } = docBinding.create("test", docId);
+      const serverDoc = docTypes.create("test", docId);
       serverDoc.root.append(serverDoc.createNode(ChildNode));
       serverDoc.forceCommit();
 
@@ -425,7 +418,7 @@ describe("Client 2", () => {
           data: s({
             docId,
             clock: 1,
-            serializedDoc: docBinding.serialize(serverDoc),
+            serializedDoc: serverDoc.toJSON({ unsafe: true }),
           }),
         })
         .mockImplementationOnce(
@@ -435,22 +428,15 @@ describe("Client 2", () => {
             }),
         );
 
-      const importHistory = docBinding.importHistory;
-      if (!importHistory) throw new Error("Expected history support");
       const importError = new Error("history import failed");
-      docBinding.importHistory = () => {
+      failNextHistoryImport(client, importError, () => {
         // Simulates a local edit landing while the replacement doc is being
         // set up: the sync is queued as pushing-with-pending and must survive
         // the throw below.
         void client["_sync"](docId);
-        throw importError;
-      };
+      });
 
-      try {
-        await expect(client["_sync"](docId)).rejects.toBe(importError);
-      } finally {
-        docBinding.importHistory = importHistory;
-      }
+      await expect(client["_sync"](docId)).rejects.toBe(importError);
 
       await expect.poll(() => requestSpy.mock.calls.length).toBe(2);
       // The queued push is in flight, but the document is loaded and up to
@@ -522,16 +508,16 @@ describe("Client 2", () => {
       const docId = generateDocId();
       spyOnRequest(client).mockResolvedValue({ data: s({ docId }) });
 
-      const docBinding = client["_docBinding"];
+      const docTypes = client["_docTypes"];
       const provider = (await client["_localPromise"]).provider;
-      const { doc } = docBinding.create("test", docId);
+      const doc = docTypes.create("test", docId);
       const child = doc.createNode(ChildNode);
       doc.root.append(child);
 
       await provider.transaction("readwrite", async (ctx) => {
-        const initialDoc = docBinding.create("test", docId).doc;
+        const initialDoc = docTypes.create("test", docId);
         await ctx.saveSerializedDoc({
-          serializedDoc: docBinding.serialize(initialDoc),
+          serializedDoc: initialDoc.toJSON({ unsafe: true }),
           docId,
           clock: 0,
         });

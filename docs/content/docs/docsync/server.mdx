@@ -17,7 +17,7 @@ import {
 
 const server = new DocSyncServer({
   port: 8080,
-  docBinding,
+  docConfigs,
   provider: inMemoryServerProvider(),
   async authenticate({ request, token }) {
     // Authenticate via request, commonly with cookies.
@@ -45,10 +45,9 @@ See [Providers](./providers) to bring your own storage backend (Postgres, MySQL,
 
 <TypeTable
   type={{
-    docBinding: {
-      description:
-        "Document binding that maps document types to their serialization/deserialization configs.",
-      type: "DocBinding<D, S, O>",
+    docConfigs: {
+      description: "The DocNode config of each document type to sync.",
+      type: "DocConfig[]",
       required: true,
     },
     port: {
@@ -59,7 +58,7 @@ See [Providers](./providers) to bring your own storage backend (Postgres, MySQL,
     provider: {
       description:
         "Storage provider instance. Use inMemoryServerProvider() for testing, or implement your own — see Providers.",
-      type: "ServerProvider<S, O>",
+      type: "ServerProvider",
       required: true,
     },
     authenticate: {
@@ -343,18 +342,18 @@ server.onSyncRequest((event) => {
     "req.docId": { description: "Document ID.", type: "string" },
     "req.operations": {
       description: "Operations sent by client (if any).",
-      type: "O[]",
+      type: "Operations[]",
     },
     "req.clock": { description: "Client's clock value.", type: "number" },
     "res.operations": {
       description:
         "Operations returned to client (if any). Present on success.",
-      type: "O[]",
+      type: "Operations[]",
     },
     "res.serializedDoc": {
       description:
         "The server's document, sent when the client has no copy of it or is behind it. Otherwise null. Present on success.",
-      type: "S | null",
+      type: "JsonDoc | null",
     },
     "res.clock": {
       description: "New clock value. Present on success.",

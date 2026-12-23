@@ -8,17 +8,16 @@ import {
   type DocData,
   type QueryResult,
 } from "@docukit/docsync/client";
-import { DocNodeBinding } from "@docukit/docsync/docnode";
-import { defineNode, string, type Doc } from "@docukit/docnode";
+import { defineNode, string } from "@docukit/docnode";
 
-const docBinding = DocNodeBinding([
+const docConfigs = [
   {
     type: "t",
     extensions: [
       { nodes: [defineNode({ type: "c", state: { v: string("") } })] },
     ],
   },
-]);
+];
 
 const getTestServerUrl = () => {
   const injectedPort: number | undefined = inject("testServerPort");
@@ -34,7 +33,7 @@ const createClient = async (token: string) => {
       url: getTestServerUrl(),
       auth: { mode: "token", getToken: () => token },
     },
-    docBinding,
+    docConfigs,
     local: { provider: indexedDBProvider },
   });
 };
@@ -68,7 +67,7 @@ describe("Authentication", () => {
 
   test("document query exposes an authentication rejection as error and paused", async () => {
     const client = await createClient("invalid");
-    const results: QueryResult<DocData<Doc> | undefined>[] = [];
+    const results: QueryResult<DocData | undefined>[] = [];
 
     const observer = client.getDocObserver({ type: "t", id: "auth-rejection" });
     const recordResult = () => results.push(observer.getSnapshot());

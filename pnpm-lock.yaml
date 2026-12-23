@@ -377,6 +377,9 @@ importers:
         specifier: 19.1.0
         version: 19.1.0
     devDependencies:
+      '@docukit/docnode':
+        specifier: workspace:*
+        version: link:../docnode
       '@types/react':
         specifier: 19.1.8
         version: 19.1.8

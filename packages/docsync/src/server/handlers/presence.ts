@@ -8,20 +8,15 @@ export type PresenceHandler = (
   cb: (res: PresenceResponse) => void,
 ) => void | Promise<void>;
 
-export function handlePresence<
-  TContext = unknown,
-  D extends object = object,
-  S extends object = object,
-  O extends object = object,
->({
+export function handlePresence<TContext = unknown>({
   server,
   socket,
   userId,
   clientId,
   context,
 }: {
-  server: DocSyncServer<TContext, D, S, O>;
-  socket: ServerConnectionSocket<TContext, S, O>;
+  server: DocSyncServer<TContext>;
+  socket: ServerConnectionSocket<TContext>;
   userId: string;
   clientId: string;
   context: TContext;

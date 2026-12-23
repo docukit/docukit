@@ -40,8 +40,7 @@ const Index = () => {
     },
     {
       title: "DocSync",
-      headline:
-        "Agnostic local-first sync engine. Works with DocNode, Yjs, or Loro.",
+      headline: "Local-first sync engine for DocNode documents.",
       icon: <DocSyncLogo className="h-10 w-auto" />,
       href: "/docsync",
       color: "blue",

@@ -20,7 +20,7 @@ JavaScript never needs to read the session secret.
 
 ```ts
 const { client, useDoc, usePresence } = createDocSyncClient({
-  docBinding,
+  docConfigs,
   server: { url: "http://localhost:8080", auth: { mode: "request" } },
   local,
 });
@@ -30,7 +30,7 @@ On the server, authenticate from the handshake request:
 
 ```ts
 const server = new DocSyncServer({
-  docBinding,
+  docConfigs,
   provider,
   async authenticate({ request }) {
     const session = await getSessionFromCookie(request.headers);
@@ -55,7 +55,7 @@ has a safe token to present.
 
 ```ts
 const { client, useDoc, usePresence } = createDocSyncClient({
-  docBinding,
+  docConfigs,
   server: {
     url: "http://localhost:8080",
     auth: { mode: "token", getToken: async () => authStore.accessToken },
@@ -68,7 +68,7 @@ On the server, verify the token:
 
 ```ts
 const server = new DocSyncServer({
-  docBinding,
+  docConfigs,
   provider,
   async authenticate({ token }) {
     if (!token) return undefined;
@@ -199,7 +199,7 @@ Use `authorize` to decide what an authenticated user can do:
 
 ```ts
 const server = new DocSyncServer({
-  docBinding,
+  docConfigs,
   provider,
   authenticate,
   async authorize({ type, req, userId, context }) {

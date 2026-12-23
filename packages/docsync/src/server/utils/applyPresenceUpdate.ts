@@ -12,9 +12,9 @@ export function localPresenceRoom({
   return `local-presence:${JSON.stringify([userId, deviceId])}`;
 }
 
-export function presenceOnJoin<TContext, S extends object, O extends object>(
-  io: ServerSocket<TContext, S, O>,
-  socket: ServerConnectionSocket<TContext, S, O>,
+export function presenceOnJoin<TContext>(
+  io: ServerSocket<TContext>,
+  socket: ServerConnectionSocket<TContext>,
   presence: Presence | undefined,
 ) {
   if (!presence || !socket.data.supportsLocalPresence) return presence;
@@ -36,13 +36,9 @@ export function presenceOnJoin<TContext, S extends object, O extends object>(
  * Updates server presence state for a document and broadcasts the change
  * to other clients in the doc room. Handlers import and call this directly.
  */
-export function applyPresenceUpdate<
-  TContext,
-  S extends object,
-  O extends object,
->(
+export function applyPresenceUpdate<TContext>(
   presenceByDoc: Map<string, Presence>,
-  socket: ServerConnectionSocket<TContext, S, O>,
+  socket: ServerConnectionSocket<TContext>,
   clientId: string,
   args: { docId: string; presence: unknown; localTabsNotified?: boolean },
 ): void {

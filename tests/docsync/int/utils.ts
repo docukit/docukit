@@ -4,15 +4,7 @@ import {
   indexedDBProvider,
   type ClientConfig,
 } from "@docukit/docsync/client";
-import { DocNodeBinding } from "@docukit/docsync/docnode";
-import {
-  defineNode,
-  string,
-  type Doc,
-  type JsonDoc,
-  type Operations,
-  type DocNode,
-} from "@docukit/docnode";
+import { defineNode, string, type Doc, type DocNode } from "@docukit/docnode";
 import { _INTERNAL_decodeOperations as decodeOperations } from "@docukit/docnode/internal";
 import { ulid } from "ulid";
 import { expect, inject, vi, type Mock } from "vitest";
@@ -120,12 +112,6 @@ export const testDocConfig = {
 };
 
 // ============================================================================
-// Doc Binding
-// ============================================================================
-
-const createDocBinding = () => DocNodeBinding([testDocConfig]);
-
-// ============================================================================
 // Generators
 // ============================================================================
 
@@ -157,7 +143,7 @@ type EmitForTests = (
 ) => void;
 
 type ClientUtils = {
-  client: DocSyncClient<Doc, JsonDoc, Operations>;
+  client: DocSyncClient;
   doc: Doc | undefined;
   loadDoc: (options?: { createIfMissing: boolean }) => Promise<void>;
   unLoadDoc: () => void;
@@ -243,11 +229,7 @@ export const testWrapper = async (
   const clients = await setupClients();
   const newDevices: ClientUtils[] = [];
   const addNewDevice = async (userId?: string) => {
-    const device = await createDevice(
-      clients.docId,
-      createDocBinding(),
-      userId,
-    );
+    const device = await createDevice(clients.docId, userId);
     newDevices.push(device);
     return device;
   };
@@ -259,7 +241,6 @@ export const testWrapper = async (
       userId,
       deviceId: crypto.randomUUID(),
       token: createTestToken(userId),
-      docBinding: createDocBinding(),
       version,
       beforeConnect: (client) => {
         client.on("versionMismatch", () => versionMismatches++);
@@ -318,22 +299,21 @@ const createClientWithConfig = async (config: {
   userId: string;
   deviceId: string;
   token: string;
-  docBinding: ReturnType<typeof createDocBinding>;
   /** Runs this client as another DocSync version. */
   version?: number;
   /** Runs right after the constructor, before the client can connect. */
-  beforeConnect?: (client: DocSyncClient<Doc, JsonDoc, Operations>) => void;
+  beforeConnect?: (client: DocSyncClient) => void;
 }) => {
   await seedMetadata(config.userId, config.deviceId);
   const { version } = config;
 
-  const clientConfig: ClientConfig<Doc, JsonDoc, Operations> = {
+  const clientConfig: ClientConfig = {
     server: {
       url: getTestServerUrl(),
       auth: { mode: "token", getToken: () => config.token },
     },
     timing: { collabMaxDebounce: 50, singleClientMaxDebounce: 50 },
-    docBinding: config.docBinding,
+    docConfigs: [testDocConfig],
     local: {
       // Each version has its own IndexedDB database, so another version must
       // not open this version's one.
@@ -364,14 +344,12 @@ const createClientWithConfig = async (config: {
 
 const createDevice = async (
   docId: string,
-  docBinding: ReturnType<typeof createDocBinding>,
   userId = generateUserId(),
 ): Promise<ClientUtils> => {
   const client = await createClientWithConfig({
     userId,
     deviceId: crypto.randomUUID(),
     token: createTestToken(userId),
-    docBinding,
   });
   return createClientUtils(client, docId, userId);
 };
@@ -380,7 +358,6 @@ const setupClients = async (): Promise<
   Omit<ClientsSetup, "addNewDevice" | "addTabOfVersion">
 > => {
   const docId = generateDocId();
-  const docBinding = createDocBinding();
 
   // Reference: local + RT + BC enabled (userId1)
   const referenceUserId = generateUserId();
@@ -389,7 +366,6 @@ const setupClients = async (): Promise<
     userId: referenceUserId,
     deviceId: referenceDeviceId,
     token: createTestToken(referenceUserId),
-    docBinding,
   });
 
   // OtherTab: local + RT + BC enabled (same userId1 as reference)
@@ -397,11 +373,10 @@ const setupClients = async (): Promise<
     userId: referenceUserId, // Same user for broadcast channel and IDB sharing
     deviceId: referenceDeviceId,
     token: createTestToken(referenceUserId),
-    docBinding,
   });
 
   // OtherDevice: local enabled with different userId2, RT enabled, BC disabled
-  const otherDevice = await createDevice(docId, docBinding);
+  const otherDevice = await createDevice(docId);
 
   return {
     docId,
@@ -416,7 +391,7 @@ const setupClients = async (): Promise<
 // ============================================================================
 
 const createClientUtils = async (
-  client: DocSyncClient<Doc, JsonDoc, Operations>,
+  client: DocSyncClient,
   docId: string,
   userId: string,
   /** `online: false` for a client the server rejects: it works offline. */
@@ -544,7 +519,7 @@ const createClientUtils = async (
             );
           }
 
-          const deserializedDoc = client["_docBinding"].deserialize(
+          const deserializedDoc = client["_docTypes"].load(
             result.docResult.serializedDoc,
             docId,
           );

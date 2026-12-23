@@ -3,7 +3,7 @@ import type { ClientSocket } from "../../types.js";
 import { request } from "../../utils/request.js";
 
 export const handleUnsubscribe = async (
-  socket: ClientSocket<object, object>,
+  socket: ClientSocket,
   payload: UnsubscribeDocRequest,
   timeoutMs = 5000,
 ): Promise<void> => {

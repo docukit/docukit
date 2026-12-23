@@ -3,20 +3,15 @@ import type { DocSyncServer } from "../index.js";
 import { applyPresenceUpdate } from "../utils/applyPresenceUpdate.js";
 import { broadcastCollaborationState } from "../utils/broadcastCollaborationState.js";
 
-export function handleDisconnect<
-  TContext = unknown,
-  D extends object = object,
-  S extends object = object,
-  O extends object = object,
->({
+export function handleDisconnect<TContext = unknown>({
   server,
   socket,
   userId,
   deviceId,
   clientId,
 }: {
-  server: DocSyncServer<TContext, D, S, O>;
-  socket: ServerConnectionSocket<TContext, S, O>;
+  server: DocSyncServer<TContext>;
+  socket: ServerConnectionSocket<TContext>;
   userId: string;
   deviceId: string;
   clientId: string;

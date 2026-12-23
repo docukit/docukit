@@ -67,10 +67,7 @@ function cleanupExpiredDocs(ttlMs: number) {
 export function sqliteProvider({
   ttlMs = defaultDocTtlMs,
   cleanupIntervalMs = defaultCleanupIntervalMs,
-}: { ttlMs?: number; cleanupIntervalMs?: number } = {}): ServerProvider<
-  JsonDoc,
-  Operations
-> {
+}: { ttlMs?: number; cleanupIntervalMs?: number } = {}): ServerProvider {
   let queue = Promise.resolve();
 
   function runExclusive<T>(run: () => Promise<T> | T): Promise<T> {
@@ -91,10 +88,10 @@ export function sqliteProvider({
   return {
     transaction<T>(
       { mode }: { mode: "readonly" | "readwrite"; docId: string },
-      callback: (ctx: ServerProviderContext<JsonDoc, Operations>) => Promise<T>,
+      callback: (ctx: ServerProviderContext) => Promise<T>,
     ): Promise<T> {
       const runTransaction = async () => {
-        const ctx: ServerProviderContext<JsonDoc, Operations> = {
+        const ctx: ServerProviderContext = {
           // eslint-disable-next-line @typescript-eslint/require-await -- sync SQLite implementation of async provider interface
           getSerializedDoc: async ({ docId }) => {
             const doc = db

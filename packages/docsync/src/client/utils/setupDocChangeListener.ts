@@ -1,3 +1,4 @@
+import type { Doc } from "@docukit/docnode";
 import type { DocSyncClient } from "../index.js";
 import { flushPresenceDebounce } from "../handlers/clientInitiated/presence.js";
 import { getOwnPresencePatch } from "./getOwnPresencePatch.js";
@@ -9,14 +10,13 @@ const afterSelectionUpdate =
     ? requestAnimationFrame
     : queueMicrotask;
 
-export function setupDocChangeListener<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>, args: { doc: D; docId: string }): void {
+export function setupDocChangeListener(
+  client: DocSyncClient,
+  args: { doc: Doc; docId: string },
+): void {
   const { doc, docId } = args;
 
-  client["_docBinding"].onChange(doc, ({ flags, operations }) => {
+  doc.onChange(({ flags, operations }) => {
     const changeOrigin = client["_changeOrigin"];
 
     client["_events"].emit("change", {
@@ -49,7 +49,7 @@ export function setupDocChangeListener<
           source: "local-broadcast",
           operations,
           docId,
-          flags: flags?.skipUndo ? { skipUndo: true } : {},
+          flags: flags.skipUndo ? { skipUndo: true } : {},
           presence: getOwnPresencePatch(client, docId),
         });
       });

@@ -19,7 +19,7 @@ Docukit is a set of libraries for building **local-first** applications: type-sa
 | Package                                                           | Description                                                                  |
 | ----------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | [`@docukit/docnode`](https://docukit.dev/docnode)                 | Type-safe document manager (OT/CRDT), undo manager, and schema normalization |
-| [`@docukit/docsync`](https://docukit.dev/docsync)                 | CRDT-agnostic sync protocol; works with DocNode, Yjs, Loro, and others       |
+| [`@docukit/docsync`](https://docukit.dev/docsync)                 | Local-first sync engine for DocNode documents, with client and server        |
 | [`@docukit/docnode-lexical`](https://docukit.dev/docnode/lexical) | Bind DocNode to Lexical for rich-text editors and presence                   |
 
 Full docs, comparison tables (DocNode vs Yjs, DocSync vs Hocuspocus), and examples: **[docukit.dev](https://docukit.dev)**.
@@ -49,7 +49,7 @@ See the [DocNode getting started](https://docukit.dev/docnode/getting-started) a
 
 - **Type-safe** — Define nodes and state with TypeScript; get full inference and fewer runtime bugs.
 - **Local-first** — Documents live locally; sync when connected. Works offline and scales to real-time.
-- **Flexible** — Use DocNode alone, or add DocSync for server-backed sync. DocSync is CRDT-agnostic, so you can pair it with Yjs, Loro, or other CRDTs if you prefer.
+- **Flexible** — Use DocNode alone, or add DocSync for server-backed sync.
 
 ## Links
 

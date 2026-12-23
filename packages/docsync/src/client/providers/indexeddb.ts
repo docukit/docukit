@@ -1,17 +1,18 @@
+import type { Operations } from "@docukit/docnode";
 import { openDB, type DBSchema } from "idb";
 import type { SerializedDocPayload } from "../../shared/types.js";
 import { VERSION } from "../../shared/version.js";
 import type { ClientProvider, Identity } from "../types.js";
 
-interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
+interface DocNodeIDB extends DBSchema {
   docs: {
     key: string; // docId
-    value: SerializedDocPayload<S>;
+    value: SerializedDocPayload;
     indexes: { clock_idx: number };
   };
   operations: {
     key: number;
-    value: { operations: O[]; docId: string };
+    value: { operations: Operations[]; docId: string };
     indexes: { docId_idx: string };
   };
 }
@@ -19,12 +20,10 @@ interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
 /**
  * IndexedDB-backed client provider.
  */
-export function indexedDBProvider<S extends object, O extends object>(
-  identity: Identity,
-): ClientProvider<S, O> {
+export function indexedDBProvider(identity: Identity): ClientProvider {
   // Each user gets their own database for isolation and performance.
   const dbName = `docsync:v${VERSION}:${identity.userId}`;
-  const dbPromise = openDB<DocNodeIDB<S, O>>(dbName, 1, {
+  const dbPromise = openDB<DocNodeIDB>(dbName, 1, {
     upgrade(db) {
       const docs = db.createObjectStore("docs", { keyPath: "docId" });
       docs.createIndex("clock_idx", "clock");
@@ -70,8 +69,8 @@ export function indexedDBProvider<S extends object, O extends object>(
           },
 
           async getOperations({ docId }) {
-            // TODO: maybe the binding should join these batches here, to send
-            // less. For DocNode, see `mergeOperations` in its `operations.ts`:
+            // TODO: maybe DocSync should join these batches here, to send
+            // less. See `mergeOperations` in DocNode's `operations.ts`:
             // `crdt()` needs a new format for it first.
             const store = tx.objectStore("operations");
             const index = store.index("docId_idx");

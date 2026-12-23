@@ -50,7 +50,7 @@ wait through the retry schedule. A failed local write instead keeps the document
 and its pending operations available. Reopening during closing reuses the cached
 document and prevents its disposal while subscribed.
 
-This applies to edits already delivered to DocSync by the document binding. An
+This applies to edits already delivered to DocSync by the document. An
 editor must commit its own pending transaction before unsubscribing. It does not
 guarantee completion when the browser terminates a page or worker, or discover
 unloaded documents that still need synchronization after a restart.
@@ -70,7 +70,7 @@ sync can still succeed.
 | Server returns `DatabaseError`                                              | Retry eight times with exponential backoff for about 24 seconds              | Leave the current result untouched; set `error` only after retries are exhausted |
 | A sync request fails at the transport level                                 | Convert it to `NetworkError` and use the same bounded retry policy           | Leave the current result untouched; set `error` only after retries are exhausted |
 | Local storage or a configured local provider throws                         | Do not retry automatically                                                   | Set `status: "error"` immediately; the original error is preserved               |
-| A document binding throws during sync                                       | Do not retry automatically; rethrow so the programming failure stays visible | Set `status: "error"` immediately unless a newer sync is already queued          |
+| A document throws during sync                                               | Do not retry automatically; rethrow so the programming failure stays visible | Set `status: "error"` immediately unless a newer sync is already queued          |
 | Getting an authentication token fails                                       | Stop the connection attempt                                                  | Set `ConnectionError` immediately with `fetchStatus: "paused"`                   |
 | The server permanently rejects or ends the connection                       | Stop reconnecting automatically                                              | Set `ConnectionError` immediately with `fetchStatus: "paused"`                   |
 | The transport disconnects temporarily while Socket.IO is still reconnecting | Let Socket.IO reconnect; cancel document retry timers until it does          | Preserve `status`, `data`, and any existing `error`; set `fetchStatus: "paused"` |

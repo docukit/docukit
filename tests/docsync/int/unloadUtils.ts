@@ -23,9 +23,7 @@ export const withClosingDocument = async (
 };
 
 /** Delay one transaction, then let the real IndexedDB provider execute it. */
-export function holdNextWrite<S extends object, O extends object>(
-  provider: ClientProvider<S, O>,
-) {
+export function holdNextWrite(provider: ClientProvider) {
   let resume!: () => void;
   let entered!: () => void;
   const gate = new Promise<void>((resolve) => {

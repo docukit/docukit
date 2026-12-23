@@ -75,10 +75,7 @@ describe("Local-First", () => {
           expect(result.data).toBeDefined();
           if (!result.data || !otherTab.doc)
             throw new Error("Document not loaded");
-          const binding = reference.client["_docBinding"];
-          expect(binding.serialize(result.data.doc)).toStrictEqual(
-            binding.serialize(otherTab.doc),
-          );
+          expect(result.data.doc.toJSON()).toStrictEqual(otherTab.doc.toJSON());
           expect(result.data.doc.undoManager.canUndo()).toBe(false);
 
           // The recovered instance must use the normal local save path too.

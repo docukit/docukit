@@ -1,17 +1,17 @@
 ---
 title: Introduction
-description: Agnostic local-first sync engine
+description: Local-first sync engine for DocNode
 ---
 
 <Callout type="warning">This documentation is a work in progress.</Callout>
 
-DocSync is a CRDT-agnostic synchronization protocol designed to work with any CRDT library including DocNode, Yjs, Loro, and others.
+DocSync keeps [DocNode](/docnode) documents in sync between clients, through your own server.
 
 For the story behind DocNode and DocSync, see [About](/about).
 
 ## Key Features
 
-- **CRDT Agnostic**: Works with any CRDT library without inspecting operation contents
+- **Made for DocNode**: Pass the same document configs to the client and the server
 - **Real-time Sync**: Efficient real-time synchronization across clients
 - **Offline Support**: Built-in support for offline-first applications
 

@@ -1,6 +1,11 @@
 import { expect, test } from "vitest";
 import { indexedDBProvider } from "@docukit/docsync/client";
+import { Doc } from "@docukit/docnode";
+import { ops } from "../client2/utils.js";
 import { openPreviousDatabase, transactionDone } from "./indexeddb/utils.js";
+
+/** A stored document that a test can tell apart from others by its type. */
+const jsonDoc = (type: string) => new Doc({ type, extensions: [] }).toJSON();
 
 test("lists stored clocks, including ties and zero, and filters document IDs", async () => {
   const local = indexedDBProvider({ userId: crypto.randomUUID() });
@@ -18,7 +23,7 @@ test("lists stored clocks, including ties and zero, and filters document IDs", a
       await ctx.saveSerializedDoc({
         docId,
         clock,
-        serializedDoc: { text: docId },
+        serializedDoc: jsonDoc(docId),
       });
   });
   expect(
@@ -44,7 +49,7 @@ test("lists stored clocks, including ties and zero, and filters document IDs", a
     ctx.saveSerializedDoc({
       docId: "a",
       clock: 9,
-      serializedDoc: { text: "updated" },
+      serializedDoc: jsonDoc("updated"),
     }),
   );
   expect(
@@ -61,12 +66,15 @@ test("providers on the same schema share snapshots and acknowledge exact operati
     await ctx.saveSerializedDoc({
       docId: "a",
       clock: 1,
-      serializedDoc: { text: "saved" },
+      serializedDoc: jsonDoc("saved"),
     });
-    await ctx.saveOperations({ docId: "a", operations: [{ insert: "first" }] });
     await ctx.saveOperations({
       docId: "a",
-      operations: [{ insert: "second" }],
+      operations: [ops({ value: "first" })],
+    });
+    await ctx.saveOperations({
+      docId: "a",
+      operations: [ops({ value: "second" })],
     });
   });
   const second = indexedDBProvider({ userId });
@@ -74,13 +82,13 @@ test("providers on the same schema share snapshots and acknowledge exact operati
     await second.transaction("readonly", (ctx) =>
       ctx.getSerializedDoc({ docId: "a" }),
     ),
-  ).toStrictEqual({ docId: "a", clock: 1, serializedDoc: { text: "saved" } });
+  ).toStrictEqual({ docId: "a", clock: 1, serializedDoc: jsonDoc("saved") });
   const batches = await second.transaction("readonly", (ctx) =>
     ctx.getOperations({ docId: "a" }),
   );
   expect(batches.map(({ operations }) => operations)).toStrictEqual([
-    [{ insert: "first" }],
-    [{ insert: "second" }],
+    [ops({ value: "first" })],
+    [ops({ value: "second" })],
   ]);
   await second.transaction("readwrite", (ctx) =>
     ctx.deleteOperations({ docId: "a", ids: [batches[0]!.id] }),
@@ -99,11 +107,11 @@ test("keeps users with schema-like suffixes isolated", async () => {
     await ctx.saveSerializedDoc({
       docId: "a",
       clock: 1,
-      serializedDoc: { text: "private" },
+      serializedDoc: jsonDoc("private"),
     });
     await ctx.saveOperations({
       docId: "a",
-      operations: [{ insert: "private" }],
+      operations: [ops({ value: "private" })],
     });
   });
   const second = indexedDBProvider({ userId: `${userId}-2` });
@@ -136,7 +144,7 @@ test("starts empty while a previous database with unsent work remains open", asy
     ctx.saveSerializedDoc({
       docId: "a",
       clock: 5,
-      serializedDoc: { text: "current" },
+      serializedDoc: jsonDoc("current"),
     }),
   );
 

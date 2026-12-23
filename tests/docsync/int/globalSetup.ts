@@ -4,7 +4,6 @@
  *
  * Uses @docukit/docsync/server (inMemoryServerProvider) to avoid loading PostgresProvider which requires DB env vars.
  */
-import { DocNodeBinding } from "@docukit/docsync/docnode";
 import { testDocConfig } from "./utils.js";
 import { DocSyncServer, inMemoryServerProvider } from "@docukit/docsync/server";
 import type { TestProject } from "vitest/node";
@@ -84,7 +83,7 @@ export async function setup(project: TestProject) {
   const { provider, forgetDoc } = createForgetfulProvider();
   globalThis.__DOCSYNC_FORGET_SERVER_DOC__ = forgetDoc;
   server = new DocSyncServer({
-    docBinding: DocNodeBinding([testDocConfig]),
+    docConfigs: [testDocConfig],
     port: serverPort,
     provider,
     authenticate: ({ token }) => {

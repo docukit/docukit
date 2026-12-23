@@ -10,19 +10,14 @@ export type DeleteDocHandler = (
   cb: (res: DeleteDocResponse) => void,
 ) => void | Promise<void>;
 
-export const handleDeleteDoc = <
-  TContext = unknown,
-  D extends object = object,
-  S extends object = object,
-  O extends object = object,
->({
+export const handleDeleteDoc = <TContext = unknown>({
   server,
   socket,
   userId,
   context,
 }: {
-  server: DocSyncServer<TContext, D, S, O>;
-  socket: ServerConnectionSocket<TContext, S, O>;
+  server: DocSyncServer<TContext>;
+  socket: ServerConnectionSocket<TContext>;
   userId: string;
   context: TContext;
 }): void => {

@@ -11,7 +11,7 @@ export type DocSyncErrorType =
  * failure without matching on `message`.
  *
  * Failures thrown by application-provided code (the local provider, the doc
- * binding) are surfaced unchanged so their original stack survives. Narrow with
+ * configs) are surfaced unchanged so their original stack survives. Narrow with
  * `instanceof DocSyncError` before reading `type`.
  */
 export class DocSyncError extends Error {

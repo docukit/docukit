@@ -1,13 +1,13 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
+import type { JsonDoc, Operations } from "@docukit/docnode";
 import type { ServerProvider, ServerProviderContext } from "../types.js";
 
 interface StoredDoc {
-  serializedDoc: unknown;
+  serializedDoc: JsonDoc;
   clock: number;
 }
 
 interface StoredOperation {
-  operations: unknown;
+  operations: Operations;
   clock: number;
 }
 
@@ -16,7 +16,7 @@ interface StoredOperation {
  * Stores documents and operations in memory - data is lost when the process ends.
  * `readwrite` transactions on the same document run one at a time.
  */
-export function inMemoryServerProvider(): ServerProvider<any, any> {
+export function inMemoryServerProvider(): ServerProvider {
   const docs = new Map<string, StoredDoc>();
   const operationsMap = new Map<string, StoredOperation[]>();
   const clockCounterByDocId = new Map<string, number>();
@@ -37,9 +37,9 @@ export function inMemoryServerProvider(): ServerProvider<any, any> {
   return {
     transaction<T>(
       { mode, docId }: { mode: "readonly" | "readwrite"; docId: string },
-      callback: (ctx: ServerProviderContext<any, any>) => Promise<T>,
+      callback: (ctx: ServerProviderContext) => Promise<T>,
     ): Promise<T> {
-      const ctx: ServerProviderContext<any, any> = {
+      const ctx: ServerProviderContext = {
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         getSerializedDoc: async ({ docId }) => {
           return docs.get(docId);

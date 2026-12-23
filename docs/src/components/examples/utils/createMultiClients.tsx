@@ -1,6 +1,5 @@
 "use client";
 
-import { DocNodeBinding } from "@docukit/docsync-react/docnode";
 import {
   indexedDBProvider,
   createDocSyncClient,
@@ -56,7 +55,7 @@ const createClientForUser = async (
       },
     },
     local: { provider: indexedDBProvider },
-    docBinding: DocNodeBinding(docConfigs),
+    docConfigs: docConfigs,
   });
   await result.client?.["_localPromise"];
   return result;

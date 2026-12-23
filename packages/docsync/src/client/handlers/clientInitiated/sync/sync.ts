@@ -1,3 +1,4 @@
+import type { Doc, Operations } from "@docukit/docnode";
 import type { SyncRequest, SyncResponse } from "../../../../shared/types.js";
 import type { DocSyncClient } from "../../../index.js";
 import {
@@ -35,12 +36,8 @@ type SyncAttemptOutcome =
   | { type: "stale" }
   | { type: "failed"; error: DocSyncError; transient: boolean };
 
-function isLiveSyncAttempt<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+function isLiveSyncAttempt(
+  client: DocSyncClient,
   docId: string,
   token: SyncAttemptToken,
 ): boolean {
@@ -51,13 +48,9 @@ function isLiveSyncAttempt<
 }
 
 /** Applies server operations to the cached doc. */
-async function applyServerOperations<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
-  args: { docId: string; operations: O[]; isLive: () => boolean },
+async function applyServerOperations(
+  client: DocSyncClient,
+  args: { docId: string; operations: Operations[]; isLive: () => boolean },
 ): Promise<void> {
   const cacheEntry = client["_docsCache"].get(args.docId);
   if (!cacheEntry || !args.isLive()) return;
@@ -70,16 +63,12 @@ async function applyServerOperations<
   }
 }
 
-function replaceDocInCache<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+function replaceDocInCache(
+  client: DocSyncClient,
   args: {
     docId: string;
-    doc: D;
-    exportedHistory?: { promisedDoc: Promise<D | undefined>; value: unknown };
+    doc: Doc;
+    exportedHistory?: { promisedDoc: Promise<Doc | undefined>; value: unknown };
   },
 ) {
   const cacheEntry = client["_docsCache"].get(args.docId);
@@ -87,14 +76,10 @@ function replaceDocInCache<
 
   const previousPromisedDoc = cacheEntry.promisedDoc;
   const nextPromisedDoc = Promise.resolve(args.doc);
-  const docBinding = client["_docBinding"];
   let historyImportError: { historyImportError: unknown } | undefined;
-  if (
-    args.exportedHistory?.promisedDoc === previousPromisedDoc &&
-    docBinding.importHistory
-  ) {
+  if (args.exportedHistory?.promisedDoc === previousPromisedDoc) {
     try {
-      docBinding.importHistory(args.doc, args.exportedHistory.value);
+      args.doc.undoManager.importHistory(args.exportedHistory.value);
     } catch (error) {
       historyImportError = { historyImportError: error };
     }
@@ -112,7 +97,7 @@ function replaceDocInCache<
         previousDoc &&
         previousDoc !== args.doc
       ) {
-        client["_docBinding"].dispose(previousDoc);
+        previousDoc.dispose();
       }
     })
     .catch(() => undefined);
@@ -120,26 +105,17 @@ function replaceDocInCache<
   return historyImportError;
 }
 
-type HistorySource<D extends object> = {
-  doc: D;
-  promisedDoc: Promise<D | undefined>;
-};
+type HistorySource = { doc: Doc; promisedDoc: Promise<Doc | undefined> };
 
-async function resolveHistorySourceForPotentialReplacement<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+async function resolveHistorySourceForPotentialReplacement(
+  client: DocSyncClient,
   args: {
     docId: string;
     hasServerSnapshot: boolean;
     hasConcurrentOperations: boolean;
   },
-): Promise<HistorySource<D> | undefined> {
+): Promise<HistorySource | undefined> {
   if (!args.hasServerSnapshot && !args.hasConcurrentOperations) return;
-  const docBinding = client["_docBinding"];
-  if (!docBinding.exportHistory) return;
   const cacheEntry = client["_docsCache"].get(args.docId);
   if (!cacheEntry) return;
   const doc = await cacheEntry.promisedDoc;
@@ -147,26 +123,17 @@ async function resolveHistorySourceForPotentialReplacement<
   return { doc, promisedDoc: cacheEntry.promisedDoc };
 }
 
-function exportHistoryFromCurrentSource<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+function exportHistoryFromCurrentSource(
+  client: DocSyncClient,
   docId: string,
-  source: HistorySource<D> | undefined,
-): { promisedDoc: Promise<D | undefined>; value: unknown } | undefined {
+  source: HistorySource | undefined,
+): { promisedDoc: Promise<Doc | undefined>; value: unknown } | undefined {
   if (!source) return;
   const cacheEntry = client["_docsCache"].get(docId);
-  const docBinding = client["_docBinding"];
-  if (
-    cacheEntry?.promisedDoc !== source.promisedDoc ||
-    !docBinding.exportHistory
-  )
-    return;
+  if (cacheEntry?.promisedDoc !== source.promisedDoc) return;
   return {
     promisedDoc: source.promisedDoc,
-    value: docBinding.exportHistory(source.doc),
+    value: source.doc.undoManager.exportHistory(),
   };
 }
 
@@ -181,15 +148,11 @@ function exportHistoryFromCurrentSource<
  * just exported. The flush keeps the array it took, and the push happens before
  * it, so the reference captured beforehand still holds the operation.
  */
-function resolvePendingMemoryOperations<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+function resolvePendingMemoryOperations(
+  client: DocSyncClient,
   docId: string,
-  batchBeforeExport: O[] | undefined,
-): O[] {
+  batchBeforeExport: Operations[] | undefined,
+): Operations[] {
   const batchAfterExport = client["_localOpsBatchState"].get(docId)?.data;
   if (batchBeforeExport === undefined) return batchAfterExport ?? [];
   if (
@@ -201,13 +164,9 @@ function resolvePendingMemoryOperations<
   return [...batchBeforeExport, ...batchAfterExport];
 }
 
-function broadcastServerOperations<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
-  args: { docId: string; operations: O[] },
+function broadcastServerOperations(
+  client: DocSyncClient,
+  args: { docId: string; operations: Operations[] },
 ): void {
   const presence = getOwnPresencePatch(client, args.docId);
   for (const op of args.operations) {
@@ -227,12 +186,8 @@ function broadcastServerOperations<
  * locally, receive what the server has since the local clock, and reconcile
  * both into IndexedDB and the live doc. Flow control lives in `handleSync`.
  */
-async function runSyncAttempt<
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+async function runSyncAttempt(
+  client: DocSyncClient,
   docId: string,
   token: SyncAttemptToken,
 ): Promise<SyncAttemptOutcome> {
@@ -271,14 +226,9 @@ async function runSyncAttempt<
     const liveDoc = await promisedDoc;
     if (!isLive()) return stale;
     if (!liveDoc && cacheEntry.promisedDoc === promisedDoc) {
-      const doc = client["_docBinding"].deserialize(
-        stored.serializedDoc,
-        docId,
-      );
+      const doc = client["_docTypes"].load(stored.serializedDoc, docId);
       for (const operation of operations) {
-        client["_docBinding"].applyOperations(doc, operation, {
-          skipUndo: true,
-        });
+        doc.applyOperations(operation, { skipUndo: true });
       }
       replaceDocInCache(client, { docId, doc });
       dispatchLocalDocFound(client, docId, { doc, docId });
@@ -290,7 +240,7 @@ async function runSyncAttempt<
   // Syncs send operations, not the whole doc. The doc goes only while the local
   // copy is still at clock 0, because no operation of it has reached the
   // server yet, or when the server asks for it because it lost its copy.
-  let req: SyncRequest<S, O> = {
+  let req: SyncRequest = {
     type: cacheEntry.type,
     clock,
     docId,
@@ -298,7 +248,7 @@ async function runSyncAttempt<
     serializedDoc: clock === 0 ? (stored?.serializedDoc ?? null) : null,
   };
 
-  let response: SyncResponse<S, O>;
+  let response: SyncResponse;
   try {
     response = await request(client["_socket"], "sync", req);
     if (stored && response.data?.needsSerializedDoc) {
@@ -390,7 +340,7 @@ async function runSyncAttempt<
     broadcastServerOperations(client, { docId, operations: data.operations });
     // IndexedDB was already reconciled before the history import. Finish the
     // cache swap first so persistent and visible content cannot diverge, then
-    // keep the binding failure loud for the caller.
+    // keep the failure loud for the caller.
     if (replaceResult) throw replaceResult.historyImportError;
   } else if (reconcileResult.type === "applyServerOperations") {
     await applyServerOperations(client, {
@@ -416,12 +366,8 @@ async function runSyncAttempt<
  * failure are scheduled the same way. This single rule is what keeps two
  * attempts from reading the same pending operations and pushing them twice.
  */
-export const handleSync = async <
-  D extends object,
-  S extends object,
-  O extends object,
->(
-  client: DocSyncClient<D, S, O>,
+export const handleSync = async (
+  client: DocSyncClient,
   docId: string,
 ): Promise<void> => {
   if (!client["_socket"].connected) return;
@@ -481,11 +427,11 @@ export const handleSync = async <
       (outcome.type === "synced" || outcome.type === "failed")
     );
   } catch (error) {
-    // A provider or binding failure. Free the document so later syncs can run,
+    // A failure of the provider or of a document. Free the document so later syncs can run,
     // report it on the query unless a queued sync is about to replace the
     // result anyway, and rethrow so the failure stays loud: callers use
     // `void handleSync(...)`, so it surfaces as an unhandled rejection, which
-    // is what a provider or binding bug has to be.
+    // is what such a bug has to be.
     release();
     if (isLive()) {
       if (slot.rerun) {
