@@ -275,10 +275,10 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
       <tr><td>Session of 10,000 edits, sent</td><td>KB</td><td>358.8 / 93.1</td><td class="pc good">363.1 / 95.7</td><td>365.7 / 102.1</td><td>839.0 / 264.4</td></tr>
       <tr><td>Stored after the session</td><td>KB</td><td>360.0 / 136.1</td><td class="pc good">405.2 / 159.4</td><td>674.3 / 224.9</td><td>1,058 / 332.4</td></tr>
       <tr><td>March document, stored</td><td>KB</td><td>11.64 / 4.23</td><td class="pc good">11.65 / 4.24</td><td>13.89 / 5.19</td><td>34.94 / 9.33</td></tr>
-      <tr><td>March after 25 pastes</td><td>KB</td><td>11.64 / 4.24</td><td class="pc good">34.9 / 5.03</td><td>74.0 / 18.2</td><td>60.3 / 18.6</td></tr>
+      <tr><td>March after 25 pastes</td><td>KB</td><td>11.64 / 4.24</td><td class="pc good">34.6 / 5.00</td><td>74.0 / 18.2</td><td>60.3 / 18.6</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Green: <code>crdt()</code> beats both Yjs in raw and gzip. The session is close: 0.7 % smaller than Yjs 14 raw. Without a server a deleted item keeps its place, as in Yjs; each paste-and-replace of the March document leaves about 0.97 KB raw, 0.03 KB gzip (1.8 KB before #254).</p>
+  <p class="note">Green: <code>crdt()</code> beats both Yjs in raw and gzip. The session is close: 0.7 % smaller than Yjs 14 raw. Without a server a deleted item keeps its place, as in Yjs; each paste-and-replace of the March document leaves about 0.96 KB raw, 0.03 KB gzip (1.8 KB before #254).</p>
 </section>
 
 <section>
@@ -358,7 +358,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <tbody>
       <tr><td>Redo, seed 2905</td><td>Fixed in <a href="https://github.com/docukit/docukit/pull/248">#248</a>.</td></tr>
       <tr><td><code>mergeOperations</code></td><td>Writes one new stamp for two batches; in <code>crdt()</code> a replica that saw the first drops the second, and the values of the second count as older. Internal since <a href="https://github.com/docukit/docukit/pull/249">#249</a>; the plan for a joined batch is in its comment.</td></tr>
-      <tr><td>March residue</td><td>Each paste leaves 0.97 KB raw (1.8 KB before <a href="https://github.com/docukit/docukit/pull/254">#254</a>). The Dec 18 prototype left less, but it did not converge (seed 19730).</td></tr>
+      <tr><td>March residue</td><td>Each paste leaves 0.96 KB raw (1.8 KB before <a href="https://github.com/docukit/docukit/pull/254">#254</a>). The Dec 18 prototype left less, but it did not converge (seed 19730).</td></tr>
       <tr><td>B1.6, stored</td><td>Lost against Yjs (see the tables).</td></tr>
       <tr><td>Slow rows</td><td>B1.8, B1.10 and B1.11 took 7–8.5 s; under 0.5 s with <a href="https://github.com/docukit/docukit/pull/253">#253</a>.</td></tr>
     </tbody>
@@ -574,19 +574,19 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <section>
   <h2>The same edits in both modes</h2>
-  <p class="note">Real batches, made by the top of the stack (#246). <code>S</code> is the session (9 characters in the real ones). A number names a node or letter by its distance from the head, as in <code>wire.ts</code>.</p>
+  <p class="note">Real batches, made by #261 on Dec 22. <code>S</code> is the session (9 characters in the real ones). A number names a node or letter by its distance from the head, as in <code>wire.ts</code>.</p>
   <div class="scroll"><table>
     <thead><tr><th>Edit</th><th><code>ordered()</code></th><th></th><th><code>crdt()</code></th><th></th><th>Why it differs</th></tr></thead>
     <tbody>
 <tr><td>Insert 2 paragraphs with text</td><td><code>[&quot;S.-&quot;,[0,&quot;2p&quot;],&quot;@1,body|hola&quot;,&quot;@2|chau&quot;]</code></td><td>49 B</td><td><code>[&quot;S.-&quot;,[0,&quot;2p&quot;],&quot;@1,body|hola&quot;,&quot;@2|chau&quot;]</code></td><td>49 B</td><td>Same.</td></tr>
-<tr><td>Type a letter at the end</td><td><code>[&quot;S.9&quot;,&quot;-5,0|!&quot;]</code></td><td>24 B</td><td><code>[&quot;S.9&quot;,&quot;-5^0|!&quot;]</code></td><td>24 B</td><td>Same size: another separator.</td></tr>
+<tr><td>Type a letter at the end</td><td><code>[&quot;S.9&quot;,&quot;-5,0|!&quot;]</code></td><td>24 B</td><td><code>[&quot;S.9&quot;,&quot;-5|!&quot;]</code></td><td>22 B</td><td>Two bytes less: <code>crdt()</code> names only the letter it hangs from, not the one after it.</td></tr>
 <tr><td>Type a letter in the middle</td><td><code>[&quot;S.A&quot;,&quot;-8|X&quot;]</code></td><td>22 B</td><td><code>[&quot;S.A&quot;,&quot;-8|X&quot;]</code></td><td>22 B</td><td>Same.</td></tr>
 <tr><td>Delete 2 letters, typed at different times</td><td><code>[&quot;S.2&quot;,5,1,9]</code></td><td>21 B</td><td><code>[&quot;S.2&quot;,[5,1],[5,9]]</code></td><td>27 B</td><td><code>ordered()</code> names a range: from the first to the last. <code>crdt()</code> names each run of letters it deletes, so a letter that someone else types in between at the same time is not taken.</td></tr>
 <tr><td>Set a value (bold)</td><td><code>[&quot;S.-&quot;,[3,&quot;bold&quot;,1]]</code></td><td>28 B</td><td><code>[&quot;S.B&quot;,[3,-12,&quot;bold&quot;,1]]</code></td><td>32 B</td><td>The head of a <code>crdt()</code> batch is a new id: its stamp. Of two values set at the same time, the newest stamp wins. In <code>ordered()</code>, the server's order decides.</td></tr>
-<tr><td>Move paragraph A after B</td><td><code>[&quot;S.-&quot;,2,1,0,0,2]</code></td><td>25 B</td><td><code>[&quot;S.C&quot;,[2,[-12,-13]]]</code></td><td>29 B</td><td>In <code>crdt()</code> each node hangs from a neighbour. A moves, and B, which hung after A, gets its own place too: two moves in one row.</td></tr>
-<tr><td>Move 2 letters to another text</td><td><code>[&quot;S.-&quot;,6,[1,&quot;body&quot;],0,5,[2],0,7]</code></td><td>40 B</td><td><code>[&quot;S.D&quot;,6,[[[-14,&quot;body&quot;],-9,0,-13,-12],[[-13],-12,0,2]]]</code></td><td>63 B</td><td><code>crdt()</code> names each run and where it hangs (a "link"), so that two moves of the same letters end the same in any order.</td></tr>
-<tr><td>Delete a paragraph</td><td><code>[&quot;S.-&quot;,1]</code></td><td>17 B</td><td><code>[&quot;S.F&quot;,[1,-16],[5,-11],[5,-6]]</code></td><td>38 B</td><td><code>crdt()</code> also deletes the letters it saw in it. A letter that someone else moves out of it at the same time stays where it went.</td></tr>
-<tr><td>Undo that delete</td><td><code>[&quot;S.-&quot;,[0,&quot;p&quot;,0,2],&quot;6&gt;@1,body|a&quot;,&quot;11&gt;6,0|!&quot;,[3,&quot;bold&quot;,1]]</code></td><td>65 B</td><td><code>[&quot;S.G&quot;,[0,1,[[-17,&quot;p&quot;]]],&quot;-12+1&gt;|a&quot;,&quot;-7+1&gt;|!&quot;,[3,-17,&quot;bold&quot;,1]]</code></td><td>71 B</td><td>Both bring back the same ids. <code>crdt()</code> adds the life (<code>1</code>): a delete that someone else made of the life before does not delete it again. Its letters need no place: they come back where their marks are.</td></tr>
+<tr><td>Move paragraph A after B</td><td><code>[&quot;S.-&quot;,2,1,0,0,2]</code></td><td>25 B</td><td><code>[&quot;S.C&quot;,4,[-12,-13]]</code></td><td>27 B</td><td>In <code>crdt()</code> each node hangs from a neighbour. A moves, and B, which hung after A, gets its own place too: two moves in one row.</td></tr>
+<tr><td>Move 2 letters to another text</td><td><code>[&quot;S.-&quot;,6,[1,&quot;body&quot;],5,6,[2],0,7]</code></td><td>40 B</td><td><code>[&quot;S.D&quot;,6,[[[-14,&quot;body&quot;],-4,-3,-15],[[-13],-10,0,4]]]</code></td><td>60 B</td><td><code>crdt()</code> names each run and where it hangs (a "link"), so that two moves of the same letters end the same in any order.</td></tr>
+<tr><td>Delete a paragraph</td><td><code>[&quot;S.-&quot;,1]</code></td><td>17 B</td><td><code>[&quot;S.F&quot;,[1,-16],[5,-14],[5,-6]]</code></td><td>38 B</td><td><code>crdt()</code> also deletes the letters it saw in it. A letter that someone else moves out of it at the same time stays where it went.</td></tr>
+<tr><td>Undo that delete</td><td><code>[&quot;S.-&quot;,[0,&quot;p&quot;,0,2],&quot;3&gt;@1,body|h&quot;,&quot;11&gt;3,0|!&quot;,[3,&quot;bold&quot;,1]]</code></td><td>65 B</td><td><code>[&quot;S.G&quot;,[0,1,[[-17,&quot;p&quot;]]],&quot;-15+1&gt;|h&quot;,&quot;-7+1&gt;|!&quot;,[3,-17,&quot;bold&quot;,1]]</code></td><td>71 B</td><td>Both bring back the same ids. <code>crdt()</code> adds the life (<code>1</code>): a delete that someone else made of the life before does not delete it again. Its letters need no place: they come back where their marks are.</td></tr>
     </tbody>
   </table></div>
   <p class="note">Sizes are of the real batches, with a 9-character session. A batch that only deletes letters takes no stamp in <code>crdt()</code>: it does the same in any order.</p>
@@ -597,8 +597,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   <div class="scroll"><table>
     <thead><tr><th></th><th><code>ordered()</code></th><th><code>crdt()</code></th></tr></thead>
     <tbody>
-<tr><td>The 9 changes above, sent</td><td>291 B</td><td>355 B</td></tr>
-<tr><td>The stored document after them</td><td>115 B</td><td>243 B</td></tr>
+<tr><td>The 9 changes above, sent</td><td>291 B</td><td>348 B</td></tr>
+<tr><td>The stored document after them</td><td>119 B</td><td>246 B</td></tr>
 <tr><td>B4, stored (Kevin)</td><td>132.5 KB</td><td>154.8 KB</td></tr>
 <tr><td>Bundle, Doc + mode + text()</td><td>21.8 kB</td><td>36.9 kB</td></tr>
     </tbody>
