@@ -240,7 +240,16 @@ function EditorContent({
   // `data` and `error` can coexist: a sync failure does not invalidate the doc
   // already loaded from local storage, so keep editing available and report the
   // failure next to it instead of replacing the editor with an error screen.
-  const isReady = data?.docId === docId;
+  if (data?.docId === docId && data.deleted) {
+    return (
+      <EditorPanelFrame>
+        <p role="status" className="text-fd-muted-foreground px-6 py-4">
+          Document deleted.
+        </p>
+      </EditorPanelFrame>
+    );
+  }
+  const isReady = data?.docId === docId && !!data.doc;
 
   if (!isReady && status === "error") {
     return <div className="text-destructive">Error: {error.message}</div>;

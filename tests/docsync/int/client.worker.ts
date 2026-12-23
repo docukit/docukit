@@ -36,12 +36,13 @@ self.addEventListener(
       if (finished || snapshot.status === "pending") return;
       if (
         snapshot.status === "success" &&
+        !snapshot.data?.deleted &&
         snapshot.fetchStatus !== (offline ? "paused" : "idle")
       )
         return;
       finished = true;
       const finish = async () => {
-        if (edit && snapshot.data) {
+        if (edit && snapshot.data?.doc) {
           const doc = snapshot.data.doc;
           const child = doc.createNode(ChildNode);
           child.state.value.set(edit);
@@ -53,6 +54,7 @@ self.addEventListener(
           status: snapshot.status,
           error: snapshot.error?.message,
           docId: snapshot.data?.docId,
+          deleted: snapshot.data?.deleted,
           hasWindow: typeof window !== "undefined",
           hasLocalStorage: typeof localStorage !== "undefined",
         });

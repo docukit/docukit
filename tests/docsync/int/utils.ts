@@ -675,13 +675,15 @@ const createClientUtils = async (
   };
 };
 
-export const expectDeletion = async (
+export const hasStoredDeletion = async (
   { client }: ClientUtils,
   docId: string,
 ) => {
-  await expect
-    .poll(() => client.getDeletion({ docId }))
-    .toMatchObject({ status: "deleted" });
+  const { provider } = await client["_localPromise"];
+  return provider.transaction(
+    "readonly",
+    async (ctx) => (await ctx.deletion?.get(docId))?.status === "deleted",
+  );
 };
 
 export const emptyIDB = { doc: [], ops: [] };

@@ -943,7 +943,7 @@ describe("DocSyncClient", () => {
       );
       await expect.poll(() => latestResult?.status).toBe("success");
       await expect.poll(() => changeListeners.size).toBe(1);
-      if (latestResult?.status !== "success") {
+      if (latestResult?.status !== "success" || !latestResult.data.doc) {
         throw new Error("Expected fake document to load successfully");
       }
       const doc = latestResult.data.doc;
@@ -2076,8 +2076,8 @@ describe("DocSyncClient", () => {
         await expect
           .poll(() => {
             const latest = callback.mock.calls.at(-1)?.[0];
-            return latest?.status === "success" && latest.data
-              ? latest.data.doc.toJSON()
+            return latest?.status === "success"
+              ? latest.data?.doc?.toJSON()
               : undefined;
           })
           .toStrictEqual(serverDoc.doc.toJSON());
@@ -2275,8 +2275,8 @@ describe("DocSyncClient", () => {
         await expect
           .poll(() => {
             const latest = callback.mock.calls.at(-1)?.[0];
-            return latest?.status === "success" && latest.data
-              ? latest.data.doc.toJSON()
+            return latest?.status === "success"
+              ? latest.data?.doc?.toJSON()
               : undefined;
           })
           .toStrictEqual(serverDoc.doc.toJSON());
@@ -2327,7 +2327,7 @@ describe("DocSyncClient", () => {
         )?.[0];
         if (
           optimisticResult?.status !== "success" ||
-          optimisticResult.data === undefined
+          !optimisticResult.data?.doc
         ) {
           throw new Error("Expected optimistic doc result");
         }

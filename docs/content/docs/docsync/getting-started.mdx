@@ -87,8 +87,15 @@ For production, you'll want to bring your own storage provider — see [Provider
 import { useDoc } from "./client";
 
 const App = () => {
-  const { doc } = useDoc({ type: "notes" });
-  return <div>{doc.root.state.title.get()}</div>;
+  const result = useDoc({
+    type: "notes",
+    id: "doc-123",
+    createIfMissing: true,
+  });
+  if (result.status === "pending") return <p>Loading…</p>;
+  if (result.status === "error") return <p>{result.error.message}</p>;
+  if (result.data.deleted) return <p>Document deleted</p>;
+  return <div>{result.data.doc.root.state.title.get()}</div>;
 };
 ```
 

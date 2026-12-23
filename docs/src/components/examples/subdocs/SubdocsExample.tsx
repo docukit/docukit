@@ -180,6 +180,9 @@ function SubDocContent({
     );
   }, [data, shouldInitialize]);
 
+  if (data?.docId === docId && data.deleted)
+    return <p role="status">Document deleted.</p>;
+
   const isReady = data?.docId === docId;
   const indexDoc = isReady ? data?.doc : undefined;
 
@@ -219,6 +222,10 @@ function SubDocContent({
               ) : null}
               <IndexDoc doc={secondaryDoc} />
             </div>
+          ) : secondaryDocReady && secondaryResult.data?.deleted ? (
+            <p role="status" className="secondary-doc flex-1">
+              Document deleted.
+            </p>
           ) : activeDoc && secondaryResult.status === "error" ? (
             <div
               data-testid="query-error"

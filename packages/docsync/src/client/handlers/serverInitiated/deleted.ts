@@ -22,9 +22,9 @@ export function invalidateDeletedDoc<
     () => undefined,
   );
   client["_emitQueryResult"](docId, {
-    status: "error",
+    status: "success",
     fetchStatus: "idle",
-    error: new DocSyncError("DocDeleted", "Document deleted"),
+    data: { docId, deleted: true },
   });
   for (const listener of entry.presenceListeners) listener(entry.presence);
 }

@@ -1,7 +1,6 @@
 /** Machine-readable discriminant for errors DocSync itself produces. */
 export type DocSyncErrorType =
   | "AuthorizationError"
-  | "DocDeleted"
   | "ConnectionError"
   | "DatabaseError"
   | "NetworkError"

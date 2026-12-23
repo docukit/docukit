@@ -73,7 +73,7 @@ describe("Local-First", () => {
           const result = observer.getSnapshot();
           expect(result.status).toBe("success");
           expect(result.data).toBeDefined();
-          if (!result.data || !otherTab.doc)
+          if (!result.data?.doc || !otherTab.doc)
             throw new Error("Document not loaded");
           const binding = reference.client["_docBinding"];
           expect(binding.serialize(result.data.doc)).toStrictEqual(

@@ -1,3 +1,5 @@
+import { commands } from "vitest/browser";
+import "../docsync/int/serverCommands.js";
 import { seedMetadata } from "../docsync/metadataUtils.js";
 import { expect, expectTypeOf, inject, test } from "vitest";
 import {
@@ -289,7 +291,10 @@ test("useDoc rerenders with the server doc after replacing an optimistic local d
     )
     .toBe("idle");
 
-  if (sourceResult.current.status !== "success") {
+  if (
+    sourceResult.current.status !== "success" ||
+    !sourceResult.current.data.doc
+  ) {
     throw new Error("Expected source doc result");
   }
 
@@ -331,7 +336,11 @@ test("useDoc rerenders with the server doc after replacing an optimistic local d
     .poll(
       () => {
         const current = readerResult.current;
-        if (current.status !== "success" || current.fetchStatus !== "idle")
+        if (
+          current.status !== "success" ||
+          current.fetchStatus !== "idle" ||
+          !current.data.doc
+        )
           return -1;
 
         return countChildren(current.data.doc);
@@ -347,3 +356,53 @@ test("useDoc rerenders with the server doc after replacing an optimistic local d
   readerClient.disconnect();
   readerClient["_bcHelper"]?.close();
 }, 5000);
+
+test("useDoc shares a missing ID, creates it, then replaces the document on deletion", async () => {
+  const docId = id.ending("90057");
+  const userId = "shared-" + docId;
+  await seedMetadata(userId);
+  const { useDoc, client } = createDocSyncClient({
+    server: {
+      url: testServerUrl(),
+      auth: { mode: "token", getToken: () => `test-token-${userId}` },
+    },
+    local: { provider: indexedDBProvider },
+    docBinding: DocNodeBinding([docConfig]),
+  });
+  if (!client) throw new Error("Expected browser client");
+
+  const args = { id: docId, type: "test" };
+  const reader = await renderHook(() => useDoc(args));
+  await expect.poll(() => reader.result.current.status).toBe("success");
+  expect(reader.result.current.data).toBeUndefined();
+
+  const creator = await renderHook(() => {
+    const result = useDoc({ ...args, createIfMissing: true });
+    if (result.status === "success") {
+      // Even the first render must not inherit the reader's empty success.
+      expect(result.data).toBeDefined();
+      if (result.data.deleted) expectTypeOf(result.data.doc).toBeUndefined();
+      else expectTypeOf(result.data.doc).toEqualTypeOf<Doc>();
+    }
+    return result;
+  });
+  try {
+    await expect.poll(() => creator.result.current.data?.doc).toBeDefined();
+    await expect.poll(() => creator.result.current.fetchStatus).toBe("idle");
+    await commands.deleteServerDoc(docId);
+    for (const hook of [reader, creator]) {
+      await expect
+        .poll(() => hook.result.current)
+        .toStrictEqual({
+          status: "success",
+          fetchStatus: "idle",
+          data: { docId, deleted: true },
+        });
+    }
+  } finally {
+    await creator.unmount();
+    await reader.unmount();
+    client.disconnect();
+    client["_bcHelper"]?.close();
+  }
+});

@@ -311,8 +311,7 @@ async function runSyncAttempt<
     response = await request(client["_socket"], "sync", req);
     if (stored && response.data?.needsSerializedDoc) {
       if (!isLive()) return stale;
-      const status = (await client.getDeletion({ docId }))?.status;
-      if (!isLive() || status === "deleted") return stale;
+      if ((await client["_checkDeletion"](docId)) || !isLive()) return stale;
       req = { ...req, serializedDoc: stored.serializedDoc };
       response = await request(client["_socket"], "sync", req);
     }

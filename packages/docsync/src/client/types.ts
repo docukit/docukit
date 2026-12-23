@@ -31,7 +31,10 @@ export type GetDocArgs = {
   createIfMissing?: boolean;
 };
 
-export type DocData<D> = { doc: D; docId: string };
+/** A confirmed deletion replaces the local document, including any unsent edits. */
+export type DocData<D> =
+  | { docId: string; doc: D; deleted?: never }
+  | { docId: string; deleted: true; doc?: never };
 
 /**
  * Observable document query state. Read the current value with `getSnapshot`

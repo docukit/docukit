@@ -3,13 +3,17 @@ import { commands } from "vitest/browser";
 import { seedMetadata } from "../metadataUtils.js";
 import {
   commitEdits,
-  expectDeletion,
+  hasStoredDeletion,
   runWorkerClient,
   testWrapper,
 } from "./utils.js";
 import "./serverCommands.js";
 
-const deleted = { status: "error", error: { type: "DocDeleted" } };
+const deleted = (docId: string) => ({
+  status: "success",
+  fetchStatus: "idle",
+  data: { docId, deleted: true },
+});
 
 test("a committed deletion reaches a subscribed device and its disconnected tab", async () => {
   await testWrapper(async ({ docId, reference, otherTab, otherDevice }) => {
@@ -20,26 +24,54 @@ test("a committed deletion reaches a subscribed device and its disconnected tab"
     await otherDevice.loadDoc({ createIfMissing: false });
     otherTab.disconnect();
     await commands.deleteServerDoc(docId);
-    for (const { client, assertIDBDoc } of [reference, otherTab, otherDevice]) {
+    for (const device of [reference, otherTab, otherDevice]) {
+      const { client, assertIDBDoc } = device;
       const query = client.getDocObserver({
         id: docId,
         type: "test",
         createIfMissing: true,
       });
-      await expect.poll(query.getSnapshot).toMatchObject(deleted);
-      expect(query.getSnapshot().data).toBeUndefined();
+      await expect.poll(query.getSnapshot).toStrictEqual(deleted(docId));
+
       await assertIDBDoc();
-      expect(await client.getDeletion({ docId })).toStrictEqual({
-        status: "deleted",
-      });
+      expect(await hasStoredDeletion(device, docId)).toBe(true);
     }
     otherTab.connect();
     await expect.poll(() => otherTab.client["_socket"].connected).toBe(true);
     expect(
       otherTab.client.getDocObserver({ id: docId, type: "test" }).getSnapshot(),
-    ).toMatchObject(deleted);
+    ).toStrictEqual(deleted(docId));
   });
 });
+
+test.each([false, true])(
+  "a new device learns about deletion on sync (createIfMissing: %s)",
+  async (createIfMissing) => {
+    await testWrapper(async ({ docId, otherDevice }) => {
+      await commands.deleteServerDoc(docId);
+      const held = otherDevice.holdNextSyncRequest("response");
+      const query = otherDevice.client.getDocObserver({
+        id: docId,
+        type: "test",
+        createIfMissing,
+      });
+      const unsubscribe = query.subscribe(() => undefined);
+      try {
+        await held.captured;
+        const local = query.getSnapshot();
+        expect(local.status).toBe(createIfMissing ? "success" : "pending");
+        expect(!!local.data?.doc).toBe(createIfMissing);
+        expect(local.data?.deleted).toBeUndefined();
+        held.release();
+        await expect.poll(query.getSnapshot).toStrictEqual(deleted(docId));
+        await otherDevice.assertIDBDoc();
+      } finally {
+        held.restore();
+        unsubscribe();
+      }
+    });
+  },
+);
 
 test("a deleted ID discards a late first upload and stays deleted offline after restart", async () => {
   await testWrapper(async ({ docId, reference, addNewDevice, otherDevice }) => {
@@ -52,18 +84,16 @@ test("a deleted ID discards a late first upload and stays deleted offline after 
     const args = { id: docId, type: "test", createIfMissing: true };
     await expect
       .poll(reference.client.getDocObserver(args).getSnapshot)
-      .toMatchObject(deleted);
+      .toStrictEqual(deleted(docId));
     const { identity } = await reference.client["_localPromise"];
     const reload = await addNewDevice(identity.userId);
     reload.disconnect();
-    await expect(reload.loadDoc()).rejects.toMatchObject({
-      type: "DocDeleted",
-    });
+    await reload.loadDoc();
+    expect(reload.client.getDocObserver(args).getSnapshot()).toStrictEqual(
+      deleted(docId),
+    );
     await reload.assertIDBDoc();
-    expect(await reload.client.getDeletion({ docId })).toStrictEqual({
-      status: "deleted",
-    });
-    expect(await otherDevice.client.getDeletion({ docId })).toBeUndefined();
+    expect(await hasStoredDeletion(otherDevice, docId)).toBe(false);
   });
 });
 
@@ -77,6 +107,7 @@ test.each(["reconnect", "reopen"])(
       const { provider } = await client["_localPromise"];
       const events: string[] = [];
       client.on("deletion", (event) => events.push(event.status));
+      const original = reference.doc;
       const dispose = vi.spyOn(client["_docBinding"], "dispose");
       const write = vi
         .spyOn(provider, "transaction")
@@ -89,22 +120,20 @@ test.each(["reconnect", "reopen"])(
           type: "test",
           createIfMissing: true,
         });
-        expect(query.getSnapshot()).toMatchObject(deleted);
-        expect(query.getSnapshot().data).toBeUndefined();
-        expect(dispose).toHaveBeenCalledWith(reference.doc);
+        expect(query.getSnapshot()).toStrictEqual(deleted(docId));
+
+        expect(dispose).toHaveBeenCalledWith(original);
         await reference.assertIDBDoc({ doc: [], ops: [] });
         reference.disconnect();
         if (retry === "reconnect") reference.connect();
         else {
           reference.unLoadDoc();
           await expect.poll(() => client["_docsCache"].has(docId)).toBe(false);
-          await expect(reference.loadDoc()).rejects.toMatchObject({
-            type: "DocDeleted",
-          });
+          await reference.loadDoc();
         }
         await expect.poll(() => events).toStrictEqual(["error", "deleted"]);
         await reference.assertIDBDoc();
-        expect(query.getSnapshot()).toMatchObject(deleted);
+        expect(query.getSnapshot()).toStrictEqual(deleted(docId));
       } finally {
         dispose.mockRestore();
         write.mockRestore();
@@ -113,20 +142,19 @@ test.each(["reconnect", "reopen"])(
   },
 );
 
-test("a disconnected tab invalidates a missed deletion when calling getDeletion", async () => {
+test("a disconnected tab that missed the broadcast learns about deletion on reconnect", async () => {
   await testWrapper(async ({ reference, otherTab, docId }) => {
     await reference.loadDoc();
     await otherTab.loadDoc();
     otherTab.disconnect();
     otherTab.client["_bcHelper"]?.close();
     await commands.deleteServerDoc(docId);
-    await expectDeletion(reference, docId);
+    await expect.poll(() => hasStoredDeletion(reference, docId)).toBe(true);
     const { client } = otherTab;
     const query = client.getDocObserver({ id: docId, type: "test" });
-    expect(query.getSnapshot().data).toBeDefined();
-    await client.getDeletion({ docId });
-    expect(query.getSnapshot()).toMatchObject(deleted);
-    expect(query.getSnapshot().data).toBeUndefined();
+    expect(query.getSnapshot().data?.doc).toBe(otherTab.doc);
+    client.connect();
+    await expect.poll(query.getSnapshot).toStrictEqual(deleted(docId));
   });
 });
 
@@ -141,12 +169,12 @@ test("a tab that missed the deletion cannot persist a late edit", async () => {
     await reference.assertIDBDoc({ doc: [], ops: ["first"] });
     await commands.deleteServerDoc(docId);
     reference.connect();
-    await expectDeletion(reference, docId);
+    await expect.poll(() => hasStoredDeletion(reference, docId)).toBe(true);
     commitEdits(otherTab, ["later"]);
     await otherTab.client["_flushLocalOperations"](docId);
     expect(
       otherTab.client.getDocObserver({ id: docId, type: "test" }).getSnapshot(),
-    ).toMatchObject(deleted);
+    ).toStrictEqual(deleted(docId));
     await otherTab.assertIDBDoc();
   });
 });
@@ -167,10 +195,10 @@ test.each(["request", "response"] as const)(
           id: docId,
           type: "test",
         });
-        await expect.poll(query.getSnapshot).toMatchObject(deleted);
+        await expect.poll(query.getSnapshot).toStrictEqual(deleted(docId));
         held.release();
         await reference.client["_syncQueue"].get(docId)?.settled;
-        expect(query.getSnapshot()).toMatchObject(deleted);
+        expect(query.getSnapshot()).toStrictEqual(deleted(docId));
         await reference.assertIDBDoc();
       } finally {
         held.restore();
@@ -200,7 +228,7 @@ test("a sync response discovers a marker persisted by another tab without a broa
         reference.client
           .getDocObserver({ id: docId, type: "test" })
           .getSnapshot(),
-      ).toMatchObject(deleted);
+      ).toStrictEqual(deleted(docId));
       await reference.assertIDBDoc();
     } finally {
       held.restore();
@@ -218,11 +246,11 @@ test("an offline worker reads the terminal marker instead of opening an old docu
         reference.client.getDocObserver({ id: docId, type: "test" })
           .getSnapshot,
       )
-      .toMatchObject(deleted);
+      .toStrictEqual(deleted(docId));
     const { identity } = await reference.client["_localPromise"];
     await seedMetadata(identity.userId, crypto.randomUUID());
     expect(
       await runWorkerClient({ token: "offline", docId, offline: true }),
-    ).toMatchObject({ status: "error", error: "Document deleted" });
+    ).toMatchObject({ status: "success", docId, deleted: true });
   });
 });

@@ -193,7 +193,7 @@ Return `true` to allow the operation, `false` to deny.
 
 ## deleteDoc
 
-To delete a document from a server job, call `await server.deleteDoc({ docId, userId })`.
+Call `await server.deleteDoc({ docId, userId })` when your app is ready to [permanently delete a document](./client#permanent-deletion).
 
 The [provider](./providers#permanent-deletion) checks permission. If it refuses, you get `"denied"`. Once the database saves the deletion, DocSync notifies subscribers and returns `"deleted"`. Database errors throw.
 

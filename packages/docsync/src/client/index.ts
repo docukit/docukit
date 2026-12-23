@@ -268,16 +268,12 @@ export class DocSyncClient<
   /**
    * Observe a document query with a stable snapshot and reactive updates.
    *
-   * The behavior depends on which fields are provided:
-   * - `{ type, id }` → Try to get an existing doc. Returns `undefined` if not found.
-   * - `{ type, id, createIfMissing: true }` → Get existing doc or create it if not found.
+   * A successful query returns the document, or undefined if it wasn't found.
+   * With `createIfMissing: true`, a local copy is created when needed.
+   * In both modes, a confirmed deletion returns `{ docId, deleted: true }`
+   * and prevents recreating that ID.
    *
-   * `getSnapshot()` returns one of these states:
-   * 1. `{ status: "pending" }` - Initial state while fetching
-   * 2. `{ status: "success", data: { doc, docId } }` - Document loaded successfully
-   * 3. `{ status: "error", error }` - Failed to load document
-   *
-   * To observe document content changes, use `doc.onChange()` directly on the returned doc.
+   * To observe content changes, use `doc.onChange()` on the returned doc.
    *
    * @example
    * ```ts
@@ -304,14 +300,21 @@ export class DocSyncClient<
       ? DocData<D>
       : DocData<D> | undefined;
 
-    let currentResult = (this._docsCache.get(args.id)?.queryResult ??
-      this._initialQueryResult()) as QueryResult<ObserverData>;
+    // Another observer may have found no document. Keep a stable pending
+    // snapshot until this observer has created its local copy.
+    const creating = { status: "pending", fetchStatus: "fetching" } as const;
+    const paused = { status: "pending", fetchStatus: "paused" } as const;
+    let currentResult =
+      this._docsCache.get(args.id)?.queryResult ?? this._initialQueryResult();
     const listeners = new Set<() => void>();
     let unsubscribeFromDoc: (() => void) | undefined;
 
-    const getSnapshot = () =>
-      (this._docsCache.get(args.id)?.queryResult ??
-        currentResult) as QueryResult<ObserverData>;
+    const getSnapshot = () => {
+      const result = this._docsCache.get(args.id)?.queryResult ?? currentResult;
+      if (args.createIfMissing && result.status === "success" && !result.data)
+        return result.fetchStatus === "paused" ? paused : creating;
+      return result as QueryResult<ObserverData>;
+    };
     const subscribe = (listener: () => void) => {
       listeners.add(listener);
 
@@ -319,7 +322,7 @@ export class DocSyncClient<
         let isStartingSubscription = true;
         unsubscribeFromDoc = this._subscribeDoc(args, (nextResult) => {
           if (nextResult === currentResult) return;
-          currentResult = nextResult as QueryResult<ObserverData>;
+          currentResult = nextResult;
           // External-store consumers read the snapshot again immediately after
           // subscribing, so the initial synchronous update needs no callback.
           if (isStartingSubscription) return;
@@ -441,12 +444,7 @@ export class DocSyncClient<
     for (const { docId, result } of updates) {
       const cacheEntry = this._docsCache.get(docId);
       if (!cacheEntry || result === cacheEntry.queryResult) continue;
-      if (
-        cacheEntry.deleted &&
-        cacheEntry.queryResult.error instanceof DocSyncError &&
-        cacheEntry.queryResult.error.type === "DocDeleted"
-      )
-        continue;
+      if (cacheEntry.queryResult.data?.deleted) continue;
       cacheEntry.queryResult = result;
       notifications.push({ listeners: [...cacheEntry.queryListeners], result });
     }
@@ -803,14 +801,14 @@ export class DocSyncClient<
     return false;
   }
 
-  /** A confirmed deletion permanently discards local edits, including unsent ones. */
-  async getDeletion({ docId }: { docId: string }) {
+  protected async _checkDeletion(docId: string) {
     const { provider } = await this._localPromise;
     const record = await provider.transaction("readonly", async (ctx) =>
       ctx.deletion?.get(docId),
     );
-    if (record?.status === "deleted") invalidateDeletedDoc(this, docId);
-    return record && { status: record.status };
+    if (record?.status !== "deleted") return false;
+    invalidateDeletedDoc(this, docId);
+    return true;
   }
 
   /**
