@@ -208,6 +208,13 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
             if (!row || row.userId !== request.userId) return false;
             if (row.deleted) return true; // The first reply may have been lost.
 
+            if (
+              request.condition !== undefined &&
+              request.condition !== String(await latestClock(row.clock))
+            ) {
+              return false;
+            }
+
             await tx.delete(edits).where(itsEdits);
             await tx
               .update(documents)
@@ -335,6 +342,8 @@ An isolation level is not enough on its own, because a write can take a lower cl
 ### Permanent deletion
 
 The example checks ownership inside the transaction, even for a [server job](./server#deletedoc). It removes the copy and edits together. It keeps the ID and owner so a retry from the same user succeeds if the first reply got lost.
+
+Here, [`condition: "7"`](./client#deletedoc) means “delete only if the latest clock is still 7”. An edit that raises the clock to 8 stops the deletion. Without a condition, the owner can delete any revision. If your app requires a condition, reject client requests that leave it out.
 
 Every server provider needs `deleteDoc`. To turn deletion off, use `deleteDoc: () => Promise.resolve(false)`.
 
