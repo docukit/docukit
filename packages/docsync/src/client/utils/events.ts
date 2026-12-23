@@ -99,7 +99,13 @@ export function createClientEventEmitter<
   ): void {
     const set = listeners[event];
     for (const fn of set) {
-      (fn as (p: ClientEventMap<O, S>[K] | undefined) => void)(payload);
+      // A failed observer must not interrupt sync or hide a committed deletion.
+      try {
+        (fn as (p: ClientEventMap<O, S>[K] | undefined) => void)(payload);
+      } catch (error) {
+        if (event !== "sync" && event !== "deletion") throw error;
+        console.error("DocSync observer failed", error);
+      }
     }
   }
 

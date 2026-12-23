@@ -129,10 +129,7 @@ const createServer = (port: number, provider: TestServerProvider) => {
  * demand, without replacing any storage behaviour.
  */
 export const createHoldableProvider = () => {
-  const inner: TestServerProvider = inMemoryServerProvider({
-    canDelete: ({ source, userId }) =>
-      source === "server" && userId === "owner",
-  });
+  const inner: TestServerProvider = inMemoryServerProvider();
   const holds = new Map<number, number>();
   const pendingChecks = new Set<() => void>();
   let requested = 0;
@@ -158,6 +155,10 @@ export const createHoldableProvider = () => {
       return inner.transaction(options, (ctx) =>
         callback({
           ...ctx,
+          deleteDoc: (request) =>
+            request.userId === "owner" && request.source === "server"
+              ? ctx.deleteDoc(request)
+              : Promise.resolve(false),
           getOperations: async (args) => {
             const batches = await ctx.getOperations(args);
             if (until !== undefined) await requestedAtLeast(until);

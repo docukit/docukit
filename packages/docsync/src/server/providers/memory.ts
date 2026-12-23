@@ -1,20 +1,14 @@
-import type {
-  DeletionActor,
-  ServerProvider,
-  ServerProviderContext,
-} from "../types.js";
+import type { ServerProvider, ServerProviderContext } from "../types.js";
 
 /**
- * In-memory server provider for testing.
+ * In-memory server provider for testing. Allows server deletions for any user.
  * Stores documents and operations in memory - data is lost when the process ends.
  * `readwrite` transactions on the same document run one at a time.
  */
 export function inMemoryServerProvider<
   S extends object = never,
   O extends object = never,
->(options?: {
-  canDelete: (args: DeletionActor & { docId: string }) => boolean;
-}): ServerProvider<S, O> {
+>(): ServerProvider<S, O> {
   const docs = new Map<
     string,
     { serializedDoc: S; clock: number } | { deleted: true }
@@ -49,12 +43,8 @@ export function inMemoryServerProvider<
       }
 
       const ctx: ServerProviderContext<S, O> = {
-        deleteDoc: (request) => {
-          if (
-            mode !== "readwrite" ||
-            request.docId !== docId ||
-            !options?.canDelete(request)
-          )
+        deleteDoc(request) {
+          if (mode !== "readwrite" || request.docId !== docId)
             return Promise.resolve(false);
           deleting = true;
           return Promise.resolve(true);

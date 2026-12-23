@@ -348,7 +348,7 @@ new DocSyncServer({
 });
 ```
 
-Use this provider for tests. It forgets everything when the process exits, including which IDs were deleted. To allow deletion, pass a `canDelete` callback to `inMemoryServerProvider`.
+Use this provider for tests. It allows `server.deleteDoc` for any user and forgets everything when the process exits, including which IDs were deleted. In production, [check permissions inside your provider's transaction](#permanent-deletion).
 
 ## Client Provider
 
@@ -411,7 +411,7 @@ new DocSyncClient({
 });
 ```
 
-Upgrade both ends to v5 together. IndexedDB adds indexes to `docs` and keeps unsent edits. Close older tabs and workers if the upgrade stalls.
+Upgrade the client and server to v5 together. Each DocSync version opens a fresh database, so older tabs can stay open. Documents come back from the server when they sync. **Unsent edits stay in the old database and won't appear in the new version.**
 
 After deletion, `docs` keeps only `{ docId, status: "deleted" }` so the device remembers it offline.
 

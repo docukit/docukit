@@ -1,6 +1,6 @@
 import { onTestFinished } from "vitest";
 
-export const openTestDatabase = (userId: string, name = `docsync-${userId}`) =>
+export const openTestDatabase = (name: string) =>
   new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(name);
     request.onupgradeneeded = () => {

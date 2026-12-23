@@ -150,8 +150,6 @@ export type ServerConfig<
 // Server Provider
 // ============================================================================
 
-export type DeletionActor = { source: "server"; userId: string };
-
 /**
  * Context passed to server transaction callbacks.
  * All operations share the same underlying transaction.
@@ -169,7 +167,7 @@ export type ServerProviderContext<S extends object, O extends object> = {
    * to deny deletion. Otherwise remove the snapshot and edits, mark the ID as
    * deleted and return true. An allowed retry should also return true.
    */
-  deleteDoc(arg: DeletionActor & { docId: string }): Promise<boolean>;
+  deleteDoc(arg: { docId: string; source: "server"; userId: string }): Promise<boolean>;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
   deleteOperations(arg: { docId: string; count: number }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;

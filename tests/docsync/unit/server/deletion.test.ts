@@ -162,12 +162,12 @@ test("a restarted server still rejects a replay against the same provider", asyn
   });
 });
 
-test("no configured policy means no deletion, including for an unseen ID", async () => {
+test("the in-memory provider allows deletion before the first upload without configuration", async () => {
   await testWrapper({ auth }, async (T) => {
     await T.waitForConnect();
-    expect(await T.server.deleteDoc(removal)).toBe("denied");
+    expect(await T.server.deleteDoc(removal)).toBe("deleted");
     expect(await T.sync({ docId, clock: 1 })).toMatchObject({
-      data: { needsSerializedDoc: true },
+      error: { type: "DocDeleted" },
     });
   });
 });

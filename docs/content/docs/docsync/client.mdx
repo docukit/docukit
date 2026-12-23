@@ -122,7 +122,7 @@ only one underlying document subscription.
 ```ts
 const observer = client.getDocObserver({
   type: "notes",
-  id: "doc-123",
+  id: "01kfpgjsabrpdcw0qgh5evhy2n",
   createIfMissing: true,
 });
 
@@ -168,7 +168,10 @@ Listen to `client.on("deletion", listener)` for local cleanup results. If cleanu
 React hook that subscribes to a document with reactive state updates.
 
 ```tsx
-const { data, status } = useDoc({ type: "notes", id: "doc-123" });
+const { data, status } = useDoc({
+  type: "notes",
+  id: "01kfpgjsabrpdcw0qgh5evhy2n",
+});
 
 if (data?.deleted) return <p>Document deleted</p>;
 if (data?.doc) return <Editor doc={data.doc} />;
@@ -320,7 +323,9 @@ document, DocSync also sends presence through the server, even for the same
 account. Each editor has its own client ID, so each cursor stays separate.
 
 ```tsx
-const [presence, setPresence] = usePresence({ docId: "doc-123" });
+const [presence, setPresence] = usePresence({
+  docId: "01kfpgjsabrpdcw0qgh5evhy2n",
+});
 
 setPresence({ cursor: { x: 100, y: 200 }, color: "#ff0000" });
 ```
@@ -387,3 +392,5 @@ client.on("versionMismatch", () => {
 
 Do not reload on your own: until the new client is deployed, the page loads
 the same version again, and the server rejects it again.
+
+With the [IndexedDB provider](./providers#indexeddb-provider), each DocSync version starts with a fresh database. Warn users before reloading if they have unsent edits. Those edits stay in the old database.

@@ -142,6 +142,77 @@ test.each(["reconnect", "reopen"])(
   },
 );
 
+test("a throwing sync listener cannot keep a deleted document or its unsent edits", async () => {
+  await testWrapper(async ({ reference, docId }) => {
+    const { client } = reference;
+    await reference.loadDoc();
+    await reference.assertIDBDoc({ doc: [], ops: [] });
+    reference.disconnect();
+    commitEdits(reference, ["offline"]);
+    await reference.assertIDBDoc({ doc: [], ops: ["offline"] });
+    await commands.deleteServerDoc(docId);
+
+    const failure = new Error("sync observer failed");
+    const report = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    client.on("sync", ({ error }) => {
+      if (error?.type === "DocDeleted") throw failure;
+    });
+    const query = client.getDocObserver({ id: docId, type: "test" });
+    let observed: ReturnType<typeof query.getSnapshot> | undefined;
+    client.on("sync", ({ error }) => {
+      if (error?.type === "DocDeleted") observed = query.getSnapshot();
+    });
+    try {
+      reference.connect();
+      await expect.poll(() => observed).toStrictEqual(deleted(docId));
+      expect(await hasStoredDeletion(reference, docId)).toBe(true);
+      await reference.assertIDBDoc();
+      expect(report).toHaveBeenCalledWith("DocSync observer failed", failure);
+    } finally {
+      report.mockRestore();
+    }
+  });
+});
+
+test("a socket notification during a tab's deletion check emits only once", async () => {
+  await testWrapper(async ({ reference, otherTab, docId }) => {
+    const { client } = reference;
+    await reference.loadDoc();
+    await expect.poll(() => client["_syncQueue"].size).toBe(0);
+    const events: string[] = [];
+    client.on("deletion", ({ status }) => events.push(status));
+    const { provider } = await client["_localPromise"];
+    const transaction = provider.transaction.bind(provider);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = vi
+      .spyOn(provider, "transaction")
+      .mockImplementationOnce(async (mode, callback) => {
+        await held;
+        return transaction(mode, callback);
+      });
+    try {
+      otherTab.client["_bcHelper"]!.broadcast({
+        type: "DELETION_CHANGED",
+        docId,
+      });
+      await expect.poll(() => read.mock.calls.length).toBe(1);
+      await commands.deleteServerDoc(docId);
+      await expect.poll(() => events).toStrictEqual(["deleted"]);
+      release();
+      await reference.assertIDBDoc();
+      expect(events).toStrictEqual(["deleted"]);
+    } finally {
+      release();
+      read.mockRestore();
+    }
+  });
+});
+
 test("a disconnected tab that missed the broadcast learns about deletion on reconnect", async () => {
   await testWrapper(async ({ reference, otherTab, docId }) => {
     await reference.loadDoc();

@@ -807,7 +807,9 @@ export class DocSyncClient<
       ctx.deletion?.get(docId),
     );
     if (record?.status !== "deleted") return false;
-    invalidateDeletedDoc(this, docId);
+    // The socket may already have invalidated this entry while we read the marker.
+    if (invalidateDeletedDoc(this, docId))
+      this._events.emit("deletion", { docId, status: "deleted" });
     return true;
   }
 

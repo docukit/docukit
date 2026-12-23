@@ -37,17 +37,8 @@ export class BCHelper<
       if (msg.type === "DELETION_CHANGED") {
         // A broadcast is only a hint. Verify the marker in this account's store.
         const docId = msg.docId;
-        void client["_checkDeletion"](docId).then(
-          (deleted) => {
-            if (deleted)
-              client["_events"].emit("deletion", { docId, status: "deleted" });
-          },
-          (error: Error) =>
-            client["_events"].emit("deletion", {
-              docId,
-              status: "error",
-              error,
-            }),
+        void client["_checkDeletion"](docId).catch((error: Error) =>
+          client["_events"].emit("deletion", { docId, status: "error", error }),
         );
         return;
       }

@@ -33,9 +33,7 @@ declare global {
  * expired or was wiped while clients kept theirs.
  */
 const createForgetfulProvider = () => {
-  const base = inMemoryServerProvider({
-    canDelete: ({ userId }) => userId === "test-job",
-  });
+  const base = inMemoryServerProvider();
   const replacements = new Map<string, typeof base>();
   const provider: typeof base = {
     transaction: (options, callback) =>

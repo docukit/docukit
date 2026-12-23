@@ -9,7 +9,7 @@ export function invalidateDeletedDoc<
   clearTimeout(client["_localOpsBatchState"].get(docId)?.timeout);
   client["_localOpsBatchState"].delete(docId);
   const entry = client["_docsCache"].get(docId);
-  if (!entry || entry.deleted) return;
+  if (!entry || entry.deleted) return false;
   entry.deleted = true;
   const previous = entry.promisedDoc;
   entry.promisedDoc = Promise.resolve(undefined);
@@ -27,6 +27,7 @@ export function invalidateDeletedDoc<
     data: { docId, deleted: true },
   });
   for (const listener of entry.presenceListeners) listener(entry.presence);
+  return true;
 }
 
 /** Run once per client even if the socket and another tab both report the commit. */

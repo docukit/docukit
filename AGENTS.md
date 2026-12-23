@@ -27,6 +27,12 @@
 
 - **NEVER** inspect node IDs, operation contents, or document structure
 
+### DocSync migrations
+
+- In `packages/docsync`, bump `VERSION` in `src/shared/version.ts` for breaking changes to the wire protocol, stored format or IndexedDB schema. Use that same version for the handshake, BroadcastChannel and per-account database name (`docsync:v<VERSION>:<userId>`).
+- Start each version with a fresh IndexedDB database at schema version 1. Leave previous databases untouched so an older tab or worker can stay open without blocking the new version.
+- Local storage covers temporary disconnects. After a version change, clients rebuild from the server. Unsent edits stay in the old database and do not carry over. Document this in upgrade notes and test with the old database open and edits pending.
+
 ### DocSync Cleanup Rules
 
 - In `packages/docsync2`, do not add cleanups, disposers, or unsubscribe flows automatically.

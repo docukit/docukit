@@ -331,18 +331,18 @@ async function runSyncAttempt<
   if (!isLive()) return stale;
 
   if ("error" in response && response.error) {
+    const { type, message } = response.error;
+    const deleted = type === "DocDeleted";
+    if (deleted) await receiveDeletion(client, docId);
     client["_events"].emit("sync", { req, error: response.error });
-    if (response.error.type === "DocDeleted") {
-      await receiveDeletion(client, docId);
-      return stale;
-    }
+    if (deleted) return stale;
     // Only a DatabaseError is transient. Authorization and validation
     // failures would be rejected identically on every retry, so retrying
     // them is a loop that can never converge.
     return {
       type: "failed",
-      error: new DocSyncError(response.error.type, response.error.message),
-      transient: response.error.type === "DatabaseError",
+      error: new DocSyncError(type, message),
+      transient: type === "DatabaseError",
     };
   }
 

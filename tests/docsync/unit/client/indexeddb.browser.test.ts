@@ -114,9 +114,9 @@ test("keeps users with schema-like suffixes isolated", async () => {
   });
 });
 
-test("starts empty while a previous database with unsent work remains open", async () => {
+test.each(["docsync-", "docsync:v4:"])("isolates open %s", async (prefix) => {
   const userId = crypto.randomUUID();
-  const previous = await openTestDatabase(userId);
+  const previous = await openTestDatabase(prefix + userId);
   const write = previous.transaction(["docs", "operations"], "readwrite");
   write
     .objectStore("docs")
@@ -152,26 +152,6 @@ test("starts empty while a previous database with unsent work remains open", asy
   expect(pending.result).toBe(1);
 });
 
-test("upgrades protocol v4 data in place, retaining pending batch IDs and clocks", async () => {
-  const userId = crypto.randomUUID();
-  const db = await openTestDatabase(userId, `docsync:v4:${userId}`);
-  const tx = db.transaction(["docs", "operations"], "readwrite");
-  const stored = { docId: "note", clock: 3, serializedDoc: { text: "saved" } };
-  tx.objectStore("docs").put(stored);
-  const operations = [{ insert: "offline" }];
-  const key = tx.objectStore("operations").add({ docId: "note", operations });
-  await transactionDone(tx);
-  db.close();
-  const provider = indexedDBProvider({ userId });
-  await provider.transaction("readonly", async (ctx) => {
-    expect(await ctx.deletion?.get("note")).toBeUndefined();
-    expect(await ctx.getSerializedDoc(stored)).toStrictEqual(stored);
-    expect(await ctx.getOperations(stored)).toStrictEqual([
-      { id: key.result, operations },
-    ]);
-  });
-});
-
 test("confirmed deletion leaves only the ID and status in docs", async () => {
   const userId = crypto.randomUUID();
   const provider = indexedDBProvider({ userId });
@@ -186,9 +166,22 @@ test("confirmed deletion leaves only the ID and status in docs", async () => {
     await ctx.deletion!.save({ docId, status: "deleted" });
     expect(await ctx.listClocks!()).toStrictEqual([]);
   });
-  const db = await openTestDatabase(userId, `docsync:v4:${userId}`);
+  await provider.transaction("readwrite", async (ctx) => {
+    await ctx.saveSerializedDoc({
+      docId,
+      clock: 2,
+      serializedDoc: { text: "late" },
+    });
+    await ctx.saveOperations({ docId, operations: [{ insert: "late" }] });
+  });
+  const db = await openTestDatabase(`docsync:v5:${userId}`);
+  expect(db.version).toBe(1);
   expect([...db.objectStoreNames]).toStrictEqual(["docs", "operations"]);
   const read = db.transaction(["docs", "operations"]);
+  expect([...read.objectStore("docs").indexNames]).toStrictEqual([
+    "clock_idx",
+    "deletion_idx",
+  ]);
   const rows = read.objectStore("docs").getAll();
   const operations = read.objectStore("operations").count();
   await transactionDone(read);
