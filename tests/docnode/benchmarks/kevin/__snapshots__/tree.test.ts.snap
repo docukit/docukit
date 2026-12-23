@@ -92,7 +92,7 @@ exports[`tree rows, DocNode crdt() > B1.8 1`] = `
   "bytes": 286736,
   "bytesPerUpdate": 47.79,
   "docGzip": 24230,
-  "docRaw": 32107,
+  "docRaw": 32106,
   "updates": 6000,
 }
 `;
@@ -102,7 +102,7 @@ exports[`tree rows, DocNode crdt() > B1.9 1`] = `
   "bytes": 62947,
   "bytesPerUpdate": 62947,
   "docGzip": 24230,
-  "docRaw": 32107,
+  "docRaw": 32106,
   "updates": 1,
 }
 `;
@@ -111,8 +111,8 @@ exports[`tree rows, DocNode crdt() > B1.10 1`] = `
 {
   "bytes": 256741,
   "bytesPerUpdate": 42.79,
-  "docGzip": 24257,
-  "docRaw": 32165,
+  "docGzip": 24254,
+  "docRaw": 32162,
   "updates": 6000,
 }
 `;
@@ -121,8 +121,8 @@ exports[`tree rows, DocNode crdt() > B1.11 1`] = `
 {
   "bytes": 301317,
   "bytesPerUpdate": 50.22,
-  "docGzip": 43208,
-  "docRaw": 59800,
+  "docGzip": 43210,
+  "docRaw": 59756,
   "updates": 6000,
 }
 `;
@@ -131,8 +131,8 @@ exports[`tree rows, DocNode crdt() > B3.1 1`] = `
 {
   "bytes": 86670,
   "bytesPerUpdate": 56.28,
-  "docGzip": 13298,
-  "docRaw": 22663,
+  "docGzip": 10582,
+  "docRaw": 18566,
   "updates": 1540,
 }
 `;
@@ -141,8 +141,8 @@ exports[`tree rows, DocNode crdt() > B3.2 1`] = `
 {
   "bytes": 129790,
   "bytesPerUpdate": 84.28,
-  "docGzip": 13321,
-  "docRaw": 22691,
+  "docGzip": 10610,
+  "docRaw": 18594,
   "updates": 1540,
 }
 `;
@@ -151,8 +151,8 @@ exports[`tree rows, DocNode crdt() > B3.3 1`] = `
 {
   "bytes": 7861700,
   "bytesPerUpdate": 5105,
-  "docGzip": 13336,
-  "docRaw": 27282,
+  "docGzip": 10608,
+  "docRaw": 23185,
   "updates": 1540,
 }
 `;
@@ -161,15 +161,15 @@ exports[`tree rows, DocNode crdt() > B3.4 1`] = `
 {
   "bytes": 57410,
   "bytesPerUpdate": 37.28,
-  "docGzip": 19917,
-  "docRaw": 36743,
+  "docGzip": 17520,
+  "docRaw": 32646,
   "updates": 1540,
 }
 `;
 
 exports[`tree rows, DocNode crdt() > file explorer like Fluski's, 2,000 nodes 1`] = `
 {
-  "docGzip": 7747,
-  "docRaw": 39647,
+  "docGzip": 7746,
+  "docRaw": 39646,
 }
 `;

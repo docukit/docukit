@@ -71,12 +71,12 @@ exports[`sizes, DocNode > the 10,000-edit session > stored doc, 1,000 paragraphs
 exports[`sizes, DocNode crdt() > March document, and after 5 pastes 1`] = `
 {
   "afterFivePastes": {
-    "gzip": 4845,
-    "raw": 15551,
+    "gzip": 4843,
+    "raw": 15544,
   },
   "stored": {
-    "gzip": 4241,
-    "raw": 11648,
+    "gzip": 4240,
+    "raw": 11647,
   },
 }
 `;
@@ -104,34 +104,34 @@ exports[`sizes, DocNode crdt() > bytes per keystroke, 2000 letters 1`] = `
 
 exports[`sizes, DocNode crdt() > bytes to move a paragraph 1`] = `
 {
-  "gzip": 19.36,
-  "raw": 57,
+  "gzip": 19.27,
+  "raw": 53,
 }
 `;
 
 exports[`sizes, DocNode crdt() > stored doc, 10,000 paragraphs 1`] = `
 {
   "gzip": 589561,
-  "raw": 2558061,
+  "raw": 2558060,
 }
 `;
 
 exports[`sizes, DocNode crdt() > the 10,000-edit session > bytes of the session, and the stored doc after it 1`] = `
 {
   "session": {
-    "gzip": 96674,
-    "raw": 363623,
+    "gzip": 95706,
+    "raw": 363128,
   },
   "storedAfterSession": {
-    "gzip": 160082,
-    "raw": 405434,
+    "gzip": 159425,
+    "raw": 405168,
   },
 }
 `;
 
 exports[`sizes, DocNode crdt() > the 10,000-edit session > stored doc, 1,000 paragraphs (before the session) 1`] = `
 {
-  "gzip": 62410,
-  "raw": 261806,
+  "gzip": 62409,
+  "raw": 261805,
 }
 `;
