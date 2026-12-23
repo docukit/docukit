@@ -157,7 +157,7 @@ only, and subscribe before using `data.doc`.
 
 ## Permanent deletion
 
-When the server deletes a document, DocSync discards its local snapshot and all edits, including unsent changes. A device learns of the deletion through a live subscription or the next sync of that ID. Once recorded, `DocDeleted` takes precedence over `createIfMissing` even offline.
+When the server deletes a document, DocSync discards its local snapshot and all edits, including unsent changes. A device learns of the deletion through a live subscription or the next sync of that ID. If local cleanup fails, the client closes the document, emits a deletion error and retries cleanup on reconnect or reopen. Until cleanup succeeds, restarting offline can still expose the old local copy. Once recorded, `DocDeleted` takes precedence over `createIfMissing` even offline.
 
 Listen for `client.on("deletion", listener)` to observe confirmations and storage errors. After reload, `await client.getDeletion({ docId })` returns `{ status: "deleted" }` or `undefined`.
 

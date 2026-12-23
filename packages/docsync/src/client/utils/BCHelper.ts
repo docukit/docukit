@@ -1,5 +1,4 @@
 import type { DocSyncClient } from "../index.js";
-import { receiveDeletion } from "../handlers/serverInitiated/deleted.js";
 import { applyPresencePatch } from "./applyPresencePatch.js";
 import { getOwnPresencePatch } from "./getOwnPresencePatch.js";
 
@@ -41,7 +40,7 @@ export class BCHelper<
         void client.getDeletion({ docId }).then(
           (record) => {
             if (record?.status === "deleted")
-              return receiveDeletion(client, docId);
+              client["_events"].emit("deletion", { docId, status: "deleted" });
           },
           (error: Error) =>
             client["_events"].emit("deletion", {

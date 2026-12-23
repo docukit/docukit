@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   createHoldableProvider,
   createTestOperation,
@@ -33,6 +33,62 @@ test("denial preserves the snapshot and log, deletion is terminal even on an aut
       snapshot: { deleted: true },
       batches: [],
     });
+  });
+});
+
+test("a late sync cannot publish presence while waiting to read the tombstone", async () => {
+  const { provider } = createHoldableProvider();
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    await T.server.deleteDoc(removal);
+    const subscribed = vi.fn();
+    T.server.onDocSubscribe(subscribed);
+    const { sync, presence } = await provider.transaction(
+      { docId, mode: "readwrite" },
+      async () => {
+        const sync = T.sync({ docId });
+        const presence = await T.socket.emitWithAck("presence", {
+          docId,
+          presence: { cursor: 1 },
+        });
+        return { sync, presence };
+      },
+    );
+    expect(await sync).toMatchObject({ error: { type: "DocDeleted" } });
+    expect(presence).toMatchObject({ error: { type: "AuthorizationError" } });
+    expect(subscribed).not.toHaveBeenCalled();
+  });
+});
+
+test("throwing subscription observers cannot change committed results or hide them from others", async () => {
+  const { provider } = createHoldableProvider();
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    const subscribed = vi.fn();
+    const observer = vi.fn();
+    const report = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    T.server.onDocSubscribe(() => {
+      throw new Error("subscriber failed");
+    });
+    T.server.onDocSubscribe(subscribed);
+    T.server.onDocUnsubscribe(() => {
+      throw new Error("observer failed");
+    });
+    T.server.onDocUnsubscribe(observer);
+    try {
+      await T.syncOperations(docId, 1);
+      expect(subscribed).toHaveBeenCalledOnce();
+      expect((await T.storedState(docId)).batches).toHaveLength(1);
+      expect(await T.server.deleteDoc(removal)).toBe("deleted");
+      expect(observer).toHaveBeenCalledWith(
+        expect.objectContaining({ docId, reason: "doc-deleted" }),
+      );
+      expect(report).toHaveBeenCalledTimes(2);
+    } finally {
+      report.mockRestore();
+    }
   });
 });
 

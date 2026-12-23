@@ -227,9 +227,8 @@ export class DocSyncServer<
     const subscribers = [];
     for (const id of this._io.sockets.adapter.rooms.get(room) ?? []) {
       const data = this._io.sockets.sockets.get(id)?.data;
-      if (data) subscribers.push(data);
       const docs = this._socketToDocsMap.get(id);
-      docs?.delete(docId);
+      if (docs?.delete(docId) && data) subscribers.push(data);
       if (!docs?.size) this._socketToDocsMap.delete(id);
     }
     this._io.in(room).socketsLeave(room);
@@ -325,7 +324,12 @@ export class DocSyncServer<
 
   protected _emit<T>(listeners: Set<(event: T) => void>, event: T) {
     for (const listener of listeners) {
-      listener(event);
+      // Observers must not turn a committed write into a retryable error.
+      try {
+        listener(event);
+      } catch (error) {
+        console.error("DocSync observer failed", error);
+      }
     }
   }
 }

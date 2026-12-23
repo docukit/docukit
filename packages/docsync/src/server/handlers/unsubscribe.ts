@@ -42,12 +42,11 @@ export function handleUnsubscribeDoc<
       await socket.leave(`doc:${docId}`);
 
       const subscribedDocs = socketToDocsMap.get(socket.id);
-      if (subscribedDocs) {
-        subscribedDocs.delete(docId);
-        if (subscribedDocs.size === 0) {
-          socketToDocsMap.delete(socket.id);
-        }
+      if (!subscribedDocs?.delete(docId)) {
+        cb({ success: true });
+        return;
       }
+      if (!subscribedDocs.size) socketToDocsMap.delete(socket.id);
 
       applyPresenceUpdate(presenceByDoc, socket, clientId, {
         docId,

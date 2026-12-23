@@ -98,7 +98,8 @@ export class DocSyncClient<
   O extends object = object,
 > {
   protected _docBinding: DocBinding<D, S, O>;
-  protected _deletions = new Map<string, Promise<void>>();
+  // A failed local purge still blocks loading and sync until it can be retried.
+  protected _deletions = new Map<string, Promise<void> | "retry">();
   protected _docsCache = new Map<string, DocCacheEntry<D>>();
   protected _localPromise: Promise<LocalResolved<S, O>>;
   /** Client-generated id for presence (works offline; sent in auth so server uses same key) */
@@ -567,6 +568,11 @@ export class DocSyncClient<
     const local = await this._localPromise;
     if (!local) return undefined;
 
+    if (this._deletions.has(docId)) {
+      invalidateDeletedDoc(this, docId);
+      void receiveDeletion(this, docId);
+      return undefined;
+    }
     const { provider } = local;
     const loaded = await provider.transaction("readwrite", async (ctx) => {
       if ((await ctx.deletion?.get(docId))?.status === "deleted")
@@ -800,10 +806,11 @@ export class DocSyncClient<
   /** A confirmed deletion permanently discards local edits, including unsent ones. */
   async getDeletion({ docId }: { docId: string }) {
     const { provider } = await this._localPromise;
-    return provider.transaction("readonly", async (ctx) => {
-      const record = await ctx.deletion?.get(docId);
-      return record && { status: record.status };
-    });
+    const record = await provider.transaction("readonly", async (ctx) =>
+      ctx.deletion?.get(docId),
+    );
+    if (record?.status === "deleted") invalidateDeletedDoc(this, docId);
+    return record && { status: record.status };
   }
 
   /**

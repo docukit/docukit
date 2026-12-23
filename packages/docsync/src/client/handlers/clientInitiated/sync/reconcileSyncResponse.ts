@@ -4,6 +4,7 @@ import type {
 } from "../../../../shared/types.js";
 import type { DocSyncClient } from "../../../index.js";
 import type { ClientProvider, OperationsBatch } from "../../../types.js";
+import { receiveDeletion } from "../../serverInitiated/deleted.js";
 import { getLocalDocVersion } from "../../../utils/localDocVersion.js";
 
 export type ReconcileSyncResult<D extends object, O extends object> =
@@ -64,9 +65,10 @@ export async function prepareSyncReconciliation<
 
   const acknowledgedIds = new Set(operationsBatches.map((batch) => batch.id));
 
-  await provider.transaction("readwrite", async (ctx) => {
+  const blocked = await provider.transaction("readwrite", async (ctx) => {
     if (!isCurrent()) return;
-    if ((await ctx.deletion?.get(docId))?.status === "deleted") return;
+    const deletion = await ctx.deletion?.get(docId);
+    if (deletion?.status === "deleted") return deletion.status;
     const stored = await ctx.getSerializedDoc({ docId });
     if (!isCurrent()) return;
     // A newer sync already updated IndexedDB; this response must not rewind it.
@@ -126,6 +128,7 @@ export async function prepareSyncReconciliation<
     didConsolidate = true;
   });
 
+  if (blocked === "deleted") await receiveDeletion(client, docId);
   return {
     didConsolidate,
     shouldReplaceDoc:

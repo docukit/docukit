@@ -14,6 +14,7 @@ export function broadcastCollaborationState<
   const userIds = new Set<string>();
   const deviceIds = new Set<string>();
   for (const socketId of room) {
+    if (!server["_socketToDocsMap"].get(socketId)?.has(docId)) continue;
     const targetSocket = io.sockets.sockets.get(socketId);
     if (!targetSocket) continue;
     const { userId, deviceId } = targetSocket.data;

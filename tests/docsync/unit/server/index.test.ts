@@ -145,6 +145,72 @@ describe("authentication", () => {
 });
 
 describe("collaboration", () => {
+  test("a socket that leaves during its first read never counts as a collaborator or subscriber", async () => {
+    const { provider } = createHoldableProvider();
+    const port = testPort(14);
+    await testWrapper({ auth: validAuth, provider, port }, async (T) => {
+      await T.waitForConnect();
+      const departing = createMockDocSyncClient(port, "valid-user2")["_socket"];
+      const waiting = createMockDocSyncClient(port, "valid-user3")["_socket"];
+      try {
+        await Promise.all(
+          [departing, waiting].map(
+            (socket) =>
+              new Promise<void>((resolve) => socket.once("connect", resolve)),
+          ),
+        );
+        const docId = "doc-held-sync";
+        const req = {
+          docId,
+          type: "test",
+          operations: [],
+          serializedDoc: null,
+          clock: 0,
+        };
+        const nextCollaboration = () =>
+          new Promise<boolean>((resolve) =>
+            T.socket.once("collaboration", (event) =>
+              resolve(event.hasCollaborators),
+            ),
+          );
+        await T.sync({ docId });
+        const joined = nextCollaboration();
+        await departing.emitWithAck("sync", req);
+        expect(await joined).toBe(true);
+        const changes: string[] = [];
+        T.server.onDocSubscribe(({ userId }) => changes.push("join " + userId));
+        T.server.onDocUnsubscribe(({ userId }) =>
+          changes.push("leave " + userId),
+        );
+        const updates: boolean[] = [];
+        waiting.on("collaboration", (event) =>
+          updates.push(event.hasCollaborators),
+        );
+        const { sync } = await provider.transaction(
+          { docId, mode: "readwrite" },
+          async () => {
+            const sync = waiting.emitWithAck("sync", req);
+            // The second request on this socket arrives after its first sync starts.
+            await waiting.emitWithAck("presence", { docId, presence: null });
+            const next = nextCollaboration();
+            await departing.emitWithAck("unsubscribe-doc", { docId });
+            expect(await next).toBe(false);
+            expect(
+              await waiting.emitWithAck("unsubscribe-doc", { docId }),
+            ).toStrictEqual({ success: true });
+            return { sync };
+          },
+        );
+        await sync;
+        expect(changes).toStrictEqual(["leave user2"]);
+        expect(updates).toStrictEqual([]);
+      } finally {
+        departing.disconnect();
+        waiting.disconnect();
+      }
+    });
+  });
+
   test("keeps same-device tabs local until a different user joins the document", async () => {
     const port = testPort(9);
     mockBrowserGlobals("device-id");

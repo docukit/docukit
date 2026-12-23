@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { commands } from "vitest/browser";
 import { seedMetadata } from "../metadataUtils.js";
 import {
@@ -67,6 +67,69 @@ test("a deleted ID discards a late first upload and stays deleted offline after 
   });
 });
 
+test.each(["reconnect", "reopen"])(
+  "a failed local purge closes the document immediately and retries on %s",
+  async (retry) => {
+    await testWrapper(async ({ reference, docId }) => {
+      const { client } = reference;
+      await reference.loadDoc();
+      await expect.poll(() => client["_syncQueue"].size).toBe(0);
+      const { provider } = await client["_localPromise"];
+      const events: string[] = [];
+      client.on("deletion", (event) => events.push(event.status));
+      const dispose = vi.spyOn(client["_docBinding"], "dispose");
+      const write = vi
+        .spyOn(provider, "transaction")
+        .mockRejectedValueOnce(new Error("disk full"));
+      try {
+        await commands.deleteServerDoc(docId);
+        await expect.poll(() => events).toStrictEqual(["error"]);
+        const query = client.getDocObserver({
+          id: docId,
+          type: "test",
+          createIfMissing: true,
+        });
+        expect(query.getSnapshot()).toMatchObject(deleted);
+        expect(query.getSnapshot().data).toBeUndefined();
+        expect(dispose).toHaveBeenCalledWith(reference.doc);
+        await reference.assertIDBDoc({ doc: [], ops: [] });
+        reference.disconnect();
+        if (retry === "reconnect") reference.connect();
+        else {
+          reference.unLoadDoc();
+          await expect.poll(() => client["_docsCache"].has(docId)).toBe(false);
+          await expect(reference.loadDoc()).rejects.toMatchObject({
+            type: "DocDeleted",
+          });
+        }
+        await expect.poll(() => events).toStrictEqual(["error", "deleted"]);
+        await reference.assertIDBDoc();
+        expect(query.getSnapshot()).toMatchObject(deleted);
+      } finally {
+        dispose.mockRestore();
+        write.mockRestore();
+      }
+    });
+  },
+);
+
+test("a disconnected tab invalidates a missed deletion when calling getDeletion", async () => {
+  await testWrapper(async ({ reference, otherTab, docId }) => {
+    await reference.loadDoc();
+    await otherTab.loadDoc();
+    otherTab.disconnect();
+    otherTab.client["_bcHelper"]?.close();
+    await commands.deleteServerDoc(docId);
+    await expectDeletion(reference, docId);
+    const { client } = otherTab;
+    const query = client.getDocObserver({ id: docId, type: "test" });
+    expect(query.getSnapshot().data).toBeDefined();
+    await client.getDeletion({ docId });
+    expect(query.getSnapshot()).toMatchObject(deleted);
+    expect(query.getSnapshot().data).toBeUndefined();
+  });
+});
+
 test("a tab that missed the deletion cannot persist a late edit", async () => {
   await testWrapper(async ({ reference, otherTab, docId }) => {
     await reference.loadDoc();
@@ -115,6 +178,35 @@ test.each(["request", "response"] as const)(
     });
   },
 );
+
+test("a sync response discovers a marker persisted by another tab without a broadcast", async () => {
+  await testWrapper(async ({ reference, otherTab, docId }) => {
+    await reference.loadDoc();
+    await expect.poll(() => reference.client["_syncQueue"].size).toBe(0);
+    const events: string[] = [];
+    reference.client.on("deletion", (event) => events.push(event.status));
+    const held = reference.holdNextSyncRequest("response");
+    try {
+      commitEdits(reference, ["late"]);
+      await held.captured;
+      const { provider } = await otherTab.client["_localPromise"];
+      await provider.transaction("readwrite", async (ctx) =>
+        ctx.deletion?.save({ docId, status: "deleted" }),
+      );
+      held.release();
+      await reference.client["_syncQueue"].get(docId)?.settled;
+      expect(events).toStrictEqual(["deleted"]);
+      expect(
+        reference.client
+          .getDocObserver({ id: docId, type: "test" })
+          .getSnapshot(),
+      ).toMatchObject(deleted);
+      await reference.assertIDBDoc();
+    } finally {
+      held.restore();
+    }
+  });
+});
 
 test("an offline worker reads the terminal marker instead of opening an old document", async () => {
   await testWrapper(async ({ reference, docId }) => {

@@ -1,6 +1,5 @@
 import type { DocSyncClient } from "../../index.js";
 import { DocSyncError } from "../../utils/DocSyncError.js";
-import { dispatchLocalQueryError } from "../../utils/dispatchDocQueryAction.js";
 
 export function invalidateDeletedDoc<
   D extends object,
@@ -38,8 +37,9 @@ export function receiveDeletion<
 >(client: DocSyncClient<D, S, O>, docId: string) {
   const active = client["_deletions"];
   const current = active.get(docId);
-  if (current) return current;
-  if (client["_docsCache"].get(docId)?.deleted) return Promise.resolve();
+  if (current && current !== "retry") return current;
+  if (!current && client["_docsCache"].get(docId)?.deleted)
+    return Promise.resolve();
   const task = (async () => {
     try {
       const { provider } = await client["_localPromise"];
@@ -58,13 +58,15 @@ export function receiveDeletion<
         "Could not persist document deletion",
         { cause },
       );
-      dispatchLocalQueryError(client, docId, error);
+      active.set(docId, "retry");
       client["_events"].emit("deletion", { docId, status: "error", error });
       return;
     }
-    invalidateDeletedDoc(client, docId);
+    active.delete(docId);
     client["_events"].emit("deletion", { docId, status: "deleted" });
-  })().finally(() => active.delete(docId));
+  })();
   active.set(docId, task);
+  // The server has already committed. A local storage failure cannot undo it.
+  invalidateDeletedDoc(client, docId);
   return task;
 }

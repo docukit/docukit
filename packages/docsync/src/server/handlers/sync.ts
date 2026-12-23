@@ -76,28 +76,10 @@ export function handleSync<
       const socketToDocsMap = server["_socketToDocsMap"];
       const presenceByDoc = server["_presenceByDoc"];
 
-      const room = io.sockets.adapter.rooms.get(`doc:${docId}`);
-      if (!room?.has(socket.id)) {
-        await socket.join(`doc:${docId}`);
-
-        let subscribedDocs = socketToDocsMap.get(socket.id);
-        if (!subscribedDocs) {
-          subscribedDocs = new Set();
-          socketToDocsMap.set(socket.id, subscribedDocs);
-        }
-        subscribedDocs.add(docId);
-
-        server["_emit"](server["_docSubscribeEventListeners"], {
-          userId,
-          deviceId,
-          clientId,
-          docId,
-        });
-
-        const presence = presenceOnJoin(io, socket, presenceByDoc.get(docId));
-        if (presence) socket.emit("presence", { docId, presence });
-        broadcastCollaborationState(server, docId);
-      }
+      // Join before the read so a concurrent deletion reaches this socket.
+      // Admit presence only after sync has verified the document is live.
+      const room = `doc:${docId}`;
+      if (!socket.rooms.has(room)) await socket.join(room);
 
       try {
         const result = await provider.transaction(
@@ -160,7 +142,8 @@ export function handleSync<
         );
 
         if (result === null) {
-          await socket.leave(`doc:${docId}`);
+          await socket.leave(room);
+          presenceByDoc.delete(docId);
           const docs = socketToDocsMap.get(socket.id);
           if (docs?.delete(docId)) {
             if (!docs.size) socketToDocsMap.delete(socket.id);
@@ -174,6 +157,26 @@ export function handleSync<
           }
           return fail({ type: "DocDeleted", message: "Document deleted" });
         }
+        let subscribedDocs = socketToDocsMap.get(socket.id);
+        if (socket.rooms.has(room) && !subscribedDocs?.has(docId)) {
+          if (!subscribedDocs) {
+            subscribedDocs = new Set();
+            socketToDocsMap.set(socket.id, subscribedDocs);
+          }
+          subscribedDocs.add(docId);
+
+          server["_emit"](server["_docSubscribeEventListeners"], {
+            userId,
+            deviceId,
+            clientId,
+            docId,
+          });
+
+          const presence = presenceOnJoin(io, socket, presenceByDoc.get(docId));
+          if (presence) socket.emit("presence", { docId, presence });
+          broadcastCollaborationState(server, docId);
+        }
+
         cb({
           data: {
             docId: result.docId,
