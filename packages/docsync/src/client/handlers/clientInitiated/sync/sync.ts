@@ -265,6 +265,7 @@ async function runSyncAttempt<
   if (!isLive()) return stale;
   const cacheEntry = client["_docsCache"].get(docId);
   if (!cacheEntry) return stale;
+  if (deletion?.status === "pending") return stale;
   if (deletion?.status === "deleted") {
     await receiveDeletion(client, docId);
     return stale;
@@ -312,7 +313,8 @@ async function runSyncAttempt<
     if (stored && response.data?.needsSerializedDoc) {
       if (!isLive()) return stale;
       const status = (await client.getDeletion({ docId }))?.status;
-      if (!isLive() || status === "deleted") return stale;
+      if (!isLive() || status === "deleted" || status === "pending")
+        return stale;
       req = { ...req, serializedDoc: stored.serializedDoc };
       response = await request(client["_socket"], "sync", req);
     }

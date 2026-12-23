@@ -1,6 +1,7 @@
 import type {
   ClientToServerEvents,
   DocBinding,
+  DeleteDocRequest,
   DocSyncEventName,
   MaybePromise,
   ServerToClientEvents,
@@ -150,7 +151,9 @@ export type ServerConfig<
 // Server Provider
 // ============================================================================
 
-export type DeletionActor = { source: "server"; userId: string };
+export type DeletionActor =
+  | { source: "server"; userId: string; condition?: never; requestId?: never }
+  | ({ source: "client"; userId: string } & Omit<DeleteDocRequest, "docId">);
 
 /**
  * Context passed to server transaction callbacks.

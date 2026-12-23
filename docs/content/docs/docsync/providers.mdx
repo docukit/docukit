@@ -32,11 +32,12 @@ type ServerProviderContext<S, O> = {
     | { deleted: true }
     | undefined
   >;
-  deleteDoc(arg: {
-    docId: string;
-    source: "server";
-    userId: string;
-  }): Promise<boolean>;
+  deleteDoc(
+    arg: { docId: string; userId: string } & (
+      | { source: "server" }
+      | { source: "client"; requestId: string; condition?: string }
+    ),
+  ): Promise<boolean>;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
   deleteOperations(arg: { docId: string; count: number }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
@@ -385,7 +386,7 @@ type ClientProviderContext<S, O> = {
 
 When the server confirms a batch of edits, the client removes it by ID. This keeps edits from other tabs safe.
 
-To support deletion, add `ctx.deletion` to your client provider. Use `get(docId)` to check for a deletion and `save(record)` to record it. Keep each account's data separate. When saving `"deleted"`, remove the snapshot and all local edits in the same transaction.
+To support deletion, add `ctx.deletion` to your client provider. Use `get(docId)` to read a request, `listPending()` to list IDs waiting to be sent, and `save(record)` to update the status. Keep each account's data separate. When saving `"deleted"`, remove the snapshot and all local edits in the same transaction.
 
 In the client config, `provider` is a **factory** that receives an `Identity` and returns the provider instance:
 

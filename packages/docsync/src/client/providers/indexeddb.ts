@@ -55,7 +55,19 @@ export function indexedDBProvider<S extends object, O extends object>(
       const tx = db.transaction(["docs", "operations"], mode as "readwrite");
       const docs = tx.objectStore("docs");
       const operations = tx.objectStore("operations");
-      const deletions = docs.index("deletion_idx");
+      const getDeletion = async (docId: string) => {
+        const range = IDBKeyRange.bound([docId, ""], [docId, "\uffff"]);
+        const row = await docs.index("deletion_idx").get(range);
+        if (!row || !("status" in row)) return;
+        if (row.status !== "pending") return { docId, status: row.status };
+        const { requestId, condition } = row;
+        return {
+          docId,
+          status: row.status,
+          requestId,
+          ...(condition !== undefined && { condition }),
+        };
+      };
       const getSerializedDoc = async ({ docId }: { docId: string }) => {
         const row = await docs.get(docId);
         if (!row || !("serializedDoc" in row)) return;
@@ -65,14 +77,22 @@ export function indexedDBProvider<S extends object, O extends object>(
       try {
         const result = await callback({
           deletion: {
-            async get(docId) {
-              if ((await deletions.getKey([docId, "deleted"])) !== undefined)
-                return { docId, status: "deleted" };
-            },
-            async save({ docId }) {
-              await docs.put({ docId, status: "deleted" });
-              const ids = await operations.index("docId_idx").getAllKeys(docId);
-              await Promise.all(ids.map((id) => operations.delete(id)));
+            get: getDeletion,
+            listPending: () => docs.index("pending_idx").getAllKeys(),
+            async save(record) {
+              const { docId } = record;
+              if (record.status === "deleted") {
+                await docs.put({ docId, status: "deleted" });
+                const ids = await operations
+                  .index("docId_idx")
+                  .getAllKeys(docId);
+                await Promise.all(ids.map((id) => operations.delete(id)));
+                return;
+              }
+              await docs.put({
+                ...(await getSerializedDoc({ docId })),
+                ...record,
+              });
             },
           },
           async listClocks(arg) {
@@ -89,13 +109,9 @@ export function indexedDBProvider<S extends object, O extends object>(
 
           getSerializedDoc,
           async saveSerializedDoc(payload) {
-            const { docId } = payload;
-            const prior = await deletions.get(
-              IDBKeyRange.bound([docId, ""], [docId, "\uffff"]),
-            );
-            if (prior && "status" in prior && prior.status === "deleted")
-              return;
-            await docs.put({ ...prior, ...payload });
+            const deletion = await getDeletion(payload.docId);
+            if (deletion?.status !== "deleted")
+              await docs.put({ ...payload, ...deletion });
           },
 
           async getOperations({ docId }) {

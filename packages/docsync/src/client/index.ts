@@ -18,6 +18,7 @@ import type {
 import type { ClientEventMap, ClientEventName } from "./utils/events.js";
 import { createClientEventEmitter } from "./utils/events.js";
 import { handleConnect } from "./handlers/connection/connect.js";
+import { enqueueDeletion } from "./handlers/clientInitiated/deleteDoc.js";
 import { handleDisconnect } from "./handlers/connection/disconnect.js";
 import { handleCollaboration } from "./handlers/serverInitiated/collaboration.js";
 import {
@@ -98,6 +99,7 @@ export class DocSyncClient<
   O extends object = object,
 > {
   protected _docBinding: DocBinding<D, S, O>;
+  protected _deleteRequests = new Map<string, Promise<void>>();
   // A failed local purge still blocks loading and sync until it can be retried.
   protected _deletions = new Map<string, Promise<void> | "retry">();
   protected _docsCache = new Map<string, DocCacheEntry<D>>();
@@ -801,6 +803,11 @@ export class DocSyncClient<
       return true;
     }
     return false;
+  }
+
+  /** Resolves after local persistence. Only "deleted" confirms a commit. */
+  deleteDoc(args: { docId: string; condition?: string }) {
+    return enqueueDeletion(this, args);
   }
 
   /** A confirmed deletion permanently discards local edits, including unsent ones. */

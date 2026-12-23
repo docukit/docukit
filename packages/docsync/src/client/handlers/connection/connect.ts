@@ -1,6 +1,7 @@
 import { receiveDeletion } from "../serverInitiated/deleted.js";
 import type { DocSyncClient } from "../../index.js";
 import { dispatchAllDocQueriesConnected } from "../../utils/dispatchDocQueryAction.js";
+import { resumeDeletions } from "../clientInitiated/deleteDoc.js";
 import { handleSync } from "../clientInitiated/sync/sync.js";
 
 export function handleConnect<
@@ -20,6 +21,7 @@ export function handleConnect<
     for (const [docId, purge] of client["_deletions"]) {
       if (purge === "retry") void receiveDeletion(client, docId);
     }
+    void resumeDeletions(client);
     void (async () => {
       // Persist every pending batch first so the syncs below push it. A doc
       // whose sync is already running just gets a rerun; nothing starts twice.

@@ -183,7 +183,10 @@ test("confirmed deletion leaves only the ID and status in docs", async () => {
       serializedDoc: { text: "saved" },
     });
     await ctx.saveOperations({ docId, operations: [{ insert: "offline" }] });
+    await ctx.deletion!.save({ docId, status: "pending", requestId: "r1" });
+    expect(await ctx.deletion!.listPending()).toStrictEqual([docId]);
     await ctx.deletion!.save({ docId, status: "deleted" });
+    expect(await ctx.deletion!.listPending()).toStrictEqual([]);
     expect(await ctx.listClocks!()).toStrictEqual([]);
   });
   const db = await openTestDatabase(userId, `docsync:v4:${userId}`);

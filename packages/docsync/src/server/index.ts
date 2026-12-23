@@ -9,6 +9,7 @@ import type {
   AuthenticatedSocketData,
   ClientConnectEventListener,
   ClientDisconnectEventListener,
+  DeletionActor,
   DocSubscribeEventListener,
   DocUnsubscribeEventListener,
   ServerConfig,
@@ -16,6 +17,7 @@ import type {
   ServerSocket,
   SyncRequestEventListener,
 } from "./types.js";
+import { handleDeleteDoc } from "./handlers/deleteDoc.js";
 import { handleDisconnect } from "./handlers/disconnect.js";
 import { handlePresence } from "./handlers/presence.js";
 import { handleSync } from "./handlers/sync.js";
@@ -203,18 +205,22 @@ export class DocSyncServer<
       handleSync({ server, socket, userId, deviceId, clientId, context });
       handleUnsubscribeDoc({ server, socket, userId, deviceId, clientId });
       handlePresence({ server, socket, userId, clientId, context });
+      handleDeleteDoc({ server, socket, userId, context });
     });
   }
 
   /** A trusted job still goes through the provider's transactional policy. */
-  async deleteDoc({ docId, userId }: { docId: string; userId: string }) {
-    if (typeof docId !== "string" || !docId || !userId)
+  deleteDoc({ docId, userId }: { docId: string; userId: string }) {
+    return this._deleteDoc(docId, { source: "server", userId });
+  }
+
+  protected async _deleteDoc(docId: string, actor: DeletionActor) {
+    if (typeof docId !== "string" || !docId || !actor.userId)
       return "denied" as const;
     const deleted = await this._provider.transaction(
       { mode: "readwrite", docId },
       async (ctx) => {
-        if (!(await ctx.deleteDoc({ docId, source: "server", userId })))
-          return false;
+        if (!(await ctx.deleteDoc({ ...actor, docId }))) return false;
         const marker = await ctx.getSerializedDoc({ docId });
         if (!marker?.deleted) throw new Error("Deletion was not recorded");
         return true;
