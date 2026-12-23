@@ -270,15 +270,15 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <thead><tr><th>Row</th><th>Unit, raw / gzip</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>Yjs 14</th><th>Yjs 13</th></tr></thead>
     <tbody>
       <tr><td>Sent per key, 2,000 letters</td><td>B</td><td>28 / 8.95</td><td class="pc good">28 / 8.8</td><td>37 / 12.85</td><td>30 / 12.35</td></tr>
-      <tr><td>Move a paragraph, sent</td><td>B</td><td>35 / 14.1</td><td class="pc good">59 / 19.5</td><td>317 / 111.8</td><td>559 / 156</td></tr>
+      <tr><td>Move a paragraph, sent</td><td>B</td><td>35 / 14.1</td><td class="pc good">53 / 19.3</td><td>317 / 111.8</td><td>559 / 156</td></tr>
       <tr><td>Stored, 10,000 paragraphs</td><td>KB</td><td>2,558 / 589.5</td><td class="pc good">2,558 / 589.6</td><td>2,643 / 685.4</td><td>5,404 / 1,277</td></tr>
-      <tr><td>Session of 10,000 edits, sent</td><td>KB</td><td>358.8 / 93.1</td><td class="pc good">363.6 / 96.7</td><td>365.7 / 102.1</td><td>839.0 / 264.4</td></tr>
-      <tr><td>Stored after the session</td><td>KB</td><td>360.0 / 136.1</td><td class="pc good">405.4 / 160.1</td><td>674.3 / 224.9</td><td>1,058 / 332.4</td></tr>
+      <tr><td>Session of 10,000 edits, sent</td><td>KB</td><td>358.8 / 93.1</td><td class="pc good">363.1 / 95.7</td><td>365.7 / 102.1</td><td>839.0 / 264.4</td></tr>
+      <tr><td>Stored after the session</td><td>KB</td><td>360.0 / 136.1</td><td class="pc good">405.2 / 159.4</td><td>674.3 / 224.9</td><td>1,058 / 332.4</td></tr>
       <tr><td>March document, stored</td><td>KB</td><td>11.64 / 4.23</td><td class="pc good">11.65 / 4.24</td><td>13.89 / 5.19</td><td>34.94 / 9.33</td></tr>
       <tr><td>March after 25 pastes</td><td>KB</td><td>11.64 / 4.24</td><td class="pc good">34.9 / 5.03</td><td>74.0 / 18.2</td><td>60.3 / 18.6</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Green: <code>crdt()</code> beats both Yjs in raw and gzip. The session is close: 0.4 % smaller than Yjs 14 raw. Without a server a deleted item keeps its place, as in Yjs; each paste-and-replace of the March document leaves about 0.97 KB raw, 0.03 KB gzip (1.8 KB before #254).</p>
+  <p class="note">Green: <code>crdt()</code> beats both Yjs in raw and gzip. The session is close: 0.7 % smaller than Yjs 14 raw. Without a server a deleted item keeps its place, as in Yjs; each paste-and-replace of the March document leaves about 0.97 KB raw, 0.03 KB gzip (1.8 KB before #254).</p>
 </section>
 
 <section>
@@ -287,40 +287,40 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <thead><tr><th>Row</th><th>Unit, raw / gzip</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>Yjs 14</th><th>Yjs 13</th></tr></thead>
     <tbody>
       <tr><td>B4, stored</td><td>KB</td><td>132.5 / 43.2</td><td class="pc good">154.8 / 58.2</td><td>159.9 / 68.8</td><td>159.9 / 68.8</td></tr>
-      <tr><td>B4, bytes per update</td><td>B</td><td>25.89</td><td class="pc good">22.03</td><td>32.12</td><td>29.12</td></tr>
-      <tr><td>B1.3, stored</td><td>B</td><td>6,079 / 3,717</td><td class="pc eq">6,150 / 3,749</td><td>6,044 / 3,710</td><td>6,041 / 3,699</td></tr>
-      <tr><td>B1.6, stored (empty text after 6,000 deletes)</td><td>B</td><td>11 / 31</td><td class="pc bad">81 / 89</td><td>44 / 67</td><td>38 / 59</td></tr>
+      <tr><td>B4, bytes per update</td><td>B</td><td>25.89</td><td class="pc good">21.95</td><td>32.12</td><td>29.12</td></tr>
+      <tr><td>B1.3, stored</td><td>B</td><td>6,079 / 3,717</td><td class="pc eq">6,149 / 3,745</td><td>6,044 / 3,710</td><td>6,041 / 3,699</td></tr>
+      <tr><td>B1.6, stored (empty text after 6,000 deletes)</td><td>B</td><td>11 / 31</td><td class="pc bad">80 / 88</td><td>44 / 67</td><td>38 / 59</td></tr>
     </tbody>
   </table></div>
   <details>
-    <summary>Every Kevin row: <code>crdt()</code> against the best Yjs (31 wins, 17 losses, 15 ties)</summary>
+    <summary>Every Kevin row: <code>crdt()</code> against the best Yjs (34 wins, 15 losses, 14 ties)</summary>
     <div class="scroll"><table>
       <thead><tr><th>Row</th><th>Bytes per update</th><th>Stored raw</th><th>Stored gzip</th><th>Best Yjs (same 3)</th></tr></thead>
       <tbody>
-<tr><td>B1.1</td><td class="pc good">23.31 <span class="sub">−15 %</span></td><td class="pc eq">6,079 <span class="sub">+0.8 %</span></td><td class="pc eq">3,719 <span class="sub">+1.0 %</span></td><td class="sub">27.29 / 6,031 / 3,681</td></tr>
-<tr><td>B1.2</td><td class="pc eq">6,023 <span class="sub">−0.1 %</span></td><td class="pc eq">6,079 <span class="sub">+0.8 %</span></td><td class="pc eq">3,719 <span class="sub">+1.0 %</span></td><td class="sub">6,031 / 6,031 / 3,681</td></tr>
-<tr><td>B1.3</td><td class="pc eq">27.31 <span class="sub">+0.1 %</span></td><td class="pc eq">6,150 <span class="sub">+1.8 %</span></td><td class="pc eq">3,749 <span class="sub">+1.4 %</span></td><td class="sub">27.29 / 6,041 / 3,699</td></tr>
-<tr><td>B1.4</td><td class="pc eq">28.84 <span class="sub">−0.6 %</span></td><td class="pc good">26,259 <span class="sub">−11 %</span></td><td class="pc good">17,943 <span class="sub">−32 %</span></td><td class="sub">29.02 / 29,602 / 26,466</td></tr>
-<tr><td>B1.5</td><td class="pc good">33.21 <span class="sub">−7.4 %</span></td><td class="pc good">84,079 <span class="sub">−3.9 %</span></td><td class="pc good">52,478 <span class="sub">−16 %</span></td><td class="sub">35.87 / 87,493 / 62,746</td></tr>
-<tr><td>B1.6</td><td class="pc eq">3,024 <span class="sub">−0.1 %</span></td><td class="pc bad">81 <span class="sub">+113 %</span></td><td class="pc bad">89 <span class="sub">+51 %</span></td><td class="sub">3,026 / 38 / 59</td></tr>
-<tr><td>B1.7</td><td class="pc bad">35.66 <span class="sub">+16 %</span></td><td class="pc good">25,455 <span class="sub">−23 %</span></td><td class="pc good">17,169 <span class="sub">−29 %</span></td><td class="sub">30.78 / 32,939 / 24,204</td></tr>
-<tr><td>B1.8</td><td class="pc bad">47.79 <span class="sub">+48 %</span></td><td class="pc good">32,107 <span class="sub">−9.9 %</span></td><td class="pc good">24,230 <span class="sub">−18 %</span></td><td class="sub">32.23 / 35,636 / 29,713</td></tr>
-<tr><td>B1.9</td><td class="pc bad">62,947 <span class="sub">+77 %</span></td><td class="pc good">32,107 <span class="sub">−9.9 %</span></td><td class="pc good">24,230 <span class="sub">−18 %</span></td><td class="sub">35,636 / 35,636 / 29,713</td></tr>
-<tr><td>B1.10</td><td class="pc bad">42.79 <span class="sub">+33 %</span></td><td class="pc good">32,165 <span class="sub">−9.8 %</span></td><td class="pc good">24,257 <span class="sub">−18 %</span></td><td class="sub">32.23 / 35,646 / 29,727</td></tr>
-<tr><td>B1.11</td><td class="pc bad">50.22 <span class="sub">+48 %</span></td><td class="pc eq">59,800 <span class="sub">+1.0 %</span></td><td class="pc good">43,208 <span class="sub">−17 %</span></td><td class="sub">33.96 / 59,213 / 51,911</td></tr>
-<tr><td>B2.1</td><td class="pc eq">4,063 <span class="sub">0.0 %</span></td><td class="pc eq">12,245 <span class="sub">+0.8 %</span></td><td class="pc eq">7,444 <span class="sub">+0.8 %</span></td><td class="sub">4,063 / 12,152 / 7,382</td></tr>
-<tr><td>B2.2</td><td class="pc bad">46,415 <span class="sub">+109 %</span></td><td class="pc good">53,351 <span class="sub">−20 %</span></td><td class="pc good">35,664 <span class="sub">−32 %</span></td><td class="sub">22,180 / 66,512 / 52,647</td></tr>
-<tr><td>B2.3</td><td class="pc bad">60,915 <span class="sub">+2.1 %</span></td><td class="pc good">167,660 <span class="sub">−6.4 %</span></td><td class="pc good">105,528 <span class="sub">−17 %</span></td><td class="sub">59,665 / 179,140 / 127,060</td></tr>
-<tr><td>B2.4</td><td class="pc bad">135,077 <span class="sub">+45 %</span></td><td class="pc good">209,899 <span class="sub">−25 %</span></td><td class="pc good">131,499 <span class="sub">−30 %</span></td><td class="sub">93,105 / 279,476 / 186,948</td></tr>
-<tr><td>B3.1</td><td class="pc bad">56.28 <span class="sub">+76 %</span></td><td class="pc good">22,663 <span class="sub">−30 %</span></td><td class="pc good">13,298 <span class="sub">−5.7 %</span></td><td class="sub">31.93 / 32,216 / 14,099</td></tr>
-<tr><td>B3.2</td><td class="pc bad">84.28 <span class="sub">+53 %</span></td><td class="pc good">22,691 <span class="sub">−30 %</span></td><td class="pc good">13,321 <span class="sub">−5.8 %</span></td><td class="sub">55.25 / 32,239 / 14,135</td></tr>
-<tr><td>B3.3</td><td class="pc eq">5,105 <span class="sub">+0.5 %</span></td><td class="pc good">27,282 <span class="sub">−26 %</span></td><td class="pc good">13,336 <span class="sub">−5.7 %</span></td><td class="sub">5,082 / 36,836 / 14,138</td></tr>
-<tr><td>B3.4</td><td class="pc bad">37.28 <span class="sub">+8.8 %</span></td><td class="pc bad">36,743 <span class="sub">+38 %</span></td><td class="pc bad">19,917 <span class="sub">+72 %</span></td><td class="sub">34.25 / 26,586 / 11,608</td></tr>
-<tr><td>B3.5</td><td class="pc good">26.28 <span class="sub">−16 %</span></td><td class="pc bad">28,857 <span class="sub">+19 %</span></td><td class="pc bad">17,005 <span class="sub">+42 %</span></td><td class="sub">31.25 / 24,306 / 11,945</td></tr>
-<tr><td>B4</td><td class="pc good">22.03 <span class="sub">−24 %</span></td><td class="pc good">154,846 <span class="sub">−3.2 %</span></td><td class="pc good">58,197 <span class="sub">−15 %</span></td><td class="sub">29.12 / 159,929 / 68,754</td></tr>
+<tr><td>B1.1</td><td class="pc good">23.31 <span class="sub">−15 %</span></td><td class="pc eq">6,078 <span class="sub">+0.8 %</span></td><td class="pc eq">3,718 <span class="sub">+1.0 %</span></td><td class="sub">27.29 / 6,031 / 3,681</td></tr>
+<tr><td>B1.2</td><td class="pc eq">6,023 <span class="sub">−0.1 %</span></td><td class="pc eq">6,078 <span class="sub">+0.8 %</span></td><td class="pc eq">3,718 <span class="sub">+1.0 %</span></td><td class="sub">6,031 / 6,031 / 3,681</td></tr>
+<tr><td>B1.3</td><td class="pc good">24.31 <span class="sub">−11 %</span></td><td class="pc eq">6,149 <span class="sub">+1.8 %</span></td><td class="pc eq">3,745 <span class="sub">+1.2 %</span></td><td class="sub">27.29 / 6,041 / 3,699</td></tr>
+<tr><td>B1.4</td><td class="pc good">26.02 <span class="sub">−10 %</span></td><td class="pc good">26,258 <span class="sub">−11 %</span></td><td class="pc good">17,940 <span class="sub">−32 %</span></td><td class="sub">29.02 / 29,602 / 26,466</td></tr>
+<tr><td>B1.5</td><td class="pc good">32.26 <span class="sub">−10 %</span></td><td class="pc good">84,078 <span class="sub">−3.9 %</span></td><td class="pc good">52,474 <span class="sub">−16 %</span></td><td class="sub">35.87 / 87,493 / 62,746</td></tr>
+<tr><td>B1.6</td><td class="pc eq">3,024 <span class="sub">−0.1 %</span></td><td class="pc bad">80 <span class="sub">+111 %</span></td><td class="pc bad">88 <span class="sub">+49 %</span></td><td class="sub">3,026 / 38 / 59</td></tr>
+<tr><td>B1.7</td><td class="pc bad">35.02 <span class="sub">+14 %</span></td><td class="pc good">25,454 <span class="sub">−23 %</span></td><td class="pc good">17,166 <span class="sub">−29 %</span></td><td class="sub">30.78 / 32,939 / 24,204</td></tr>
+<tr><td>B1.8</td><td class="pc bad">47.79 <span class="sub">+48 %</span></td><td class="pc good">32,106 <span class="sub">−9.9 %</span></td><td class="pc good">24,230 <span class="sub">−18 %</span></td><td class="sub">32.23 / 35,636 / 29,713</td></tr>
+<tr><td>B1.9</td><td class="pc bad">62,947 <span class="sub">+77 %</span></td><td class="pc good">32,106 <span class="sub">−9.9 %</span></td><td class="pc good">24,230 <span class="sub">−18 %</span></td><td class="sub">35,636 / 35,636 / 29,713</td></tr>
+<tr><td>B1.10</td><td class="pc bad">42.79 <span class="sub">+33 %</span></td><td class="pc good">32,162 <span class="sub">−9.8 %</span></td><td class="pc good">24,254 <span class="sub">−18 %</span></td><td class="sub">32.23 / 35,646 / 29,727</td></tr>
+<tr><td>B1.11</td><td class="pc bad">50.22 <span class="sub">+48 %</span></td><td class="pc eq">59,756 <span class="sub">+0.9 %</span></td><td class="pc good">43,210 <span class="sub">−17 %</span></td><td class="sub">33.96 / 59,213 / 51,911</td></tr>
+<tr><td>B2.1</td><td class="pc eq">4,061 <span class="sub">−0.1 %</span></td><td class="pc eq">12,243 <span class="sub">+0.7 %</span></td><td class="pc eq">7,436 <span class="sub">+0.7 %</span></td><td class="sub">4,063 / 12,152 / 7,382</td></tr>
+<tr><td>B2.2</td><td class="pc bad">36,935 <span class="sub">+67 %</span></td><td class="pc good">53,350 <span class="sub">−20 %</span></td><td class="pc good">35,661 <span class="sub">−32 %</span></td><td class="sub">22,180 / 66,512 / 52,647</td></tr>
+<tr><td>B2.3</td><td class="pc good">57,933 <span class="sub">−2.9 %</span></td><td class="pc good">167,658 <span class="sub">−6.4 %</span></td><td class="pc good">105,525 <span class="sub">−17 %</span></td><td class="sub">59,665 / 179,140 / 127,060</td></tr>
+<tr><td>B2.4</td><td class="pc bad">131,707 <span class="sub">+41 %</span></td><td class="pc good">209,897 <span class="sub">−25 %</span></td><td class="pc good">131,497 <span class="sub">−30 %</span></td><td class="sub">93,105 / 279,476 / 186,948</td></tr>
+<tr><td>B3.1</td><td class="pc bad">56.28 <span class="sub">+76 %</span></td><td class="pc good">18,566 <span class="sub">−42 %</span></td><td class="pc good">10,582 <span class="sub">−25 %</span></td><td class="sub">31.93 / 32,216 / 14,099</td></tr>
+<tr><td>B3.2</td><td class="pc bad">84.28 <span class="sub">+53 %</span></td><td class="pc good">18,594 <span class="sub">−42 %</span></td><td class="pc good">10,610 <span class="sub">−25 %</span></td><td class="sub">55.25 / 32,239 / 14,135</td></tr>
+<tr><td>B3.3</td><td class="pc eq">5,105 <span class="sub">+0.5 %</span></td><td class="pc good">23,185 <span class="sub">−37 %</span></td><td class="pc good">10,608 <span class="sub">−25 %</span></td><td class="sub">5,082 / 36,836 / 14,138</td></tr>
+<tr><td>B3.4</td><td class="pc bad">37.28 <span class="sub">+8.8 %</span></td><td class="pc bad">32,646 <span class="sub">+23 %</span></td><td class="pc bad">17,520 <span class="sub">+51 %</span></td><td class="sub">34.25 / 26,586 / 11,608</td></tr>
+<tr><td>B3.5</td><td class="pc good">26.28 <span class="sub">−16 %</span></td><td class="pc eq">24,763 <span class="sub">+1.9 %</span></td><td class="pc bad">14,822 <span class="sub">+24 %</span></td><td class="sub">31.25 / 24,306 / 11,945</td></tr>
+<tr><td>B4</td><td class="pc good">21.95 <span class="sub">−25 %</span></td><td class="pc good">154,845 <span class="sub">−3.2 %</span></td><td class="pc good">58,197 <span class="sub">−15 %</span></td><td class="sub">29.12 / 159,929 / 68,754</td></tr>
       </tbody>
     </table></div>
-    <p class="note">±2 % is a tie. Yjs as saved in the repo for CI. Most losses are bytes per update in tree rows, which <code>ordered()</code> also loses: each <code>crdt()</code> batch carries its stamp. B3.4 and B3.5 lose in stored size: many clients, each with a session of 9 random characters.</p>
+    <p class="note">±2 % is a tie. Yjs as saved in the repo for CI. Most losses (10 of 15) are bytes per update, as in <code>ordered()</code>: each <code>crdt()</code> batch carries its stamp. B3.4 loses in stored size, and B3.5 in gzip: many clients, each with a session of 9 random characters.</p>
   </details>
 </section>
 
