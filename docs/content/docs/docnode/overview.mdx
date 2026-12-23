@@ -190,9 +190,9 @@ Node ids must be the compact ones (the default ids are; a custom
 A document stored with `ordered()` does not load in `crdt()`: pick the mode
 before you store documents.
 
-A change that names a node or a letter that has not arrived yet waits, and
-applies when it arrives: until then it fires no `onChange`, and `toJSON` keeps
-it.
+A change waits for the earlier changes of the same copy, and for the nodes and
+letters that it names, and applies when they arrive: until then it fires no
+`onChange`, and `toJSON` keeps it.
 
 Known limits: text typed inside a range that someone else deletes at the same
 time is lost.

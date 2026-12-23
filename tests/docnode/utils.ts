@@ -841,13 +841,13 @@ export function checkUndoManager(
           break;
         }
         case 9: {
-          // MOVE LETTERS, OF CRDT()
+          // MOVE NODES OR LETTERS, OF CRDT()
           const [, links, stamp] = op;
           if (stamp !== "") expect(stamp).toMatch(DOCNODE_ID());
           for (const link of links)
             for (const id of [
-              link.text[0],
-              link.letter,
+              link.to[0],
+              link.item,
               link.parent,
               link.slot,
               link.real ?? 0,

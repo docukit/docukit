@@ -266,6 +266,12 @@ export function valueOf(parts: Parts, node: DocNode, key: string) {
   return typeof value === "string" ? value : "";
 }
 
+/** Sets the string of a text of a node that is not in the document. */
+function writeLoose(node: DocNode, key: string, value: string) {
+  node.doc["_crdt"]?.beforeLoose(node);
+  node["_values"]()[key] = value;
+}
+
 /**
  * Replaces `length` letters from `index` with `text` in the text of a node
  * that is not in the document. It stays a string: its letters take their ids
@@ -282,17 +288,20 @@ function editLoose(
   withTransaction(node.doc, () => {
     const value = valueOf(parts, node, key);
     checkRange(parts, value, index, length, "delete");
-    node["_values"]()[key] =
-      value.slice(0, index) + text + value.slice(index + length);
+    writeLoose(
+      node,
+      key,
+      value.slice(0, index) + text + value.slice(index + length),
+    );
   });
 }
 
 /**
- * Replaces the text with `next` (see `TextMethods.set`). Ported from the
- * closed #113 (`defineText.ts`, `_replaceDiff`).
+ * The smallest change that makes `current` the text `next`, without their
+ * common prefix and suffix. Ported from the closed #113 (`defineText.ts`,
+ * `_replaceDiff`).
  */
-export function replace(parts: Parts, state: TextLike, next: string) {
-  const current = parts.textOf(state);
+function spliceOf(current: string, next: string): Splice {
   const max = Math.min(current.length, next.length);
   let prefix = 0;
   while (prefix < max && current.charCodeAt(prefix) === next.charCodeAt(prefix))
@@ -307,17 +316,40 @@ export function replace(parts: Parts, state: TextLike, next: string) {
     suffix++;
   if (suffix > 0 && isLowSurrogate(next.charCodeAt(next.length - suffix)))
     suffix--;
-  const removed = current.length - prefix - suffix;
-  const inserted = next.slice(prefix, next.length - suffix);
-  // Inserting first keeps the new letters after the one at `prefix - 1`,
+  return [
+    prefix,
+    current.slice(prefix, current.length - suffix),
+    next.slice(prefix, next.length - suffix),
+  ];
+}
+
+/** Replaces the text with `next` (see `TextMethods.set`). */
+export function replace(parts: Parts, state: TextLike, next: string) {
+  const [index, removed, inserted] = spliceOf(parts.textOf(state), next);
+  // Inserting first keeps the new letters after the one at `index - 1`,
   // even when the deleted ones start right there.
-  parts.insert(state, prefix, inserted);
-  if (removed > 0) parts.delete(state, prefix + inserted.length, removed);
+  parts.insert(state, index, inserted);
+  if (removed !== "")
+    parts.delete(state, index + inserted.length, removed.length);
+}
+
+/** The text at the start of a transaction, which made `splices` of it `text`. */
+export function textBefore(text: string, splices: readonly Splice[]) {
+  for (let i = splices.length - 1; i >= 0; i--) {
+    const [index, deleted, inserted] = splices[i]!;
+    text = text.slice(0, index) + deleted + text.slice(index + inserted.length);
+  }
+  return text;
 }
 
 /** The changes of the node's key in this transaction. */
-const splicesOf = (node: DocNode, key: string): readonly Splice[] =>
-  node.doc["_textChanges"]?.get(node)?.get(key) ?? [];
+function splicesOf(parts: Parts, node: DocNode, key: string) {
+  const { doc } = node;
+  const before = doc["_crdt"]?.textBefore(node, key);
+  return before === undefined
+    ? (doc["_textChanges"]?.get(node)?.get(key) ?? [])
+    : [spliceOf(before, valueOf(parts, node, key))];
+}
 
 /**
  * What `node.state[key]` gives for a `text()` key. Exported as a type: it
@@ -347,13 +379,7 @@ export class TextMethods {
     const node = this._node;
     updatedId(node);
     const current = valueOf(this._parts, node, this._key);
-    let prev = current;
-    const splices = splicesOf(node, this._key);
-    for (let i = splices.length - 1; i >= 0; i--) {
-      const [index, deleted, inserted] = splices[i]!;
-      prev =
-        prev.slice(0, index) + deleted + prev.slice(index + inserted.length);
-    }
+    const prev = textBefore(current, splicesOf(this._parts, node, this._key));
     return [prev !== current, prev];
   };
 
@@ -369,7 +395,7 @@ export class TextMethods {
       if (!isAttached(node)) {
         const current = valueOf(parts, node, key);
         const next = typeof value === "function" ? value(current) : value;
-        if (next !== current) node["_values"]()[key] = next;
+        if (next !== current) writeLoose(node, key, next);
         return;
       }
       const state = parts.stateOf(node, key);
@@ -470,7 +496,7 @@ export class TextMethods {
 
   /** The change of this transaction (local, remote or undo), as a delta. */
   readonly changes = (): TextDelta =>
-    deltaOf(this._parts, splicesOf(this._node, this._key));
+    deltaOf(this._parts, splicesOf(this._parts, this._node, this._key));
 
   /** The length of the text. */
   get length() {

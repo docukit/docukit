@@ -42,6 +42,10 @@ export function defineNode(nodeDefinition: {
   return { state: {}, ...nodeDefinition };
 }
 
+/** Whether `node` is among the children of `parent`, which it names. */
+export const isListed = (node: DocNode, parent: DocNode) =>
+  (node.prev ? node.prev.next : parent.first) === node;
+
 export function detachRange(startNode: DocNode, endNode: DocNode) {
   const oldPrev = startNode.prev;
   const oldNext = endNode.next;
@@ -83,7 +87,11 @@ export function isObjectEmpty(obj: object) {
 /** The id of `node`, which `getPrev` needs to be in `diff.updated`. */
 export function updatedId(node: DocNode) {
   const id = node["_id"];
-  if (id === undefined || !node.doc["_diff"].updated.has(id))
+  if (
+    id === undefined ||
+    !node["_isAttached"]() ||
+    !node.doc["_diff"].updated.has(id)
+  )
     throw new Error(
       "getPrev cannot be used on nodes that are not attached or that have been inserted in the current transaction. Usually, you will want to use getPrev with nodes from diff.updated.",
     );

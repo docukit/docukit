@@ -2,6 +2,7 @@ import { Doc, type Diff } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { getPrevError } from "../utils.js";
 import {
+  applyDelta,
   first,
   inMode,
   modes,
@@ -9,21 +10,6 @@ import {
   Paragraph,
   paragraph,
 } from "./utils.js";
-
-/** `text` with `delta` applied, as an editor would apply it. */
-function applyDelta(
-  text: string,
-  delta: ({ retain: number } | { insert: string } | { delete: number })[],
-) {
-  let out = "";
-  let at = 0;
-  for (const op of delta) {
-    if ("retain" in op) out += text.slice(at, (at += op.retain));
-    else if ("insert" in op) out += op.insert;
-    else at += op.delete;
-  }
-  return out + text.slice(at);
-}
 
 describe.each(modes)("text events in %s", (_, isCrdt) => {
   const { config, docWithParagraph } = inMode(isCrdt);

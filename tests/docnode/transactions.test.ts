@@ -23,6 +23,9 @@ import {
   assertError,
 } from "./utils.js";
 
+// Node runs these tests with --expose-gc.
+declare const gc: () => void;
+
 describe("update", () => {
   // TODO: test normalize event too.
   test("Updates that do not mutate the document should not trigger listeners", () => {
@@ -275,6 +278,28 @@ describe("undoManager", () => {
 
     undoManager.undo();
     assertDoc(doc, ["1"]);
+  });
+
+  test("does not keep the metadata of a step that is gone", async () => {
+    const doc = createTextDocWithUndo(2);
+    const { undoManager } = doc;
+    const undoneStep = () => {
+      const selection = {};
+      const stop = undoManager.onPush(({ meta }) =>
+        meta.set("selection", selection),
+      );
+      doc.root.append(...text(doc, "1"));
+      doc.forceCommit();
+      stop();
+      undoManager.undo();
+      const history = undoManager.exportHistory();
+      undoManager.importHistory({ ...history, undoStack: [], redoStack: [] });
+      return new WeakRef(selection);
+    };
+    const selection = undoneStep();
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    gc();
+    expect(selection.deref()).toBeUndefined();
   });
 
   test("mergeInterval merges updates separated by a short gap", () => {

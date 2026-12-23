@@ -1,6 +1,6 @@
 import { type Doc, type DocNode } from "./main.js";
 import type { DocOperation, Operations } from "./operations.js";
-import type { JsonNodeLinks, StoredLinks } from "./modes/crdt/types.js";
+import type { JsonNodeLinks, StoredSeqs } from "./modes/crdt/types.js";
 import type { Mode } from "./modes/mode.js";
 
 // For convention, we are not goint to uppercase all letters in Json (JSON),
@@ -173,9 +173,10 @@ export type TextEngine = {
   attach(node: DocNode, keys: string[], ordered: DocOperation[]): void;
   /**
    * The node is deleted: its texts leave the document, and with `inverse`,
-   * the inserts that put their letters back after the node.
+   * the inserts that put their letters back after the node. Only `ordered()`
+   * calls it.
    */
-  detach(node: DocNode, keys: string[], inverse?: DocOperation[]): void;
+  detach?(node: DocNode, keys: string[], inverse?: DocOperation[]): void;
   /** Where the letter `id` is (see `Doc.getLetterById`). */
   letter(
     doc: Doc,
@@ -196,10 +197,8 @@ export type TextEngine = {
      * an empty text can keep the marks of its deleted letters.
      */
     keeps?(value: unknown): boolean;
-    /** In `crdt()`, writes the runs of the texts of deleted nodes. */
-    hidden?(doc: Doc): void;
-    /** In `crdt()`, the links that the runs do not say (see `StoredLinks`). */
-    links?(): StoredLinks | undefined;
+    /** In `crdt()`, writes the sequences that are not texts of the tree. */
+    links?(doc: Doc): StoredSeqs;
   };
   /**
    * Reads the `letters` column of a stored document, one text at a time.
@@ -208,7 +207,7 @@ export type TextEngine = {
   lettersReader(
     column: unknown,
     sessions: number[],
-    links?: unknown,
+    stored?: JsonNodeLinks,
   ): {
     /** The text of the node's key, `text` with the ids of its runs. */
     read(node: DocNode, key: string, text: string): unknown;
@@ -253,7 +252,6 @@ export type JsonDoc =
       ints?: string,
       custom?: string[],
       letters?: string,
-      links?: StoredLinks | 0,
       nodeLinks?: JsonNodeLinks,
     ];
 

@@ -1,4 +1,4 @@
-import { Doc, crdt } from "@docukit/docnode";
+import { Doc, type DocNode, crdt } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { checkUndoManager, reloaded } from "../utils.js";
 import {
@@ -6,12 +6,14 @@ import {
   abortedAndClean,
   batchOf,
   byText,
+  checkingEvents,
   config,
   enter,
   exchange,
   first,
   inMode,
   inEveryOrder,
+  loading,
   modes,
   namesOf,
   orderedServer,
@@ -24,7 +26,7 @@ import {
 
 // A deleted node comes back with its id: with an undo or a redo, or when the
 // app inserts it again. In `crdt()`, each time is a new life of the node, and
-// the greatest life wins (see "Nodes" in `modes/crdt/nodes.ts`).
+// the greatest life wins (see `Run` in `modes/crdt/seq.ts`).
 //
 // Here a document is written as its nodes, by the text that each one had at
 // the start: `box(a b=bx) c*` is a box with "a" and "b", whose text is "bx"
@@ -258,7 +260,7 @@ test("crdt(), the undo of a value that someone else set back sends nothing", () 
 });
 
 describe("crdt(), the undo of a move", () => {
-  test("puts the first node at the start again, without its other half", () => {
+  test("puts the first node at the start again, with its other half", () => {
     const { replica, edit } = orderedServer((doc) => {
       for (const text of ["ab", "c"]) paragraph(doc, text);
     }, true);
@@ -269,9 +271,9 @@ describe("crdt(), the undo of a move", () => {
     // The other half hangs right after the first one: it goes with it.
     expect(texts(a)).toStrictEqual(["c", "a", "b"]);
     exchange([b, edit(a, () => undo(a))]);
-    // The undo moves only the node that A moved: the rest stays.
-    expect(texts(a)).toStrictEqual(["a", "c", "b"]);
-    expect(texts(b)).toStrictEqual(["a", "c", "b"]);
+    // The undo is a move back: it goes with it too, as letters do.
+    expect(texts(a)).toStrictEqual(["a", "b", "c"]);
+    expect(texts(b)).toStrictEqual(["a", "b", "c"]);
   });
 });
 
@@ -386,6 +388,27 @@ describe("crdt(), a node that the app inserts again", () => {
     expect(namesOf(a, server)).toBe("box(a b)");
   });
 
+  test.each(["edit", "state"])(
+    "after others deleted it, by their %s, has its text",
+    (by) => {
+      const { replica, edit } = orderedServer(
+        (doc) => paragraph(doc, "Book"),
+        true,
+      );
+      const [a, b] = [replica(), checkingEvents(replica())];
+      const node = first(b);
+      const deleted: DocNode[] = [];
+      b.onChange(({ diff }) => deleted.push(...diff.deleted.values()));
+      const byA = edit(a, (doc) => first(doc).delete());
+      exchange([b, by === "edit" ? byA : loading(a).sent]);
+      expect(deleted).toStrictEqual([node]);
+      expect(node.state.body.get()).toBe("Book");
+      exchange([a, edit(b, (doc) => doc.root.append(node))]);
+      expect(texts(a)).toStrictEqual(["Book"]);
+      expect(a.toJSON()).toStrictEqual(b.toJSON());
+    },
+  );
+
   test("is new if the edit that made it aborted", () => {
     const doc = textDoc({}, true);
     const node = paragraph(doc, "a");
@@ -494,75 +517,93 @@ describe("crdt(), the batches of a node that comes back", () => {
     const rowsOf = (edit: () => void) => batchOf(doc, edit).slice(1);
     // A negative number is an id: how many before the one of the batch.
     expect(rowsOf(bold(true))).toStrictEqual([[3, -2, "bold", 1]]);
-    expect(rowsOf(remove)).toStrictEqual([
-      [1, -3],
-      [5, -2],
-    ]);
+    // The node and its letter follow each other: one delete.
+    expect(rowsOf(remove)).toStrictEqual([8, 1, 2]);
     // It gives life 1 to the node, with its value, and to its letter.
     expect(rowsOf(() => undo(doc))).toStrictEqual([
-      [0, 1, [[-4, "p"]]],
-      "-3+1>|f",
-      [3, -4, "bold", 1],
+      [7, 1, [[-3, "p"]]],
+      "-2+1>|f",
+      [3, -3, "bold", 1],
     ]);
     expect(rowsOf(bold(false))).toStrictEqual([
-      [3, -5, 1],
-      [3, -5, "bold", 0],
+      [3, -4, 1],
+      [3, -4, "bold", 0],
     ]);
-    expect(rowsOf(remove)).toStrictEqual([
-      [1, -6, 0, 1],
-      [5, -5, 0, 1],
-    ]);
+    expect(rowsOf(remove)).toStrictEqual([8, 1, 2, 1]);
   });
 
-  test("of an id that is not of a node do nothing", () => {
+  test("do not wait once it is deleted again, in any order", () => {
+    const { server, replica, edit } = orderedServer(
+      (doc) => paragraph(doc),
+      true,
+    );
+    const a = replica({ undoManager });
+    const remove = (doc: Doc) => first(doc).delete();
+    const batches = [
+      ...edit(a, remove),
+      ...edit(a, (doc) => doc.undoManager.undo()),
+      // Its title waits for the undo, and the new paragraph with it.
+      ...edit(a, (doc) => {
+        first(doc).state.title.set("X");
+        paragraph(doc, "survives");
+      }),
+      ...edit(a, remove),
+    ];
+    expect(texts(a)).toStrictEqual(["survives"]);
+    expect(inEveryOrder(server, batches)).toStrictEqual([a.toJSON()]);
+  });
+
+  test("of an id that is not of a node throw and change nothing", () => {
     const doc = textDoc({}, true);
     paragraph(doc, "a");
     doc.forceCommit();
     const letter = first(doc).state.body.idAt(0);
-    const nodes = () => doc.toJSON()[1];
-    const before = nodes();
-    doc.applyOperations(["zz.9", 0, 1, [[letter, "p"]]]);
-    doc.applyOperations(["zz.A", 0, 1, [[doc.root.id, "p"]]]);
-    expect(nodes()).toStrictEqual(before);
+    const before = doc.toJSON();
+    for (const id of [letter, doc.root.id])
+      expect(() => doc.applyOperations(["zz.9,", 7, 1, [[id, "p"]]])).toThrow(
+        `'${id}' is not a node`,
+      );
+    expect(doc.toJSON()).toStrictEqual(before);
   });
 });
 
 describe("crdt(), a move of a node next to a letter, which no one writes", () => {
-  test.each<[string, (letter: string) => (string | 0)[]]>([
-    ["after", (letter) => [letter]],
-    ["before", (letter) => [0, letter]],
-  ])(
-    "%s it takes out the node and what hangs from it, until it moves",
-    (_, placeAt) => {
-      const { server, replica } = orderedServer(boxAndC, true);
-      const [a, b] = [replica(), replica()];
-      const box = a.root.first!.id;
-      const place = placeAt(byText(a, "c").state.body.idAt(0));
-      for (const doc of [a, b])
-        doc.applyOperations(["z.z0", 4, box, 0, ...place]);
-      // "c" was made after the box, so it hangs from it.
-      expect(namesOf(a, server)).toBe("");
-      const loaded = reloaded(a);
-      for (const doc of [a, b, loaded]) {
-        doc.applyOperations(["z.z1", 4, box]);
-        expect(namesOf(doc, server)).toBe("box(a b) c");
-        expect(doc.toJSON()).toStrictEqual(a.toJSON());
-      }
-    },
-  );
+  // A node and a letter are never in the same sequence.
+  test.each([
+    ["after", 0],
+    ["before", 1],
+  ])("%s it throws, and the node can still move", (_, flags) => {
+    const { server, replica } = orderedServer(boxAndC, true);
+    const [a, b] = [replica(), replica()];
+    const box = a.root.first!.id;
+    const letter = byText(a, "c").state.body.idAt(0);
+    for (const doc of [a, b])
+      expect(() =>
+        doc.applyOperations(["z.z0,", 9, box, letter, 0, flags]),
+      ).toThrow(`'${letter}' is not a node`);
+    expect(namesOf(a, server)).toBe("box(a b) c");
+    const loaded = reloaded(a);
+    for (const doc of [a, b, loaded]) {
+      doc.applyOperations(["z.z1,", 9, box]);
+      expect(namesOf(doc, server)).toBe("box(a b) c");
+      expect(doc.toJSON()).toStrictEqual(a.toJSON());
+    }
+  });
 
-  test("takes out a node cut from a circle of boxes", () => {
+  test("leaves a node cut from a circle of boxes", () => {
     const { server, replica } = orderedServer(boxAndC, true);
     const doc = replica();
     const [box, c] = [doc.root.first!.id, byText(doc, "c").id];
     const letter = byText(doc, "a").state.body.idAt(0);
     // "c" and the box go in each other: the cut, at "c", puts it in the root.
-    doc.applyOperations(["z.z0", 4, box, c]);
-    doc.applyOperations(["z.z1", 4, c, box]);
+    doc.applyOperations(["z.z0,", 9, box, 0, c]);
+    doc.applyOperations(["z.z1", 9, c, 0, box]);
     expect(namesOf(doc, server)).toBe("c(box(a b))");
-    doc.applyOperations(["z.z2", 4, c, 0, letter]);
-    expect(namesOf(doc, server)).toBe("");
-    doc.applyOperations(["z.z3", 4, c]);
+    expect(() => doc.applyOperations(["z.z2", 9, c, letter])).toThrow(
+      `'${letter}' is not a node`,
+    );
+    expect(namesOf(doc, server)).toBe("c(box(a b))");
+    doc.applyOperations(["z.z3,0", 9, c]);
     expect(namesOf(doc, server)).toBe("c(box(a b))");
   });
 });

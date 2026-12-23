@@ -1,18 +1,15 @@
-import type {
-  DeleteNodes,
-  InsertNodes,
-  MoveNodes,
-  Operations,
-  StatePatch,
-  TextRef,
-} from "../../operations.js";
-import type { Json } from "../../types.js";
+import type { InsertNodes, Operations, StatePatch } from "../../operations.js";
+import type { Json, JsonDoc } from "../../types.js";
 
-// The rows of letters of `crdt()` (see `text.ts`), as a document records
-// them. They have numbers of their own (7, 8 and 9), not the 4, 5 and 6 of
-// `ordered()`: both kinds of rows are in the same lists of the document, and
-// the number tells them apart. They travel as rows 4, 5 and 6 (see
-// `wire.ts`). The rows of nodes are the same in both modes.
+// The rows of `crdt()`, as a document records them. The inserts of nodes and
+// of letters are apart, as what they carry is (types and values, or a
+// string). A delete and a move are the same for both: they name items by
+// their ids. Their numbers (7, 8 and 9) are not ones of `ordered()`: the rows
+// of both modes are in the same lists of the document. `wire.ts` has how they
+// travel.
+
+/** A sequence: the text of a node's key, or its children without a key. */
+export type SeqRef = readonly [node: string | 0, key?: string | undefined];
 
 /**
  * An insert of `text`, whose letters take the clocks from `start` on, in their
@@ -25,15 +22,16 @@ export type CrdtInsertLetters = [
   start: string,
   text: string,
   life: number,
-  place: TextRef | string | 0,
+  place: SeqRef | string | 0,
   isBefore: boolean,
 ];
 
 /**
- * A delete of the letters from `start` to `end` (`0` is `start` alone), which
- * were in their life `life`: one that came back after is not deleted.
+ * A delete of the items from `start` to `end` (`0` is `start` alone), nodes
+ * and letters, which were in their life `life`: one that came back after is
+ * not deleted.
  */
-export type CrdtDeleteLetters = [
+export type CrdtDelete = [
   operation: 8,
   start: string,
   end: string | 0,
@@ -41,17 +39,17 @@ export type CrdtDeleteLetters = [
 ];
 
 /**
- * Where a move hangs the letter `letter`, and what hangs from it, from (see
- * "Links" in `text.ts`): after the letter `parent`, or before it
- * (`before`), or at the start of `text` if it is `0`. `slot` says where among
- * the ones there, `0` as the newest, or at the end (`low`). A repair has in
- * `real` the last move of the letter that its author had seen, `0` if none.
- * The link names `length` letters from `letter`, of one session with
- * consecutive clocks: each one after the one before it, as they were.
+ * Where a move hangs the item `item`, and what hangs from it, from (see
+ * "Links" in `seq.ts`): after the item `parent`, or before it (`before`), or
+ * at the start of `to` if it is `0`. `slot` says where among the ones there,
+ * `0` as the newest, or at the end (`low`). A repair has in `real` the last
+ * move of the item that its author had seen, `0` if none. The link names
+ * `length` items from `item`, of one session with consecutive clocks: each
+ * one after the one before it, as they were.
  */
-export type LetterLink = {
-  text: TextRef;
-  letter: string;
+export type ItemLink = {
+  to: SeqRef;
+  item: string;
   length: number;
   parent: string | 0;
   before: boolean;
@@ -61,19 +59,15 @@ export type LetterLink = {
 };
 
 /**
- * A move of letters: new links for some, each with the next clock from
- * `stamp` on, which says which of two moves is newer. It is "" in an inverse,
- * which takes it when it is applied.
+ * A move of items: new links for some, each with the next clock from `stamp`
+ * on, which says which of two moves is newer. It is "" in an inverse, which
+ * takes it when it is applied.
  */
-export type CrdtMoveLetters = [
-  operation: 9,
-  links: LetterLink[],
-  stamp: string,
-];
+export type CrdtMove = [operation: 9, links: ItemLink[], stamp: string];
 
 /**
- * The lives that the values of a batch were set in (see `nodes.ts`), of
- * its nodes that are not in life 0: a value does nothing in a later one.
+ * The lives that the values of a batch were set in, of its nodes that are not
+ * in life 0: a value does nothing in a later one.
  */
 export type CrdtValueLives = [
   operation: 3,
@@ -83,75 +77,76 @@ export type CrdtValueLives = [
 /** A row that only `crdt()` has. */
 export type CrdtLetterRow =
   | CrdtInsertLetters
-  | CrdtDeleteLetters
-  | CrdtMoveLetters
+  | CrdtDelete
+  | CrdtMove
   | CrdtValueLives;
 
-/** An operation of `crdt()`, as the document records it. */
-export type CrdtOperation =
-  | InsertNodes
-  | DeleteNodes
-  | MoveNodes
-  | CrdtLetterRow;
+/**
+ * An operation of `crdt()`, as the document records it. An insert of nodes
+ * goes after `prev`, or without it at the start of `parent`.
+ */
+export type CrdtOperation = InsertNodes | CrdtLetterRow;
 
 /** The operations of a transaction of `crdt()` (see `DraftOperations`). */
 export type CrdtDraft = readonly [CrdtOperation[], StatePatch];
 
-/** The rows of `crdt()` that `ordered()` does not have (see `wire.ts`). */
-export type CrdtRow = readonly [op: 0 | 1 | 3 | 4 | 5 | 6, ...items: Json[]];
+/** The rows of `crdt()` as they travel (see `wire.ts`). */
+export type CrdtRow = readonly [op: 3 | 7 | 8 | 9 | 10, ...items: Json[]];
+
+/** A stored document with nodes, letters or batches. */
+export type LongJson = Exclude<JsonDoc, { length: 2 }>;
 
 /**
- * What the letters of the texts hang from (see "Links" in `text.ts`),
- * where the order of the letters does not say it, as rows of numbers (see
- * `stored.ts`), the parts at the end that are empty left out:
- *
- * - `links`: a row for each run that needs it (see `LINK_COLUMNS`).
- * - `texts`: the texts of the links that go to another one if they are cut.
- * - `lives`: the runs that came back: how many runs after the row before, and
- *   their life.
- * - `hidden`, `keys` and `hiddenTexts`: the texts of deleted nodes that are
- *   kept (see `hiddenIn` in `hidden.ts`), in the order of their node ids,
- *   then keys. A row is the node's id, its clock from the row before, and 2
- *   times the index of its key in `keys`, plus 1 if its text is not empty: the
- *   next one of `hiddenTexts`.
- */
-export type StoredLinks = [
-  links: string,
-  texts?: TextRef[],
-  lives?: string,
-  hidden?: string,
-  keys?: string[],
-  hiddenTexts?: string[],
-];
-
-/**
- * What the tree of a stored document does not say (see `nodes.ts`), as rows
+ * What a stored document of `crdt()` has besides its nodes and letters, as rows
  * of numbers (see `stored.ts`), the parts at the end that are empty left out:
  *
- * - `covered`: the clocks of the batches applied, by session, three numbers
- *   for each range: the index of its session in `sessions`, from the one of
- *   the range before, its start from the end of the one before of that
- *   session, and its length. Before them, a 0 (see `writeLinks`).
- * - `links`: the links of its nodes that are not the default one (right
- *   after the node before, since its insert), of its deleted nodes and of
- *   its ghosts, in the order of their ids. A row is the node's id (its clock
- *   from the row before), a code (see `nodes.ts`), the place of its move in
- *   its edit (0 if it did not move), its anchor (from the node's clock; none
- *   for the start), its box (from the box before; none for the root) and the
- *   stamp of its move (from the node's clock).
- * - `ghosts`: the type and values of each ghost, in the order of its rows.
- * - `stamps` and `keys`: the stamps of values set after their node's insert:
- *   the node's id (from the row before; none for the root), the index of the
- *   key in `keys`, and the stamp (from the node's clock). And the lives of the
- *   nodes that came back (see `nodes.ts`): the same, with minus the life as
- *   the index, and the stamp of what gave it (none if the node is deleted).
+ * - `covered`: up to where the batches of each session were applied, two
+ *   numbers: the index of the session in `sessions`, from the one after the
+ *   session before, and the clock after the last one.
+ * - `links`: a row for each run whose place does not say what it hangs from.
+ * - `marks`: the deleted nodes in the boxes of the tree: how many runs after
+ *   the mark before, and its session, clock and length.
+ * - `stamps`: the stamps of values set after their node's insert: the node's
+ *   id (none for the root), the index of the key in `keys` (-1 for what gave
+ *   the node its life), and the stamp.
+ * - `lives`: the runs that came back: how many runs after the row before, and
+ *   their life.
+ * - `hidden`: the sequences of the nodes that are out of the tree: the node's
+ *   id, and 2 times the index of the key in `keys`, plus 1 if its text, the
+ *   next one of `texts`, is not empty; or minus how many runs its children are.
+ * - `runs`: their runs, as the ones of the `letters` column.
+ * - `refs`: the sequences of the links that go to another one if they are cut.
+ * - `ghosts`: the type and values of each node in `hidden`.
  * - `pending`: the batches that wait.
+ * - `held`: the values that the type of their node does not have (see
+ *   `setValueStamp` in `tree.ts`): the index of their keys in `stamps` is
+ *   -2 minus it.
  */
 export type JsonNodeLinks = [
   covered: string,
   links?: string,
-  ghosts?: [type: string, state: Record<string, Json>][],
+  marks?: string,
   stamps?: string,
   keys?: string[],
+  lives?: string,
+  hidden?: string,
+  runs?: string,
+  texts?: string[],
+  refs?: SeqRef[],
+  ghosts?: [type: string, state: Record<string, Json>][],
   pending?: Operations[],
+  held?: Json[],
 ];
+
+/** The parts of `JsonNodeLinks` that say the sequences. */
+export type StoredSeqs = {
+  marks: string;
+  links: string;
+  lives: string;
+  hidden: string;
+  runs: string;
+  keys: string[];
+  hiddenTexts: string[];
+  refs: SeqRef[];
+  ghosts: [type: string, state: Record<string, Json>][];
+};

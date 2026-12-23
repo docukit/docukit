@@ -5,8 +5,10 @@
 // Every edit adds facts with a unique key to a set that only grows, so
 // repeats and order cannot matter. The document is a fixed function of that
 // set: the newest link wins, the newest life wins, a cycle is cut at its
-// newest link. Nodes and letters die and come back by the same rule: a
-// delete names the life it ends, an undo gives the next one.
+// newest link. Nodes and letters are items of the same kind of sequence: the
+// letters of a text node, or the nodes of a box. They move by the same rule,
+// and die and come back by the same one: a delete names the life it ends, an
+// undo gives the next one.
 //
 // Only the 7 operations exist: insert, delete and move nodes, set a state
 // value, insert, delete and move letters. Paragraphs live in the root, text
@@ -28,20 +30,18 @@ const rk = (r: Ref) => `${r.peer}:${r.n}`;
 type Link = {
   t: "link";
   op: Ref;
-  tree: "N" | "L";
   child: string;
   anchor: string;
   before: boolean;
   box: string;
   st: St;
-  // Letters only, as DocNode keeps them (see `text.ts`):
-  /** Where an insert put the letter: any move is newer. */
+  /** Where an insert put the item: any move is newer. */
   ins?: true;
-  /** The link of a move: its place among the letters that hang from the same one. Without it the letter is as typed. */
+  /** The link of a move: its place among the items that hang from the same one. Without it the item is as typed. */
   slot?: Slot;
   low?: boolean;
 };
-/** A letter: `c` is its clock, `p` its person. */
+/** A letter, or a node without `ch`: `c` is its clock, `p` its person. */
 type Char = {
   t: "char";
   op: Ref;
@@ -53,14 +53,13 @@ type Char = {
 /** A delete names the life it ends, an undo gives the next one. */
 type Life = {
   t: "life";
-  tree: "N" | "L";
   op: Ref;
   id: string;
   life: number;
   alive: boolean;
   st: St;
 };
-/** A letter's place among those that hang from the same one: (clock, person). */
+/** An item's place among those that hang from the same one: (clock, person). */
 type Slot = readonly [number, number];
 type State = {
   t: "state";
@@ -84,7 +83,7 @@ const fkey = (f: Fact) => {
 type UndoEntry =
   | { kind: "del"; op: string; id: string; snapshot: Snapshot }
   | { kind: "delL"; op: string; ids: string[] }
-  | { kind: "move"; op: string; id: string; left: string };
+  | { kind: "move"; op: string; rows: Row[] };
 /** The text nodes of a deleted paragraph: their letters that were seen. */
 type Snapshot = { node: string; bold: boolean; letters: string[] }[];
 /** What an edit did to letters and nodes, for the loss check (see `lossesOf`). */
@@ -101,10 +100,9 @@ type Notes = {
 };
 type Meta = { undo?: UndoEntry; undoes?: string; notes: Notes };
 
-/** Whether an edit only deletes letters: it takes no clock. */
-const isOnlyLetterDeletes = (facts: readonly Fact[]) =>
-  facts.length > 0 &&
-  facts.every((f) => f.t === "life" && f.tree === "L" && !f.alive);
+/** Whether an edit only deletes: it takes no clock. */
+const isOnlyDeletes = (facts: readonly Fact[]) =>
+  facts.length > 0 && facts.every((f) => f.t === "life" && !f.alive);
 
 /** An edit as it travels: `ticks` is how far it moves the clock. */
 export type Op = {
@@ -119,76 +117,22 @@ export type Op = {
 
 type Pos = { anchor: string; before: boolean; box: string };
 
-class Tree {
-  eff = new Map<string, Link>();
-  raw = new Map<string, Link>();
-  lists = new Map<string, string[]>();
-  boxOf = new Map<string, string>();
-  constructor(links: Iterable<Link>, oldest: boolean) {
-    for (const l of links) {
-      const o = this.eff.get(l.child);
-      if (!o || cmp(o.st, l.st) < 0) this.eff.set(l.child, l);
-    }
-    this.raw = new Map(this.eff);
-    // A cycle of anchors is cut at its newest link, which goes to the start of its box.
-    const mark = new Map<string, number>();
-    for (const id of [...this.eff.keys()].sort()) {
-      const path: string[] = [];
-      let at = id;
-      while (at && this.eff.has(at) && !mark.has(at)) {
-        mark.set(at, 1);
-        path.push(at);
-        at = this.eff.get(at)!.anchor;
-      }
-      if (at && mark.get(at) === 1) {
-        const cut = path
-          .slice(path.indexOf(at))
-          .map((x) => this.eff.get(x)!)
-          .reduce((a, b) => (cmp(a.st, b.st) > 0 ? a : b));
-        this.eff.set(cut.child, { ...cut, anchor: "", before: false });
-      }
-      for (const p of path) mark.set(p, 2);
-    }
-    const kids = new Map<string, Link[]>();
-    for (const l of this.eff.values()) {
-      // Its anchor has no position (yet): not placed.
-      if (l.anchor && !this.eff.has(l.anchor)) continue;
-      const k = l.anchor ? `${l.anchor}|${l.before ? "b" : "a"}` : `^${l.box}`;
-      const s = kids.get(k);
-      if (s) s.push(l);
-      else kids.set(k, [l]);
-    }
-    for (const s of kids.values())
-      s.sort((a, b) => (oldest ? cmp(a.st, b.st) : cmp(b.st, a.st)));
-    const boxes = [
-      ...new Set(
-        [...this.eff.values()].filter((l) => !l.anchor).map((l) => l.box),
-      ),
-    ].sort();
-    for (const box of boxes) {
-      const out: string[] = [];
-      const walk = (id: string) => {
-        for (const l of kids.get(`${id}|b`) ?? []) walk(l.child);
-        out.push(id);
-        this.boxOf.set(id, box);
-        for (const l of kids.get(`${id}|a`) ?? []) walk(l.child);
-      };
-      for (const l of kids.get(`^${box}`) ?? []) walk(l.child);
-      this.lists.set(box, out);
-    }
-  }
-  list(box: string) {
-    return this.lists.get(box) ?? [];
-  }
-}
+/** A link of a move. */
+type Row = Pos & {
+  child: string;
+  slot: Slot;
+  low: boolean;
+  /** The items that it moves: `child` and the ones typed right after it. */
+  named?: string[] | undefined;
+};
 
-/** The id of the letter of person `p` with clock `c`. */
-const letterId = (c: number, p: number) => `${c}.${p}`;
+/** The id of the item of person `p` with clock `c`. */
+const itemId = (c: number, p: number) => `${c}.${p}`;
 
-/** What says where a letter goes among the ones that hang from the same one. */
+/** What says where an item goes among the ones that hang from the same one. */
 type Rank = { slot: Slot; stamp: St; low: boolean };
 
-/** Whether `a` goes first: not low, then the newest slot, then the newest stamp (`goesFirst` in `text.ts`). */
+/** Whether `a` goes first: not low, then the newest slot, then the newest stamp (`goesFirst` in `seq.ts`). */
 const goesFirst = (a: Rank, b: Rank) =>
   a.low !== b.low
     ? b.low
@@ -197,18 +141,17 @@ const goesFirst = (a: Rank, b: Rank) =>
         cmp(a.stamp, b.stamp)) > 0;
 
 /**
- * The letters, as DocNode places them: each hangs after a letter, before
- * one, or from the start of its text; the newest link wins (any move beats
- * the insert); a circle is cut at its newest link, which goes to the start of
- * its text.
+ * The items, as DocNode places them: each hangs after an item, before one, or
+ * from the start of its box; the newest link wins (any move beats the insert);
+ * a circle is cut at its newest link, which goes to the start of its box.
  */
-class Letters {
+class Items {
   eff = new Map<string, Link>();
   cut = new Set<string>();
   lists = new Map<string, string[]>();
   boxOf = new Map<string, string>();
   private _kids = new Map<string, string[]>();
-  /** Letters whose run ends before them (see `endsBefore`). */
+  /** Items whose run ends before them (see `endsBefore`). */
   private _splits = new Set<string>();
   constructor(
     links: Iterable<Link>,
@@ -221,15 +164,15 @@ class Letters {
       const isNewer = !o || (o.ins ? !l.ins : !l.ins && cmp(o.st, l.st) < 0);
       if (isNewer) this.eff.set(l.child, l);
     }
-    // The runs DocNode keeps: a letter hung before one, or after one but the
-    // next as typed, or a move's first letter, ends a run.
+    // The runs DocNode keeps: an item hung before one, or after one but the
+    // next as typed, or a move's first item, ends a run.
     for (const l of all) {
       if (l.slot) this._splits.add(l.child);
       if (!l.anchor) continue;
       if (l.before) this._splits.add(l.anchor);
       else {
         const a = this.chars.get(l.anchor);
-        const next = a && letterId(a.c + 1, a.p);
+        const next = a && itemId(a.c + 1, a.p);
         if (next !== l.child) this._splits.add(`>${l.anchor}`);
       }
     }
@@ -257,7 +200,7 @@ class Letters {
       for (const p of path) mark.set(p, 2);
     }
     for (const l of this.eff.values()) {
-      // Its letter has no place (yet): not placed.
+      // Its anchor has no place (yet): not placed.
       if (l.anchor && !this.eff.has(l.anchor)) continue;
       const k = l.anchor ? `${l.anchor}|${l.before ? "b" : "a"}` : `^${l.box}`;
       const s = this._kids.get(k);
@@ -289,7 +232,7 @@ class Letters {
   list(box: string) {
     return this.lists.get(box) ?? [];
   }
-  /** The letters that hang from `id` (or from the start of text `id` if `root`), in order. */
+  /** The items that hang from `id` (or from the start of box `id` if `root`), in order. */
   kids(id: string, before: boolean, root = false) {
     return (
       this._kids.get(root ? `^${id}` : `${id}|${before ? "b" : "a"}`) ?? []
@@ -301,24 +244,24 @@ class Letters {
     const { c, p } = this.chars.get(x)!;
     return { slot: [c, p], stamp: [c, p, 0], low: false };
   }
-  /** The letter `x` hangs from, if not from the start of its text. */
+  /** The item `x` hangs from, if not from the start of its box. */
   parent(x: string) {
     return this.eff.get(x)!.anchor || undefined;
   }
   isBefore(x: string) {
     return this.eff.get(x)!.before;
   }
-  /** Whether `x` hangs after `parent` (from the start of its text without it). */
+  /** Whether `x` hangs after `parent` (from the start of its box without it). */
   isAfter(x: string, parent: string | undefined) {
     const l = this.eff.get(x)!;
     return !l.before && l.anchor === (parent ?? "");
   }
-  /** The last letter of what hangs from `x`. */
+  /** The last item of what hangs from `x`. */
   lastOf(x: string): string {
     const after = this.kids(x, false);
     return after.length ? this.lastOf(after.at(-1)!) : x;
   }
-  /** The first letter of what hangs from `x`. */
+  /** The first item of what hangs from `x`. */
   firstOf(x: string): string {
     const before = this.kids(x, true);
     return before.length ? this.firstOf(before[0]!) : x;
@@ -336,7 +279,7 @@ class Letters {
       !l.slot
     );
   }
-  /** Whether DocNode keeps `y`, the next letter after `x`, out of the run of `x`. */
+  /** Whether DocNode keeps `y`, the next item after `x`, out of the run of `x`. */
   endsBefore(y: string, x: string) {
     return this._splits.has(y) || this._splits.has(`>${x}`);
   }
@@ -346,14 +289,12 @@ class View {
   lives = new Map<string, { life: number; dead: Set<number> }>();
   states = new Map<string, State>();
   chars = new Map<string, Char>();
-  N: Tree;
-  L: Letters;
+  items: Items;
   private _vis = new Map<string, boolean>();
   constructor(facts: Iterable<Fact>) {
-    const n: Link[] = [];
-    const l: Link[] = [];
+    const links: Link[] = [];
     for (const f of facts) {
-      if (f.t === "link") (f.tree === "N" ? n : l).push(f);
+      if (f.t === "link") links.push(f);
       else if (f.t === "char") this.chars.set(f.id, f);
       else if (f.t === "life") {
         let o = this.lives.get(f.id);
@@ -367,8 +308,7 @@ class View {
           this.states.set(k, f);
       }
     }
-    this.N = new Tree(n, false);
-    this.L = new Letters(l, this.chars);
+    this.items = new Items(links, this.chars);
   }
   /** The life of `id`: how many times it came back. */
   life(id: string) {
@@ -380,14 +320,14 @@ class View {
   }
   /** Whether letter `x` is seen. */
   visibleLetter(x: string) {
-    const t = this.L.boxOf.get(x);
+    const t = this.items.boxOf.get(x);
     return t !== undefined && this.alive(x) && this.visibleNode(t);
   }
   visibleNode(id: string): boolean {
     if (id === ROOT) return true;
     let v = this._vis.get(id);
     if (v === undefined) {
-      const box = this.N.boxOf.get(id);
+      const box = this.items.boxOf.get(id);
       v = this.alive(id) && box !== undefined && this.visibleNode(box);
       this._vis.set(id, v);
     }
@@ -398,13 +338,13 @@ class View {
     return bold?.life === this.life(t) && bold.val;
   }
   paras() {
-    return this.N.list(ROOT).filter((p) => this.visibleNode(p));
+    return this.items.list(ROOT).filter((p) => this.visibleNode(p));
   }
   texts(p: string) {
-    return this.N.list(p).filter((t) => this.visibleNode(t));
+    return this.items.list(p).filter((t) => this.visibleNode(t));
   }
   ids(t: string) {
-    return this.L.list(t).filter((x) => this.alive(x));
+    return this.items.list(t).filter((x) => this.alive(x));
   }
   /** Each paragraph as its texts: `*` marks a bold one. */
   show() {
@@ -494,12 +434,6 @@ export class Replica {
     this._cur!.facts.push(f);
     this._add(f);
   }
-  /** A new id: nodes and letters take clocks, as the engine's ids do. */
-  private _newId() {
-    const st = this._stamp();
-    this._cur!.ids++;
-    return { st, id: sk(st) };
-  }
   private get _notes() {
     return this._cur!.meta.notes;
   }
@@ -529,8 +463,8 @@ export class Replica {
       deps: c.deps,
       clock: c.clock,
       // An edit takes one clock at least, and one per id it makes. One
-      // that only deletes letters takes none, as the engine's batch.
-      ticks: isOnlyLetterDeletes(c.facts) ? 0 : Math.max(1, c.ids),
+      // that only deletes takes none, as the engine's batch.
+      ticks: isOnlyDeletes(c.facts) ? 0 : Math.max(1, c.ids),
       facts: c.facts,
       meta,
     };
@@ -539,60 +473,22 @@ export class Replica {
     this._track(meta);
     return op;
   }
-  private _link(tree: "N" | "L", child: string, at: Pos) {
-    this._put({
-      t: "link",
-      op: this._ref,
-      tree,
-      child,
-      ...at,
-      st: this._stamp(),
-    });
+  private _insertNode(box: string, left: string) {
+    return this._insert({ anchor: left, before: false, box }, "");
   }
-  /**
-   * Right after `left` in `box`: hanging after it, the newest there (as
-   * letters). Before the next thing instead if this edit linked the first of
-   * what hangs there, as the engine does (`NodeLinks.between`).
-   */
-  private _between(
-    T: Tree,
-    box: string,
-    left: string,
-    skip?: Set<string>,
-  ): Pos {
-    const kids = [...T.eff.values()]
-      .filter(
-        (l) =>
-          !skip?.has(l.child) &&
-          !l.before &&
-          l.anchor === left &&
-          (left !== "" || l.box === box),
-      )
-      .sort((a, b) => cmp(b.st, a.st));
-    const first = kids[0];
-    const ref = this._ref;
-    if (first?.op.peer !== ref.peer || first.op.n !== ref.n)
-      return { anchor: left, before: false, box };
-    const l = T.list(box);
-    let i = left ? l.indexOf(left) + 1 : 0;
-    while (skip && i < l.length && skip.has(l[i]!)) i++;
-    return { anchor: l[i]!, before: true, box };
-  }
-  private _insertNode(box: string, left: string, at?: Pos) {
-    const { st, id } = this._newId();
-    at ??= this._between(this.view().N, box, left);
-    this._put({ t: "link", op: this._ref, tree: "N", child: id, ...at, st });
-    return id;
-  }
-  /** A new letter: it takes the next clock of the edit. */
-  private _newLetter() {
+  /** A new item at `at`: it takes the next clock of the edit. */
+  private _insert(at: Pos, ch: string) {
     const c = this._cur!.clock + this._cur!.ids++;
-    return { c, id: letterId(c, this.peer) };
+    const id = itemId(c, this.peer);
+    const st: St = [c, this.peer, 0];
+    this._put({ t: "link", op: this._ref, child: id, ...at, st, ins: true });
+    this._put({ t: "char", op: this._ref, id, ch, c, p: this.peer });
+    return id;
   }
   /** Where letters typed at `k` go, as DocNode's `originAt`. */
   private _typeAt(t: string, k: number, text: string) {
     const v = this.view();
-    const L = v.L;
+    const L = v.items;
     const ids = v.ids(t);
     let at: Pos;
     if (ids.length === 0) at = { anchor: "", before: false, box: t };
@@ -615,32 +511,56 @@ export class Replica {
         : { anchor: x, before: false, box: t };
     }
     for (const ch of text) {
-      const { c, id } = this._newLetter();
-      const st: St = [c, this.peer, 0];
+      const id = this._insert(at, ch);
       this._notes.inserts.push(id);
-      this._put({
-        t: "link",
-        op: this._ref,
-        tree: "L",
-        child: id,
-        ...at,
-        st,
-        ins: true,
-      });
-      this._put({ t: "char", op: this._ref, id, ch, c, p: this.peer });
       at = { anchor: id, before: false, box: t };
     }
   }
-  /** Visible letters [from, to) of `t` to the end of `u`, as DocNode's `linksOf`. */
+  /** Visible letters [from, to) of `t` to the end of `u`. */
   private _moveLetters(t: string, from: number, to: number, u: string) {
     if (from >= to) return;
     const v = this.view();
-    const L = v.L;
+    const L = v.items;
     const ids = v.ids(t);
     const all = L.list(t);
     const isWhole = from === 0 && to === ids.length;
     const a = isWhole ? 0 : all.indexOf(ids[from]!);
     const b = to === ids.length ? all.length : all.indexOf(ids[to - 1]!) + 1;
+    const target = v.ids(u).at(-1);
+    // At the end of a text, after what others type there at the same time.
+    let low = target !== undefined;
+    if (target !== undefined) {
+      const next = L.kids(target, false)[0];
+      if (next) low = L.rank(next).low;
+    }
+    this._links(this._rowsOf(t, a, b, u, target, low));
+  }
+  /** The nodes from `n` to `last` after the item `left` of `box` (at its end without it). */
+  private _moveNodes(n: string, last: string, box: string, left?: string) {
+    const L = this.view().items;
+    const from = L.boxOf.get(n)!;
+    const all = L.list(from);
+    const [a, b] = [all.indexOf(n), all.indexOf(last) + 1];
+    const taken = all.slice(a, b);
+    const end = L.list(box).filter((x) => !taken.includes(x));
+    const target = left ?? end.at(-1);
+    return this._links(this._rowsOf(from, a, b, box, target, false));
+  }
+  /**
+   * The move of the items from `a` to `b` of `t`, deleted ones too, to right
+   * after the item `target` of `u`, or to its start: as DocNode's `linksOf`.
+   */
+  private _rowsOf(
+    t: string,
+    a: number,
+    b: number,
+    u: string,
+    target: string | undefined,
+    low: boolean,
+  ) {
+    const v = this.view();
+    const L = v.items;
+    const all = L.list(t);
     const taken = new Set(all.slice(a, b));
     const tops = [...taken].filter((x) => {
       const parent = L.parent(x);
@@ -690,20 +610,7 @@ export class Replica {
           inherits = false;
         if ((place.slot[0] - slot[0] || place.slot[1] - slot[1]) > 0) break;
       }
-    // At the end of a text, after what others type there at the same time.
-    const target = v.ids(u).at(-1);
-    let low = target !== undefined;
-    if (target !== undefined) {
-      const next = L.kids(target, false)[0];
-      if (next) low = L.rank(next).low;
-    }
     const own: Slot = [this._cur!.clock, this.peer];
-    type Row = Pos & {
-      child: string;
-      slot: Slot;
-      low: boolean;
-      named?: string[];
-    };
     const rows: Row[] = [];
     for (const x of stays.reverse())
       rows.push({
@@ -737,6 +644,13 @@ export class Replica {
         named,
       });
     }
+    return rows;
+  }
+  /** Makes the links `rows`. Returns the ones that put back what they move. */
+  private _links(rows: Row[]) {
+    const L = this.view().items;
+    const own = (slot: Slot) =>
+      slot[0] === this._cur!.clock && slot[1] === this.peer;
     // What is cut now stays so, also when the circle goes away.
     for (const x of [...L.cut].sort())
       if (!rows.some((row) => row.child === x)) {
@@ -750,71 +664,50 @@ export class Replica {
           low: l.low ?? false,
         });
       }
+    // Where each is now, after the ones that share its slot: the newest link
+    // goes first, so the last one is of the first.
+    const rowOf = (child: string): Row => {
+      const { anchor, before, box } = L.eff.get(child)!;
+      const { slot, low } = L.rank(child);
+      return { child, anchor, before, box, slot, low };
+    };
+    let back = rows
+      .map((row): Row => ({ ...rowOf(row.child), named: row.named }))
+      .reverse();
+    for (const { child } of rows) {
+      const { anchor, before, box, slot, low } = rowOf(child);
+      const all = L.kids(anchor || box, before, !anchor);
+      const tie = all.slice(0, all.indexOf(child) + 1).filter((x) => {
+        const other = L.rank(x);
+        return other.low === low && String(other.slot) === String(slot);
+      });
+      if (tie.length < 2) continue;
+      const tied = tie.map(
+        (x) => back.find((row) => row.child === x) ?? rowOf(x),
+      );
+      back = back.filter((row) => !tie.includes(row.child));
+      back.push(...tied.reverse());
+    }
     for (const { named, ...row } of rows) {
       const st: St = [this._cur!.clock, this.peer, this._cur!.ids++];
       // Its own clock in the edit (`slot` in `text.ts`), unless it keeps
       // the place of another.
-      if (row.slot === own) row.slot = [st[0] + st[2], this.peer];
+      if (own(row.slot)) row.slot = [st[0] + st[2], this.peer];
       for (const x of named ?? [row.child]) this._notes.moves.push(x);
-      this._put({ t: "link", op: this._ref, tree: "L", st, ...row });
+      this._put({ t: "link", op: this._ref, st, ...row });
       // The rest of its run goes on after it, as typed.
       for (let i = 1; i < (named?.length ?? 0); i++)
         this._put({
           t: "link",
           op: this._ref,
-          tree: "L",
           child: named![i]!,
           anchor: named![i - 1]!,
           before: false,
-          box: u,
+          box: row.box,
           st,
         });
     }
-  }
-  /** Things whose own link points at a thing that moves, but that a cycle cut shows elsewhere, are pinned where they are seen. */
-  private _pinCut(moving: Set<string>) {
-    const T = this.view().N;
-    for (const [x, l] of [...T.raw]) {
-      if (moving.has(x) || !moving.has(l.anchor)) continue;
-      if (moving.has(T.eff.get(x)!.anchor)) continue;
-      const box = T.boxOf.get(x);
-      if (box === undefined) continue;
-      const list = T.list(box);
-      let i = list.indexOf(x) - 1;
-      while (i >= 0 && moving.has(list[i]!)) i--;
-      this._link(
-        "N",
-        x,
-        this._between(T, box, list[i] ?? "", new Set([...moving, x])),
-      );
-    }
-  }
-  /** Node `n` right after `left` in `box` (by default at its end). Nodes anchored on it stay. */
-  private _moveNode(n: string, box: string, left?: string) {
-    const T = this.view().N;
-    const box0 = T.boxOf.get(n)!;
-    const all = T.list(box0);
-    const reach = (x: string): boolean =>
-      x !== "" && (x === n || reach(T.eff.get(x)!.anchor));
-    const under = new Set(all.filter(reach));
-    const prev = all[all.findIndex((x) => under.has(x)) - 1] ?? "";
-    const stays = all.filter((x) => x !== n && T.eff.get(x)!.anchor === n);
-    // First the nodes that stay, as a chain where `n` was; then `n`.
-    let at = this._between(T, box0, prev, under);
-    for (const s of stays) {
-      this._link("N", s, at);
-      at = { anchor: s, before: false, box: box0 };
-    }
-    this._pinCut(new Set([n]));
-    const T2 = this.view().N;
-    const L =
-      left ??
-      T2.list(box)
-        .filter((x) => x !== n)
-        .at(-1) ??
-      "";
-    this._link("N", n, this._between(T2, box, L, new Set([n])));
-    this._notes.moves.push(n);
+    return back;
   }
   private _setBold(t: string, val: boolean) {
     this._put({
@@ -828,12 +721,11 @@ export class Replica {
     });
   }
   /** `ids` get a life, or end the one they have. */
-  private _live(tree: "N" | "L", ids: readonly string[], alive: boolean) {
+  private _live(ids: readonly string[], alive: boolean) {
     for (const id of ids)
       this._put({
         t: "life",
         op: this._ref,
-        tree,
         id,
         life: this.view().life(id) + (alive ? 1 : 0),
         alive,
@@ -848,11 +740,11 @@ export class Replica {
       .map((t) => ({ node: t, bold: v.bold(t), letters: v.ids(t) }));
     const nodes = [p, ...snapshot.map((s) => s.node)];
     const letters = snapshot.flatMap((s) => s.letters);
-    this._live("L", letters, false);
-    this._live("N", nodes, false);
+    this._live(letters, false);
+    this._live(nodes, false);
     this._notes.deleted.push(...nodes);
     // Also the ones deleted before: an undo of that delete leaves them here.
-    this._notes.removes.push(...nodes.flatMap((t) => v.L.list(t)));
+    this._notes.removes.push(...nodes.flatMap((t) => v.items.list(t)));
     if (undoable)
       this._cur!.meta.undo = {
         kind: "del",
@@ -879,7 +771,7 @@ export class Replica {
     return this._edit(() => {
       const v = this.view();
       const ids = v.ids(t).slice(i, j);
-      this._live("L", ids, false);
+      this._live(ids, false);
       this._notes.removes.push(...ids);
       this._cur!.meta.undo = { kind: "delL", op: rk(this._ref), ids };
     });
@@ -903,13 +795,13 @@ export class Replica {
       const q = this._insertNode(ROOT, p);
       // At the start of a text node, Enter moves the node itself, as the Lexical binding does.
       if (k === 0) {
-        for (const r of [t, ...rest]) this._moveNode(r, q);
+        this._moveNodes(t, rest.at(-1) ?? t, q);
         return;
       }
       const u = this._insertNode(q, "");
       this._moveLetters(t, k, v.ids(t).length, u);
       if (v.bold(t)) this._setBold(u, true);
-      for (const r of rest) this._moveNode(r, q);
+      if (rest[0]) this._moveNodes(rest[0], rest.at(-1)!, q);
     });
   }
   join(l: string, j: string) {
@@ -919,9 +811,9 @@ export class Replica {
         const v = this.view();
         if (last && v.bold(last) === v.bold(t)) {
           this._moveLetters(t, 0, v.ids(t).length, last);
-          this._moveNode(t, l);
+          this._moveNodes(t, t, l);
         } else {
-          this._moveNode(t, l);
+          this._moveNodes(t, t, l);
           last = t;
         }
       }
@@ -937,25 +829,21 @@ export class Replica {
   }
   /** Text node `t` to the end of paragraph `q`. */
   moveText(t: string, q: string) {
-    return this._edit(() => this._moveNode(t, q));
+    return this._edit(() => void this._moveNodes(t, t, q));
   }
   deleteParagraph(p: string) {
     return this._edit(() => this._deleteNode(p, true));
   }
   moveParagraph(p: string, left: string) {
     return this._edit(() => {
-      const paras = this.view().paras();
-      // The one before it is where it goes back, or the start ("").
-      const from = paras[paras.indexOf(p) - 1] ?? "";
-      this._moveNode(p, ROOT, left);
-      const op = rk(this._ref);
-      this._cur!.meta.undo = { kind: "move", op, id: p, left: from };
+      const rows = this._moveNodes(p, p, ROOT, left);
+      this._cur!.meta.undo = { kind: "move", op: rk(this._ref), rows };
     });
   }
   pasteReplace(paras: string[]) {
     return this._edit(() => {
       for (const p of this.view().paras()) this._deleteNode(p, false);
-      let left = this.view().N.list(ROOT).at(-1) ?? "";
+      let left = this.view().items.list(ROOT).at(-1) ?? "";
       for (const s of paras) {
         left = this._insertNode(ROOT, left);
         this._typeAt(this._insertNode(left, ""), 0, s);
@@ -968,9 +856,8 @@ export class Replica {
     return this._edit(() => {
       this._cur!.meta.undoes = u.op;
       if (u.kind === "move") {
-        // Right after the paragraph that was before it, wherever that one is
-        // now, not on its old link: that one can name others that moved since.
-        this._moveNode(u.id, ROOT, u.left);
+        // Back to the links they had: with what hangs from them now.
+        this._links(u.rows);
         return;
       }
       if (u.kind === "del") {
@@ -979,7 +866,7 @@ export class Replica {
         const isDead = (id: string) => !this.view().alive(id);
         const back = u.snapshot.filter((s) => isDead(s.node));
         const nodes = [u.id, ...u.snapshot.map((s) => s.node)].filter(isDead);
-        this._live("N", nodes, true);
+        this._live(nodes, true);
         for (const s of back) this._setBold(s.node, s.bold);
         this._revive(u.snapshot.flatMap((s) => s.letters));
         return;
@@ -992,7 +879,7 @@ export class Replica {
     const v = this.view();
     const back = ids.filter((id) => !v.alive(id));
     this._notes.revives.push(...back);
-    this._live("L", back, true);
+    this._live(back, true);
   }
   /** Whether the last edit of this person can be undone (some edits cannot). */
   canUndoLast() {
@@ -1169,8 +1056,8 @@ export function lossesOf(ops: Op[]) {
       if (isShown && isRemoved) cameBack++;
       if (isShown || isRemoved) continue;
       // Where it is: its text node and paragraph.
-      const box = v.L.boxOf.get(id) ?? "";
-      const para = v.N.boxOf.get(box) ?? "";
+      const box = v.items.boxOf.get(id) ?? "";
+      const para = v.items.boxOf.get(box) ?? "";
       if (isDeletedWith(op, box, para)) {
         lost.push("insert-into-deleted");
         continue;
@@ -1178,23 +1065,23 @@ export function lossesOf(ops: Op[]) {
       // What it follows: the letters it hangs from, its node and the nodes
       // that hangs from, and its paragraph.
       const chain: string[] = [];
-      const follow = (from: string, tree: Tree | Letters) => {
+      const follow = (from: string) => {
         for (
           let x = from;
           x && !chain.includes(x);
-          x = tree.eff.get(x)?.anchor ?? ""
+          x = v.items.eff.get(x)?.anchor ?? ""
         )
           chain.push(x);
       };
-      follow(id, v.L);
-      follow(box, v.N);
+      follow(id);
+      follow(box);
       chain.push(para);
       // One of them moved at the same time as a delete of where it is now.
       const isMovedInto = ops.some((m) =>
         m.meta.notes.moves.some((x) => {
           if (!chain.includes(x)) return false;
-          const at = v.L.boxOf.get(x) ?? v.N.boxOf.get(x) ?? "";
-          return isDeletedWith(m, at, v.N.boxOf.get(at) ?? "");
+          const at = v.items.boxOf.get(x) ?? "";
+          return isDeletedWith(m, at, v.items.boxOf.get(at) ?? "");
         }),
       );
       lost.push(isMovedInto ? "moved-into-deleted" : "other");

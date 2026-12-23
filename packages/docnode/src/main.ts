@@ -22,6 +22,7 @@ import {
 } from "./types.js";
 import {
   detachRange,
+  isListed,
   checkWritable,
   withTransaction,
   freezeInDev,
@@ -179,10 +180,17 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     } else this._id = ownId(doc["_idGen"].generate());
   }
 
-  /** Whether the node is in the document. */
+  /**
+   * Whether the node is in the document. In `crdt()`, not if another object is
+   * the node of its id there: an undo of its delete makes a new one.
+   */
   private _isAttached() {
     const id = this._id;
-    return id !== undefined && this[DOC]["_nodeMap"].has(id);
+    const doc = this[DOC];
+    if (id === undefined) return false;
+    return doc["_crdt"]
+      ? doc["_nodeMap"].get(id) === this
+      : doc["_nodeMap"].has(id);
   }
 
   /**
@@ -418,6 +426,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
       replace: (...nodes: DocNode[]) => {
         // TODO: Possible micro-optimization: make delete depend on
         // replace to avoid changing siblings' prev and next twice
+        doc["_crdt"]?.checkReplace(this, laterSibling, nodes);
         const first = doc["_live"](this);
         const last = doc["_live"](laterSibling);
         if (first !== this || last !== laterSibling) {
@@ -439,6 +448,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
       ) =>
         withTransaction(doc, () => {
           // PART 1: Validations
+          doc["_crdt"]?.checkMove(this, laterSibling, target);
           const first = doc["_live"](this);
           const last = doc["_live"](laterSibling);
           const to = doc["_live"](target);
@@ -706,6 +716,9 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
   }
 }
 
+/** Whether `fromJSON` makes the next document (see its constructor). */
+let isLoading = false;
+
 export class Doc {
   // private readonly _subDocs = new Map<string, Doc>();
   // private readonly _parentDoc?: Doc;
@@ -721,6 +734,8 @@ export class Doc {
    * `_recordLoad`).
    */
   protected _undoListener: ((flags: TransactionFlags) => void) | undefined;
+  /** Puts back what is undone or redone, which normalize refused in `crdt()`. */
+  protected _undoRefused: (() => void) | undefined;
   private _normalizeListeners = new Set<(ev: { diff: Diff }) => void>();
   private _lifeCycleStage:
     | "init"
@@ -781,6 +796,8 @@ export class Doc {
   readonly undoManager: UndoManager;
 
   constructor(config: DocConfig) {
+    const isLoad = isLoading;
+    isLoading = false;
     // A config written for 0.5, or in JavaScript, may leave it out or give
     // `ordered` without calling it: say so, not that `_engine` is missing.
     const engine = config.mode?.["_engine"];
@@ -903,7 +920,10 @@ export class Doc {
       extension.register?.(this);
     });
     this._lifeCycleStage = "idle";
-    this._forceCommit(true);
+    // What an extension makes in a document that a load replaces is of no
+    // document: in `crdt()` the others would get it.
+    if (isLoad && this._crdt) this._reset();
+    else this._forceCommit(true);
     this.undoManager = new UndoManager(this, config.undoManager);
     this._transactionFlags = { skipUndo: true };
     // If the first tx happens in the same microtask the doc is created,
@@ -999,14 +1019,18 @@ export class Doc {
   ) {
     if (nodes.length === 0) return;
     withTransaction(this, () => {
+      this._crdt?.checkDoc(target);
       if (
         (position === "before" || position === "after") &&
         target === this.root
       )
         throw new Error("Root node cannot have siblings");
+      if (position === "before" || position === "after")
+        this._crdt?.checkPlace(target, target.parent);
       // One pass per node and its descendants: inserting many nodes at once
       // (pasting, importing) costs the same per node as inserting one.
       for (const node of nodes) this._checkInsertable(node);
+      this._crdt?.checkOnce(nodes);
       // A node that is not in the document can be inside one of the nodes.
       if (!target["_isAttached"]())
         for (let node: DocNode | undefined = target; node; node = node.parent)
@@ -1016,11 +1040,11 @@ export class Doc {
       // leaves it, as with the DOM's `appendChild`. A deleted node still
       // names the parent and siblings it had: it is no longer among them.
       for (const node of nodes) {
-        const { parent, prev } = node;
+        const { parent } = node;
         if (
           parent &&
           !parent["_isAttached"]() &&
-          (prev ? prev.next : parent.first) === node
+          (this._crdt?.isIn ?? isListed)(node, parent)
         )
           detachRange(node, node);
       }
@@ -1049,10 +1073,15 @@ export class Doc {
     });
   }
 
-  /** Throws unless `node` and its descendants can be inserted in this document. */
-  private _checkInsertable(node: DocNode) {
+  /**
+   * Throws unless `node` and its descendants can be inserted in this document,
+   * without the nodes `gone`.
+   */
+  private _checkInsertable(node: DocNode, gone?: ReadonlySet<string>) {
     if (this !== node.doc) throw new Error("Node is from a different doc");
-    if (node["_isAttached"]())
+    // By its id: also if it is another object of a node that is there.
+    const id = node["_id"];
+    if (id !== undefined && this._nodeMap.has(id) && !gone?.has(id))
       // TODO: replace node.id with ${JSON.stringify(this.toJSON())). But for that,
       // I should probably setState in onApplyOperations, otherwise the state will not appear yet.
       throw new Error(
@@ -1061,7 +1090,7 @@ export class Doc {
     if (node.type === this.root.type)
       throw new Error("You cannot insert nodes of type 'root'");
     for (let child = node.first; child; child = child.next)
-      this._checkInsertable(child);
+      this._checkInsertable(child, gone);
   }
 
   /**
@@ -1148,7 +1177,9 @@ export class Doc {
    * - If onNormalize is invoked outside the register of an Extension.
    *
    * An error in the callback rolls back the transaction, as `abort` does, and
-   * is thrown again: in the load of `fromJSON`, by `fromJSON`.
+   * is thrown again: in the load of `fromJSON`, by `fromJSON`. In `crdt()`, what
+   * others made (`applyOperations`, `fromJSON`) stays: only the edits of the
+   * callbacks are rolled back.
    */
   onNormalize(callback: (ev: { diff: Diff }) => void) {
     if (this._lifeCycleStage !== "init")
@@ -1195,6 +1226,7 @@ export class Doc {
         "You can't call forceCommit inside a forceCommit callback",
       );
     }
+    this._crdt?.checkCommit();
     this._forceCommit();
     if (!callback) return;
     this._transactionFlags = flags;
@@ -1208,7 +1240,7 @@ export class Doc {
     }
   }
 
-  private _forceCommit(ignoreEmptyDiff = false) {
+  protected _forceCommit(ignoreEmptyDiff = false) {
     if (this._lifeCycleStage === "change")
       throw new Error("You can't trigger an update inside a change event");
     if (this._unrecordedLoad) {
@@ -1218,12 +1250,19 @@ export class Doc {
     }
     // End update stage before normalization
     this._lifeCycleStage = "idle";
-    ops.maybeTriggerListeners(this, ignoreEmptyDiff);
+    try {
+      ops.maybeTriggerListeners(this, ignoreEmptyDiff);
+    } catch (error) {
+      // The transaction is made: a listener that throws does not stop the next
+      // one, or the batches that wait would never be applied.
+      if (this._crdt) this._reset();
+      throw error;
+    }
     this._reset();
   }
 
   /** Clears what the transaction recorded, to start the next one. */
-  private _reset() {
+  protected _reset() {
     this._operations = [[], new Map()];
     this._inverseOperations = [[], new Map()];
     this._transactionFlags = {};
@@ -1473,13 +1512,17 @@ export class Doc {
    * `JsonDoc`), and the ids of its nodes are read from it.
    */
   static fromJSON(config: DocConfig & { id: string }, jsonDoc: JsonDoc): Doc {
+    isLoading = true;
     const doc = new Doc(config);
-    withTransaction(doc, () => doc._readJson(jsonDoc));
     // The load is a transaction of its own: an edit after it is never one
     // with it, where a delete of a loaded node would leave no operation and
     // the other replicas would keep the node. What changes the document in
     // the same microtask still skips undo, as after `new Doc`.
-    doc.forceCommit();
+    if (doc._crdt) doc._crdt.open(jsonDoc);
+    else {
+      withTransaction(doc, () => doc._readJson(jsonDoc));
+      doc.forceCommit();
+    }
     doc._transactionFlags = { skipUndo: true };
     return doc;
   }
@@ -1492,13 +1535,13 @@ export class Doc {
    * The new root and node map replace the document's only at the end, so a
    * load that throws halfway leaves the document as it was.
    */
-  private _readJson(json: JsonDoc) {
+  protected _readJson(json: JsonDoc) {
     const id = this.root.id;
     const [rootType, rootState] = json;
     const root = this._storedNode(id, rootType, -1, 0);
     const nodes = json.length === 2 ? undefined : json;
     // `crdt()` always writes this column, which `ordered()` would lose.
-    if (!this._crdt && nodes?.[13] !== undefined)
+    if (!this._crdt && nodes?.[12] !== undefined)
       throw new Error(
         "A stored document of crdt() does not load in ordered(): every copy of a document must use the same mode.",
       );
@@ -1532,7 +1575,7 @@ export class Doc {
     // @ts-expect-error - read-only property
     this.root = root;
     this._nodeMap = map;
-    this._crdt?.read(nodes?.[13], sessionIndexes, letters);
+    this._crdt?.read(nodes, sessionIndexes, letters);
     // Columns without nodes (not what `toJSON` writes) insert nothing.
     this._unrecordedLoad = root.first !== undefined;
   }
@@ -2189,7 +2232,8 @@ function defaultMethods(key: string, defaultValue: unknown) {
         // After an undo, the node the document has (see `_current`).
         const current = node["_current"]();
         const state = current["_values"]();
-        state[key] ??= defaultValue;
+        // In `crdt()`, `null` can be the value that was set, not only none.
+        if (!node.doc["_crdt"] || !(key in state)) state[key] ??= defaultValue;
         if (state[key] === valueOrUpdaterFn) return;
 
         const value =
@@ -2218,15 +2262,14 @@ function defaultMethods(key: string, defaultValue: unknown) {
       // But shouldn't it still not throw an error and leave it up to the user's decision?
       const doc = node.doc;
       const id = updatedId(node);
-      // In `crdt()`, a value that a batch of others changed has no inverse.
-      const theirs = doc["_crdt"]?.prevValues?.get(id);
-      const maybePrevState =
-        theirs && key in theirs
-          ? theirs[key]
-          : doc["_inverseOperations"][1].get(id)?.[key];
-      return maybePrevState !== undefined
-        ? [true, ops.parseStateKey(node, key, maybePrevState)]
-        : [false, node["_state"][key]];
+      const crdt = doc["_crdt"];
+      const maybePrevState = crdt
+        ? crdt.prevOf(node, key)
+        : doc["_inverseOperations"][1].get(id)?.[key];
+      if (maybePrevState !== undefined)
+        return [true, ops.parseStateKey(node, key, maybePrevState)];
+      const state = node["_state"];
+      return [false, crdt && !(key in state) ? defaultValue : state[key]];
     },
   });
 }
@@ -2246,6 +2289,7 @@ function writeState(
   // that is not attached yet
   const isAttached = node["_isAttached"]();
   if (isAttached) ops.onSetState.inverseOps(node, key);
+  else node.doc["_crdt"]?.beforeLoose(node);
   // Frozen in development: a value changed in place would change the
   // document without an operation (see `freezeInDev`).
   state[key] = freezeInDev(value);

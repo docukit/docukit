@@ -240,7 +240,7 @@ function deleteRows(doc: Doc, startNode: DocNode, endNode: DocNode) {
       doc["_diff"].updated.delete(node.id);
       const textKeys = definitions.get(node.type)!.textKeys;
       if (textKeys)
-        doc["_textEngine"]!.detach(
+        doc["_textEngine"]!.detach!(
           node,
           textKeys,
           shouldAddToInverseOps ? textInserts : undefined,

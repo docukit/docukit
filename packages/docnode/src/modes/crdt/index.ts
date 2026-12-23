@@ -1,54 +1,55 @@
 import type { Doc, DocNode } from "../../main.js";
+import type { DocDraft, Operations, StatePatch } from "../../operations.js";
 import type {
-  DocDraft,
-  DocOperation,
-  Operations,
-  StatePatch,
+  ChangeEvent,
+  Json,
+  JsonDoc,
+  TextEngine,
+  TransactionFlags,
+} from "../../types.js";
+import { textBefore, type Splice } from "../../text/methods.js";
+import type { CrdtDraft, LongJson } from "./types.js";
+import {
+  defaultJsonOf,
+  mergeDrafts,
+  parseStateKey,
+  stateKeyToJson,
 } from "../../operations.js";
-import type { JsonDoc, TextEngine, TransactionFlags } from "../../types.js";
+import { type Items, sameJson, textKeysOf } from "./items.js";
 import { Mode } from "../mode.js";
-import { NodeIds } from "../../idGenerator.js";
+import { NodeIds, clockAt } from "../../idGenerator.js";
+import { checkWritable, isListed, withTransaction } from "../../utils.js";
+import { Batches, applyLocal, commit, type Waiting } from "./batch.js";
+import { merge, readRuns } from "./merge.js";
+import type { Name, Run, Seq, Stamp } from "./seq.js";
 import {
-  addMovedInto,
-  copyInsertedToDiff,
-  isAllNew,
-} from "../../operations.js";
-import { detachRange, withTransaction } from "../../utils.js";
-import {
-  type NodeLinks,
-  adopt,
-  applyLocal,
-  applyReady,
-  commit,
-  hasLinks,
-  insertLeft,
-  killRows,
-  linkInserted,
-  linkMoved,
-  nodeLinks,
+  invalidLinks,
   readLinks,
-  putBack,
-  readyBatch,
-  receive,
-  rollback,
-  rowPlace,
-  sync,
+  seqReader,
+  seqWriter,
   writeLinks,
-} from "./nodes.js";
-import { crdtTexts, type Run, type TextState } from "./text.js";
+} from "./stored.js";
+import { crdtTexts, valueOf } from "./text.js";
+import {
+  deleteNodes,
+  insertNodes,
+  moveNodes,
+  partGhosts,
+  rollback,
+  sync,
+} from "./tree.js";
 import {
   decodeCrdtOperations,
   encodeCrdtOperations,
+  encodeLoad,
   isInverse,
+  loadIn,
   markInverse,
 } from "./wire.js";
-import type { Letters } from "../../text/runs.js";
-import type { CrdtDraft } from "./types.js";
 
 // `crdt()`: documents that sync without a central order. Every replica
 // applies the batches of the others in any order, also more than once, and
-// they all end the same (see `nodes.ts` for nodes and `text.ts` for
-// letters). Only this mode reaches these files: a document of `ordered()`
+// they all end the same (see `seq.ts`). Only this mode reaches these files: a document of `ordered()`
 // does not bundle them, and one of `crdt()` does not bundle `../ordered/`.
 
 /**
@@ -57,6 +58,36 @@ import type { CrdtDraft } from "./types.js";
  * session.
  */
 export class CrdtIds extends NodeIds {
+  /** Whether what is read is the state of another replica (see `CrdtDoc.apply`). */
+  isState = false;
+
+  /** The session of the id that `split` read last, with its dot, and its index. */
+  private _prefix = "";
+  private _prefixIndex = 0;
+
+  /** Mostly of the same session as the last one, as someone else types. */
+  override split(id: string) {
+    const prefix = this._prefix;
+    const clock = id.startsWith(prefix) ? clockAt(id, prefix.length - 1) : -1;
+    if (clock < 0) {
+      this._prefixIndex = super.split(id);
+      // None for an id without a session, whose index is -1.
+      this._prefix =
+        this._prefixIndex < 0 ? "" : id.slice(0, id.lastIndexOf(".") + 1);
+    } else this._splitClock = clock;
+    return this._prefixIndex;
+  }
+
+  /** The clock after `length` ids from `id` on, if it is of `session`, or 0. */
+  endIn(session: number, id: string, length: number) {
+    return this.split(id) === session ? this.splitClock + length : 0;
+  }
+
+  /** Not for a state: it can have what this replica made. */
+  override avoid(sessions: readonly string[]) {
+    if (!this.isState) super.avoid(sessions);
+  }
+
   /**
    * The document has ids up to clock `clock` (not included): the next ones
    * of this session come after it.
@@ -76,134 +107,589 @@ export class CrdtIds extends NodeIds {
 /**
  * The head of the batch of each transaction of this replica (see `commit`),
  * by its operations: a change event writes them later, when someone reads
- * them, and the inverse of a transaction has none.
+ * them, and the inverse of a transaction has none. A load has the document
+ * instead.
  */
-const heads = new WeakMap<DocDraft, string | undefined>();
+const heads = new WeakMap<DocDraft, string | JsonDoc | undefined>();
+
+/** Calls `act` with `args`, and adds what it throws to `errors`. */
+function attempt<Args extends unknown[]>(
+  errors: unknown[],
+  act: (...args: Args) => void,
+  ...args: Args
+) {
+  try {
+    act(...args);
+  } catch (error) {
+    errors.push(error);
+  }
+}
+
+/** Throws `errors`, if any: as it is if it is only one. */
+function raise(errors: unknown[]) {
+  // Its message has none of them: what is thrown can have no text.
+  if (errors.length > 1)
+    throw new AggregateError(errors, "Several listeners threw: see `errors`.");
+  if (errors.length > 0) throw errors[0];
+}
 
 /** What a document of `crdt()` keeps, and what it does in each step. */
 export class CrdtDoc {
   private readonly _doc: Doc;
   readonly ids: CrdtIds;
-  /** The links of the nodes (see `nodes.ts`). */
-  links: NodeLinks;
-  /** The letters of the texts by id, made when needed (see `text.ts`). */
-  letters: Letters<Run> | undefined;
-  /** The texts of deleted nodes (see `hiddenIn` in `hidden.ts`). */
-  readonly hiddenTexts = new Map<string, TextState>();
-  /** Whether the transaction changed one of `hiddenTexts`. */
+
+  /** The runs of all the sequences by id, made when needed (see `itemsOf`). */
+  items: Items | undefined;
+  /**
+   * The sequences that are not the value of a key of a node: the children of
+   * every node, and the texts of the ones out of the tree (see `items.ts`).
+   */
+  readonly seqs = new Map<string, Seq>();
+  /** The runs whose link is cut, to break a circle. */
+  readonly cuts = new Set<Run>();
+  /** The nodes that are out of the tree and not deleted (see `tree.ts`). */
+  readonly ghosts = new Map<string, DocNode>();
+  /** The stamps of the values set after their node's insert. */
+  readonly stamps = new Map<string, Map<string, Stamp>>();
+  /** The stamp of what brought back each node that was deleted. */
+  readonly births = new Map<string, Stamp>();
+  /** The batches applied, and the ones that wait (see `batch.ts`). */
+  batches: Batches;
+
+  /**
+   * The edit that is made or applied: its session and its tick. The items of
+   * its session from there on are new.
+   */
+  edit: Name = { s: 0, c: 0 };
+  /** The nodes that may have to change in the tree (see `sync`). */
+  readonly touched = new Set<string>();
+  /** The ones of the whole transaction, for an abort. */
+  readonly allTouched = new Set<string>();
+  /** The nodes that the edit brought back. */
+  readonly revived = new Set<string>();
+  /** What undoes each change of the transaction, for an abort. */
+  private _journal: (() => void)[] = [];
+  /** Whether the transaction changed something that nobody sees. */
   hasHiddenChanges = false;
   /**
    * The values that batches of others changed in the transaction, as they
-   * were before it: their undo is not recorded, and `getPrev` and `abort`
-   * need them (see `setValue` in `nodes.ts`).
+   * were before it: their undo is not recorded, and `getPrev` needs them (see
+   * `setValue` in `tree.ts`).
    */
   prevValues: StatePatch | undefined;
+  /** As every replica stores the same text, also of a value set back. */
+  readonly isSame = sameJson;
+  /**
+   * What the nodes that the transaction took out had before it, if they changed
+   * since or are there again (see `_keep`).
+   */
+  private readonly _before = new Map<
+    string,
+    { state: Record<string, Json>; texts: Record<string, string> }
+  >();
+  /** The letters that batches of others deleted in the transaction (see `hide`). */
+  readonly deletes = new Set<Splice>();
   /** Whether what is applied now was made by another replica. */
   isRemote = false;
-  /** The runs whose link is cut. */
-  readonly cuts = new Set<Run>();
-  /**
-   * The nodes whose texts the edit moved letters older than it into (see
-   * `isDeletedNew` in `text.ts`).
-   */
-  oldLettersInto: Set<string> | undefined;
-  /** The tick of the transaction (see `nodes.ts`). */
-  txMade = 0;
-  /** How many moves of nodes the transaction made. */
-  moves = 0;
-  /** After which node the next insert goes, `""` for the start. */
-  left: string | undefined;
   /** Whether the transaction applies batches of others. */
   isRemoteTx = false;
   /** Whether `abort` is rolling the transaction back. */
   isAborting = false;
+  /** The sequences of new nodes that the transaction moved old items to. */
+  readonly mixed = new Set<Seq>();
+  private readonly _ofTransaction = [
+    this.touched,
+    this.allTouched,
+    this.revived,
+    this.mixed,
+    this.deletes,
+    this._before,
+  ];
+  /** After which node the next insert goes, `0` for the start. */
+  left: string | 0 | undefined;
+
+  /** What a load leaves for later (see `seqReader`). */
+  private _later: (() => void) | undefined;
   /**
-   * Whether this transaction only loaded a stored document: it is no edit
-   * of this replica, and takes no tick.
+   * The stored document that this transaction loads, if any: it is no edit of
+   * this replica, and takes no tick. What normalize changes in it is.
    */
-  isLoadOnly = false;
-  /** What `Doc._recordLoad` recorded (see `recorded`). */
-  loaded: DocDraft | undefined;
+  private _loaded: LongJson | undefined;
+  /** Whether a normalize listener threw in the last transaction, or aborted it. */
+  isRefused = false;
+  /** Whether `_make` calls the normalize listeners. */
+  private _isMaking = false;
 
   constructor(doc: Doc, ids: CrdtIds) {
     this._doc = doc;
     this.ids = ids;
-    this.links = nodeLinks(doc);
+    this.batches = new Batches(doc);
+  }
+
+  /**
+   * Records `undo`, which undoes a change, for an abort. All that is stored
+   * changes with one, so a batch of others that records none changes nothing.
+   */
+  record(undo: () => void) {
+    this._journal.push(undo);
+    if (this.isRemoteTx) this.hasHiddenChanges = true;
+  }
+
+  /**
+   * The same for what fires no event: a batch that starts or stops waiting, and
+   * a run cut in two, which is stored as before.
+   */
+  recordQuietly(undo: () => void) {
+    this._journal.push(undo);
+  }
+
+  /** Whether the transaction took node `id` out and inserted it again. */
+  isReinserted(id: string) {
+    return !!this._doc["_reinserted"]?.has(id);
+  }
+
+  /** The transaction inserts `node`, which it took out, or another object of it. */
+  reinsert(node: DocNode) {
+    if (this.isReinserted(node.id)) return;
+    (this._doc["_reinserted"] ??= new Map()).set(node.id, node);
+    this._keep(node);
+  }
+
+  /**
+   * The app writes in `node`, which is not in the document: the transaction can
+   * have taken it out.
+   */
+  beforeLoose(node: DocNode) {
+    const doc = this._doc;
+    const id = node["_id"];
+    if (id === undefined) return;
+    if ((doc["_reinserted"]?.get(id) ?? doc["_diff"].deleted.get(id)) === node)
+      this._keep(node);
+  }
+
+  /**
+   * Keeps what `node`, which the transaction took out, had before it: an abort
+   * puts it back, and the event of its change needs it.
+   */
+  private _keep(node: DocNode) {
+    const { id } = node;
+    if (this._before.has(id)) return;
+    const doc = this._doc;
+    const values = node["_values"]();
+    const old = { ...values };
+    const inverse = doc["_inverseOperations"][1].get(id);
+    for (const key in inverse)
+      old[key] = parseStateKey(node, key, inverse[key]!);
+    this.recordQuietly(() => {
+      for (const key in { ...old, ...values })
+        if (key in old) values[key] = old[key];
+        else Reflect.deleteProperty(values, key);
+    });
+    const texts: Record<string, string> = {};
+    for (const key of textKeysOf(node))
+      texts[key] = textBefore(
+        valueOf(node, key),
+        doc["_textChanges"]?.get(node)?.get(key) ?? [],
+      );
+    const theirs = this.prevValues?.get(id);
+    const state = { ...node["_stateJson"](false), ...inverse, ...theirs };
+    this._before.set(id, { state, texts });
+  }
+
+  /**
+   * The text of `key` of `node` before the transaction, if that took it out and
+   * inserted it again: its changes are then not one after the other.
+   */
+  textBefore(node: DocNode, key: string) {
+    if (!node["_isAttached"]()) return undefined;
+    return this._before.get(node.id)?.texts[key];
+  }
+
+  /** The same for a value. */
+  valueBefore({ id, type }: DocNode, key: string) {
+    const doc = this._doc;
+    const before = this._before.get(id);
+    if (!before) return undefined;
+    const value = before.state[key];
+    return value === undefined
+      ? defaultJsonOf(doc["_resolvedNodeDefs"].get(type)!, key)
+      : value;
+  }
+
+  /** The value of `key` of `node` before the transaction, if that changed it. */
+  prevOf(node: DocNode, key: string) {
+    const { id } = node;
+    let prev = this.valueBefore(node, key);
+    // One that a batch of others changed has no inverse.
+    prev = prev === undefined ? this.prevValues?.get(id)?.[key] : prev;
+    if (prev === undefined)
+      prev = this._doc["_inverseOperations"][1].get(id)?.[key];
+    return prev === undefined || sameJson(prev, stateKeyToJson(node, key))
+      ? undefined
+      : prev;
+  }
+
+  /**
+   * Adds the nodes that the transaction took out and inserted again to
+   * `diff.updated`, if they are not as before it.
+   */
+  addUpdated() {
+    const doc = this._doc;
+    for (const id of doc["_reinserted"]?.keys() ?? []) {
+      const node = doc.getNodeById(id);
+      if (!node) continue;
+      const { state, texts } = this._before.get(id)!;
+      const isUpdated =
+        Object.keys({ ...state, ...node["_stateJson"](false) }).some(
+          (key) => this.prevOf(node, key) !== undefined,
+        ) ||
+        Object.keys(texts).some((key) => texts[key] !== valueOf(node, key));
+      if (isUpdated) doc["_diff"].updated.add(id);
+    }
+  }
+
+  /** Sets `key` of `map`, or takes it out without a `value`. */
+  readonly keepIn = <K, V>(map: Map<K, V>, key: K, value: V | undefined) => {
+    const old = map.get(key);
+    const set = (now: V | undefined) => {
+      if (now === undefined) map.delete(key);
+      else map.set(key, now);
+    };
+    set(value);
+    this.record(() => set(old));
+  };
+
+  /** Undoes what the transaction changed. */
+  undoJournal() {
+    const changes = this._journal;
+    if (changes.length === 0) return;
+    this._journal = [];
+    this.items = undefined;
+    for (let i = changes.length - 1; i >= 0; i--) changes[i]!();
+    for (const id of this.allTouched) this.touched.add(id);
+  }
+
+  /** Node `id` may have to change in the tree. */
+  touch(id: string) {
+    this.touched.add(id);
+    this.allTouched.add(id);
+  }
+
+  /** Leaves `make` until the children of the nodes are needed. */
+  later(make: () => void) {
+    this._later = make;
+  }
+
+  /** Makes what a load left for later. */
+  ready() {
+    const make = this._later;
+    this._later = undefined;
+    make?.();
+  }
+
+  /** The next edit is of this replica, from the next id on. */
+  private _begin() {
+    this.edit = { s: this.ids["_index"], c: this.ids["_made"] };
+  }
+
+  /**
+   * Whether a normalize listener refused what others made: until it is made
+   * again without them, all that they change is discarded.
+   */
+  get isStopped() {
+    return this.isRefused && this._isMaking;
+  }
+
+  /**
+   * Throws in a normalize listener after batches of others: what it changed
+   * would be sent, and it can still refuse it.
+   */
+  checkCommit() {
+    if (this._isMaking && this._doc["_lifeCycleStage"] !== "change")
+      throw new Error(
+        "In crdt(), a normalize listener cannot commit what it changes after operations of others.",
+      );
+  }
+
+  /**
+   * Calls the change listeners. One that throws does not stop the next one,
+   * which can be the one that sends the change: it is thrown at the end.
+   */
+  notify(eventOf: (doc: Doc) => ChangeEvent) {
+    const doc = this._doc;
+    const errors: unknown[] = [];
+    // The undo manager first: change listeners may ask it what it can undo.
+    const undoListener = doc["_undoListener"];
+    if (undoListener) attempt(errors, undoListener, doc["_transactionFlags"]);
+    const listeners = doc["_changeListeners"];
+    if (listeners.size > 0) {
+      const event = eventOf(doc);
+      for (const listener of listeners) attempt(errors, listener, event);
+    }
+    raise(errors);
+  }
+
+  /**
+   * `isListed`, also if `node` was in a range that was deleted: its nodes still
+   * name each other.
+   */
+  readonly isIn = (node: DocNode, parent: DocNode) =>
+    isListed(node, parent) &&
+    (parent.last === node ||
+      !!parent.children().find((child) => child === node));
+
+  /**
+   * Throws if the app inserts the same node twice with `nodes`, or with what is
+   * in them, also as two objects of one id: an undo of its delete makes another.
+   */
+  checkOnce(nodes: readonly DocNode[]) {
+    const seen = new Set<DocNode | string>();
+    const check = (node: DocNode) => {
+      const { size } = seen;
+      const name = node["_id"] ?? node;
+      if (seen.add(name).size === size)
+        throw new Error(
+          `A node of type '${node.type}' cannot be inserted twice.`,
+        );
+    };
+    for (const node of nodes)
+      node.descendants({ includeSelf: true }).forEach(check);
+  }
+
+  /**
+   * Throws if `node` is not in the document, before it is deleted, moved or
+   * taken as a place: its siblings are not the ones that are there. In a
+   * `parent`, it can be a place if that and all it is in is new.
+   */
+  checkPlace(node: DocNode, parent?: DocNode) {
+    if (node["_isAttached"]()) return;
+    let at: DocNode | undefined = parent && node;
+    while (at && at["_id"] === undefined) at = at.parent;
+    if (at || !parent)
+      throw new Error(
+        "In crdt(), a node that is not in the document cannot be deleted, moved or taken as a place. If an undo put it back, `doc.getNodeById` gives the one that is there.",
+      );
+  }
+
+  /** Throws if `target`, where nodes go, is of another document. */
+  checkDoc(target: DocNode) {
+    if (target.doc !== this._doc)
+      throw new Error("The target is from a different doc");
+  }
+
+  /** Throws unless the nodes from `start` to `end` can move to `target`. */
+  checkMove(start: DocNode, end: DocNode, target: DocNode) {
+    this.checkDoc(target);
+    this.checkPlace(start);
+    this.checkPlace(target);
+    // Also if they would not move: `end` can be out of the document.
+    start.to(end).forEach(() => undefined);
+  }
+
+  /**
+   * Throws if `nodes` cannot replace the ones from `start` to `end`, before those
+   * are deleted. They can be in them.
+   */
+  checkReplace(start: DocNode, end: DocNode, nodes: DocNode[]) {
+    const doc = this._doc;
+    withTransaction(doc, () => {
+      this.checkPlace(start);
+      const gone = new Set<string>();
+      start.to(end).forEach((top) => {
+        top.descendants({ includeSelf: true }).forEach((node) => {
+          gone.add(node.id);
+        });
+      });
+      for (const node of nodes) doc["_checkInsertable"](node, gone);
+      this.checkOnce(nodes);
+    });
   }
 
   /** An insert right after `target`, or at its start (`isStart`). */
   after(target: DocNode, isStart: boolean) {
-    if (target["_isAttached"]()) this.left = isStart ? "" : target.id;
+    if (target["_isAttached"]()) this.left = isStart ? 0 : target.id;
   }
 
   /** A transaction starts (`isNew`), or goes on. */
   begin(isNew: boolean) {
-    if (isNew) this.txMade = this.ids["_made"];
-    // Before the tree changes: the links that a load left for later read it
-    // (see `readLinks`).
-    this.links.ready();
-    // And it is an edit, also in the transaction of the load.
-    this.isLoadOnly = false;
+    // Before the tree changes: what a load left for later reads it.
+    this.ready();
+    if (isNew) this._begin();
   }
 
-  /** `Doc.applyOperations`: in any order, and never undone here. */
+  /**
+   * `Doc.applyOperations`: in any order. What a listener throws does not stop
+   * it: it is thrown at the end.
+   */
   apply(operations: Operations, flags: TransactionFlags | undefined) {
     if (isInverse(operations))
       throw new Error(
         "In crdt(), inverseOperations cannot be applied: undo with doc.undoManager.",
       );
     const doc = this._doc;
-    this._receive(flags, () => receive(doc, operations));
-    // Then the batches that waited for it, each in a transaction of its own:
-    // one that fails leaves, and does not stop the others. Its error is
-    // thrown after them.
-    let failed: { error: unknown } | undefined;
-    for (let batch = readyBatch(doc); batch; batch = readyBatch(doc)) {
-      const ready = batch;
-      try {
-        this._receive(flags, () => applyReady(doc, ready));
-      } catch (error) {
-        failed ??= { error };
-      }
+    checkWritable(doc);
+    if (doc["_lifeCycleStage"] === "normalize" || this._isMaking)
+      throw new Error(
+        "In crdt(), applyOperations cannot be called in a normalize listener.",
+      );
+    // It throws there, before anything is applied.
+    if (doc["_isForceCommitCallback"]) doc.forceCommit();
+    const json = loadIn(operations);
+    const state = json && this._readState(json);
+    const { batches } = this;
+    const errors: unknown[] = [];
+    // The edit of this replica that is not made yet.
+    if (doc["_lifeCycleStage"] === "update")
+      attempt(errors, () => doc.forceCommit());
+    const receive = (apply: () => void) =>
+      this._make(errors, () => {
+        doc["_transactionFlags"] = { ...flags, skipUndo: true };
+        withTransaction(doc, () => this._asOthers(apply));
+      });
+    receive(() => {
+      if (state) merge(doc, state);
+      else batches.receive(operations);
+    });
+    // Then the batches that waited for it, each in a transaction of its own.
+    for (let entry = batches.ready(); entry; entry = batches.ready()) {
+      const ready = entry;
+      receive(() => batches.applyReady(ready));
     }
-    if (failed) throw failed.error;
+    raise(errors);
+  }
+
+  /** `Doc.fromJSON`: loads `json`, with the batches that are ready in it. */
+  open(json: JsonDoc) {
+    const doc = this._doc;
+    const errors: unknown[] = [];
+    this._make(
+      errors,
+      () => {
+        withTransaction(doc, () => doc["_readJson"](json));
+        this._settle();
+        doc["_transactionFlags"] = { skipUndo: true };
+      },
+      // Also if it is empty: it was not normalized before it.
+      true,
+    );
+    raise(errors);
   }
 
   /**
-   * A transaction that applies batches of others with `apply`. What its
-   * normalize listeners change after them is an edit of this replica, with
-   * its own tick (see `nodes.ts`).
+   * Makes the transaction that `start` begins, with what others made. They have
+   * it too, whatever a normalize listener thinks of it, and each one gets it in
+   * another order: if one throws or aborts, what it changed is discarded, and the
+   * transaction is made again without them.
    */
-  private _receive(flags: TransactionFlags | undefined, apply: () => void) {
+  private _make(errors: unknown[], start: () => void, isLoad = false) {
     const doc = this._doc;
-    if (doc["_lifeCycleStage"] === "update") doc.forceCommit();
-    doc["_transactionFlags"] = { ...flags, skipUndo: true };
-    withTransaction(doc, () => {
-      this.isRemoteTx = true;
-      this.isRemote = true;
-      try {
-        apply();
-      } finally {
-        this.isRemote = false;
-        // Edits that normalize makes after it are of this replica: their
-        // batch has only them, and the nodes it makes are new to it.
-        this.txMade = this.ids["_made"];
-        doc["_operations"] = [[], new Map()];
-        this.links.created.clear();
-        this.links.revived.clear();
-      }
-    });
-    if (doc["_lifeCycleStage"] === "update") doc.forceCommit();
+    const make = () => {
+      start();
+      if (doc["_lifeCycleStage"] === "update") doc["_forceCommit"](isLoad);
+    };
+    this.isRefused = false;
+    this._isMaking = true;
+    attempt(errors, make);
+    this._isMaking = false;
+    if (!this.isRefused) return;
+    const listeners = doc["_normalizeListeners"];
+    doc["_normalizeListeners"] = new Set();
+    attempt(errors, make);
+    doc["_normalizeListeners"] = listeners;
   }
 
-  /** Rolls back the transaction: the links, then letters and values. */
-  abort(inverse: DocDraft) {
+  /**
+   * Applies the batches that are ready to a document that was just read, as if
+   * it had them: a change listener saved it before they were applied. One that
+   * fails waits for the next `applyOperations`, which throws it.
+   */
+  private _settle() {
     const doc = this._doc;
-    this.isAborting = true;
+    const { batches } = this;
+    if (batches.pending.size === 0) return;
+    const loaded = this._loaded;
+    const failed: Waiting[] = [];
+    for (let entry = batches.ready(); entry; entry = batches.ready()) {
+      const ready = entry;
+      // Not in the transaction of the load, which an error would undo.
+      doc["_reset"]();
+      try {
+        withTransaction(doc, () =>
+          this._asOthers(() => batches.applyReady(ready)),
+        );
+      } catch {
+        failed.push(ready);
+      }
+    }
+    for (const { batch, draft } of failed) batches.receive(batch, draft, true);
+    doc["_reset"]();
+    withTransaction(doc, () => {
+      doc["_unrecordedLoad"] = doc.root.first !== undefined;
+      this._loaded = loaded;
+      this.hasHiddenChanges = true;
+    });
+  }
+
+  /** Reads `json`, the state of another replica, apart from the document. */
+  private _readState(json: LongJson) {
+    const doc = this._doc;
+    const { ids } = this;
+    const { root } = doc;
+    const nodes = doc["_nodeMap"];
+    const made = ids["_made"];
+    const crdt = new CrdtDoc(doc, ids);
+    doc["_crdt"] = crdt;
+    ids.isState = true;
     try {
-      // The links go back as they were, and so does the tree: only letters
-      // and values are left (see `nodes.ts`).
-      rollback(doc, inverse);
+      doc["_readJson"](json);
+      return { crdt, nodes: doc["_nodeMap"], runs: readRuns(doc) };
+    } finally {
+      doc["_crdt"] = this;
+      doc["_nodeMap"] = nodes;
+      doc["_unrecordedLoad"] = false;
+      // @ts-expect-error - read-only property
+      doc.root = root;
+      ids["_made"] = made;
+      ids.isState = false;
+    }
+  }
+
+  /** Forgets all that this keeps. */
+  private _clear() {
+    this.items = undefined;
+    this._later = undefined;
+    this.batches = new Batches(this._doc);
+    for (const own of [this.seqs, this.ghosts, this.stamps, this.births])
+      own.clear();
+    this.cuts.clear();
+  }
+
+  /**
+   * What `apply` changes in the transaction is of others. What its normalize
+   * listeners change after it is an edit of this replica, with its own tick.
+   */
+  private _asOthers(apply: () => void) {
+    this.isRemoteTx = true;
+    this.isRemote = true;
+    try {
+      apply();
+    } finally {
+      this.isRemote = false;
+      this._begin();
+      this._doc["_operations"] = [[], new Map()];
+      this.revived.clear();
+    }
+  }
+
+  /** Rolls back the transaction. */
+  abort(inverse: DocDraft) {
+    this.isAborting = true;
+    if (this._doc["_lifeCycleStage"] === "normalize") {
+      this.isRefused = true;
+      this._doc["_undoRefused"]?.();
+    }
+    try {
+      rollback(this._doc, inverse);
     } finally {
       this.isAborting = false;
     }
@@ -211,13 +697,12 @@ export class CrdtDoc {
 
   /** Clears what the transaction recorded, to start the next one. */
   reset() {
-    this.loaded = undefined;
+    this._journal = [];
+    // Not the empty ones, as while someone types: a `clear` makes a new table.
+    for (const set of this._ofTransaction) if (set.size > 0) set.clear();
     this.hasHiddenChanges = false;
     this.prevValues = undefined;
-    this.oldLettersInto = undefined;
-    this.isLoadOnly = false;
-    this.links.reset();
-    this.moves = 0;
+    this._loaded = undefined;
     this.left = undefined;
     this.isRemoteTx = false;
   }
@@ -232,85 +717,105 @@ export class CrdtDoc {
   }
 
   /**
-   * Forgets the links that a transaction of this replica that changed nothing
-   * made (nodes made and deleted in it, or put in a deleted box), and their
-   * texts: no one gets its batch.
+   * Joins what undoes an edit, `last`, and the one before it, `first`. The nodes
+   * that `first` puts back have all of their values in it: not the ones of
+   * `last`, which would be for a key that has its default there.
    */
-  discard() {
-    if (this.isRemoteTx) return;
-    // Not through `ready`: a commit of nothing after a load does not make
-    // the links that it left for later.
-    this.links.rollback();
+  mergeUndo(last: DocDraft, first: DocDraft) {
+    let patch: StatePatch | undefined;
+    for (const op of first[0])
+      if (op[0] === 0)
+        for (const [id] of op[1]) (patch ??= new Map(last[1])).delete(id);
+    return mergeDrafts(patch ? [last[0], patch] : last, first);
   }
 
   /**
-   * The transaction changed something. An edit of this replica takes a tick
-   * (see `nodes.ts`): also what normalize changes after batches of
-   * others, but not a load. Its batch then has a head of its own.
+   * Forgets what a transaction of this replica that changed nothing made
+   * (nodes made and deleted in it): no one gets its batch.
+   */
+  discard() {
+    if (!this.isRemoteTx) this.undoJournal();
+  }
+
+  /**
+   * The transaction changed something. An edit of this replica takes a tick:
+   * also what normalize changes after batches of others, but not a load. Its
+   * batch then has a head of its own.
    */
   commit() {
     const doc = this._doc;
-    if (this.isLoadOnly && this.loaded) doc["_operations"] = this.loaded;
+    // What the normalize listeners inserted again too.
+    this.addUpdated();
+    if (this.ghosts.size > 0) partGhosts(doc);
     const [ordered, patch] = doc["_operations"];
-    const isOwn = this.isRemoteTx
-      ? ordered.length > 0 || patch.size > 0
-      : !this.isLoadOnly;
-    heads.set(doc["_operations"], isOwn ? commit(doc) : undefined);
+    const loaded = this._loaded;
+    const isEdit = ordered.length > 0 || patch.size > 0;
+    const head = isEdit ? commit(doc) : undefined;
+    // The whole document: a replica that gets it can have none of it. Written
+    // now, only if normalize changed it and someone listens.
+    const isChanged = loaded && isEdit && doc["_changeListeners"].size > 0;
+    const state = isChanged ? doc.toJSON({ unsafe: true }) : loaded;
+    heads.set(doc["_operations"], state ?? head);
   }
 
   /**
-   * `Doc._recordLoad` recorded the load. If normalize changes what it loaded,
-   * the batch has only those edits, as after a load of its own: the others
-   * have what it loaded.
+   * `Doc._recordLoad` recorded the load, for the diff. What it sends is the
+   * stored document (see `commit`): the rows of what is seen in it do not say
+   * what was deleted, nor which edits it has.
    */
   recorded() {
-    this.loaded = this._doc["_operations"];
     this._doc["_operations"] = [[], new Map()];
   }
 
   /** Whether a stored document needs the long form for what this keeps. */
   stores() {
-    return this.hiddenTexts.size > 0 || hasLinks(this._doc);
+    const { covered, pending } = this.batches;
+    return covered.size > 0 || pending.size > 0;
   }
 
   /**
-   * Writes the texts of deleted nodes and the links, after the nodes (see
-   * `Doc._writeJson`). Returns what puts their columns in the document.
+   * Writes what a stored document has of this, after its nodes (see
+   * `Doc._writeJson`). Returns what puts it in the document.
    */
   write(
     letters: ReturnType<TextEngine["lettersWriter"]> | undefined,
     ids: { index(session: number): number },
   ) {
+    this.ready();
     const doc = this._doc;
-    if (this.hiddenTexts.size > 0) letters?.hidden?.(doc);
-    // Always: a stored document with nodes or letters and no links is of
-    // another mode (see `read`).
-    const nodeLinks = writeLinks(doc, (session) => ids.index(session));
-    return (json: Exclude<JsonDoc, { length: 2 }>) => {
-      const links = json.length === 12 ? letters?.links?.() : undefined;
-      if (links !== undefined) json.push(links);
-      // The columns before it that are not there, empty.
-      const empty: ("" | [] | 0)[] = ["", [], "", 0];
+    const index = (session: number) => ids.index(session);
+    const writer = letters ?? seqWriter(index);
+    const seqs = writer.links!(doc);
+    const links = writeLinks(doc, seqs, index);
+    return (json: LongJson) => {
+      // The columns before it that are not there, empty. Always: a stored
+      // document with nodes or letters and no links is of another mode (see
+      // `read`).
+      const empty: ("" | [])[] = ["", [], ""];
       json.push(...empty.slice(json.length - 9));
-      json.push(nodeLinks);
+      json.push(links);
     };
   }
 
   /**
-   * Reads the texts of deleted nodes and the links of a stored document,
-   * after its nodes (see `Doc._readJson`). Its transaction is a load.
+   * Reads what `write` wrote, after the nodes of a stored document (see
+   * `Doc._readJson`). Its transaction is a load.
    */
   read(
-    stored: JsonDoc[13],
+    json: LongJson | undefined,
     sessions: number[],
     letters: ReturnType<TextEngine["lettersReader"]> | undefined,
   ) {
     const doc = this._doc;
-    // The links of the nodes that the document had before (what normalize
-    // made when it was created) are of a tree that is gone.
-    this.links = nodeLinks(doc);
-    // Its links name nodes by session and clock (see `nodes.ts`). New
-    // ids come after all of these (see `CrdtIds`).
+    const stored = json?.[12];
+    // It had another part before the format changed: it is not read as this one.
+    if (json && json.length > 13) throw invalidLinks();
+    // What the document had before (what normalize made when it was created)
+    // is of a tree that is gone.
+    this._journal = [];
+    this._clear();
+    // Its rows name nodes by session and clock. New ids come after all of
+    // these (see `CrdtIds`).
     for (const node of doc["_nodeMap"].values()) {
       if (node === doc.root) continue;
       if (node["_session"] < 0)
@@ -319,156 +824,22 @@ export class CrdtDoc {
         );
       this.ids.saw(node["_clock"] + 1);
     }
-    const hasLetters = letters?.finish?.(doc) ?? false;
+    const reader = letters ?? seqReader("", sessions, stored);
+    const hasLetters = reader.finish!(doc);
     // Nodes or letters without links: a document of another mode, whose ids
     // no batch of crdt() covers.
     if (!stored && (doc.root.first || hasLetters))
       throw new Error(
         "A stored document of ordered() does not load in crdt(): every copy of a document must use the same mode.",
       );
-    readLinks(doc, stored, sessions);
+    readLinks(doc, sessions, stored);
     // What normalize changes after the load is an edit, newer than what it
     // loaded, stamps included.
-    this.txMade = this.ids["_made"];
-    this.isLoadOnly = true;
+    this._begin();
+    this._loaded = json;
+    // Sent also if nothing is seen in it, as only deleted items.
+    this.hasHiddenChanges = json !== undefined;
   }
-}
-
-/**
- * Writes the insert of `nodes` into `parent`, after the node `left` ("" for
- * its start), right after `prev` in the tree: a row for the new ones that
- * follow each other, with their links (see `insertRows` in `../ordered/`).
- * The ones that the document had come back (see `putBack`). With `undo`, an
- * undo deletes them.
- */
-function insertRows(
-  doc: Doc,
-  nodes: readonly DocNode[],
-  parent: DocNode,
-  left: string,
-  prev: DocNode | undefined,
-  undo: boolean,
-) {
-  const { links } = doc["_crdt"]!;
-  /** Whether the document had `node`. Not the ones of an edit that aborted. */
-  const isBack = (node: DocNode) => {
-    if (node["_id"] !== undefined && !links.links.has(node["_id"]))
-      node["_id"] = undefined;
-    return node["_id"] !== undefined;
-  };
-  let place = links.between(parent.id, left);
-  for (let start = 0; start < nodes.length; ) {
-    let end = start;
-    const first = nodes[start]!;
-    if (isBack(first)) {
-      putBack(doc, first, parent.id, left, prev?.id, undo);
-      place = links.between(parent.id, first.id);
-      copyInsertedToDiff(first);
-      // Now: the box that it had can go in it here (see `adopt`).
-      first["_set"]("parent", parent);
-      // What the edit changes in it needs an inverse (see `isAllNew`).
-      addMovedInto(first, doc.root);
-    } else {
-      while (
-        end < nodes.length - 1 &&
-        !nodes[end]!.first &&
-        !isBack(nodes[end + 1]!)
-      )
-        end++;
-      const written: [string, string][] = [];
-      for (let k = start; k <= end; k++) {
-        const node = nodes[k]!;
-        node["_takeId"]();
-        written.push([node.id, node.type]);
-      }
-      linkInserted(doc, nodes.slice(start, end + 1), parent.id, place);
-      doc["_operations"][0].push([
-        0,
-        written,
-        parent === doc.root ? 0 : parent.id,
-        ...rowPlace(place),
-      ]);
-      // A delete for each row, as a replica that applies the rows has.
-      if (undo)
-        doc["_inverseOperations"][0].push([
-          1,
-          first.id,
-          end > start ? nodes[end]!.id : 0,
-        ]);
-      // After the row: the inserts of its texts' letters follow it.
-      for (let k = start; k <= end; k++) copyInsertedToDiff(nodes[k]!);
-      place = { anchor: nodes[end]!.id, before: false };
-    }
-    const last = nodes[end]!;
-    if (last.first) {
-      const children: DocNode[] = [];
-      last.children().forEach((child) => children.push(child));
-      insertRows(doc, children, last, "", undefined, false);
-    }
-    if (links.revived.has(last.id)) adopt(doc, last);
-    left = last.id;
-    prev = last;
-    start = end + 1;
-  }
-}
-
-/**
- * Takes a node that the transaction deletes out of the diff, and keeps its
- * values for the undo (see `copyDeletedToDiff` in `../ordered/`).
- */
-function copyDeletedToDiff(node: DocNode) {
-  const doc = node.doc;
-  const { id } = node;
-  const diff = doc["_diff"];
-  const isShownNow = diff.inserted.delete(id);
-  diff.moved.delete(id);
-  // Not one that was in a deleted box or deleted before.
-  if (!isShownNow) diff.deleted.set(id, node);
-  // Made by the transaction: no one else saw it.
-  if (doc["_crdt"]!.links.created.has(id))
-    (doc["_deletedNew"] ??= new Set()).add(id);
-  // One that the transaction deleted before has the values it had then.
-  else if (!doc["_reinserted"]?.has(id)) {
-    const inversePatch = doc["_inverseOperations"][1];
-    const state = node["_stateJson"](false);
-    inversePatch.set(id, { ...state, ...inversePatch.get(id) });
-  }
-}
-
-/**
- * Writes the delete of the nodes from `startNode` to `endNode` (see
- * `deleteRows` in `../ordered/`): its rows kill every node it saw (see
- * `killRows`). The undo brings back all that were there before the edit, in
- * one row, where their links say, and then their letters.
- */
-function deleteRows(doc: Doc, startNode: DocNode, endNode: DocNode) {
-  const operations = doc["_operations"][0];
-  const inverseOperations = doc["_inverseOperations"][0];
-  // A new parent is deleted as a whole: its children need no undo.
-  const undo = !isAllNew(startNode.parent!);
-  const tops: DocNode[] = [];
-  startNode.to(endNode).forEach((node) => tops.push(node));
-  for (const row of killRows(doc, tops)) operations.push(row);
-  detachRange(startNode, endNode);
-  const back: [string, string][] = [];
-  const textInserts: DocOperation[] = [];
-  const definitions = doc["_resolvedNodeDefs"];
-  for (const top of tops)
-    top.descendants({ includeSelf: true }).forEach((node) => {
-      const { id, type } = node;
-      if (!doc["_crdt"]!.links.created.has(id)) back.push([id, type]);
-      copyDeletedToDiff(node);
-      doc["_operations"][1].delete(id);
-      doc["_diff"].updated.delete(id);
-      const textKeys = definitions.get(type)!.textKeys;
-      if (textKeys)
-        crdtTexts.detach(node, textKeys, undo ? textInserts : undefined);
-    });
-  // From the last one: the undo reverses them (see `deleteRows` in
-  // `../ordered/`).
-  for (let i = textInserts.length - 1; i >= 0; i--)
-    inverseOperations.push(textInserts[i]!);
-  if (undo && back.length > 0) inverseOperations.push([0, back, 0, 0, 0]);
 }
 
 /**
@@ -477,23 +848,16 @@ function deleteRows(doc: Doc, startNode: DocNode, endNode: DocNode) {
  */
 const engine = {
   // A draft of this mode has only its own rows (see `types.ts`).
-  encode: (draft: CrdtDraft) =>
-    heads.has(draft)
-      ? encodeCrdtOperations(draft, heads.get(draft))
-      : markInverse(encodeCrdtOperations(draft)),
-  decode: decodeCrdtOperations,
-  insert: (
-    doc: Doc,
-    nodes: readonly DocNode[],
-    parent: DocNode,
-    next: DocNode | undefined,
-  ) => {
-    const left = insertLeft(doc, parent, next);
-    const prev = next ? next.prev : parent.last;
-    // A new parent is deleted as a whole: its children need no undo.
-    insertRows(doc, nodes, parent, left, prev, !isAllNew(parent));
+  encode: (draft: CrdtDraft) => {
+    if (!heads.has(draft)) return markInverse(encodeCrdtOperations(draft));
+    const head = heads.get(draft);
+    return typeof head === "object"
+      ? encodeLoad(head)
+      : encodeCrdtOperations(draft, head);
   },
-  delete: deleteRows,
+  decode: decodeCrdtOperations,
+  insert: insertNodes,
+  delete: deleteNodes,
   move: (
     doc: Doc,
     startNode: DocNode,
@@ -503,16 +867,7 @@ const engine = {
     _next: DocNode | undefined,
     position: "append" | "prepend" | "before" | "after",
     target: DocNode,
-  ) => {
-    const nodes: DocNode[] = [];
-    startNode.to(endNode).forEach((node) => nodes.push(node));
-    const currentParent = startNode.parent!;
-    linkMoved(doc, nodes, parent, position, target);
-    addMovedInto(parent, currentParent);
-    const diff = doc["_diff"];
-    for (const node of nodes)
-      if (!diff.inserted.has(node.id)) diff.moved.add(node.id);
-  },
+  ) => moveNodes(doc, startNode, endNode, parent, position, target),
   // Nothing gets here: `applyLocal` applies the operations of an undo, and
   // `abort` applies none.
   applyRows: sync,

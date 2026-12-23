@@ -115,7 +115,7 @@ export class NodeIds {
   /** The index of `_session` in `_sessions`. */
   private _index = 0;
   /** The clock of the id `split` read last. */
-  private _splitClock = 0;
+  protected _splitClock = 0;
 
   constructor() {
     this.renew();

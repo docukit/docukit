@@ -12,6 +12,7 @@ import {
   batchOf,
   batchesOf,
   bodies,
+  exchange,
   first,
   inMode,
   modes,
@@ -23,6 +24,8 @@ import { listening } from "../utils.js";
 const THUMB = "👍";
 
 describe.each(modes)("text() in %s", (_, isCrdt) => {
+  /** The number of an insert of nodes (see `modes/crdt/wire.ts`). */
+  const insert = isCrdt ? 7 : 0;
   const { config, textDoc, docWithParagraph } = inMode(isCrdt);
 
   test("a load records a text of several runs: another replica gets it", () => {
@@ -137,7 +140,7 @@ describe.each(modes)("text() in %s", (_, isCrdt) => {
     const [, ...rows] = batchOf(doc, () => doc.root.append(node));
     // The node takes its id when inserted, and then its letters, in order:
     // both are counted from the head, which is the node.
-    expect(rows).toStrictEqual([[0, "p"], "@1,body|ola"]);
+    expect(rows).toStrictEqual([[insert, "p"], "@1,body|ola"]);
   });
 
   test("set on a text of a node not inserted yet", () => {
@@ -150,7 +153,7 @@ describe.each(modes)("text() in %s", (_, isCrdt) => {
     expect([body.get(), body.length]).toStrictEqual(["abc", 3]);
     expect(() => body.getPrev()).toThrowError("getPrev cannot be used");
     const [, ...rows] = batchOf(doc, () => doc.root.append(node));
-    expect(rows).toStrictEqual([[0, "p"], "@1,body|abc"]);
+    expect(rows).toStrictEqual([[insert, "p"], "@1,body|abc"]);
   });
 
   test("a subtree takes the ids of each node and then of its letters, in the order of the rows", () => {
@@ -166,9 +169,11 @@ describe.each(modes)("text() in %s", (_, isCrdt) => {
     // No row writes an id: the parent is 1, its letters 2 and 3, the child
     // 4 and its letters 5 and 6.
     expect(rows).toStrictEqual([
-      [0, "p"],
+      [insert, "p"],
       "@1,body|ab",
-      [0, "p", 1],
+      // `crdt()` writes the node before or the parent, and `ordered()` the
+      // parent, the node before and the one after.
+      isCrdt ? [insert, "p", 0, 1] : [insert, "p", 1],
       // The key is the last one the batch named.
       "@4|cd",
     ]);
@@ -180,10 +185,14 @@ describe.each(modes)("text() in %s", (_, isCrdt) => {
     const node = paragraph(doc, "ab");
     doc.forceCommit();
     const [, ...rows] = batchOf(doc, () => node.copy(node, "after"));
-    expect(rows).toStrictEqual([[0, "p", 0, -3], "@1,body|ab"]);
+    expect(rows).toStrictEqual([
+      isCrdt ? [insert, "p", -3] : [insert, "p", 0, -3],
+      "@1,body|ab",
+    ]);
     expect(bodies(doc)).toStrictEqual(["ab", "ab"]);
   });
 
+  // In `crdt()` a load sends the stored document (see `modes/crdt/wire.ts`).
   test("loading a document records its texts as the batch that made them", () => {
     const doc = textDoc();
     const [made] = batchesOf(doc, () => paragraph(doc, "Hola"));
@@ -196,7 +205,31 @@ describe.each(modes)("text() in %s", (_, isCrdt) => {
       },
       doc.toJSON(),
     );
-    expect(batches).toStrictEqual([made]);
+    expect(batches).toStrictEqual([isCrdt ? ["=", 10, doc.toJSON()] : made]);
+  });
+
+  test.each<[string, (reader: Doc, made: Operations) => void]>([
+    ["empty", () => undefined],
+    ["that has it already", (reader, made) => reader.applyOperations(made)],
+    ["with a paragraph of its own", (reader) => paragraph(reader, "own")],
+  ])("a load and the edits after it get to a replica %s", (_, setup) => {
+    const doc = textDoc();
+    const made = batchOf(doc, () => paragraph(doc, "Hola"));
+    const sent: Operations[] = [];
+    const listen = listening(config, ({ operations }) => sent.push(operations));
+    const loaded = Doc.fromJSON({ ...listen, id: doc.root.id }, doc.toJSON());
+    first(loaded).state.body.insert(4, "!");
+    loaded.forceCommit();
+    expect(sent).toHaveLength(2);
+    // `ordered()` needs them in order.
+    for (const order of isCrdt ? [sent, sent.toReversed()] : [sent]) {
+      const reader = textDoc({ id: doc.root.id });
+      setup(reader, made);
+      exchange([reader, [...order, ...order]]);
+      expect(bodies(reader).filter((body) => body !== "own")).toStrictEqual([
+        "Hola!",
+      ]);
+    }
   });
 
   test("the root can have a text", () => {

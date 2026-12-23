@@ -1,4 +1,10 @@
-import { Doc, type Operations, crdt } from "@docukit/docnode";
+import {
+  Doc,
+  type Operations,
+  crdt,
+  defineNode,
+  defineState,
+} from "@docukit/docnode";
 import { describe, expect, test, vi } from "vitest";
 import {
   checkUndoManager,
@@ -14,15 +20,18 @@ import {
   abortsOf,
   Box,
   byText,
+  batchOf,
   concurrent,
   docWithParagraph,
   exchange,
   exchangeRounds,
+  errorsOf,
   failingNormalize,
   Pair,
   Paragraph,
   first,
   loadWithNodeLinks,
+  loading,
   oneEdits,
   orderedServer,
   paragraph,
@@ -32,6 +41,7 @@ import {
   texts,
   textDoc,
   undoneAndRedone,
+  withSession,
   withFailingRow,
 } from "./utils.js";
 
@@ -663,19 +673,19 @@ describe("crdt(), saved and loaded", () => {
   const row = (...numbers: number[]) =>
     numbers.map((number) => signedColumn([number])).join(",");
   // A clock of the first session.
-  const own = column([0, 0, 0, 0]);
+  const own = column([0, 0, 0]);
 
   test.each([
     // The clocks it has of a session that is not there.
-    [[column([0, 9, 0, 0])]],
+    [[column([9, 0, 0])]],
     // The clocks as they were written before (session, ranges, start, length).
     [[column([1, 1, 0, 0])]],
-    // A row of a link: not 10 columns.
+    // A row of a link: not 11 columns.
     [[own, "-,-"]],
-    // Of a node out of the tree (at the start of the root), without it.
-    [[own, row(1, 0, 8 + 16, 0, 0, 0, 0, 0, 0, 0)]],
+    // A link that goes to another sequence if it is cut, without its name.
+    [[own, row(3, 2 + 8, 1, 0, 0, 1, 0, 0, 0, 0, 0)]],
     // The stamp of a value whose key is not there.
-    [[own, "", [], row(1, 0, 3, 1, 0), []]],
+    [[own, "", "", row(1, 0, 3, 1, 0), []]],
   ])("node links %j that do not fit throw", (links) => {
     expect(() => loadWithNodeLinks(links)).toThrowError(
       "Invalid stored document: its links are not valid.",
@@ -1039,6 +1049,36 @@ describe("crdt(), an aborted transaction", () => {
     ]);
   });
 
+  test("of a new node whose text nothing read", () => {
+    const edit = (doc: Doc) => doc.root.append(doc.createNode(Paragraph));
+    expect(abortedAndClean(twoParagraphs, edit)).toStrictEqual([
+      "same",
+      "same",
+    ]);
+  });
+
+  test("of an undo that makes again a node that it deletes", () => {
+    const { extension, fail } = failingNormalize();
+    const doc = textDoc(
+      {
+        undoManager: { maxUndoSteps: 1 },
+        extensions: [...config.extensions, extension],
+      },
+      true,
+    );
+    twoParagraphs(doc);
+    doc.forceCommit();
+    // Deleted and inserted again somewhere else, in one edit.
+    const node = first(doc);
+    node.delete();
+    doc.root.append(node);
+    doc.forceCommit();
+    const before = doc.toJSON();
+    fail(true);
+    expect(() => doc.undoManager.undo()).toThrow("normalize fails");
+    expect(doc.toJSON()).toStrictEqual(before);
+  });
+
   test("of a batch of others that deletes a box with a node in it", () => {
     const { replica, edit } = orderedServer((doc) => {
       const box = doc.createNode(Box);
@@ -1047,7 +1087,11 @@ describe("crdt(), an aborted transaction", () => {
     }, true);
     const [other, doc] = [replica(), replica()];
     const before = doc.toJSON();
-    const [batch] = edit(other, (doc) => doc.root.first!.delete());
+    const [batch] = edit(other, (doc) => {
+      doc.root.first!.delete();
+      // Only deletes take no id of their own, and no other row can go with them.
+      paragraph(doc, "c");
+    });
     expect(() => doc.applyOperations(withFailingRow(batch!))).toThrow(
       "Attempted to create a node of type 'unregistered'",
     );
@@ -1056,59 +1100,35 @@ describe("crdt(), an aborted transaction", () => {
     expect(doc.toJSON()).toStrictEqual(other.toJSON());
   });
 
-  test("of a batch of others that a normalize listener fails, which hides a node", () => {
+  test("of a normalize listener keeps the batches of others", () => {
     const { replica, edit } = orderedServer((doc) => {
       doc.root.append(doc.createNode(Box));
       paragraph(doc, "a");
     }, true);
     const { extension, fail } = failingNormalize();
-    const [mover, deleter, killer] = [replica(), replica(), replica()];
+    const [mover, deleter, killer, plain] = [1, 2, 3, 4].map(() => replica());
     const doc = replica({
       extensions: [{ nodes: [Paragraph, Box, Pair] }, extension],
     });
-    // Moved into a box that another deletes: hidden, and then deleted.
-    const moved = edit(mover, (doc) =>
-      byText(doc, "a").move(doc.root.first!, "append"),
-    );
-    const deleted = edit(deleter, (doc) => doc.root.first!.delete());
-    const killed = edit(killer, (doc) => byText(doc, "a").delete());
-    for (const batch of moved) doc.applyOperations(batch);
-    for (const batches of [deleted, killed]) {
-      const before = doc.toJSON();
+    // Its values, and it moves into a box that another deletes: hidden, and
+    // then deleted.
+    for (const batches of [
+      edit(mover!, (doc) => byText(doc, "a").state.bold.set(true)),
+      edit(mover!, (doc) => {
+        byText(doc, "a").state.bold.set(false);
+        byText(doc, "a").state.title.set("t");
+      }),
+      edit(mover!, (doc) => byText(doc, "a").move(doc.root.first!, "append")),
+      edit(deleter!, (doc) => doc.root.first!.delete()),
+      edit(killer!, (doc) => byText(doc, "a").delete()),
+    ]) {
       fail(true);
-      expect(() => {
-        for (const batch of batches) doc.applyOperations(batch);
-      }).toThrow("normalize fails");
-      expect(doc.toJSON()).toStrictEqual(before);
+      expect(errorsOf(doc, batches)).toStrictEqual(["Error: normalize fails"]);
       fail(false);
-      for (const batch of batches) doc.applyOperations(batch);
+      exchange([plain!, batches]);
+      expect(doc.toJSON()).toStrictEqual(plain!.toJSON());
     }
     expect(texts(doc)).toStrictEqual([]);
-  });
-
-  test("of a batch of others that sets values, which a normalize listener fails", () => {
-    const { replica, edit } = orderedServer(twoParagraphs, true);
-    const { extension, fail } = failingNormalize();
-    const other = replica();
-    const doc = replica({
-      extensions: [{ nodes: [Paragraph, Box, Pair] }, extension],
-    });
-    const bold = edit(other, (doc) => first(doc).state.bold.set(true));
-    for (const batch of bold) doc.applyOperations(batch);
-    const before = doc.toJSON();
-    // One value the batch before set, and one it did not.
-    const batches = edit(other, (doc) => {
-      first(doc).state.bold.set(false);
-      first(doc).state.title.set("t");
-    });
-    fail(true);
-    expect(() => {
-      for (const batch of batches) doc.applyOperations(batch);
-    }).toThrow("normalize fails");
-    expect(doc.toJSON()).toStrictEqual(before);
-    fail(false);
-    for (const batch of batches) doc.applyOperations(batch);
-    expect(doc.toJSON()).toStrictEqual(other.toJSON());
   });
 
   test("of a batch of others that fails: it can come again", () => {
@@ -1649,6 +1669,19 @@ describe("crdt(), deleted letters", () => {
 });
 
 describe("crdt(), a long text", () => {
+  test("whose letters are deleted one by one, then all, comes back", () => {
+    const text = "ab".repeat(600);
+    const { seen, expected } = undoneAndRedone([
+      (doc) => paragraph(doc, text),
+      (doc) => {
+        const { body } = byText(doc, text).state;
+        for (let i = 0; i < 600; i++) body.delete(i, 1);
+      },
+      (doc) => byText(doc, "b".repeat(600)).state.body.delete(0, 600),
+    ]);
+    expect(seen).toStrictEqual(expected);
+  });
+
   /** A text of 3000 letters, with a run each, and another text. */
   const longText = () => {
     const doc = textDoc({}, true);
@@ -1682,7 +1715,54 @@ describe("crdt(), a long text", () => {
   });
 });
 
+describe("crdt(), two people who take turns very many times", () => {
+  // Quadratic, it would take more than that.
+  test(
+    "have each edit, and a state of all of them, at once",
+    { timeout: 6000 },
+    () => {
+      const { replica } = orderedServer((doc) => paragraph(doc), true);
+      const docs = [replica(), replica()];
+      // Each edit takes a clock between two of the other one.
+      for (let i = 0; i < 40000; i++) {
+        const batch = batchOf(docs[i % 2]!, () =>
+          first(docs[i % 2]!).state.bold.set(i % 2 === 0),
+        );
+        docs[1 - (i % 2)]!.applyOperations(batch);
+      }
+      const { own, sent, loaded } = loading(docs[0]!);
+      const other = new Doc(own);
+      exchange([other, sent]);
+      expect(JSON.stringify(other.toJSON())).toBe(
+        JSON.stringify(loaded.toJSON()),
+      );
+    },
+  );
+});
+
 describe("crdt(), a new document", () => {
+  test("whose edits someone listens to does not write what they leave alone", () => {
+    const toJSON = vi.fn((value: string) => value);
+    const Photo = defineNode({
+      type: "photo",
+      state: { image: defineState({ fromJSON: String, toJSON }) },
+    });
+    const doc = new Doc({
+      ...config,
+      mode: crdt(),
+      extensions: [{ nodes: [Photo, Paragraph] }],
+    });
+    doc.onChange(() => undefined);
+    const photo = doc.createNode(Photo);
+    photo.state.image.set("a photo");
+    doc.root.append(photo);
+    doc.forceCommit();
+    toJSON.mockClear();
+    paragraph(doc, "text");
+    doc.forceCommit();
+    expect(toJSON).not.toHaveBeenCalled();
+  });
+
   test("does not take a node id generator with allNodes", () => {
     expect(
       () =>
@@ -1703,6 +1783,8 @@ describe("crdt(), a new document", () => {
 });
 
 describe("crdt(), ids of the session of the replica, which it did not make", () => {
+  const sessionOf = (doc: Doc) => paragraph(doc).id.split(".")[0];
+
   /**
    * Two replicas of a paragraph that got the same session (see `NodeIds`):
    * the second applies what the first sends, and takes a new session.
@@ -1730,7 +1812,6 @@ describe("crdt(), ids of the session of the replica, which it did not make", () 
     for (const batch of editOf(docA, edit)) docB.applyOperations(batch);
     docB.forceCommit();
     expect(texts(docB)).toStrictEqual(texts(docA));
-    const sessionOf = (doc: Doc) => paragraph(doc).id.split(".")[0];
     expect(sessionOf(docB)).not.toBe(sessionOf(docA));
   }
 
@@ -1743,5 +1824,20 @@ describe("crdt(), ids of the session of the replica, which it did not make", () 
       const { body } = first(doc).state;
       body.moveTo(2, 1, body, 0);
     });
+  });
+
+  test.each([
+    ["in what another one loads, takes a new one", 1, false],
+    ["that it made, in what another one loads, keeps it", 2, true],
+  ])("%s", (_, session, isKept) => {
+    const a = withSession(1, () => textDoc({}, true));
+    const b = withSession(session, () => textDoc({ id: a.root.id }, true));
+    const own = sessionOf(a);
+    a.forceCommit();
+    if (isKept) exchange([b, loading(a).sent]);
+    for (let i = 0; i < 3; i++) paragraph(b);
+    b.forceCommit();
+    exchange([a, loading(b).sent]);
+    expect(sessionOf(a) === own).toBe(isKept);
   });
 });

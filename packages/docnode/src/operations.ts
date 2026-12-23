@@ -95,12 +95,19 @@ export const onSetState = {
     const inversePatch = doc["_inverseOperations"][1].get(node.id);
     const prevValue = inversePatch?.[key];
     const nodePatch = statePatchs.get(node.id);
-    if (prevValue !== undefined && nodePatch && equalJson(prevValue, value)) {
+    const isSame = doc["_crdt"]?.isSame ?? equalJson;
+    if (
+      prevValue !== undefined &&
+      nodePatch &&
+      isSame(prevValue, value) &&
+      !doc["_crdt"]?.isReinserted(node.id)
+    ) {
       delete nodePatch[key];
       if (isObjectEmpty(nodePatch)) {
         statePatchs.delete(node.id);
-        // A change of its text keeps it updated.
-        if (!doc["_textChanges"]?.has(node))
+        // A change of its text, or of others, keeps it updated.
+        const { prevValues } = doc["_crdt"] ?? {};
+        if (!doc["_textChanges"]?.has(node) && !prevValues?.has(node.id))
           doc["_diff"].updated.delete(node.id);
       }
       delete inversePatch![key];
@@ -117,7 +124,9 @@ export const onSetState = {
     const inverseStatePatchs = doc["_inverseOperations"][1];
     const inverse = patchOf(inverseStatePatchs, node.id);
     if (inverse[key] !== undefined) return;
-    inverse[key] = stateKeyToJson(node, key);
+    // Not the one that it has since the transaction took it out.
+    const before = doc["_crdt"]?.valueBefore(node, key);
+    inverse[key] = before === undefined ? stateKeyToJson(node, key) : before;
   },
 };
 
@@ -151,7 +160,8 @@ export function copyInsertedToDiff(node: DocNode) {
   const deleted = diff.deleted.get(node.id);
   if (deleted) {
     diff.deleted.delete(node.id);
-    (doc["_reinserted"] ??= new Map()).set(node.id, deleted);
+    if (doc["_crdt"]) doc["_crdt"].reinsert(deleted);
+    else (doc["_reinserted"] ??= new Map()).set(node.id, deleted);
     diff.moved.add(node.id);
   } else {
     diff.inserted.add(node.id);
@@ -221,7 +231,10 @@ const hasChanges = (doc: Doc) => {
 const normalize = (doc: Doc) => {
   const listeners = doc["_normalizeListeners"];
   if (listeners.size === 0) return;
-  for (const listener of listeners) listener({ diff: doc["_diff"] });
+  for (const listener of listeners) {
+    listener({ diff: doc["_diff"] });
+    if (doc["_crdt"]?.isStopped) return;
+  }
 };
 
 /**
@@ -253,11 +266,19 @@ const changeEvent = (doc: Doc): ChangeEvent => {
 
 /** We trigger listeners at the end of each update if there were operations (i.e. something changed) */
 export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
-  if (!ignoreEmptyDiff && !hasChanges(doc)) return doc["_crdt"]?.discard();
+  const crdt = doc["_crdt"];
+  if (!ignoreEmptyDiff && !hasChanges(doc)) return crdt?.discard();
+  if (crdt) {
+    crdt.isRefused = false;
+    crdt.addUpdated();
+  }
   try {
     doc["_lifeCycleStage"] = "normalize";
     normalize(doc);
-    if (doc["_strictMode"]) {
+    if (crdt?.isStopped) return doc.abort();
+    // Not if they aborted it in `crdt()`: what others made stays, so they could
+    // abort it again.
+    if (doc["_strictMode"] && !crdt?.isRefused) {
       doc["_lifeCycleStage"] = "normalize2";
       normalize(doc);
     }
@@ -267,13 +288,14 @@ export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
     doc.abort();
     throw error;
   }
-  if (!hasChanges(doc)) return doc["_crdt"]?.discard();
+  if (!hasChanges(doc)) return crdt?.discard();
   // Inverses are recorded in order, normalize listeners included, and undo
   // the transaction in the reverse order (push + reverse is faster than
   // unshift): `abort` before this reverses a copy.
   doc["_inverseOperations"][0].reverse();
-  doc["_crdt"]?.commit();
+  crdt?.commit();
   doc["_lifeCycleStage"] = "change";
+  if (crdt) return crdt.notify(changeEvent);
   // The undo manager first: change listeners may ask it what it can undo.
   doc["_undoListener"]?.(doc["_transactionFlags"]);
   const listeners = doc["_changeListeners"];

@@ -12,6 +12,7 @@ import {
   crdt,
 } from "@docukit/docnode";
 import { expect, vi } from "vitest";
+import { listening } from "../utils.js";
 
 /** A paragraph: a text and a flag. */
 export const Paragraph = defineNode({
@@ -113,6 +114,26 @@ export function batchOf(doc: Doc, edit: () => void) {
   return batches[0]!;
 }
 
+/**
+ * A replica of `crdt()` that loads `doc`, with `options`, and then makes
+ * `edit`; its config, and what it sends: first the state that it loaded.
+ */
+export function loading(
+  doc: Doc,
+  options: Partial<DocConfig> = {},
+  edit: (doc: Doc) => void = () => undefined,
+) {
+  const sent: Operations[] = [];
+  const own = { ...config, ...options, mode: crdt(), id: doc.root.id };
+  const loaded = Doc.fromJSON(
+    listening(own, ({ operations }) => sent.push(operations)),
+    doc.toJSON(),
+  );
+  edit(loaded);
+  loaded.forceCommit();
+  return { own, sent, loaded };
+}
+
 /** The texts of the root's children. */
 export function bodies(doc: Doc) {
   const texts: string[] = [];
@@ -196,6 +217,132 @@ export function exchangeRounds(
   return texts(docA);
 }
 
+/** What `act` throws, as text: each error if they are several. */
+export function thrownBy(act: () => void) {
+  try {
+    act();
+    return [];
+  } catch (error) {
+    const errors: unknown[] =
+      error instanceof AggregateError ? error.errors : [error];
+    return errors.map(String);
+  }
+}
+
+/** Gives `batches` to `doc`, one by one: returns what each one throws. */
+export const errorsOf = (doc: Doc, batches: Operations[]) =>
+  batches.flatMap((batch) => thrownBy(() => doc.applyOperations(batch)));
+
+/** The parts of what `doc` stores that are not empty, but the waiting batches. */
+function storedOf(doc: Doc) {
+  const [type, state, ...columns] = doc.toJSON();
+  const links = columns.splice(10).flat();
+  const parts = [...columns, ...links.toSpliced(11, 1)];
+  const full = parts.filter((part) => /[^-,"[\]]/.test(JSON.stringify(part)));
+  return JSON.stringify([type, state, ...full]);
+}
+
+/**
+ * `doc` gets `batch`, and fires a change event if what it stores changes, and
+ * only then: what a change listener saves is all that there is. Not for the
+ * batches that wait: they fire none.
+ */
+export function receiveSaving(doc: Doc, batch: Operations) {
+  doc.forceCommit();
+  const before = storedOf(doc);
+  let count = 0;
+  const stop = doc.onChange(() => count++);
+  try {
+    doc.applyOperations(batch);
+  } finally {
+    stop();
+    expect(count > 0).toBe(storedOf(doc) !== before);
+  }
+}
+
+/** `text` with `delta` applied, as an editor would apply it. */
+export function applyDelta(
+  text: string,
+  delta: ({ retain: number } | { insert: string } | { delete: number })[],
+) {
+  let out = "";
+  let at = 0;
+  for (const op of delta) {
+    if ("retain" in op) out += text.slice(at, (at += op.retain));
+    else if ("insert" in op) out += op.insert;
+    else at += op.delete;
+  }
+  return out + text.slice(at);
+}
+
+/** The values of `node`, before the transaction too if `isPrev`. */
+function valuesOf(node: DocNode, isPrev = false) {
+  if (!node.is(Paragraph)) return "";
+  const { body, bold, title } = node.state;
+  const now = [body.get(), bold.get(), title.get()];
+  if (!isPrev) return JSON.stringify(now);
+  const prev = [body.getPrev(), bold.getPrev(), title.getPrev()];
+  // Each one says too whether it changed.
+  prev.forEach(([isChanged, value], i) =>
+    expect(isChanged).toBe(value !== now[i]),
+  );
+  return JSON.stringify(prev.map(([, value]) => value));
+}
+
+/** The nodes of `doc` by id, in preorder: where each one is, and its values. */
+function nodesById(doc: Doc) {
+  const nodes = new Map<string, { parent: string; values: string }>();
+  doc.root.descendants().forEach((node) => {
+    nodes.set(node.id, { parent: node.parent!.id, values: valuesOf(node) });
+  });
+  return nodes;
+}
+
+/**
+ * Checks that each change event of `doc` says what changed since the last
+ * one, and no more: the nodes inserted, deleted, moved and updated, their
+ * values before and the changes of their texts.
+ */
+export function checkingEvents(doc: Doc) {
+  let before = nodesById(doc);
+  doc.onChange(({ diff }) => {
+    const after = nodesById(doc);
+    const { inserted, deleted, moved, updated } = diff;
+    const wrong: string[] = [];
+    const check = (is: boolean, what: string) => is || wrong.push(what);
+    for (const id of new Set([...before.keys(), ...after.keys()])) {
+      const [old, now] = [before.get(id), after.get(id)];
+      check(inserted.has(id) === !old, `inserted ${id}`);
+      check(deleted.has(id) === !now, `deleted ${id}`);
+      check((!!old && !!now) || !moved.has(id), `moved ${id}`);
+      check((!!old && !!now) || !updated.has(id), `updated ${id}`);
+      if (!old || !now) continue;
+      const node = doc.getNodeById(id)!;
+      const isUpdated = updated.has(id);
+      const prev = isUpdated ? valuesOf(node, true) : now.values;
+      check(prev === old.values, `values of ${id}`);
+      if (!isUpdated || !node.is(Paragraph)) continue;
+      const { body } = node.state;
+      const text = applyDelta(body.getPrev()[1], body.changes());
+      check(text === body.get(), `changes of ${id}`);
+    }
+    for (const id of [...inserted, ...deleted.keys(), ...moved, ...updated])
+      check(before.has(id) || after.has(id), `${id}, which was not there`);
+    /** The nodes that stayed, by the one they are in. */
+    const orderOf = (nodes: typeof before) => {
+      const kids: Record<string, string> = {};
+      for (const [id, { parent }] of nodes)
+        if (before.has(id) && after.has(id) && !moved.has(id))
+          kids[parent] = `${kids[parent] ?? ""} ${id}`;
+      return Object.entries(kids).sort().join();
+    };
+    check(orderOf(after) === orderOf(before), "the order");
+    expect(wrong).toStrictEqual([]);
+    before = after;
+  });
+  return doc;
+}
+
 /** Each document gets its batches, in order. */
 export function exchange(...pairs: [Doc, Operations[]][]) {
   for (const [doc, batches] of pairs) {
@@ -255,6 +402,7 @@ const isBracketed = (
   readonly [string, ...(string | readonly unknown[])[]]
 > => batch.slice(1).every((row) => typeof row !== "number");
 
+/** Whether `batch` is a delete of the head's item, as `ordered()` writes it. */
 const isDeleteOfHead = (
   batch: Operations,
 ): batch is Extract<Operations, readonly [string, 1]> =>
@@ -263,22 +411,26 @@ const isDeleteOfHead = (
 /**
  * `batch` with a last row that fails: an insert of a node of a type that no
  * replica registered. The short forms are written out first: the head alone
- * (a delete of its letter), `1` alone, or one row without brackets.
+ * (a delete of its item), `1` alone, or one row without brackets.
  */
 export function withFailingRow(batch: Operations): Operations {
-  const fail = [0, [["zz.1", "unregistered"]]] as const;
-  if (batch.length === 1) return [batch[0], [5, 1], fail];
+  // An id of the batch, which it does not take.
+  const session = batch[0].slice(0, batch[0].lastIndexOf("."));
+  const fail = [7, [[`${session}.zzzz`, "unregistered"]]] as const;
+  if (batch.length === 1) return [batch[0], [8, 1], fail];
   if (isBracketed(batch)) return [...batch, fail];
   if (isDeleteOfHead(batch)) return [batch[0], [1, 1], fail];
   const [head, ...row] = batch;
   return [head, row, fail];
 }
 
-/** The options of a replica whose normalize listener is `normalize`. */
-export const normalizing = (normalize: (doc: Doc) => void) => ({
+/** The options of a replica with these normalize listeners, in this order. */
+export const normalizing = (...listeners: ((doc: Doc) => void)[]) => ({
   extensions: [
     { nodes: [Paragraph, Box, Pair] },
-    { register: (doc: Doc) => doc.onNormalize(() => normalize(doc)) },
+    ...listeners.map((normalize) => ({
+      register: (doc: Doc) => doc.onNormalize(() => normalize(doc)),
+    })),
   ],
 });
 
@@ -340,33 +492,55 @@ function ordersOf<T>(items: T[]): T[][] {
 
 /**
  * The documents, without repeats, of replicas of `server` that get `batches`
- * in every order, and all of them again at the end. Each one is saved and
- * loaded once, after a batch that is not the same in all the orders. One if
- * they converge.
+ * in every order: once, and once more all of them again at the end, saved and
+ * loaded after a batch that is not the same in all the orders (a load reads
+ * again the ones that wait). One if they converge. With `error`, one of the
+ * batches is refused with it in all of them.
  */
-export function inEveryOrder(server: Doc, batches: Operations[]) {
+export function inEveryOrder(
+  server: Doc,
+  batches: Operations[],
+  error?: string,
+  extensions = config.extensions,
+) {
   const ends = new Map<string, JsonDoc>();
-  const load = (json: JsonDoc) =>
-    Doc.fromJSON({ ...config, mode: crdt(), id: server.root.id }, json);
+  const own = { ...config, extensions, mode: crdt(), id: server.root.id };
+  const load = (json: JsonDoc) => Doc.fromJSON(own, json);
   const start = server.toJSON();
-  for (const [at, order] of ordersOf(batches).entries()) {
-    let doc = load(start);
-    for (const [i, batch] of [...order, ...order].entries()) {
-      doc.applyOperations(batch);
-      if (i === at % batches.length) doc = load(doc.toJSON());
+  for (const [at, order] of ordersOf(batches).entries())
+    for (const isReloaded of [false, true]) {
+      let doc = load(start);
+      const errors = new Set<string | undefined>();
+      const received = isReloaded ? [...order, ...order] : order;
+      for (const [i, batch] of received.entries()) {
+        try {
+          doc.applyOperations(batch);
+        } catch (thrown) {
+          errors.add(String(thrown));
+        }
+        if (isReloaded && i === at % batches.length) doc = load(doc.toJSON());
+      }
+      expect([...errors]).toStrictEqual(error ? [`Error: ${error}`] : []);
+      const json = doc.toJSON();
+      ends.set(JSON.stringify(json), json);
     }
-    const json = doc.toJSON();
-    ends.set(JSON.stringify(json), json);
-  }
   return [...ends.values()];
 }
 
-/** Random values of `value` only, until `mockRestore`. */
-const sameRandom = (value: number) =>
-  vi.spyOn(crypto, "getRandomValues").mockImplementation((array) => {
-    if (array instanceof Uint32Array) array.fill(value);
-    return array;
-  });
+/** What `make` makes, whose session has only `value` as its random values. */
+export function withSession<T>(value: number, make: () => T) {
+  const random = vi
+    .spyOn(crypto, "getRandomValues")
+    .mockImplementation((array) => {
+      if (array instanceof Uint32Array) array.fill(value);
+      return array;
+    });
+  try {
+    return make();
+  } finally {
+    random.mockRestore();
+  }
+}
 
 /**
  * A server that orders batches, as DocSync's: it applies each batch it
@@ -382,9 +556,7 @@ export function orderedServer(setup: (doc: Doc) => void, isCrdt = false) {
   // The server's session is the lowest one, and each replica's is after it:
   // no replica gets the server's session, and without a server what its
   // setup made loses every tie.
-  const random = sameRandom(0);
-  const server = new Doc(configOf({}));
-  random.mockRestore();
+  const server = withSession(0, () => new Doc(configOf({})));
   const log: Operations[] = [];
   server.forceCommit();
   log.push(...batchesOf(server, () => setup(server)));
@@ -392,19 +564,15 @@ export function orderedServer(setup: (doc: Doc) => void, isCrdt = false) {
   // Each replica's session is after the one of the replica made before it:
   // when two concurrent edits tie on their clocks, the one of the replica
   // made later is the newer one.
-  const replica = (options?: Partial<DocConfig>) => {
-    const random = sameRandom(++replicas);
-    try {
+  const replica = (options?: Partial<DocConfig>) =>
+    withSession(++replicas, () => {
       const doc = Doc.fromJSON(
         configOf({ ...options, id: server.root.id }),
         server.toJSON(),
       );
       doc.forceCommit();
       return doc;
-    } finally {
-      random.mockRestore();
-    }
-  };
+    });
   return {
     server,
     log,
@@ -720,6 +888,6 @@ export function loadWithNodeLinks(links: unknown) {
   paragraph(doc, "b");
   doc.forceCommit();
   const json = doc.toJSON();
-  Reflect.set(json, 13, links);
+  Reflect.set(json, 12, links);
   return Doc.fromJSON({ ...config, id: doc.root.id, mode: crdt() }, json);
 }

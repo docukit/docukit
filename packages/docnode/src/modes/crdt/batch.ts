@@ -1,0 +1,433 @@
+import type { Doc } from "../../main.js";
+import type { DocDraft, Operations } from "../../operations.js";
+import type { CrdtDraft, SeqRef } from "./types.js";
+import { addMovedInto } from "../../operations.js";
+import { invalid } from "../../wire.js";
+import { applyMove, deleteRow, insertRow } from "./edit.js";
+import { check, checkNew, idAt, textKeysOf } from "./items.js";
+import { find } from "./seq.js";
+import {
+  deleteShown,
+  giveLife,
+  insertNodesRow,
+  restoreNodes,
+  setLocalValues,
+  setStamp,
+  setValues,
+  sync,
+} from "./tree.js";
+import { decodeCrdtOperations, gapIn, joinHead, tickOf } from "./wire.js";
+
+// The batches of others and of this replica.
+//
+// - Each edit has a tick: the first id that it takes, or one of its own. Its
+//   moves and its values have it, so an edit wins or loses as a whole.
+// - A batch that only deletes takes no tick (see `isTickless`).
+// - A batch that names something this replica does not have yet waits, as the
+//   pending structs of Yjs: it applies once what it names is here.
+// - So does one that comes before an older one of its session: its head says
+//   which clock that one ends at (see `gapIn`). So what a replica has of a
+//   session is always all of it up to a clock, which `covered` has, like the
+//   state vector of Yjs. Not one that only deletes, as the delete sets of Yjs.
+
+/** A batch that waits, decoded once. */
+export type Waiting = {
+  /** Its JSON. */
+  key: string;
+  batch: Operations;
+  draft: CrdtDraft;
+  /** Its place in the order the batches came in. */
+  seq: number;
+};
+
+/** What a document knows of the batches: applied, and waiting. */
+export class Batches {
+  private readonly _doc: Doc;
+  /** The clock after the last one of the batches applied, by session. */
+  readonly covered = new Map<number, number>();
+  /** The batches that wait for what they name, by their JSON. */
+  readonly pending = new Map<string, Waiting>();
+  /** The batches that wait, by the id that they need. */
+  private readonly _waits = new Map<string, Waiting[]>();
+  /** The batches that wait and may have now what they need. */
+  private readonly _woken = new Set<Waiting>();
+  private _seq = 0;
+
+  constructor(doc: Doc) {
+    this._doc = doc;
+  }
+
+  /** Whether the item, or the tick, at clock `c` of session `s` was applied. */
+  has(s: number, c: number) {
+    return c < (this.covered.get(s) ?? 0);
+  }
+
+  /** Records that session `s` was applied up to the clock `last`. */
+  cover(s: number, last: number) {
+    if (this.has(s, last)) return;
+    const from = this.covered.get(s) ?? 0;
+    const crdt = this._doc["_crdt"]!;
+    if (crdt.isRemote) crdt.keepIn(this.covered, s, last + 1);
+    // At the commit of an edit of this replica: nothing aborts it any more.
+    else this.covered.set(s, last + 1);
+    if (this._waits.size === 0) return;
+    // In the shorter way: `ready` looks again at what each one needs.
+    if (last - from < this._waits.size)
+      for (let c = from; c <= last; c++) this.wake(idAt(this._doc, { s, c }));
+    else for (const id of this._waits.keys()) this.wake(id);
+  }
+
+  /** What waits for `id`, or for what gives it a life, may be ready now. */
+  wake(id: string) {
+    for (const entry of this._waits.get(id) ?? [])
+      if (this.pending.get(entry.key) === entry) this._woken.add(entry);
+    this._waits.delete(id);
+  }
+
+  /**
+   * `entry` waits for `missing`: it is read again only when that is here, as
+   * Yjs retries a pending struct when the clock it misses comes.
+   */
+  private _wait(entry: Waiting, missing: string) {
+    this._waits.set(missing, [...(this._waits.get(missing) ?? []), entry]);
+  }
+
+  /**
+   * `batch` waits until `missing` is here, unless the same batch waits
+   * already. Without `missing`, it may be ready.
+   */
+  private _add(batch: Operations, draft: CrdtDraft, missing?: string) {
+    // Not by its head: batches without a tick can have the same one.
+    const key = JSON.stringify(batch);
+    if (this.pending.has(key)) return;
+    const entry = { key, batch, draft, seq: this._seq++ };
+    this.pending.set(key, entry);
+    // Of a state that is merged: what aborts it takes this too.
+    this._doc["_crdt"]!.recordQuietly(() => {
+      this.pending.delete(key);
+      this._woken.delete(entry);
+    });
+    if (missing) this._wait(entry, missing);
+    else this._woken.add(entry);
+  }
+
+  /**
+   * Applies a batch of another replica, or keeps it until what it names is
+   * here (see `ready`), or for a transaction of its own (`isLater`). A batch
+   * applied already does nothing.
+   */
+  receive(
+    batch: Operations,
+    draft = decodeCrdtOperations(batch),
+    isLater = false,
+  ) {
+    const doc = this._doc;
+    const head = headOf(doc, batch, draft);
+    if (this.has(head.s, head.t)) return;
+    const missing = missingOf(doc, draft, head);
+    if (missing || isLater) this._add(batch, draft, missing);
+    else applyRemote(doc, draft, head);
+  }
+
+  /**
+   * The first batch that waited and has now what it names, if any. It is not
+   * given again, unless something wakes it.
+   */
+  ready() {
+    const doc = this._doc;
+    while (this._woken.size > 0) {
+      let first: Waiting | undefined;
+      for (const entry of this._woken)
+        if (!first || entry.seq < first.seq) first = entry;
+      const { batch, draft } = first!;
+      this._woken.delete(first!);
+      const missing = missingOf(doc, draft, headOf(doc, batch, draft));
+      if (!missing) return first;
+      this._wait(first!, missing);
+    }
+    return undefined;
+  }
+
+  /**
+   * Applies `entry` (see `ready`). If it cannot be applied, nobody can, and it
+   * does not wait any more. If what it does is undone, it waits again, for who
+   * undoes it to try again (see `CrdtDoc._make`).
+   */
+  applyReady(entry: Waiting) {
+    this.pending.delete(entry.key);
+    this.receive(entry.batch, entry.draft);
+    this._doc["_crdt"]!.recordQuietly(() => this.pending.set(entry.key, entry));
+  }
+}
+
+/**
+ * Whether a batch only deletes. It takes no tick: a delete names the life it
+ * ends, so it does the same in any order and again, and it has no stamp. Its
+ * head is its first item, as with a server, which saves the id of a tick in the
+ * most common batch after typing.
+ */
+const isTickless = ([ordered, patch]: DocDraft) =>
+  patch.size === 0 && ordered.length > 0 && ordered.every((op) => op[0] === 8);
+
+/** What the head of a batch says (see `headOf`). */
+type Head = {
+  s: number;
+  t: number;
+  /** The clock after the last one of the batch before it of its session. */
+  from: number;
+};
+
+/**
+ * The session and the tick of a batch: those of its head. A batch without a
+ * tick (see `isTickless`) has none: session -1. So has one without rows, as the
+ * event of a replica that applies batches of others.
+ */
+function headOf(doc: Doc, operations: Operations, draft: CrdtDraft): Head {
+  if (isTickless(draft) || (draft[0].length === 0 && draft[1].size === 0))
+    return { s: -1, t: 0, from: 0 };
+  const { ids } = doc["_crdt"]!;
+  const s = ids.split(tickOf(operations[0]));
+  const t = ids.splitClock;
+  const gap = gapIn(operations[0]);
+  if (s < 0 || gap < 0 || gap > t)
+    throw invalid(`'${operations[0]}' is not the id of an edit`);
+  return { s, t, from: t - gap };
+}
+
+/**
+ * What a batch needs that this replica does not have, if anything: the one of
+ * its session before it, and what it names of other sessions.
+ */
+function missingOf(doc: Doc, [ordered, patch]: CrdtDraft, { s, from }: Head) {
+  const { batches, ids } = doc["_crdt"]!;
+  const root = doc.root.id;
+  let missing: string | undefined;
+  const need = (session: number, c: number) => {
+    if (c >= 0 && !batches.has(session, c))
+      missing ??= idAt(doc, { s: session, c });
+  };
+  if (s >= 0) need(s, from - 1);
+  /** The last one of a range: the ones before it are here if it is. */
+  const name = (id: string | 0 | undefined, length = 1) => {
+    if (missing || !id || id === root) return;
+    const session = ids.split(id);
+    // The ones of its own session are here, or its own.
+    if (session !== s) need(session, ids.splitClock + length - 1);
+  };
+  for (const op of ordered)
+    switch (op[0]) {
+      case 0:
+        if (op[5]) for (const [id] of op[1]) name(id);
+        else for (const id of [op[2], op[3]]) name(id);
+        break;
+      case 3: {
+        // The lives of its values: they wait for what gives them.
+        for (const [id, life] of op[1]) {
+          name(id);
+          const run = find(doc, id)?.run;
+          // Not one of a letter, which never comes (see `checkRow`).
+          if (run && run.owner.key === undefined && run.life < life)
+            missing ??= id;
+        }
+        break;
+      }
+      case 7: {
+        const [, start, text, life, place] = op;
+        if (life > 0) name(start, text.length);
+        name(typeof place === "object" ? place[0] : place);
+        break;
+      }
+      case 8:
+        name(op[1]);
+        name(op[2]);
+        break;
+      case 9:
+        for (const { to, item, length, parent, slot, real } of op[1]) {
+          // Every item that it moves: one that came later would not know that
+          // this move took it, and an older one could win there.
+          name(item, length);
+          for (const id of [to[0], parent, slot, real]) name(id);
+        }
+    }
+  for (const id of patch.keys()) name(id);
+  return missing;
+}
+
+/** The last clock of session `s` that a batch takes, from `t` on. */
+function lastClock(doc: Doc, [ordered, patch]: DocDraft, s: number, t: number) {
+  const { ids } = doc["_crdt"]!;
+  let end = t + 1;
+  for (const op of ordered)
+    if (op[0] === 0)
+      for (const [id] of op[1]) end = Math.max(end, ids.endIn(s, id, 1));
+    else if (op[0] === 7 && op[3] === 0)
+      end = Math.max(end, ids.endIn(s, op[1], op[2].length));
+    else if (op[0] === 9 && op[2] !== "")
+      end = Math.max(end, ids.endIn(s, op[2], op[1].length));
+  for (const id of patch.keys()) end = Math.max(end, ids.endIn(s, id, 1));
+  return end - 1;
+}
+
+/**
+ * Throws if a row of another replica names an item as what it is not, or one
+ * that never was, or makes one with an id that is not of its batch: no one
+ * writes it, and what it would do is not the same in every order. An item is
+ * always a node or always a letter, so every replica throws, whatever else it
+ * has.
+ */
+function checkRow(doc: Doc, op: CrdtDraft[0][number]) {
+  const { root } = doc;
+  const { ids } = doc["_crdt"]!;
+  /** An id that the row takes, for a node or as a stamp. */
+  const checkOwn = (id: string) =>
+    checkNew(doc, id, {
+      s: id === "" ? NaN : ids.split(id),
+      c: ids.splitClock,
+    });
+  /** A sequence: also of a node that is deleted, whose type nobody knows. */
+  const checkSeq = ([id, key]: SeqRef) => {
+    const isRoot = id === 0 || id === root.id;
+    if (!isRoot) check(doc, id, true);
+    if (key === undefined) return;
+    const defs = doc["_resolvedNodeDefs"].values();
+    if (
+      isRoot
+        ? !textKeysOf(root).includes(key)
+        : ![...defs].some(({ textKeys }) => textKeys?.includes(key))
+    )
+      throw invalid(`'${key}' is not a text`);
+  };
+  if (op[0] === 0) {
+    // The ones that come back are checked as they do.
+    if (!op[5]) {
+      checkSeq([op[2]]);
+      for (const [id] of op[1]) checkOwn(id);
+    }
+    if (op[3]) check(doc, op[3], true);
+  } else if (op[0] === 3) for (const [id] of op[1]) check(doc, id, true);
+  else if (op[0] === 7) {
+    // Its letters, and the one that new ones go next to, as they are looked
+    // up (see `insertRow`): most batches are one of these.
+    if (typeof op[4] === "object") checkSeq(op[4]);
+  } else if (op[0] === 9) {
+    checkOwn(op[2]);
+    for (const { to, item, length, parent } of op[1]) {
+      const isNode = to[1] === undefined;
+      checkSeq(to);
+      check(doc, item, isNode, length);
+      if (parent) check(doc, parent, isNode);
+    }
+  }
+}
+
+/**
+ * Applies a batch of another replica: its rows change the sequences, and then
+ * the tree takes what they say (`sync`).
+ */
+function applyRemote(doc: Doc, draft: CrdtDraft, { s, t }: Head) {
+  const crdt = doc["_crdt"]!;
+  const root = doc.root.id;
+  const [ordered, patch] = draft;
+  crdt.edit = { s, c: t };
+  const stamp = { s, c: t, q: 0 };
+  /** The lives that its values name, if not 0: made if there is one. */
+  let lives: Map<string, number> | undefined;
+  for (const op of ordered) {
+    checkRow(doc, op);
+    switch (op[0]) {
+      case 0: {
+        const [, list, parent, prev, , life] = op;
+        if (!life) insertNodesRow(doc, list, parent || root, prev);
+        else
+          for (const [id, type] of list) {
+            giveLife(doc, id, type, life, patch.get(id) ?? {}, stamp);
+            // Its values are set already.
+            (lives ??= new Map<string, number>()).set(id, -1);
+          }
+        break;
+      }
+      case 3:
+        lives = new Map([...(lives ?? []), ...op[1]]);
+        break;
+      case 7:
+        insertRow(doc, op);
+        break;
+      case 8:
+        deleteRow(doc, op);
+        break;
+      default:
+        applyMove(doc, op);
+    }
+  }
+  sync(doc);
+  for (const [id, state] of patch)
+    setValues(doc, id, state, lives?.get(id) ?? 0, stamp);
+  if (s < 0) return;
+  const last = lastClock(doc, draft, s, t);
+  crdt.batches.cover(s, last);
+  crdt.ids.saw(last + 1);
+}
+
+/**
+ * Applies operations of this replica that are not made through the API: an
+ * undo or a redo. What it inserted is deleted as the app would do it, with
+ * what is seen in it.
+ */
+export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
+  /** The nodes that its inserts bring back with their values. */
+  const inserted = new Set<string>();
+  for (const op of ordered) {
+    if (op[0] === 0) {
+      for (const [id] of op[1]) inserted.add(id);
+      restoreNodes(doc, op[1], patch);
+      continue;
+    }
+    if (op[0] === 7) insertRow(doc, op);
+    if (op[0] === 8) {
+      deleteShown(doc, op[1], op[2]);
+      deleteRow(doc, op);
+    }
+    if (op[0] === 9) {
+      applyMove(doc, op);
+      // What the edit moved can be old: its new place is not all new.
+      for (const { to } of op[1]) {
+        const box = to[0] === 0 ? doc.root : doc.getNodeById(to[0]);
+        if (box) addMovedInto(box, doc.root);
+      }
+    }
+    sync(doc);
+  }
+  for (const [id, state] of patch) {
+    const node = doc.getNodeById(id);
+    if (node && !inserted.has(id)) setLocalValues(doc, node, state);
+  }
+}
+
+/**
+ * Takes the tick of a transaction of this replica, if it took no id, and
+ * records what it covers. Returns the head of its batch, or `undefined` for the
+ * usual one (see `isTickless`).
+ */
+export function commit(doc: Doc) {
+  const operations = doc["_operations"];
+  if (isTickless(operations)) return undefined;
+  const { batches, births, edit, ids, revived } = doc["_crdt"]!;
+  const { s, c } = edit;
+  if (ids["_made"] === c) ids.take(1);
+  // The values it sends take its tick: not one set back to what it was in the
+  // transaction, which it does not send. Also in a transaction of others: what
+  // normalize sets after their batches.
+  const lives: [string, number][] = [];
+  for (const [id, patch] of operations[1]) {
+    const own = ids.split(id) === s && ids.splitClock >= c;
+    if (own || revived.has(id)) continue;
+    for (const key in patch) setStamp(doc, id, key, { s, c, q: 0 });
+    // Most nodes have the first one: they are not looked up.
+    if (births.has(id)) lives.push([id, find(doc, id)!.run.life]);
+  }
+  if (lives.length > 0) operations[0].push([3, lives]);
+  const head = joinHead(idAt(doc, edit), c, batches.covered.get(s));
+  // What the others will cover when they apply the batch.
+  batches.cover(s, lastClock(doc, operations, s, c));
+  return head;
+}
