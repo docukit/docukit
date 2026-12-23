@@ -89,10 +89,10 @@ exports[`tree rows, DocNode > file explorer like Fluski's, 2,000 nodes 1`] = `
 
 exports[`tree rows, DocNode crdt() > B1.8 1`] = `
 {
-  "bytes": 286736,
-  "bytesPerUpdate": 47.79,
-  "docGzip": 24230,
-  "docRaw": 32106,
+  "bytes": 274738,
+  "bytesPerUpdate": 45.79,
+  "docGzip": 24227,
+  "docRaw": 32103,
   "updates": 6000,
 }
 `;
@@ -101,8 +101,8 @@ exports[`tree rows, DocNode crdt() > B1.9 1`] = `
 {
   "bytes": 62947,
   "bytesPerUpdate": 62947,
-  "docGzip": 24230,
-  "docRaw": 32106,
+  "docGzip": 24227,
+  "docRaw": 32103,
   "updates": 1,
 }
 `;
@@ -111,18 +111,18 @@ exports[`tree rows, DocNode crdt() > B1.10 1`] = `
 {
   "bytes": 256741,
   "bytesPerUpdate": 42.79,
-  "docGzip": 24254,
-  "docRaw": 32162,
+  "docGzip": 24226,
+  "docRaw": 32105,
   "updates": 6000,
 }
 `;
 
 exports[`tree rows, DocNode crdt() > B1.11 1`] = `
 {
-  "bytes": 301317,
-  "bytesPerUpdate": 50.22,
-  "docGzip": 43210,
-  "docRaw": 59756,
+  "bytes": 289335,
+  "bytesPerUpdate": 48.22,
+  "docGzip": 36550,
+  "docRaw": 49597,
   "updates": 6000,
 }
 `;
@@ -131,8 +131,8 @@ exports[`tree rows, DocNode crdt() > B3.1 1`] = `
 {
   "bytes": 86670,
   "bytesPerUpdate": 56.28,
-  "docGzip": 10582,
-  "docRaw": 18566,
+  "docGzip": 10572,
+  "docRaw": 17025,
   "updates": 1540,
 }
 `;
@@ -141,8 +141,8 @@ exports[`tree rows, DocNode crdt() > B3.2 1`] = `
 {
   "bytes": 129790,
   "bytesPerUpdate": 84.28,
-  "docGzip": 10610,
-  "docRaw": 18594,
+  "docGzip": 10600,
+  "docRaw": 17053,
   "updates": 1540,
 }
 `;
@@ -151,8 +151,8 @@ exports[`tree rows, DocNode crdt() > B3.3 1`] = `
 {
   "bytes": 7861700,
   "bytesPerUpdate": 5105,
-  "docGzip": 10608,
-  "docRaw": 23185,
+  "docGzip": 10601,
+  "docRaw": 21644,
   "updates": 1540,
 }
 `;
@@ -161,15 +161,15 @@ exports[`tree rows, DocNode crdt() > B3.4 1`] = `
 {
   "bytes": 57410,
   "bytesPerUpdate": 37.28,
-  "docGzip": 17520,
-  "docRaw": 32646,
+  "docGzip": 14689,
+  "docRaw": 26699,
   "updates": 1540,
 }
 `;
 
 exports[`tree rows, DocNode crdt() > file explorer like Fluski's, 2,000 nodes 1`] = `
 {
-  "docGzip": 7746,
-  "docRaw": 39646,
+  "docGzip": 7742,
+  "docRaw": 39643,
 }
 `;
