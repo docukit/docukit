@@ -150,11 +150,14 @@ Called for each operation after authentication. Use this to implement fine-grain
 
 ```ts
 async authorize({ type, req, userId, context }) {
-  if (type === "sync" || type === "delete-doc") {
-    const { docId } = req;
-    return await canUserAccessDoc(userId, docId, context.orgId);
+  if (type !== "sync" && type !== "delete-doc") return true;
+  if (!req || typeof req !== "object" || !("docId" in req)) return false;
+  if (typeof req.docId !== "string") return false;
+
+  if (type === "delete-doc") {
+    return canUserDeleteDoc(userId, req.docId, context.orgId);
   }
-  return true;
+  return canUserAccessDoc(userId, req.docId, context.orgId);
 }
 ```
 
@@ -167,9 +170,9 @@ async authorize({ type, req, userId, context }) {
       type: '"sync" | "delete-doc" | "presence" | "unsubscribe-doc"',
       required: true,
     },
-    payload: {
-      description: "The request payload. Shape depends on the operation type.",
-      type: "object",
+    req: {
+      description: "Check the request before reading its fields.",
+      type: "unknown",
       required: true,
     },
     userId: {
@@ -193,9 +196,11 @@ Return `true` to allow the operation, `false` to deny.
 
 ## deleteDoc
 
-A server job can call `await server.deleteDoc({ docId, userId })`. It returns `"deleted"` or `"denied"` and throws on storage failure. DocSync notifies subscribers after commit.
+To delete a document from a server job, call `await server.deleteDoc({ docId, userId })`.
 
-Client requests also require explicit authorization for `delete-doc`. In both cases the [provider](./providers#permanent-deletion) checks eligibility inside the transaction. For example, if your app requires a matching revision, reject a missing `condition` or one that differs from the app's current revision. A request queued at revision 7 then fails if another device has saved revision 8.
+The [provider](./providers#permanent-deletion) checks permission. If it refuses, you get `"denied"`. Once the database saves the deletion, DocSync notifies subscribers and returns `"deleted"`. Database errors throw.
+
+For [client requests](./client#deletedoc), `authorize` must also allow `"delete-doc"`.
 
 ## Events
 

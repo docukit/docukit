@@ -157,19 +157,34 @@ only, and subscribe before using `data.doc`.
 
 ## deleteDoc
 
+Once DocSync knows your account, you can delete a closed document even offline.
+
 ```ts
 client.on("deletion", (event) => {
   if (event.status === "error") return reportError(event.error);
   showDeletionStatus(event.docId, event.status);
 });
+
 await client.deleteDoc({ docId });
 ```
 
-With a local identity, this works offline even for a closed document. `"pending"` means the request is saved locally and sync for this ID is paused. Reconnecting retries it. If a request fails while connected, call `deleteDoc` again with the same `condition` to retry the pending request with its original ID. Only `"deleted"` confirms permanent deletion. A refusal (`"denied"`) resumes sync, including the first upload of a document created offline.
+**Wait for `"deleted"` before showing “Document deleted”.** The call can finish while you're offline.
 
-If your app tracks revisions, you can send `client.deleteDoc({ docId, condition: "7" })` to delete the document only if its current revision is still 7. DocSync forwards this optional string to your [server](./server#deletedoc). Your provider must enforce the rule.
+- `"pending"` means the request is saved locally. Sync pauses for this document. DocSync retries on reconnect.
+- `"denied"` means the server refused. You keep your edits and sync resumes.
+- `"deleted"` means the document is gone. **Each device discards unsent edits** when it learns about the deletion. Once recorded locally, even `createIfMissing` returns `DocDeleted` offline.
 
-After reload, `await client.getDeletion({ docId })` returns the saved status or `undefined`. **Confirmed deletion permanently discards all edits for this ID, including unsent changes on other devices when they learn of the deletion.** Pending requests, failures and refusals preserve those edits. If local cleanup fails, the client closes the document, emits a deletion error and retries cleanup on reconnect or reopen. Until cleanup succeeds, restarting offline can still expose the old local copy. Once a device has recorded deletion, it reports `DocDeleted` even offline with `createIfMissing`.
+After reload, `await client.getDeletion({ docId })` returns `{ status }` or `undefined` if there's no record.
+
+If sending fails, retry with the same arguments. If local cleanup fails, DocSync closes the document and retries on reconnect or reopen. Until then, restarting offline may show the old copy.
+
+**What if someone edited the document while I was offline?** If your app tracks revisions, send the one you saw.
+
+```ts
+await client.deleteDoc({ docId, condition: "7" });
+```
+
+If another device saved revision 8, your [provider](./providers#permanent-deletion) can refuse the request. DocSync passes along the optional `condition` string. Your app decides what it means.
 
 ## useDoc
 
