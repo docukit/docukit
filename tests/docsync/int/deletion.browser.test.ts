@@ -113,22 +113,25 @@ test.each(["reconnect", "reopen"])(
   },
 );
 
-test("a disconnected tab invalidates a missed deletion when calling getDeletion", async () => {
-  await testWrapper(async ({ reference, otherTab, docId }) => {
-    await reference.loadDoc();
-    await otherTab.loadDoc();
-    otherTab.disconnect();
-    otherTab.client["_bcHelper"]?.close();
-    await commands.deleteServerDoc(docId);
-    await expectDeletion(reference, docId);
-    const { client } = otherTab;
-    const query = client.getDocObserver({ id: docId, type: "test" });
-    expect(query.getSnapshot().data).toBeDefined();
-    await client.getDeletion({ docId });
-    expect(query.getSnapshot()).toMatchObject(deleted);
-    expect(query.getSnapshot().data).toBeUndefined();
-  });
-});
+test.each(["getDeletion", "deleteDoc"] as const)(
+  "a disconnected tab invalidates a missed deletion when calling %s",
+  async (method) => {
+    await testWrapper(async ({ reference, otherTab, docId }) => {
+      await reference.loadDoc();
+      await otherTab.loadDoc();
+      otherTab.disconnect();
+      otherTab.client["_bcHelper"]?.close();
+      await commands.deleteServerDoc(docId);
+      await expectDeletion(reference, docId);
+      const { client } = otherTab;
+      const query = client.getDocObserver({ id: docId, type: "test" });
+      expect(query.getSnapshot().data).toBeDefined();
+      await client[method]({ docId });
+      expect(query.getSnapshot()).toMatchObject(deleted);
+      expect(query.getSnapshot().data).toBeUndefined();
+    });
+  },
+);
 
 test("a tab that missed the deletion cannot persist a late edit", async () => {
   await testWrapper(async ({ reference, otherTab, docId }) => {
@@ -256,6 +259,52 @@ test("two offline requests survive restart and drain once without opening the do
   });
 });
 
+test.each(["failed", "denied"])(
+  "a late %s ACK cannot override a subscribed client's confirmed deletion",
+  async (status) => {
+    await testWrapper(async ({ docId, addNewDevice }) => {
+      const owner = await addNewDevice("owner-" + docId);
+      await owner.loadDoc();
+      const { client } = owner;
+      await expect.poll(() => client["_syncQueue"].size).toBe(0);
+      const events: string[] = [];
+      client.on("deletion", (event) => events.push(event.status));
+      const captured = new Promise<() => void>((resolve) => {
+        owner.reqSpy.mockImplementationOnce((event, _, ack) => {
+          expect(event).toBe("delete-doc");
+          resolve(() => ack?.({ status }));
+        });
+      });
+      await client.deleteDoc({ docId });
+      const respond = await captured;
+      const request = client["_deleteRequests"].get(docId);
+      const { provider } = await client["_localPromise"];
+      const write = vi.spyOn(provider, "transaction");
+      const purgeFails = status === "denied";
+      if (purgeFails) write.mockRejectedValueOnce(new Error("disk full"));
+      try {
+        await commands.deleteServerDoc(docId);
+        const expected = ["pending", purgeFails ? "error" : "deleted"];
+        await expect.poll(() => events).toStrictEqual(expected);
+        respond();
+        await request;
+        expect(events).toStrictEqual(expected);
+        if (purgeFails) {
+          expect(await client.getDeletion({ docId })).toMatchObject({
+            status: "pending",
+          });
+          owner.disconnect();
+          owner.connect();
+          await expectDeletion(owner, docId);
+          expect(events).toStrictEqual([...expected, "deleted"]);
+        }
+      } finally {
+        write.mockRestore();
+      }
+    });
+  },
+);
+
 test("losing the ACK while closed retries the same request on reconnect", async () => {
   await testWrapper(async ({ docId, addNewDevice }) => {
     const owner = await addNewDevice("owner-" + docId);
@@ -272,6 +321,19 @@ test("losing the ACK while closed retries the same request on reconnect", async 
       .map(([, payload]) => payload);
     expect(requests).toHaveLength(2);
     expect(requests[1]).toStrictEqual(requests[0]);
+  });
+});
+
+test("a refused deletion before first upload preserves the offline edits", async () => {
+  await testWrapper(async ({ docId, addNewDevice }) => {
+    const device = await addNewDevice("owner-of-another-document");
+    device.disconnect();
+    await device.loadDoc();
+    commitEdits(device, ["local"]);
+    await device.client.deleteDoc({ docId });
+    device.connect();
+    await expectDeletion(device, docId, "denied");
+    await device.assertIDBDoc({ doc: ["local"], ops: [] });
   });
 });
 
@@ -300,35 +362,47 @@ test("missing permission or a stale condition can veto a queued deletion", async
   });
 });
 
-test("a provider failure keeps the intent and unsent edits until confirmed on reconnect", async () => {
-  await testWrapper(async ({ docId, addNewDevice }) => {
-    const owner = await addNewDevice("owner-" + docId);
-    owner.disconnect();
-    await owner.loadDoc();
-    commitEdits(owner, ["unpublished"]);
-    const failures: Error[] = [];
-    owner.client.on("deletion", (event) => {
-      if (event.status === "error") failures.push(event.error);
+test.each(["manual", "reconnect"])(
+  "a provider failure preserves the intent and unsent edits until a %s retry",
+  async (retry) => {
+    await testWrapper(async ({ docId, addNewDevice }) => {
+      const owner = await addNewDevice("owner-" + docId);
+      owner.disconnect();
+      await owner.loadDoc();
+      commitEdits(owner, ["unpublished"]);
+      const failures: Error[] = [];
+      owner.client.on("deletion", (event) => {
+        if (event.status === "error") failures.push(event.error);
+      });
+      await owner.client.deleteDoc({ docId, condition: "fail-once" });
+      await owner.assertIDBDoc({ doc: [], ops: ["unpublished"] });
+      owner.connect();
+      await expect
+        .poll(() => failures)
+        .toMatchObject([{ type: "DatabaseError" }]);
+      expect(await owner.client.getDeletion({ docId })).toMatchObject({
+        status: "pending",
+      });
+      await owner.assertIDBDoc({ doc: [], ops: ["unpublished"] });
+      expect(
+        owner.reqSpy.mock.calls.filter(([event]) => event === "sync"),
+      ).toHaveLength(0);
+      if (retry === "manual")
+        await owner.client.deleteDoc({ docId, condition: "fail-once" });
+      else {
+        owner.disconnect();
+        owner.connect();
+      }
+      await expectDeletion(owner, docId);
+      const requests = owner.reqSpy.mock.calls.filter(
+        ([event]) => event === "delete-doc",
+      );
+      expect(requests).toHaveLength(2);
+      expect(requests[1]?.[1]).toStrictEqual(requests[0]?.[1]);
+      await owner.assertIDBDoc();
     });
-    await owner.client.deleteDoc({ docId, condition: "fail-once" });
-    await owner.assertIDBDoc({ doc: [], ops: ["unpublished"] });
-    owner.connect();
-    await expect
-      .poll(() => failures)
-      .toMatchObject([{ type: "DatabaseError" }]);
-    expect(await owner.client.getDeletion({ docId })).toMatchObject({
-      status: "pending",
-    });
-    await owner.assertIDBDoc({ doc: [], ops: ["unpublished"] });
-    expect(
-      owner.reqSpy.mock.calls.filter(([event]) => event === "sync"),
-    ).toHaveLength(0);
-    owner.disconnect();
-    owner.connect();
-    await expectDeletion(owner, docId);
-    await owner.assertIDBDoc();
-  });
-});
+  },
+);
 
 test("two tabs share delivery of a pending request", async () => {
   await testWrapper(async ({ docId, addNewDevice }) => {

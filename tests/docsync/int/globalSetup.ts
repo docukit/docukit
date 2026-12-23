@@ -41,6 +41,7 @@ const createForgetfulProvider = () => {
         failedOnce.add(docId);
         throw new Error("Test transaction failed");
       }
+      // The app knows who owns this ID even before the first upload.
       return userId === "owner-" + docId && condition !== "expired";
     },
   });

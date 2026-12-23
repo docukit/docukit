@@ -1,7 +1,10 @@
 import type { DocSyncClient } from "../../index.js";
 import { request } from "../../utils/request.js";
 import { DocSyncError } from "../../utils/DocSyncError.js";
-import { receiveDeletion } from "../serverInitiated/deleted.js";
+import {
+  invalidateDeletedDoc,
+  receiveDeletion,
+} from "../serverInitiated/deleted.js";
 import { handleSync } from "./sync/sync.js";
 
 export async function enqueueDeletion<
@@ -14,6 +17,10 @@ export async function enqueueDeletion<
 ) {
   if (!docId) throw new Error("A document ID is required");
   const { provider } = await client["_localPromise"];
+  if (client["_deletions"].has(docId)) {
+    await receiveDeletion(client, docId);
+    return "deleted" as const;
+  }
   // The caller can close the app as soon as the offline request resolves.
   // Persist edits that are still in the debounce window before queuing it.
   await client["_flushLocalOperations"](docId, { sync: false });
@@ -35,7 +42,8 @@ export async function enqueueDeletion<
     });
     return "pending" as const;
   });
-  if (status === "pending") {
+  if (status === "deleted") invalidateDeletedDoc(client, docId);
+  else {
     client["_bcHelper"]?.broadcast({ type: "DELETION_CHANGED", docId });
     sendDeletion(client, docId);
     client["_events"].emit("deletion", { docId, status });
@@ -52,9 +60,11 @@ async function deliver<D extends object, S extends object, O extends object>(
   const record = await provider.transaction("readonly", async (ctx) =>
     ctx.deletion?.get(docId),
   );
+  if (record?.status === "deleted") return invalidateDeletedDoc(client, docId);
   const socket = client["_socket"];
   if (
     record?.status !== "pending" ||
+    client["_deletions"].has(docId) ||
     !socket.connected ||
     generation !== client["_connectionGeneration"]
   )
@@ -77,30 +87,42 @@ async function deliver<D extends object, S extends object, O extends object>(
   ])
     .finally(() => off?.())
     .catch((cause: unknown) => {
-      throw new DocSyncError("NetworkError", "Deletion acknowledgement lost", {
+      return new DocSyncError("NetworkError", "Deletion acknowledgement lost", {
         cause,
       });
     });
   if (!response || generation !== client["_connectionGeneration"]) return;
-  if (response.status === "deleted") {
+  if (!(response instanceof Error) && response.status === "deleted") {
     await receiveDeletion(client, docId);
     return;
   }
-  if (response.status !== "denied")
-    throw new DocSyncError("DatabaseError", "Server did not confirm deletion");
-  const denied = await provider.transaction("readwrite", async (ctx) => {
+  // A separate doc-deleted notification may have beaten this response.
+  const outcome = await provider.transaction("readwrite", async (ctx) => {
     const store = ctx.deletion;
     const current = await store?.get(docId);
+    if (current?.status === "deleted" || client["_deletions"].has(docId))
+      return "deleted";
     if (
       !store ||
       current?.status !== "pending" ||
       current.requestId !== requestId
     )
-      return false;
+      return;
+    if (response instanceof Error) throw response;
+    if (response.status !== "denied")
+      throw new DocSyncError(
+        "DatabaseError",
+        "Server did not confirm deletion",
+      );
     await store.save({ docId, status: "denied" });
-    return true;
+    return "denied";
   });
-  if (denied) {
+  if (outcome === "deleted") invalidateDeletedDoc(client, docId);
+  if (
+    outcome === "denied" &&
+    !client["_deletions"].has(docId) &&
+    !client["_docsCache"].get(docId)?.deleted
+  ) {
     client["_bcHelper"]?.broadcast({ type: "DELETION_CHANGED", docId });
     void handleSync(client, docId);
     client["_events"].emit("deletion", { docId, status: "denied" });
@@ -121,7 +143,12 @@ function sendDeletion<D extends object, S extends object, O extends object>(
       await (globalThis.navigator?.locks?.request(name, run) ?? run());
     })
     .catch((cause: unknown) => {
-      if (generation !== client["_connectionGeneration"]) return;
+      if (
+        generation !== client["_connectionGeneration"] ||
+        client["_deletions"].has(docId) ||
+        client["_docsCache"].get(docId)?.deleted
+      )
+        return;
       const error = cause instanceof Error ? cause : new Error(String(cause));
       client["_events"].emit("deletion", { docId, status: "error", error });
     })
@@ -148,9 +175,8 @@ export async function resumeDeletions<
     }
     const status = (await client.getDeletion({ docId }))?.status;
     if (!status) return;
-    if (status === "deleted") return receiveDeletion(client, docId);
     if (status === "pending") sendDeletion(client, docId);
-    else void handleSync(client, docId);
+    if (status === "denied") void handleSync(client, docId);
     client["_events"].emit("deletion", { docId, status });
   } catch (cause) {
     const error = new DocSyncError("DatabaseError", "Cannot read deletions", {
