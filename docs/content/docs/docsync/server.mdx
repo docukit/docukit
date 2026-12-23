@@ -193,9 +193,9 @@ Return `true` to allow the operation, `false` to deny.
 
 ## deleteDoc
 
-A server job can call `await server.deleteDoc({ docId, userId })`. It returns `"deleted"` or `"denied"` and throws on storage failure. DocSync notifies subscribers after commit.
+To delete a document from a server job, call `await server.deleteDoc({ docId, userId })`.
 
-The [provider](./providers#permanent-deletion) verifies ownership and eligibility inside the transaction, including for IDs that have never reached the server.
+The [provider](./providers#permanent-deletion) checks permission. If it refuses, you get `"denied"`. Once the database saves the deletion, DocSync notifies subscribers and returns `"deleted"`. Database errors throw.
 
 ## Events
 

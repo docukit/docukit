@@ -32,7 +32,7 @@ type ServerProviderContext<S, O> = {
     | { deleted: true }
     | undefined
   >;
-  deleteDoc?(arg: {
+  deleteDoc(arg: {
     docId: string;
     source: "server";
     userId: string;
@@ -102,7 +102,7 @@ Apply this with `drizzle-kit push` (or your migration workflow of choice) before
 
 For background on why the schema looks the way it does (snapshot + operation log, the role of `clock`), read [How It Works](./how-it-works) first.
 
-DocSync doesn't dictate any particular schema. As long as your provider can satisfy the five required context methods (`getSerializedDoc`, `saveSerializedDoc`, `getOperations`, `saveOperations`, `deleteOperations`), the storage shape is up to you. You can collapse tables, denormalize, use a key-value store, store snapshots in object storage and operations in a queue — whatever fits your stack.
+Use whatever storage fits your app. The provider just needs to implement the methods above.
 
 That said, the reference schema above bakes in a few choices worth understanding before you adapt it.
 
@@ -184,6 +184,9 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
           );
         }
         return callback({
+          // This app allows edits but never deletes documents.
+          deleteDoc: () => Promise.resolve(false),
+
           getSerializedDoc: async ({ docId }) => {
             const doc = await tx.query.documents.findFirst({
               where: eq(schema.documents.docId, docId),
@@ -307,18 +310,23 @@ An isolation level is not enough on its own, because a write can take a lower cl
   <dd>Delete the oldest `count` operation batches for the doc. Used during squashing.</dd>
 
   <dt>`saveSerializedDoc({ docId, serializedDoc, clock })`</dt>
-  <dd>Replace the snapshot for the doc. Called during squashing.</dd>
+  <dd>Save a copy of the document at this clock. This leaves the operation log alone.</dd>
+
+  <dt>`deleteDoc(request)`</dt>
+  <dd>Delete the whole document, including its saved copy and all edits.</dd>
 </dl>
 
 ### Permanent deletion
 
-Implement `ctx.deleteDoc` to support permanent deletion. If omitted, deletion is denied.
+Every server provider needs `deleteDoc`. To disable deletion, return `false` as shown above.
 
-- Check ownership and eligibility under the same lock as sync and compaction. The request includes `source: "server"` and `userId`.
-- Return `false` without writing on denial. Otherwise replace the snapshot and log with a permanent marker, commit related app changes atomically and return `true`. Authorized retries must succeed without repeating side effects. Throw on failure.
-- `getSerializedDoc({ docId })` must return `{ deleted: true }` in the same transaction and after commit, including across restarts. Sync and compaction stop at this marker, so a late upload cannot recreate the document. Reject writes to deleted IDs. The marker can live on the document row or in a separate table.
+Otherwise, lock the document as you would for sync or compaction. Do all three steps in one transaction.
 
-The in-memory provider denies deletion unless you pass a `canDelete` callback. Its markers last only for the lifetime of the provider.
+1. Check ownership and permission. If any check fails, return `false` without changing anything.
+2. Remove the saved copy and all edits. Save any related app changes.
+3. Mark the ID as deleted and return `true`. This stops an offline laptop from bringing the document back. Reject future writes. `getSerializedDoc` must return `{ deleted: true }` immediately and after a restart.
+
+Throw on database errors. If a job retries, check ownership again. If allowed, return `true` without repeating the work.
 
 ### In-memory provider
 
@@ -331,7 +339,7 @@ new DocSyncServer({
 });
 ```
 
-Stores everything in process memory — data is lost when the process exits. Use it in tests and local exploration, never in production.
+Use this provider for tests. It forgets everything when the process exits, including which IDs were deleted. To allow deletion, pass a `canDelete` callback to `inMemoryServerProvider`.
 
 ## Client Provider
 
@@ -366,9 +374,9 @@ type ClientProviderContext<S, O> = {
 };
 ```
 
-The client loads all local batches with their IDs and removes only acknowledged IDs. The server assigns clocks.
+When the server confirms a batch of edits, the client removes it by ID. This keeps edits from other tabs safe.
 
-For permanent deletion, provide `ctx.deletion.get(docId)` and `save(record)` in the same transaction as the snapshot and batches. Saving a deleted record must atomically remove the snapshot and all queued operations for that ID. Keep each account isolated.
+To support deletion, add `ctx.deletion` to your client provider. Use `get(docId)` to check for a deletion and `save(record)` to record it. Keep each account's data separate. When saving `"deleted"`, remove the snapshot and all local edits in the same transaction.
 
 In the client config, `provider` is a **factory** that receives an `Identity` and returns the provider instance:
 
@@ -394,7 +402,10 @@ new DocSyncClient({
 });
 ```
 
-Deploy matching v5 clients and servers. IndexedDB adds indexes to the existing `docs` store in `docsync:v4:${userId}` and preserves pending writes. A confirmed deletion leaves only `{ docId, status: "deleted" }` in `docs`. Close older tabs and workers if the upgrade is blocked.
+Upgrade both ends to v5 together. IndexedDB adds indexes to `docs` and keeps unsent edits. Close older tabs and workers if the upgrade stalls.
+
+After deletion, `docs` keeps only `{ docId, status: "deleted" }` so the device remembers it offline.
+
 The built-in provider stores plaintext local docs and operations. Its `listClocks`
 method reads an index without loading document contents. Omit `docIds` to list
 all stored documents, or provide IDs to filter the result. Missing documents are
@@ -428,7 +439,7 @@ export const myProvider = (
       saveOperations: async ({ docId, operations }) => {
         /* ... */
       },
-      deleteOperations: async ({ docId, count }) => {
+      deleteOperations: async ({ docId, ids }) => {
         /* ... */
       },
     });

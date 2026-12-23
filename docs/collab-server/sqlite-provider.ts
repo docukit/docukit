@@ -95,6 +95,7 @@ export function sqliteProvider({
     ): Promise<T> {
       const runTransaction = async () => {
         const ctx: ServerProviderContext<JsonDoc, Operations> = {
+          deleteDoc: () => Promise.resolve(false),
           // eslint-disable-next-line @typescript-eslint/require-await -- sync SQLite implementation of async provider interface
           getSerializedDoc: async ({ docId }) => {
             const doc = db

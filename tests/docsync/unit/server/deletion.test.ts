@@ -134,7 +134,7 @@ test("aborting deletion restores a log even when there was no snapshot", async (
     expect(before.batches).toHaveLength(1);
     await expect(
       provider.transaction({ docId, mode: "readwrite" }, async (ctx) => {
-        expect(await ctx.deleteDoc?.({ ...removal, source: "server" })).toBe(
+        expect(await ctx.deleteDoc({ ...removal, source: "server" })).toBe(
           true,
         );
         expect(await ctx.getSerializedDoc({ docId })).toStrictEqual({

@@ -172,45 +172,27 @@ test("upgrades protocol v4 data in place, retaining pending batch IDs and clocks
   });
 });
 
-test("upgrades the earlier draft in place and retains only the marker for deleted IDs", async () => {
+test("confirmed deletion leaves only the ID and status in docs", async () => {
   const userId = crypto.randomUUID();
-  const name = `docsync:v4:${userId}`;
-  const old = await openTestDatabase(userId, name, 2);
-  const write = old.transaction(["deletions", "docs"], "readwrite");
-  const stored = {
-    docId: "queued",
-    clock: 1,
-    serializedDoc: { text: "before" },
-  };
-  const marker = { docId: "gone", status: "deleted" };
-  write.objectStore("docs").put(stored);
-  write
-    .objectStore("deletions")
-    .put({ ...marker, copies: [{ text: "old" }] }, marker.docId);
-  await transactionDone(write);
-  old.close();
-
   const provider = indexedDBProvider({ userId });
+  const docId = "note";
   await provider.transaction("readwrite", async (ctx) => {
-    expect(await ctx.getSerializedDoc(stored)).toStrictEqual(stored);
-    expect(await ctx.deletion?.get("gone")).toStrictEqual(marker);
-    await ctx.saveOperations({
-      docId: "queued",
-      operations: [{ text: "unsent" }],
+    await ctx.saveSerializedDoc({
+      docId,
+      clock: 1,
+      serializedDoc: { text: "saved" },
     });
-    await ctx.deletion?.save({ docId: "queued", status: "deleted" });
-    expect(await ctx.listClocks?.()).toStrictEqual([]);
+    await ctx.saveOperations({ docId, operations: [{ insert: "offline" }] });
+    await ctx.deletion!.save({ docId, status: "deleted" });
+    expect(await ctx.listClocks!()).toStrictEqual([]);
   });
-  const db = await openTestDatabase(userId, name);
+  const db = await openTestDatabase(userId, `docsync:v4:${userId}`);
   expect([...db.objectStoreNames]).toStrictEqual(["docs", "operations"]);
   const read = db.transaction(["docs", "operations"]);
   const rows = read.objectStore("docs").getAll();
   const operations = read.objectStore("operations").count();
   await transactionDone(read);
-  expect(rows.result).toStrictEqual([
-    marker,
-    { docId: "queued", status: "deleted" },
-  ]);
+  expect(rows.result).toStrictEqual([{ docId, status: "deleted" }]);
   expect(operations.result).toBe(0);
 });
 

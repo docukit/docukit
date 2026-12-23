@@ -165,11 +165,11 @@ export type ServerProviderContext<S extends object, O extends object> = {
     | undefined
   >;
   /**
-   * Under the document lock, verify ownership and eligibility, replace the
-   * snapshot and log with a permanent tombstone visible to getSerializedDoc,
-   * or return false without writes. Authorized retries must be idempotent.
+   * Check permission in this transaction. Return false without changing anything
+   * to deny deletion. Otherwise remove the snapshot and edits, mark the ID as
+   * deleted and return true. An allowed retry should also return true.
    */
-  deleteDoc?(arg: DeletionActor & { docId: string }): Promise<boolean>;
+  deleteDoc(arg: DeletionActor & { docId: string }): Promise<boolean>;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
   deleteOperations(arg: { docId: string; count: number }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;

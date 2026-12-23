@@ -3,16 +3,10 @@ import type { SerializedDocPayload } from "../../shared/types.js";
 import { STORAGE_VERSION } from "../../shared/version.js";
 import type { ClientProvider, Identity, DeletionRecord } from "../types.js";
 
-type StoredDeletion =
-  | DeletionRecord
-  | { docId: string; status: "pending" | "denied" };
-
 interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
-  // Only present when upgrading a database created by the earlier v5 draft.
-  deletions: { key: string; value: StoredDeletion };
   docs: {
     key: string;
-    value: SerializedDocPayload<S> | StoredDeletion;
+    value: SerializedDocPayload<S> | DeletionRecord;
     indexes: {
       clock_idx: number;
       deletion_idx: [string, string];
@@ -47,25 +41,9 @@ export function indexedDBProvider<S extends object, O extends object>(
         );
       }
       const docs = tx.objectStore("docs");
-      // Index migrated requests so a later client can resume them without another upgrade.
+      // Sparse indexes avoid reading snapshots on every edit and reconnect.
       docs.createIndex("deletion_idx", ["docId", "status"]);
       docs.createIndex("pending_idx", "requestId");
-      if (oldVersion === 2) {
-        // Only the draft used a separate store. Keep queued requests and
-        // replace confirmed deletions with content-free markers.
-        const migrate = async () => {
-          let cursor = await tx.objectStore("deletions").openCursor();
-          while (cursor) {
-            const { key: docId, value } = cursor;
-            if (value.status === "deleted")
-              await docs.put({ docId, status: "deleted" });
-            else await docs.put({ ...(await docs.get(docId)), ...value });
-            cursor = await cursor.continue();
-          }
-          db.deleteObjectStore("deletions");
-        };
-        void migrate().catch(() => tx.abort());
-      }
     },
   });
 
