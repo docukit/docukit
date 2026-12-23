@@ -58,28 +58,28 @@ exports[`documents that live long, DocNode > the paper of B4 in many sessions 1`
 
 exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 0 words 1`] = `
 {
-  "bytes": 10079,
+  "bytes": 10078,
   "words": 0,
 }
 `;
 
 exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 10000 words 1`] = `
 {
-  "bytes": 85930,
+  "bytes": 85843,
   "words": 10000,
 }
 `;
 
 exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 20000 words 1`] = `
 {
-  "bytes": 156653,
+  "bytes": 156466,
   "words": 20000,
 }
 `;
 
 exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 30000 words 1`] = `
 {
-  "bytes": 227467,
+  "bytes": 227180,
   "words": 30000,
 }
 `;
@@ -107,7 +107,7 @@ exports[`documents that live long, DocNode crdt() > a text whose words are repla
 
 exports[`documents that live long, DocNode crdt() > the paper of B4 in many sessions 1`] = `
 {
-  "bytes": 157924,
-  "emptied": 45156,
+  "bytes": 157689,
+  "emptied": 44921,
 }
 `;
