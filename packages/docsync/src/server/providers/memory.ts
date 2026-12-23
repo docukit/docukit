@@ -15,18 +15,20 @@ export function inMemoryServerProvider<
 >(options?: {
   canDelete: (args: DeletionActor & { docId: string }) => boolean;
 }): ServerProvider<S, O> {
-  const deleted = new Set<string>();
-  const docs = new Map<string, { serializedDoc: S; clock: number }>();
+  const docs = new Map<
+    string,
+    { serializedDoc: S; clock: number } | { deleted: true }
+  >();
   const operationsMap = new Map<string, { operations: O; clock: number }[]>();
   const clockCounterByDocId = new Map<string, number>();
   const queueByDocId = new Map<string, Promise<void>>();
 
-  function nextClock(docId: string): number {
+  function nextClock(docId: string, snapshotClock: number): number {
     // A snapshot can arrive with a clock this counter never reached, e.g. a
     // client restoring a doc the server lost. New batches must go after it.
     const current = Math.max(
       clockCounterByDocId.get(docId) ?? 0,
-      docs.get(docId)?.clock ?? 0,
+      snapshotClock,
     );
     const next = current + 1;
     clockCounterByDocId.set(docId, next);
@@ -39,27 +41,33 @@ export function inMemoryServerProvider<
       callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,
     ): Promise<T> {
       let deleting = false;
+      function snapshotForWrite(id: string) {
+        const snapshot = docs.get(id);
+        if (deleting || (snapshot && "deleted" in snapshot))
+          throw new Error("Document deleted");
+        return snapshot;
+      }
+
       const ctx: ServerProviderContext<S, O> = {
-        deletion: {
-          isDeleted: () => Promise.resolve(deleting || deleted.has(docId)),
-          deleteDoc: (actor) => {
-            if (
-              mode !== "readwrite" ||
-              !options?.canDelete({ docId, ...actor })
-            )
-              return Promise.resolve(false);
-            deleting = true;
-            return Promise.resolve(true);
-          },
+        deleteDoc: (request) => {
+          if (
+            mode !== "readwrite" ||
+            request.docId !== docId ||
+            !options?.canDelete(request)
+          )
+            return Promise.resolve(false);
+          deleting = true;
+          return Promise.resolve(true);
         },
-        // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
-        getSerializedDoc: async ({ docId }) => {
-          return docs.get(docId);
-        },
+        getSerializedDoc: ({ docId: id }) =>
+          Promise.resolve(
+            deleting && id === docId ? { deleted: true } : docs.get(id),
+          ),
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
-        getOperations: async ({ docId, clock }) => {
-          const allOps = operationsMap.get(docId) ?? [];
+        getOperations: async ({ docId: id, clock }) => {
+          if (deleting && id === docId) return [];
+          const allOps = operationsMap.get(id) ?? [];
           const serverOps = allOps
             .filter((op) => op.clock > clock)
             .map((op) => [op.operations]);
@@ -79,16 +87,14 @@ export function inMemoryServerProvider<
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         saveOperations: async ({ docId, operations }) => {
+          const snapshotClock = snapshotForWrite(docId)?.clock ?? 0;
           if (operations.length === 0) {
             const allOps = operationsMap.get(docId) ?? [];
             // A trimmed log must not rewind the clock of the document.
-            return Math.max(
-              docs.get(docId)?.clock ?? 0,
-              ...allOps.map((op) => op.clock),
-            );
+            return Math.max(snapshotClock, ...allOps.map((op) => op.clock));
           }
 
-          const newClock = nextClock(docId);
+          const newClock = nextClock(docId, snapshotClock);
           const docOps = operationsMap.get(docId) ?? [];
           for (const op of operations) {
             docOps.push({ operations: op, clock: newClock });
@@ -99,6 +105,7 @@ export function inMemoryServerProvider<
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         saveSerializedDoc: async ({ docId, serializedDoc, clock }) => {
+          snapshotForWrite(docId);
           docs.set(docId, { serializedDoc, clock });
         },
       };
@@ -109,8 +116,7 @@ export function inMemoryServerProvider<
       const result = previous.then(async () => {
         const value = await callback(ctx);
         if (deleting) {
-          deleted.add(docId);
-          docs.delete(docId);
+          docs.set(docId, { deleted: true });
           operationsMap.delete(docId);
           clockCounterByDocId.delete(docId);
         }

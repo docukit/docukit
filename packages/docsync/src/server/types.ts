@@ -158,17 +158,18 @@ export type DeletionActor = { source: "server"; userId: string };
  */
 // prettier-ignore
 export type ServerProviderContext<S extends object, O extends object> = {
-  /** Provide both methods on every transaction when deletion is supported. */
-  deletion?: {
-    isDeleted(): Promise<boolean>;
-    /**
-     * Under the document lock, verify ownership and eligibility, replace
-     * snapshot and log with a permanent tombstone, or return false without
-     * writes. Authorized replays must return true without repeating effects.
-     */
-    deleteDoc(actor: DeletionActor): Promise<boolean>;
-  };
-  getSerializedDoc(arg: { docId: string }): Promise<{ serializedDoc: S; clock: number } | undefined>;
+  /** No snapshot may still mean a live log. Only a tombstone is terminal. */
+  getSerializedDoc(arg: { docId: string }): Promise<
+    | { serializedDoc: S; clock: number; deleted?: false }
+    | { deleted: true }
+    | undefined
+  >;
+  /**
+   * Under the document lock, verify ownership and eligibility, replace the
+   * snapshot and log with a permanent tombstone visible to getSerializedDoc,
+   * or return false without writes. Authorized retries must be idempotent.
+   */
+  deleteDoc?(arg: DeletionActor & { docId: string }): Promise<boolean>;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
   deleteOperations(arg: { docId: string; count: number }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;

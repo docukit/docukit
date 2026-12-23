@@ -30,8 +30,25 @@ test("denial preserves the snapshot and log, deletion is terminal even on an aut
       });
     }
     expect(await T.storedState(docId)).toStrictEqual({
-      snapshot: undefined,
+      snapshot: { deleted: true },
       batches: [],
+    });
+  });
+});
+
+test("direct writes cannot replace a committed tombstone", async () => {
+  const { provider } = createHoldableProvider();
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    const serializedDoc = await T.seedDocument(docId, 0);
+    await T.server.deleteDoc(removal);
+    await provider.transaction({ docId, mode: "readwrite" }, async (ctx) => {
+      await expect(
+        ctx.saveSerializedDoc({ docId, serializedDoc, clock: 1 }),
+      ).rejects.toThrow("Document deleted");
+      await expect(
+        ctx.saveOperations({ docId, operations: [createTestOperation()] }),
+      ).rejects.toThrow("Document deleted");
     });
   });
 });
@@ -45,27 +62,33 @@ test("deletion serializes with compaction", async () => {
     await T.sync({ docId, serializedDoc });
     expect(await T.server.deleteDoc(removal)).toBe("deleted");
     expect(await T.storedState(docId)).toStrictEqual({
-      snapshot: undefined,
+      snapshot: { deleted: true },
       batches: [],
     });
   });
 });
 
-test("a failed commit leaves no deletion marker", async () => {
+test("aborting deletion restores a log even when there was no snapshot", async () => {
   const { provider } = createHoldableProvider();
-  await expect(
-    provider.transaction({ docId, mode: "readwrite" }, async (ctx) => {
-      expect(
-        await ctx.deletion?.deleteDoc({ source: "server", userId: "owner" }),
-      ).toBe(true);
-      throw new Error("abort");
-    }),
-  ).rejects.toThrow("abort");
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
-    expect(await T.sync({ docId, clock: 1 })).toMatchObject({
-      data: { needsSerializedDoc: true },
-    });
+    await T.syncOperations(docId, 1);
+    const before = await T.storedState(docId);
+    expect(before.snapshot).toBeUndefined();
+    expect(before.batches).toHaveLength(1);
+    await expect(
+      provider.transaction({ docId, mode: "readwrite" }, async (ctx) => {
+        expect(await ctx.deleteDoc?.({ ...removal, source: "server" })).toBe(
+          true,
+        );
+        expect(await ctx.getSerializedDoc({ docId })).toStrictEqual({
+          deleted: true,
+        });
+        expect(await ctx.getOperations({ docId, clock: 0 })).toStrictEqual([]);
+        throw new Error("abort");
+      }),
+    ).rejects.toThrow("abort");
+    expect(await T.storedState(docId)).toStrictEqual(before);
   });
 });
 

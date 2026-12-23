@@ -670,7 +670,7 @@ describe("sync", () => {
 
       // The in-memory squash would finish before this response arrives
       const { snapshot, batches } = await T.storedState(docId);
-      expect(snapshot?.clock).toBe(0);
+      expect(snapshot).toMatchObject({ clock: 0 });
       expect(batches).toHaveLength(99);
     });
   });

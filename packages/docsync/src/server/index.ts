@@ -213,13 +213,10 @@ export class DocSyncServer<
     const deleted = await this._provider.transaction(
       { mode: "readwrite", docId },
       async (ctx) => {
-        if (
-          !ctx.deletion ||
-          !(await ctx.deletion.deleteDoc({ source: "server", userId }))
-        )
+        if (!(await ctx.deleteDoc?.({ docId, source: "server", userId })))
           return false;
-        if (!(await ctx.deletion.isDeleted()))
-          throw new Error("Deletion was not recorded");
+        const marker = await ctx.getSerializedDoc({ docId });
+        if (!marker?.deleted) throw new Error("Deletion was not recorded");
         return true;
       },
     );

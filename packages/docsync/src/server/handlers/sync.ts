@@ -103,8 +103,8 @@ export function handleSync<
         const result = await provider.transaction(
           { mode: "readwrite", docId },
           async (ctx) => {
-            if (await ctx.deletion?.isDeleted()) return null;
             const serverDoc = await ctx.getSerializedDoc({ docId });
+            if (serverDoc?.deleted) return null;
 
             // The client already synced this doc (clock > 0), but the server
             // has nothing for it, for example because it expired. Ask for the
@@ -229,10 +229,9 @@ export function handleSync<
           await provider.transaction(
             { mode: "readwrite", docId },
             async (ctx) => {
-              if (await ctx.deletion?.isDeleted()) return;
               const current = await ctx.getSerializedDoc({ docId });
               // Without a snapshot the log is the only copy of these edits.
-              if (current === undefined) return;
+              if (!current || current.deleted) return;
               const batches = await ctx.getOperations({
                 docId,
                 clock: current.clock,

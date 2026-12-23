@@ -25,10 +25,18 @@ type ServerProvider<S, O> = {
 };
 
 type ServerProviderContext<S, O> = {
-  // Optional deletion methods are described below.
   getSerializedDoc(arg: {
     docId: string;
-  }): Promise<{ serializedDoc: S; clock: number } | undefined>;
+  }): Promise<
+    | { serializedDoc: S; clock: number; deleted?: false }
+    | { deleted: true }
+    | undefined
+  >;
+  deleteDoc?(arg: {
+    docId: string;
+    source: "server";
+    userId: string;
+  }): Promise<boolean>;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
   deleteOperations(arg: { docId: string; count: number }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
@@ -94,13 +102,13 @@ Apply this with `drizzle-kit push` (or your migration workflow of choice) before
 
 For background on why the schema looks the way it does (snapshot + operation log, the role of `clock`), read [How It Works](./how-it-works) first.
 
-DocSync doesn't dictate any particular schema. As long as your provider can satisfy the five context methods (`getSerializedDoc`, `saveSerializedDoc`, `getOperations`, `saveOperations`, `deleteOperations`), the storage shape is up to you. You can collapse tables, denormalize, use a key-value store, store snapshots in object storage and operations in a queue — whatever fits your stack.
+DocSync doesn't dictate any particular schema. As long as your provider can satisfy the five required context methods (`getSerializedDoc`, `saveSerializedDoc`, `getOperations`, `saveOperations`, `deleteOperations`), the storage shape is up to you. You can collapse tables, denormalize, use a key-value store, store snapshots in object storage and operations in a queue — whatever fits your stack.
 
 That said, the reference schema above bakes in a few choices worth understanding before you adapt it.
 
 ##### Required (semantically)
 
-Two pieces of state per `docId` need to live somewhere:
+A live document can have both a snapshot and an operation log.
 
 - A **latest snapshot** of the document, plus the `clock` it was taken at.
 - An **append-only log of operation batches** since that snapshot, each tagged with its own `clock`.
@@ -287,7 +295,7 @@ An isolation level is not enough on its own, because a write can take a lower cl
 
 <dl>
   <dt>`getSerializedDoc({ docId })`</dt>
-  <dd>Return the latest snapshot for the doc, or `undefined` if none has been saved yet. The `clock` is the snapshot's logical timestamp.</dd>
+  <dd>Return the latest snapshot and its `clock`, or `undefined` if there is no snapshot. A document can still have operations without a snapshot. Return `{ deleted: true }` for a permanently deleted ID.</dd>
 
   <dt>`getOperations({ docId, clock })`</dt>
   <dd>Return all operation batches for `docId` whose clock is strictly greater than the given `clock`, in clock order. Each entry in the returned array is one batch (one `saveOperations` call's worth).</dd>
@@ -304,11 +312,11 @@ An isolation level is not enough on its own, because a write can take a lower cl
 
 ### Permanent deletion
 
-To support deletion, provide `ctx.deletion` on every transaction, including the first write to a missing ID.
+Implement `ctx.deleteDoc` to support permanent deletion. If omitted, deletion is denied.
 
-- `deleteDoc(actor)` checks ownership and eligibility under the same lock as sync and compaction. The actor has `source: "server"` and `userId`.
+- Check ownership and eligibility under the same lock as sync and compaction. The request includes `source: "server"` and `userId`.
 - Return `false` without writing on denial. Otherwise replace the snapshot and log with a permanent marker, commit related app changes atomically and return `true`. Authorized retries must succeed without repeating side effects. Throw on failure.
-- `isDeleted()` must see that marker immediately and across restarts. Keep it through compaction so late uploads cannot recreate the document.
+- `getSerializedDoc({ docId })` must return `{ deleted: true }` in the same transaction and after commit, including across restarts. Sync and compaction stop at this marker, so a late upload cannot recreate the document. Reject writes to deleted IDs. The marker can live on the document row or in a separate table.
 
 The in-memory provider denies deletion unless you pass a `canDelete` callback. Its markers last only for the lifetime of the provider.
 

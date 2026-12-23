@@ -204,7 +204,10 @@ export async function testWrapper(
     storedState: (
       docId: string,
     ) => Promise<{
-      snapshot: { serializedDoc: JsonDoc; clock: number } | undefined;
+      snapshot:
+        | { serializedDoc: JsonDoc; clock: number }
+        | { deleted: true }
+        | undefined;
       batches: Operations[][];
     }>;
     socket: TestClient["_socket"];
