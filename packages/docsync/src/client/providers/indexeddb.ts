@@ -1,9 +1,19 @@
 import { openDB, type DBSchema } from "idb";
 import type { SerializedDocPayload } from "../../shared/types.js";
-import { VERSION } from "../../shared/version.js";
-import type { ClientProvider, Identity } from "../types.js";
+import { STORAGE_VERSION } from "../../shared/version.js";
+import type { ClientProvider, Identity, DeletionRecord } from "../types.js";
 
 interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
+  deletions: {
+    key: string;
+    value: DeletionRecord;
+    indexes: { status: string };
+  };
+  recovery: {
+    key: number;
+    value: { docId: string; serializedDoc: S };
+    indexes: { docId_idx: string };
+  };
   docs: {
     key: string; // docId
     value: SerializedDocPayload<S>;
@@ -23,9 +33,15 @@ export function indexedDBProvider<S extends object, O extends object>(
   identity: Identity,
 ): ClientProvider<S, O> {
   // Each user gets their own database for isolation and performance.
-  const dbName = `docsync:v${VERSION}:${identity.userId}`;
-  const dbPromise = openDB<DocNodeIDB<S, O>>(dbName, 1, {
-    upgrade(db) {
+  const dbName = `docsync:v${STORAGE_VERSION}:${identity.userId}`;
+  const dbPromise = openDB<DocNodeIDB<S, O>>(dbName, 2, {
+    upgrade(db, oldVersion) {
+      db.createObjectStore("deletions").createIndex("status", "status");
+      db.createObjectStore("recovery", { autoIncrement: true }).createIndex(
+        "docId_idx",
+        "docId",
+      );
+      if (oldVersion > 0) return;
       const docs = db.createObjectStore("docs", { keyPath: "docId" });
       docs.createIndex("clock_idx", "clock");
       const operationsStore = db.createObjectStore("operations", {
@@ -40,10 +56,42 @@ export function indexedDBProvider<S extends object, O extends object>(
       const db = await dbPromise;
 
       // Cast as readwrite to support all context operations in compile time
-      const tx = db.transaction(["docs", "operations"], mode as "readwrite");
+      const tx = db.transaction(
+        ["docs", "operations", "deletions", "recovery"],
+        mode as "readwrite",
+      );
 
       try {
         const result = await callback({
+          deletion: {
+            get: (docId) => tx.objectStore("deletions").get(docId),
+            listPending: () =>
+              tx.objectStore("deletions").index("status").getAllKeys("pending"),
+            async saveRequest(record) {
+              await tx.objectStore("deletions").put(record, record.docId);
+            },
+            async markDeleted(docId) {
+              await tx
+                .objectStore("deletions")
+                .put({ status: "deleted" }, docId);
+              await tx.objectStore("docs").delete(docId);
+            },
+            async saveRecovery(docId, serializedDoc) {
+              await tx.objectStore("recovery").add({ docId, serializedDoc });
+            },
+            async readRecovery(docId) {
+              const copies = await tx
+                .objectStore("recovery")
+                .index("docId_idx")
+                .getAll(docId);
+              return copies.map((copy) => copy.serializedDoc);
+            },
+            async discardRecovery(docId) {
+              const store = tx.objectStore("recovery");
+              const keys = await store.index("docId_idx").getAllKeys(docId);
+              await Promise.all(keys.map((key) => store.delete(key)));
+            },
+          },
           async listClocks(arg) {
             const wanted = arg?.docIds && new Set(arg.docIds);
             const clocks: Array<{ docId: string; clock: number }> = [];
@@ -102,7 +150,12 @@ export function indexedDBProvider<S extends object, O extends object>(
         await tx.done;
         return result;
       } catch (error) {
-        // Transaction auto-aborts on error; swallow tx.done rejection
+        // A thrown callback (e.g. binding serialization) does not abort IDB.
+        try {
+          tx.abort();
+        } catch {
+          /* Already finished or aborted by IDB. */
+        }
         tx.done.catch(() => void 0);
         throw error;
       }

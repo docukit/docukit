@@ -27,13 +27,43 @@ export const handleDeleteDoc = <
   context: TContext;
 }): void => {
   socket.on("delete-doc", async (req, cb) => {
-    const authorized = server["_authorize"]
-      ? await server["_authorize"]({ type: "delete-doc", req, userId, context })
-      : true;
-    if (!authorized) {
-      cb({ success: false });
-      return;
+    if (typeof cb !== "function") return;
+    try {
+      const { docId, requestId, condition } = req ?? {};
+      if (
+        typeof docId !== "string" ||
+        !docId ||
+        typeof requestId !== "string" ||
+        !requestId ||
+        (condition !== undefined && typeof condition !== "string")
+      ) {
+        cb({ status: "denied" });
+        return;
+      }
+      // Pick the fields explicitly. The caller cannot supply an actor or origin.
+      const intent = {
+        requestId,
+        ...(condition !== undefined && { condition }),
+      };
+      if (
+        !(await server["_authorize"]?.({
+          type: "delete-doc",
+          req: { docId, ...intent },
+          userId,
+          context,
+        }))
+      ) {
+        cb({ status: "denied" });
+        return;
+      }
+      const status = await server["_deleteDoc"](docId, {
+        source: "client",
+        userId,
+        ...intent,
+      });
+      cb({ status });
+    } catch {
+      cb({ status: "failed" });
     }
-    cb({ success: true });
   });
 };

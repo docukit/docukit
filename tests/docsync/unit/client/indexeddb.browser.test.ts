@@ -151,3 +151,51 @@ test("starts empty while a previous database with unsent work remains open", asy
   });
   expect(pending.result).toBe(1);
 });
+
+test("upgrades protocol v4 data in place, retaining pending batch IDs and clocks", async () => {
+  const userId = crypto.randomUUID();
+  const db = await openPreviousDatabase(userId, `docsync:v4:${userId}`);
+  const tx = db.transaction(["docs", "operations"], "readwrite");
+  const stored = { docId: "note", clock: 3, serializedDoc: { text: "saved" } };
+  tx.objectStore("docs").put(stored);
+  const operations = [{ insert: "offline" }];
+  const key = tx.objectStore("operations").add({ docId: "note", operations });
+  await transactionDone(tx);
+  db.close();
+  const provider = indexedDBProvider({ userId });
+  await provider.transaction("readonly", async (ctx) => {
+    expect(await ctx.deletion?.get("note")).toBeUndefined();
+    expect(await ctx.getSerializedDoc(stored)).toStrictEqual(stored);
+    expect(await ctx.getOperations(stored)).toStrictEqual([
+      { id: key.result, operations },
+    ]);
+  });
+});
+
+test("a failed local purge rolls the recovery, marker and operation removal back together", async () => {
+  const provider = indexedDBProvider({ userId: crypto.randomUUID() });
+  const docId = "note";
+  const stored = { docId, clock: 1, serializedDoc: { text: "base" } };
+  await provider.transaction("readwrite", async (ctx) => {
+    await ctx.saveSerializedDoc(stored);
+    await ctx.saveOperations({ docId, operations: [{ text: "draft" }] });
+  });
+  await expect(
+    provider.transaction("readwrite", async (ctx) => {
+      const batches = await ctx.getOperations({ docId });
+      await ctx.deletion?.saveRecovery(docId, { text: "draft" });
+      await ctx.deleteOperations({
+        docId,
+        ids: batches.map((batch) => batch.id),
+      });
+      await ctx.deletion?.markDeleted(docId);
+      throw new Error("abort");
+    }),
+  ).rejects.toThrow("abort");
+  await provider.transaction("readonly", async (ctx) => {
+    expect(await ctx.getSerializedDoc({ docId })).toStrictEqual(stored);
+    expect(await ctx.getOperations({ docId })).toHaveLength(1);
+    expect(await ctx.deletion?.get(docId)).toBeUndefined();
+    expect(await ctx.deletion?.readRecovery(docId)).toStrictEqual([]);
+  });
+});

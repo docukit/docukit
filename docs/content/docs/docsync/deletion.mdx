@@ -1,0 +1,139 @@
+---
+title: Permanent deletion
+description: Delete a document under an application policy and recover unsent edits
+---
+
+Use permanent deletion when a document ID must never be reused. Moving an
+item to Trash, restoring it, and choosing a retention period belong to the
+application. A missing document can still be restored from a client's copy.
+
+## Request permanent deletion offline
+
+```ts
+client.on("deletionRequested", ({ docId }) => showPending(docId));
+client.on("deletionDenied", ({ docId }) => showRefusal(docId));
+client.on("docDeleted", ({ docId }) => showDeletedDocument(docId));
+client.on("deletionError", ({ docId, error }) => reportError(docId, error));
+
+await client.deleteDoc({ docId, condition: trashEntryId });
+const status = await client.getDeletionStatus({ docId });
+```
+
+The client needs an established local identity. The document can be closed.
+The promise resolves to `"pending"` after durable local enqueue, or
+`"deleted"` for an already confirmed local marker. Catch storage errors.
+Use `getDeletionStatus` to initialize UI after reload. It returns
+`undefined` when there is no record, including for an unknown ID.
+
+While pending, keep the item in the application’s Trash. Local edits stay
+on the device and ordinary sync pauses for that ID. A connected tab or
+worker of the same account may submit the request. Reconnecting drains the
+queue even if the original tab closed. Web Locks serialize submissions
+where available. The server must tolerate duplicates and lost acknowledgements.
+A database error or timeout leaves the request pending. Reconnect or call
+`deleteDoc` again to retry with the same request ID. There is no polling.
+A definitive denial records `"denied"`, resumes normal sync and requires a
+new explicit request to try deletion again. A committed deletion is terminal.
+
+On the server, explicitly authorize the `delete-doc` event. The provider
+must independently validate every client request inside the transaction.
+It receives `source: "client"`, the authenticated `userId`, a stable
+`requestId` and the optional opaque `condition`. Treat both request fields
+as untrusted. For example, require the current Trash entry ID to match the
+condition so a request created before a restore cannot purge a newer entry.
+The application decides how to issue that ID. Changing the condition on
+an outstanding local request is rejected.
+
+## Run a purge
+
+A server job can nominate a candidate. The provider decides whether it is
+still eligible in the transaction that deletes it.
+
+```ts
+const result = await server.deleteDoc({ docId, userId });
+if (result === "denied") return;
+// The transaction committed. Subscribers have been notified.
+```
+
+A missing capability or policy refusal returns `"denied"`. A storage failure
+rejects the promise. After an ambiguous failure, retry with the same ID.
+An authorized replay should return `"deleted"` even after restart.
+
+For a local example, pass a policy to the memory provider. Its data and
+deletion markers last only for the lifetime of that provider instance.
+
+```ts
+const provider = inMemoryServerProvider({
+  canDelete: ({ source, docId, userId }) =>
+    source === "server" && eligibleOwners.get(docId) === userId,
+});
+```
+
+## Implement the storage contract
+
+Provide `ctx.deletion` on **every** transaction for a deletion-enabled store.
+The transaction's `docId` identifies the target. A provider can implement both
+methods as closures over its existing database transaction.
+
+- Serialize all writers for this ID, including first creation, compaction
+  and deletion. Lock an existing parent or an ID namespace when there is
+  no document row yet. Keep lock ordering consistent with other writers.
+- In `deleteDoc(actor)`, check ownership, the authenticated actor and current
+  eligibility under that lock. Never let an untrusted caller reserve an
+  unknown ID. A trusted purge may need to mark an ID whose body has never
+  reached the server. Require independent evidence that the account owns it.
+- On denial return `false` without writing. On success remove the snapshot
+  and the complete operation log, record the permanent marker, and make
+  any related application changes in this transaction. Return `true`.
+  On an authorized replay, skip side effects. Throw on storage errors and
+  roll back. Resolve the transaction promise only after commit.
+- `isDeleted()` must see the marker immediately, including within the
+  transaction. Keep the marker across restarts and log compaction. Its
+  representation and clock are up to the provider. Expiring a marker
+  allows a stale offline client to recreate the document.
+- Authorize sync separately. Use globally unique, account-scoped document
+  IDs and preserve enough ownership information to let authorized devices
+  learn about deletions. An authorization failure reveals no deletion state.
+
+DocSync checks the marker before accepting operations or a snapshot, asking
+a device to restore a missing document, or compacting a log. This adds no
+network request to ordinary editing. After commit, the server sends
+`doc-deleted` to subscribed sockets and clears presence. A disconnected
+device learns the result the next time it syncs that ID. For deployments
+with multiple servers, arrange for invalidations to reach all instances.
+Use a transactional outbox if other systems must reliably receive events.
+
+## Handle local edits
+
+An observer reports a `DocSyncError` with type `DocDeleted` and no data,
+including when `createIfMissing` is true. The old live document is disposed.
+IndexedDB atomically saves a recovery copy for outstanding operations,
+removes active snapshots and batches and records a local marker. A tab
+whose last write arrives after cleanup can contribute another copy.
+Recovery copies stay local to that account and installation.
+
+```ts
+const copies = await client.recoverDeletedDoc({ docId, newDocId });
+for (const copy of copies) offerLocalCopy(copy);
+```
+
+Supply a fresh ID supported by the binding. These are detached documents
+with no imported undo history. The application owns their lifetime and
+decides whether to save one as a new document. Recovery never publishes
+a copy. After the user has saved or explicitly discarded all local copies,
+call `await client.discardDeletedDocRecovery({ docId })`. The marker remains.
+A custom client provider must implement the deletion methods in the same
+transaction as its document and operation methods.
+
+Deleting one document cannot invalidate references or undo entries in a
+different document. Applications with a separate folder tree should check
+that restored references still resolve and handle moves to purged folders.
+
+## Upgrade from protocol v4
+
+Deploy matching v5 clients and servers. A version mismatch stops connection
+before sync. The IndexedDB provider upgrades the existing v4 database to
+schema 2 in place and keeps snapshots, clocks, batch keys and unsent operations.
+Close older tabs and workers that hold the database open to let the upgrade
+proceed. Never clear local storage to force an upgrade. Protocol v3 uses a
+different document format and requires its own migration.

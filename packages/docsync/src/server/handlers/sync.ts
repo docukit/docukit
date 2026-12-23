@@ -40,7 +40,12 @@ export function handleSync<
       const { docId, operations, serializedDoc, clock } = req;
       const startTime = Date.now();
 
-      // TODO: we should validate req with Valibot here
+      if (typeof docId !== "string" || !docId) {
+        cb({
+          error: { type: "ValidationError", message: "Invalid document ID" },
+        });
+        return;
+      }
 
       const authorized = server["_authorize"]
         ? await server["_authorize"]({ type: "sync", req, userId, context })
@@ -98,6 +103,7 @@ export function handleSync<
         const result = await provider.transaction(
           { mode: "readwrite", docId },
           async (ctx) => {
+            if (await ctx.deletion?.isDeleted()) return null;
             const serverDoc = await ctx.getSerializedDoc({ docId });
 
             // The client already synced this doc (clock > 0), but the server
@@ -153,6 +159,35 @@ export function handleSync<
           },
         );
 
+        if (result === null) {
+          await socket.leave(`doc:${docId}`);
+          const docs = socketToDocsMap.get(socket.id);
+          if (docs?.delete(docId)) {
+            if (!docs.size) socketToDocsMap.delete(socket.id);
+            server["_emit"](server["_docUnsubscribeEventListeners"], {
+              userId,
+              deviceId,
+              clientId,
+              docId,
+              reason: "doc-deleted",
+            });
+          }
+          const error = {
+            type: "DocDeleted" as const,
+            message: "Document deleted",
+          };
+          cb({ error });
+          server["_emit"](server["_syncRequestEventListeners"], {
+            userId,
+            deviceId,
+            clientId,
+            status: "error",
+            req,
+            error: { ...error, stack: null },
+            durationMs: Date.now() - startTime,
+          });
+          return;
+        }
         cb({
           data: {
             docId: result.docId,
@@ -208,6 +243,7 @@ export function handleSync<
           await provider.transaction(
             { mode: "readwrite", docId },
             async (ctx) => {
+              if (await ctx.deletion?.isDeleted()) return;
               const current = await ctx.getSerializedDoc({ docId });
               // Without a snapshot the log is the only copy of these edits.
               if (current === undefined) return;

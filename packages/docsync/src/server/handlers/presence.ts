@@ -36,7 +36,7 @@ export function handlePresence<
       const authorized = server["_authorize"]
         ? await server["_authorize"]({ type: "presence", req, userId, context })
         : true;
-      if (!authorized) {
+      if (!authorized || !socket.rooms.has(`doc:${docId}`)) {
         cb({ error: { type: "AuthorizationError", message: "Access denied" } });
         return;
       }

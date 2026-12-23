@@ -25,6 +25,19 @@ type ServerProvider<S, O> = {
 };
 
 type ServerProviderContext<S, O> = {
+  deletion?: {
+    isDeleted(): Promise<boolean>;
+    deleteDoc(
+      actor:
+        | { source: "server"; userId: string }
+        | {
+            source: "client";
+            userId: string;
+            requestId: string;
+            condition?: string;
+          },
+    ): Promise<boolean>;
+  };
   getSerializedDoc(arg: {
     docId: string;
   }): Promise<{ serializedDoc: S; clock: number } | undefined>;
@@ -319,6 +332,13 @@ Stores everything in process memory — data is lost when the process exits. Use
 ### Interface
 
 ```ts
+type DeleteRecord = {
+  docId: string;
+  requestId: string;
+  condition?: string;
+  status: "pending" | "denied";
+};
+
 type ClientProvider<S, O> = {
   transaction<T>(
     mode: "readonly" | "readwrite",
@@ -327,11 +347,24 @@ type ClientProvider<S, O> = {
 };
 
 type ClientProviderContext<S, O> = {
+  deletion?: {
+    get(
+      docId: string,
+    ): Promise<DeleteRecord | { status: "deleted" } | undefined>;
+    listPending(): Promise<string[]>;
+    saveRequest(record: DeleteRecord): Promise<void>;
+    markDeleted(docId: string): Promise<void>;
+    saveRecovery(docId: string, serializedDoc: S): Promise<void>;
+    readRecovery(docId: string): Promise<S[]>;
+    discardRecovery(docId: string): Promise<void>;
+  };
   getSerializedDoc(arg: {
     docId: string;
   }): Promise<{ serializedDoc: S; clock: number } | undefined>;
-  getOperations(arg: { docId: string }): Promise<O[][]>;
-  deleteOperations(arg: { docId: string; count: number }): Promise<void>;
+  getOperations(arg: {
+    docId: string;
+  }): Promise<{ id: number; operations: O[] }[]>;
+  deleteOperations(arg: { docId: string; ids: number[] }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<void>;
   saveSerializedDoc(arg: {
     docId: string;
@@ -370,7 +403,7 @@ new DocSyncClient({
 });
 ```
 
-Each user gets an isolated IndexedDB database named `docsync:v${version}:${userId}`.
+Each user gets an isolated IndexedDB database named `docsync:v4:${userId}`. See [Permanent deletion](./deletion) for the protocol v5 upgrade.
 The built-in provider stores plaintext local docs and operations. Its `listClocks`
 method reads an index without loading document contents. Omit `docIds` to list
 all stored documents, or provide IDs to filter the result. Missing documents are

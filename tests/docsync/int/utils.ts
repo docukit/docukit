@@ -169,6 +169,7 @@ type ClientUtils = {
   /** The clock of the copy this client saved in IndexedDB. */
   storedClock: () => Promise<number | undefined>;
   reqSpy: Mock<EmitForTests>;
+  loseNextDeletionAck: () => Promise<void>;
   disconnect: () => void;
   connect: () => void;
   /** Records what each sync from now on carried in each direction. */
@@ -178,7 +179,7 @@ type ClientUtils = {
    * normally (the pending batch is already read) but is not put on the wire
    * until `release()` is called.
    */
-  holdNextSyncRequest: () => {
+  holdNextSyncRequest: (stage?: "request" | "response") => {
     captured: Promise<void>;
     release: () => void;
     restore: () => void;
@@ -448,6 +449,18 @@ const createClientUtils = async (
       return cachedDoc;
     },
     reqSpy,
+    loseNextDeletionAck: () =>
+      new Promise<void>((resolve) => {
+        reqSpy.mockImplementation((event, payload, ack) => {
+          if (event !== "delete-doc") return sendToServer(event, payload, ack);
+          reqSpy.mockImplementation(sendToServer);
+          sendToServer(event, payload, () => {
+            // The server has committed. Lose just the acknowledgement.
+            client.disconnect();
+            resolve();
+          });
+        });
+      }),
     holdPresenceUpdates: () => {
       const queued: (() => void)[] = [];
       reqSpy.mockImplementation((event, payload, ack) => {
@@ -633,7 +646,7 @@ const createClientUtils = async (
       });
       return syncs;
     },
-    holdNextSyncRequest: () => {
+    holdNextSyncRequest: (stage = "request") => {
       let markCaptured!: () => void;
       const captured = new Promise<void>((resolve) => {
         markCaptured = resolve;
@@ -651,8 +664,15 @@ const createClientUtils = async (
           return;
         }
         alreadyHeld = true;
-        held = () => sendToServer(event, payload, ack);
-        markCaptured();
+        if (stage === "response") {
+          sendToServer(event, payload, (response) => {
+            held = () => ack?.(response);
+            markCaptured();
+          });
+        } else {
+          held = () => sendToServer(event, payload, ack);
+          markCaptured();
+        }
       });
       return {
         captured,

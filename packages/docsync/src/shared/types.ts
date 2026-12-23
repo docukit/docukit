@@ -82,7 +82,11 @@ export type SyncResponse<S = unknown, O = unknown> = Result<
     needsSerializedDoc?: true;
   },
   {
-    type: "AuthorizationError" | "DatabaseError" | "ValidationError";
+    type:
+      | "DocDeleted"
+      | "AuthorizationError"
+      | "DatabaseError"
+      | "ValidationError";
     message: string;
   }
 >;
@@ -95,8 +99,15 @@ export type PresenceResponse = Result<
 >;
 
 /** Shared request/response for the delete-doc event. */
-export type DeleteDocRequest = { docId: string };
-export type DeleteDocResponse = { success: boolean };
+export type DeleteDocRequest = {
+  docId: string;
+  requestId: string;
+  condition?: string;
+};
+export type DeleteDocResponse =
+  | { status: "deleted" }
+  | { status: "denied" }
+  | { status: "failed" };
 
 /** Shared request/response for the unsubscribe-doc event. */
 export type UnsubscribeDocRequest = { docId: string };
@@ -149,6 +160,7 @@ export type ServerToClientEvents = {
   // Server sends the verified identity for local persistence.
   identity: (payload: IdentityPayload) => void;
   // Server notifies clients that a document has been modified
+  "doc-deleted": (payload: { docId: string }) => void;
   dirty: (payload: { docId: string }) => void;
   // Server notifies clients whether another user is online in the same document
   collaboration: (payload: {

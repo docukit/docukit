@@ -18,9 +18,13 @@ import type {
 import type { ClientEventMap, ClientEventName } from "./utils/events.js";
 import { createClientEventEmitter } from "./utils/events.js";
 import { handleConnect } from "./handlers/connection/connect.js";
-import { handleDeleteDoc } from "./handlers/clientInitiated/deleteDoc.js";
+import { enqueueDeletion } from "./handlers/clientInitiated/deleteDoc.js";
 import { handleDisconnect } from "./handlers/connection/disconnect.js";
 import { handleCollaboration } from "./handlers/serverInitiated/collaboration.js";
+import {
+  receiveDeletion,
+  invalidateDeletedDoc,
+} from "./handlers/serverInitiated/deleted.js";
 import { handleDirty } from "./handlers/serverInitiated/dirty.js";
 import { handlePresence } from "./handlers/clientInitiated/presence.js";
 import { handlePresence as handleServerPresence } from "./handlers/serverInitiated/presence.js";
@@ -77,6 +81,7 @@ type DocCacheEntry<D> = {
   promisedDoc: Promise<D | undefined>;
   refCount: number;
   localVersion: number;
+  deleted?: boolean;
   closing?: symbol;
   type: string;
   localLoadMode?: LocalLoadMode;
@@ -94,10 +99,13 @@ export class DocSyncClient<
   O extends object = object,
 > {
   protected _docBinding: DocBinding<D, S, O>;
+  protected _deleteRequests = new Map<string, Promise<void>>();
+  protected _deletions = new Map<string, Promise<void>>();
   protected _docsCache = new Map<string, DocCacheEntry<D>>();
   protected _localPromise: Promise<LocalResolved<S, O>>;
   /** Client-generated id for presence (works offline; sent in auth so server uses same key) */
   protected _clientId: string;
+  protected _verifiedUserId?: string;
   /** Sent at login and part of the BroadcastChannel name. See `VERSION`. */
   protected _version = VERSION;
   protected _bcHelper?: BCHelper<D, S, O>;
@@ -151,6 +159,7 @@ export class DocSyncClient<
         const connectionAttempt = Symbol();
         this._connectionAttempt = connectionAttempt;
         const auth = config.server.auth;
+        const verifiedUserId = this._verifiedUserId;
 
         void metadata
           .then(async ({ deviceId, identity }) => {
@@ -158,7 +167,7 @@ export class DocSyncClient<
             const authPayload = {
               deviceId,
               clientId: this._clientId,
-              claimedUserId: identity?.userId ?? null,
+              claimedUserId: identity?.userId ?? verifiedUserId ?? null,
               version: this._version,
               supportsLocalPresence: true,
             };
@@ -207,6 +216,9 @@ export class DocSyncClient<
     handleDisconnect({ client: this });
     handleCollaboration({ client: this });
     handleDirty({ client: this });
+    this._socket.on("doc-deleted", ({ docId }) => {
+      void receiveDeletion(this, docId);
+    });
     handleServerPresence({ client: this });
   }
 
@@ -360,6 +372,7 @@ export class DocSyncClient<
       const hasDoc = existingCacheEntry.queryResult.data !== undefined;
 
       if (
+        !existingCacheEntry.deleted &&
         createIfMissing &&
         existingCacheEntry.localLoadMode !== "loadOrCreate" &&
         !hasDoc
@@ -429,6 +442,12 @@ export class DocSyncClient<
     for (const { docId, result } of updates) {
       const cacheEntry = this._docsCache.get(docId);
       if (!cacheEntry || result === cacheEntry.queryResult) continue;
+      if (
+        cacheEntry.deleted &&
+        cacheEntry.queryResult.error instanceof DocSyncError &&
+        cacheEntry.queryResult.error.type === "DocDeleted"
+      )
+        continue;
       cacheEntry.queryResult = result;
       notifications.push({ listeners: [...cacheEntry.queryListeners], result });
     }
@@ -550,41 +569,49 @@ export class DocSyncClient<
     const local = await this._localPromise;
     if (!local) return undefined;
 
-    return local.provider.transaction("readwrite", async (ctx) => {
-      // Try to load existing doc
-      const stored = await ctx.getSerializedDoc({ docId });
-      const localOperations = await ctx.getOperations({ docId });
+    const loaded = await local.provider.transaction(
+      "readwrite",
+      async (ctx) => {
+        if ((await ctx.deletion?.get(docId))?.status === "deleted")
+          return "deleted" as const;
+        // Try to load existing doc
+        const stored = await ctx.getSerializedDoc({ docId });
+        const localOperations = await ctx.getOperations({ docId });
 
-      if (stored) {
-        const doc = this._docBinding.deserialize(stored.serializedDoc, docId);
-        localOperations.forEach(({ operations: operationsBatch }) => {
-          operationsBatch.forEach((operations) => {
-            this._docBinding.applyOperations(doc, operations, {
-              skipUndo: true,
+        if (stored) {
+          const doc = this._docBinding.deserialize(stored.serializedDoc, docId);
+          localOperations.forEach(({ operations: operationsBatch }) => {
+            operationsBatch.forEach((operations) => {
+              this._docBinding.applyOperations(doc, operations, {
+                skipUndo: true,
+              });
             });
           });
-        });
-        return doc;
-      }
+          return doc;
+        }
 
-      // Create new doc if type provided
-      if (type) {
-        const { doc } = this._docBinding.create(type, docId);
-        if (localOperations.length)
-          throw new Error(
-            `Doc ${docId} has operations stored locally but no serialized doc found`,
-          );
-        // Save the new doc to IDB
-        await ctx.saveSerializedDoc({
-          serializedDoc: this._docBinding.serialize(doc),
-          docId,
-          clock: 0,
-        });
-        return doc;
-      }
+        // Create new doc if type provided
+        if (type) {
+          const { doc } = this._docBinding.create(type, docId);
+          if (localOperations.length)
+            throw new Error(
+              `Doc ${docId} has operations stored locally but no serialized doc found`,
+            );
+          // Save the new doc to IDB
+          await ctx.saveSerializedDoc({
+            serializedDoc: this._docBinding.serialize(doc),
+            docId,
+            clock: 0,
+          });
+          return doc;
+        }
 
-      return undefined;
-    });
+        return undefined;
+      },
+    );
+    if (loaded !== "deleted") return loaded;
+    invalidateDeletedDoc(this, docId);
+    return undefined;
   }
 
   /**
@@ -656,6 +683,7 @@ export class DocSyncClient<
   }
 
   onLocalOperations({ docId, operations }: { docId: string; operations: O[] }) {
+    if (this._docsCache.get(docId)?.deleted) return;
     // Get or create the batch state for this document
     let state = this._localOpsBatchState.get(docId);
     const now = Date.now();
@@ -738,9 +766,19 @@ export class DocSyncClient<
     if (opsToSave.length > 0) {
       const write = (async () => {
         const local = await this._localPromise;
-        await local?.provider.transaction("readwrite", (ctx) =>
-          ctx.saveOperations({ docId, operations: opsToSave }),
-        );
+        await local.provider.transaction("readwrite", async (ctx) => {
+          if ((await ctx.deletion?.get(docId))?.status === "deleted") {
+            const doc = this._docsCache.get(docId)?.queryResult.data?.doc;
+            if (!doc || !ctx.deletion)
+              throw new Error("Cannot recover edits without a live document");
+            await ctx.deletion.saveRecovery(
+              docId,
+              this._docBinding.serialize(doc),
+            );
+            return;
+          }
+          await ctx.saveOperations({ docId, operations: opsToSave });
+        });
       })();
       this._localWrites.set(docId, write);
       try {
@@ -762,8 +800,47 @@ export class DocSyncClient<
     return false;
   }
 
-  protected async _deleteDoc(docId: string): Promise<boolean> {
-    return handleDeleteDoc(this._socket, { docId });
+  /** Detached local copies. The caller owns their lifetime and chooses what to publish. */
+  async recoverDeletedDoc({
+    docId,
+    newDocId,
+  }: {
+    docId: string;
+    newDocId: string;
+  }) {
+    if (!newDocId || newDocId === docId)
+      throw new Error("Recovery requires a different document ID");
+    const { provider } = await this._localPromise;
+    const copies = await provider.transaction("readonly", async (ctx) => {
+      if (!ctx.deletion)
+        throw new Error("Local provider does not support deletion");
+      return ctx.deletion.readRecovery(docId);
+    });
+    return copies.map((snapshot) =>
+      this._docBinding.deserialize(snapshot, newDocId),
+    );
+  }
+
+  async discardDeletedDocRecovery({ docId }: { docId: string }) {
+    const { provider } = await this._localPromise;
+    await provider.transaction("readwrite", async (ctx) => {
+      if (!ctx.deletion)
+        throw new Error("Local provider does not support deletion");
+      await ctx.deletion.discardRecovery(docId);
+    });
+  }
+
+  /** Resolves after local persistence. Listen for docDeleted for confirmation. */
+  deleteDoc(args: { docId: string; condition?: string }) {
+    return enqueueDeletion(this, args);
+  }
+
+  async getDeletionStatus({ docId }: { docId: string }) {
+    const { provider } = await this._localPromise;
+    return provider.transaction(
+      "readonly",
+      async (ctx) => (await ctx.deletion?.get(docId))?.status,
+    );
   }
 
   /**

@@ -1,6 +1,7 @@
 import type {
   ClientToServerEvents,
   DocBinding,
+  DeleteDocRequest,
   DocSyncEventName,
   MaybePromise,
   ServerToClientEvents,
@@ -73,7 +74,11 @@ export type SyncRequestEvent<O = unknown, S = unknown> = {
   clientsCount?: number;
 
   error?: {
-    type: "AuthorizationError" | "DatabaseError" | "ValidationError";
+    type:
+      | "AuthorizationError"
+      | "DatabaseError"
+      | "ValidationError"
+      | "DocDeleted";
     message: string;
     stack: string | null;
   };
@@ -152,6 +157,19 @@ export type ServerConfig<
  */
 // prettier-ignore
 export type ServerProviderContext<S extends object, O extends object> = {
+  /** Provide both methods on every transaction when deletion is supported. */
+  deletion?: {
+    isDeleted(): Promise<boolean>;
+    /**
+     * Under the document lock, verify ownership and eligibility, replace
+     * snapshot and log with a permanent tombstone, or return false without
+     * writes. Authorized replays must return true without repeating effects.
+     */
+    deleteDoc(actor:
+      | { source: "server"; userId: string }
+      | ({ source: "client"; userId: string } & Omit<DeleteDocRequest, "docId">)
+    ): Promise<boolean>;
+  };
   getSerializedDoc(arg: { docId: string }): Promise<{ serializedDoc: S; clock: number } | undefined>;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
   deleteOperations(arg: { docId: string; count: number }): Promise<void>;

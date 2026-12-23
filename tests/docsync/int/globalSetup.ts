@@ -22,6 +22,9 @@ declare module "vitest" {
 declare global {
   var __TEST_SERVER_PORT__: number | undefined;
   /** Used by the `forgetServerDoc` browser command in vitest.config.ts. */
+  var __DOCSYNC_DELETE_SERVER_DOC__:
+    | ((docId: string) => Promise<void>)
+    | undefined;
   var __DOCSYNC_FORGET_SERVER_DOC__: ((docId: string) => void) | undefined;
 }
 
@@ -30,7 +33,17 @@ declare global {
  * expired or was wiped while clients kept theirs.
  */
 const createForgetfulProvider = () => {
-  const base = inMemoryServerProvider();
+  const failedOnce = new Set<string>();
+  const base = inMemoryServerProvider({
+    canDelete: ({ source, userId, docId, condition }) => {
+      if (source === "server") return userId === "test-job";
+      if (condition === "fail-once" && !failedOnce.has(docId)) {
+        failedOnce.add(docId);
+        throw new Error("Test transaction failed");
+      }
+      return userId === "owner-" + docId && condition !== "expired";
+    },
+  });
   const replacements = new Map<string, typeof base>();
   const provider: typeof base = {
     transaction: (options, callback) =>
@@ -87,6 +100,8 @@ export async function setup(project: TestProject) {
     docBinding: DocNodeBinding([testDocConfig]),
     port: serverPort,
     provider,
+    authorize: ({ type, userId }) =>
+      type !== "delete-doc" || userId.startsWith("owner-"),
     authenticate: ({ token }) => {
       if (!token) return undefined;
       const userId = parseTestToken(token);
@@ -95,6 +110,10 @@ export async function setup(project: TestProject) {
     },
   });
 
+  globalThis.__DOCSYNC_DELETE_SERVER_DOC__ = async (docId) => {
+    if ((await server?.deleteDoc({ docId, userId: "test-job" })) !== "deleted")
+      throw new Error("Test deletion failed");
+  };
   // Give the server a short moment to finish binding before browser workers connect.
   await new Promise((resolve) => setTimeout(resolve, 10));
   console.log(`✅ Test server ready on port ${serverPort}\n`);
@@ -105,6 +124,7 @@ export async function setup(project: TestProject) {
 }
 
 export async function teardown() {
+  globalThis.__DOCSYNC_DELETE_SERVER_DOC__ = undefined;
   globalThis.__DOCSYNC_FORGET_SERVER_DOC__ = undefined;
   if (server) await server.close();
   console.log("✅ Test server stopped\n");

@@ -1,5 +1,6 @@
 import type {
   ClientToServerEvents,
+  DeleteDocRequest,
   DocBinding,
   MaybePromise,
   ServerToClientEvents,
@@ -132,6 +133,10 @@ export type ClientConfig<
 // Client Provider
 // ============================================================================
 
+export type DeletionRecord =
+  | { status: "deleted" }
+  | (DeleteDocRequest & { status: "pending" | "denied" });
+
 /** A batch of operations as stored, identified by the id the store assigned. */
 export type OperationsBatch<O extends object> = { id: number; operations: O[] };
 
@@ -140,6 +145,18 @@ export type OperationsBatch<O extends object> = { id: number; operations: O[] };
  * All operations share the same underlying transaction.
  */
 export type ClientProviderContext<S extends object, O extends object> = {
+  /** All methods participate in the same transaction as snapshots and batches. */
+  deletion?: {
+    get(docId: string): Promise<DeletionRecord | undefined>;
+    listPending(): Promise<string[]>;
+    saveRequest(
+      record: DeleteDocRequest & { status: "pending" | "denied" },
+    ): Promise<void>;
+    markDeleted(docId: string): Promise<void>;
+    saveRecovery(docId: string, serializedDoc: S): Promise<void>;
+    readRecovery(docId: string): Promise<S[]>;
+    discardRecovery(docId: string): Promise<void>;
+  };
   getSerializedDoc(arg: {
     docId: string;
   }): Promise<{ serializedDoc: S; clock: number } | undefined>;

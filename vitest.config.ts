@@ -8,6 +8,9 @@ import react from "@vitejs/plugin-react";
 
 declare global {
   /** Set by tests/docsync/int/globalSetup.ts. */
+  var __DOCSYNC_DELETE_SERVER_DOC__:
+    | ((docId: string) => Promise<void>)
+    | undefined;
   var __DOCSYNC_FORGET_SERVER_DOC__: ((docId: string) => void) | undefined;
 }
 
@@ -144,6 +147,11 @@ export default defineConfig({
         globalSetup: ["./tests/docsync/int/globalSetup.ts"],
         commands: {
           // Set by the DocSync globalSetup, which runs in this same process.
+          deleteServerDoc: (_context, docId: string) => {
+            const remove = globalThis.__DOCSYNC_DELETE_SERVER_DOC__;
+            if (!remove) throw new Error("DocSync test server is down");
+            return remove(docId);
+          },
           forgetServerDoc: (_context, docId: string) => {
             const forgetServerDoc = globalThis.__DOCSYNC_FORGET_SERVER_DOC__;
             if (!forgetServerDoc)

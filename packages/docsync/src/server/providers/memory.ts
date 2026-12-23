@@ -1,24 +1,25 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ServerProvider, ServerProviderContext } from "../types.js";
-
-interface StoredDoc {
-  serializedDoc: unknown;
-  clock: number;
-}
-
-interface StoredOperation {
-  operations: unknown;
-  clock: number;
-}
 
 /**
  * In-memory server provider for testing.
  * Stores documents and operations in memory - data is lost when the process ends.
  * `readwrite` transactions on the same document run one at a time.
  */
-export function inMemoryServerProvider(): ServerProvider<any, any> {
-  const docs = new Map<string, StoredDoc>();
-  const operationsMap = new Map<string, StoredOperation[]>();
+export function inMemoryServerProvider<
+  S extends object = never,
+  O extends object = never,
+>(options?: {
+  canDelete: (args: {
+    docId: string;
+    userId: string;
+    source: "client" | "server";
+    condition?: string;
+    requestId?: string;
+  }) => boolean;
+}): ServerProvider<S, O> {
+  const deleted = new Set<string>();
+  const docs = new Map<string, { serializedDoc: S; clock: number }>();
+  const operationsMap = new Map<string, { operations: O; clock: number }[]>();
   const clockCounterByDocId = new Map<string, number>();
   const queueByDocId = new Map<string, Promise<void>>();
 
@@ -37,9 +38,22 @@ export function inMemoryServerProvider(): ServerProvider<any, any> {
   return {
     transaction<T>(
       { mode, docId }: { mode: "readonly" | "readwrite"; docId: string },
-      callback: (ctx: ServerProviderContext<any, any>) => Promise<T>,
+      callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,
     ): Promise<T> {
-      const ctx: ServerProviderContext<any, any> = {
+      let deleting = false;
+      const ctx: ServerProviderContext<S, O> = {
+        deletion: {
+          isDeleted: () => Promise.resolve(deleting || deleted.has(docId)),
+          deleteDoc: (actor) => {
+            if (
+              mode !== "readwrite" ||
+              !options?.canDelete({ docId, ...actor })
+            )
+              return Promise.resolve(false);
+            deleting = true;
+            return Promise.resolve(true);
+          },
+        },
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         getSerializedDoc: async ({ docId }) => {
           return docs.get(docId);
@@ -94,7 +108,16 @@ export function inMemoryServerProvider(): ServerProvider<any, any> {
       if (mode === "readonly") return callback(ctx);
 
       const previous = queueByDocId.get(docId) ?? Promise.resolve();
-      const result = previous.then(() => callback(ctx));
+      const result = previous.then(async () => {
+        const value = await callback(ctx);
+        if (deleting) {
+          deleted.add(docId);
+          docs.delete(docId);
+          operationsMap.delete(docId);
+          clockCounterByDocId.delete(docId);
+        }
+        return value;
+      });
       const settled = result.then(
         () => undefined,
         () => undefined,

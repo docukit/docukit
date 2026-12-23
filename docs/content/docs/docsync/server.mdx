@@ -39,6 +39,8 @@ const server = new DocSyncServer({
 });
 ```
 
+See [Permanent deletion](./deletion) for `server.deleteDoc` and the transaction and authorization requirements.
+
 See [Providers](./providers) to bring your own storage backend (Postgres, MySQL, etc.).
 
 ### Props
@@ -362,7 +364,7 @@ server.onSyncRequest((event) => {
     },
     "error.type": {
       description: "Error type. Present on error.",
-      type: '"AuthorizationError" | "DatabaseError" | "ValidationError"',
+      type: '"AuthorizationError" | "DatabaseError" | "ValidationError" | "DocDeleted"',
     },
     "error.message": {
       description: "Error message. Present on error.",

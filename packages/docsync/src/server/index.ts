@@ -1,6 +1,7 @@
 import { Server } from "socket.io";
 import type {
   ClientToServerEvents,
+  DeleteDocRequest,
   DocBinding,
   Presence,
   ServerToClientEvents,
@@ -206,6 +207,59 @@ export class DocSyncServer<
       handlePresence({ server, socket, userId, clientId, context });
       handleDeleteDoc({ server, socket, userId, context });
     });
+  }
+
+  /** A trusted job still goes through the provider's transactional policy. */
+  deleteDoc({ docId, userId }: { docId: string; userId: string }) {
+    return this._deleteDoc(docId, { source: "server", userId });
+  }
+
+  protected async _deleteDoc(
+    docId: string,
+    actor:
+      | { source: "server"; userId: string }
+      | ({ source: "client"; userId: string } & Omit<
+          DeleteDocRequest,
+          "docId"
+        >),
+  ) {
+    if (typeof docId !== "string" || !docId || !actor.userId)
+      return "denied" as const;
+    const deleted = await this._provider.transaction(
+      { mode: "readwrite", docId },
+      async (ctx) => {
+        if (!ctx.deletion || !(await ctx.deletion.deleteDoc(actor)))
+          return false;
+        if (!(await ctx.deletion.isDeleted()))
+          throw new Error("Deletion was not recorded");
+        return true;
+      },
+    );
+    if (!deleted) return "denied" as const;
+    // Only publish after commit. Replays also repair a missed notification.
+    const room = `doc:${docId}`;
+    this._io.to(room).emit("doc-deleted", { docId });
+    const subscribers = [];
+    for (const id of this._io.sockets.adapter.rooms.get(room) ?? []) {
+      const data = this._io.sockets.sockets.get(id)?.data;
+      if (data) subscribers.push(data);
+      const docs = this._socketToDocsMap.get(id);
+      docs?.delete(docId);
+      if (!docs?.size) this._socketToDocsMap.delete(id);
+    }
+    this._io.in(room).socketsLeave(room);
+    this._presenceByDoc.delete(docId);
+    this._LRUCache.delete(docId);
+    for (const { userId, deviceId, clientId } of subscribers) {
+      this._emit(this._docUnsubscribeEventListeners, {
+        userId,
+        deviceId,
+        clientId,
+        docId,
+        reason: "doc-deleted",
+      });
+    }
+    return "deleted" as const;
   }
 
   /**

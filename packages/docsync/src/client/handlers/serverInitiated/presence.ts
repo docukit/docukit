@@ -9,7 +9,7 @@ export function handlePresence<
 >({ client }: { client: DocSyncClient<D, S, O> }): void {
   client["_socket"].on("presence", (payload) => {
     const cacheEntry = client["_docsCache"].get(payload.docId);
-    if (!cacheEntry) return;
+    if (!cacheEntry || cacheEntry.deleted) return;
     applyPresencePatch(
       client["_clientId"],
       cacheEntry,

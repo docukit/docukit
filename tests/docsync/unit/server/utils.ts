@@ -1,7 +1,11 @@
 import { expect, vi } from "vitest";
 
 import { DocNodeBinding } from "@docukit/docsync/docnode";
-import { DocSyncServer, inMemoryServerProvider } from "@docukit/docsync/server";
+import {
+  DocSyncServer,
+  inMemoryServerProvider,
+  type ServerProvider,
+} from "@docukit/docsync/server";
 import {
   DocSyncClient,
   type ClientAuthConfig,
@@ -104,7 +108,7 @@ export const createTestClientProvider = (): ClientProvider<
     }),
 });
 
-type TestServerProvider = ReturnType<typeof inMemoryServerProvider>;
+type TestServerProvider = ServerProvider<JsonDoc, Operations>;
 
 const createServer = (port: number, provider: TestServerProvider) => {
   return new DocSyncServer({
@@ -125,7 +129,10 @@ const createServer = (port: number, provider: TestServerProvider) => {
  * demand, without replacing any storage behaviour.
  */
 export const createHoldableProvider = () => {
-  const inner = inMemoryServerProvider();
+  const inner: TestServerProvider = inMemoryServerProvider({
+    canDelete: ({ source, userId }) =>
+      source === "server" && userId === "owner",
+  });
   const holds = new Map<number, number>();
   const pendingChecks = new Set<() => void>();
   let requested = 0;
@@ -285,7 +292,11 @@ type SyncResponse =
     }
   | {
       error: {
-        type: "AuthorizationError" | "DatabaseError" | "ValidationError";
+        type:
+          | "DocDeleted"
+          | "AuthorizationError"
+          | "DatabaseError"
+          | "ValidationError";
         message: string;
       };
     };
