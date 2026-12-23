@@ -26,7 +26,7 @@
 **DocNode only:** `packages/docsync` syncs DocNode documents and nothing else. It uses DocNode's types (`Doc`, `JsonDoc`, `Operations`) and calls its public API directly.
 
 - Do not add type parameters or a binding layer to support other CRDT libraries.
-- Do not read the format of operations or stored documents in DocSync. If it needs something from them, use DocNode's public API, or add it there.
+- Do not read the format of operations or stored documents in DocSync, except the type of a stored document (the first element of `JsonDoc`). If it needs something else from them, use DocNode's public API, or add it there.
 
 ### DocSync Cleanup Rules
 
