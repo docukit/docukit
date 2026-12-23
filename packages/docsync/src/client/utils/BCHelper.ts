@@ -1,5 +1,5 @@
 import type { DocSyncClient } from "../index.js";
-import { resumeDeletions } from "../handlers/clientInitiated/deleteDoc.js";
+import { receiveDeletion } from "../handlers/serverInitiated/deleted.js";
 import { applyPresencePatch } from "./applyPresencePatch.js";
 import { getOwnPresencePatch } from "./getOwnPresencePatch.js";
 
@@ -36,7 +36,20 @@ export class BCHelper<
       const msg = ev.data;
       if (client["_docsCache"].get(msg.docId)?.deleted) return;
       if (msg.type === "DELETION_CHANGED") {
-        void resumeDeletions(client, msg.docId);
+        // A broadcast is only a hint. Verify the marker in this account's store.
+        const docId = msg.docId;
+        void client.getDeletion({ docId }).then(
+          (record) => {
+            if (record?.status === "deleted")
+              return receiveDeletion(client, docId);
+          },
+          (error: Error) =>
+            client["_events"].emit("deletion", {
+              docId,
+              status: "error",
+              error,
+            }),
+        );
         return;
       }
       if (msg.type === "OPERATIONS") {

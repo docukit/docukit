@@ -87,10 +87,6 @@ test("no configured policy means no deletion, including for an unseen ID", async
   await testWrapper({ auth }, async (T) => {
     await T.waitForConnect();
     expect(await T.server.deleteDoc(removal)).toBe("denied");
-    const result = await new Promise<unknown>((resolve) =>
-      T.socket.emit("delete-doc", { docId, requestId: "attempt" }, resolve),
-    );
-    expect(result).toStrictEqual({ status: "denied" });
     expect(await T.sync({ docId, clock: 1 })).toMatchObject({
       data: { needsSerializedDoc: true },
     });

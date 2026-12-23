@@ -3,16 +3,21 @@ import type { SerializedDocPayload } from "../../shared/types.js";
 import { STORAGE_VERSION } from "../../shared/version.js";
 import type { ClientProvider, Identity, DeletionRecord } from "../types.js";
 
+type StoredDeletion =
+  | DeletionRecord
+  | { docId: string; status: "pending" | "denied" };
+
 interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
-  deletions: {
-    key: string;
-    value: DeletionRecord<S>;
-    indexes: { status: string };
-  };
+  // Only present when upgrading a database created by the earlier v5 draft.
+  deletions: { key: string; value: StoredDeletion };
   docs: {
-    key: string; // docId
-    value: SerializedDocPayload<S>;
-    indexes: { clock_idx: number };
+    key: string;
+    value: SerializedDocPayload<S> | StoredDeletion;
+    indexes: {
+      clock_idx: number;
+      deletion_idx: [string, string];
+      pending_idx: string;
+    };
   };
   operations: {
     key: number;
@@ -29,16 +34,38 @@ export function indexedDBProvider<S extends object, O extends object>(
 ): ClientProvider<S, O> {
   // Each user gets their own database for isolation and performance.
   const dbName = `docsync:v${STORAGE_VERSION}:${identity.userId}`;
-  const dbPromise = openDB<DocNodeIDB<S, O>>(dbName, 2, {
-    upgrade(db, oldVersion) {
-      db.createObjectStore("deletions").createIndex("status", "status");
-      if (oldVersion > 0) return;
-      const docs = db.createObjectStore("docs", { keyPath: "docId" });
-      docs.createIndex("clock_idx", "clock");
-      const operationsStore = db.createObjectStore("operations", {
-        autoIncrement: true,
-      });
-      operationsStore.createIndex("docId_idx", "docId");
+  const dbPromise = openDB<DocNodeIDB<S, O>>(dbName, 3, {
+    upgrade(db, oldVersion, _version, tx) {
+      if (oldVersion === 0) {
+        db.createObjectStore("docs", { keyPath: "docId" }).createIndex(
+          "clock_idx",
+          "clock",
+        );
+        db.createObjectStore("operations", { autoIncrement: true }).createIndex(
+          "docId_idx",
+          "docId",
+        );
+      }
+      const docs = tx.objectStore("docs");
+      // Index migrated requests so a later client can resume them without another upgrade.
+      docs.createIndex("deletion_idx", ["docId", "status"]);
+      docs.createIndex("pending_idx", "requestId");
+      if (oldVersion === 2) {
+        // Only the draft used a separate store. Keep queued requests and
+        // replace confirmed deletions with content-free markers.
+        const migrate = async () => {
+          let cursor = await tx.objectStore("deletions").openCursor();
+          while (cursor) {
+            const { key: docId, value } = cursor;
+            if (value.status === "deleted")
+              await docs.put({ docId, status: "deleted" });
+            else await docs.put({ ...(await docs.get(docId)), ...value });
+            cursor = await cursor.continue();
+          }
+          db.deleteObjectStore("deletions");
+        };
+        void migrate().catch(() => tx.abort());
+      }
     },
   });
 
@@ -47,30 +74,33 @@ export function indexedDBProvider<S extends object, O extends object>(
       const db = await dbPromise;
 
       // Cast as readwrite to support all context operations in compile time
-      const tx = db.transaction(
-        ["docs", "operations", "deletions"],
-        mode as "readwrite",
-      );
+      const tx = db.transaction(["docs", "operations"], mode as "readwrite");
+      const docs = tx.objectStore("docs");
+      const operations = tx.objectStore("operations");
+      const deletions = docs.index("deletion_idx");
+      const getSerializedDoc = async ({ docId }: { docId: string }) => {
+        const row = await docs.get(docId);
+        if (!row || !("serializedDoc" in row)) return;
+        return { docId, clock: row.clock, serializedDoc: row.serializedDoc };
+      };
 
       try {
         const result = await callback({
           deletion: {
-            get: (docId) => tx.objectStore("deletions").get(docId),
-            listPending: () =>
-              tx.objectStore("deletions").index("status").getAllKeys("pending"),
-            async save(record) {
-              await tx.objectStore("deletions").put(record, record.docId);
-              if (record.status === "deleted")
-                await tx.objectStore("docs").delete(record.docId);
+            async get(docId) {
+              if ((await deletions.getKey([docId, "deleted"])) !== undefined)
+                return { docId, status: "deleted" };
+            },
+            async save({ docId }) {
+              await docs.put({ docId, status: "deleted" });
+              const ids = await operations.index("docId_idx").getAllKeys(docId);
+              await Promise.all(ids.map((id) => operations.delete(id)));
             },
           },
           async listClocks(arg) {
             const wanted = arg?.docIds && new Set(arg.docIds);
             const clocks: Array<{ docId: string; clock: number }> = [];
-            let cursor = await tx
-              .objectStore("docs")
-              .index("clock_idx")
-              .openKeyCursor();
+            let cursor = await docs.index("clock_idx").openKeyCursor();
             while (cursor) {
               if (!wanted || wanted.has(cursor.primaryKey))
                 clocks.push({ docId: cursor.primaryKey, clock: cursor.key });
@@ -79,22 +109,22 @@ export function indexedDBProvider<S extends object, O extends object>(
             return clocks;
           },
 
-          async getSerializedDoc({ docId }) {
-            const store = tx.objectStore("docs");
-            return await store.get(docId);
-          },
-
+          getSerializedDoc,
           async saveSerializedDoc(payload) {
-            const store = tx.objectStore("docs");
-            await store.put(payload);
+            const { docId } = payload;
+            const prior = await deletions.get(
+              IDBKeyRange.bound([docId, ""], [docId, "\uffff"]),
+            );
+            if (prior && "status" in prior && prior.status === "deleted")
+              return;
+            await docs.put({ ...prior, ...payload });
           },
 
           async getOperations({ docId }) {
             // TODO: maybe the binding should join these batches here, to send
             // less. For DocNode, see `mergeOperations` in its `operations.ts`:
             // `crdt()` needs a new format for it first.
-            const store = tx.objectStore("operations");
-            const index = store.index("docId_idx");
+            const index = operations.index("docId_idx");
             // A cursor reads each batch together with the key the store gave
             // it, so the id always belongs to the operations next to it.
             const batches = [];
@@ -109,20 +139,18 @@ export function indexedDBProvider<S extends object, O extends object>(
             return batches;
           },
 
-          async saveOperations({ docId, operations }) {
-            const store = tx.objectStore("operations");
-            await store.add({ operations, docId });
+          async saveOperations({ docId, operations: batch }) {
+            await operations.add({ operations: batch, docId });
           },
 
           async deleteOperations({ ids }) {
-            const store = tx.objectStore("operations");
-            await Promise.all(ids.map((id) => store.delete(id)));
+            await Promise.all(ids.map((id) => operations.delete(id)));
           },
         });
         await tx.done;
         return result;
       } catch (error) {
-        // A thrown callback (e.g. binding serialization) does not abort IDB.
+        // A thrown callback does not abort IDB.
         try {
           tx.abort();
         } catch {

@@ -169,7 +169,6 @@ type ClientUtils = {
   /** The clock of the copy this client saved in IndexedDB. */
   storedClock: () => Promise<number | undefined>;
   reqSpy: Mock<EmitForTests>;
-  loseNextDeletionAck: () => Promise<void>;
   disconnect: () => void;
   connect: () => void;
   /** Records what each sync from now on carried in each direction. */
@@ -449,18 +448,6 @@ const createClientUtils = async (
       return cachedDoc;
     },
     reqSpy,
-    loseNextDeletionAck: () =>
-      new Promise<void>((resolve) => {
-        reqSpy.mockImplementation((event, payload, ack) => {
-          if (event !== "delete-doc") return sendToServer(event, payload, ack);
-          reqSpy.mockImplementation(sendToServer);
-          sendToServer(event, payload, () => {
-            // The server has committed. Lose just the acknowledgement.
-            client.disconnect();
-            resolve();
-          });
-        });
-      }),
     holdPresenceUpdates: () => {
       const queued: (() => void)[] = [];
       reqSpy.mockImplementation((event, payload, ack) => {
@@ -691,11 +678,10 @@ const createClientUtils = async (
 export const expectDeletion = async (
   { client }: ClientUtils,
   docId: string,
-  status: "deleted" | "denied" = "deleted",
 ) => {
   await expect
     .poll(() => client.getDeletion({ docId }))
-    .toMatchObject({ status });
+    .toMatchObject({ status: "deleted" });
 };
 
 export const emptyIDB = { doc: [], ops: [] };

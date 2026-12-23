@@ -66,8 +66,7 @@ export async function prepareSyncReconciliation<
 
   await provider.transaction("readwrite", async (ctx) => {
     if (!isCurrent()) return;
-    const deletion = await ctx.deletion?.get(docId);
-    if (deletion && deletion.status !== "denied") return;
+    if ((await ctx.deletion?.get(docId))?.status === "deleted") return;
     const stored = await ctx.getSerializedDoc({ docId });
     if (!isCurrent()) return;
     // A newer sync already updated IndexedDB; this response must not rewind it.

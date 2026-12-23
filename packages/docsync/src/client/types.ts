@@ -1,6 +1,5 @@
 import type {
   ClientToServerEvents,
-  DeleteDocRequest,
   DocBinding,
   MaybePromise,
   ServerToClientEvents,
@@ -133,10 +132,7 @@ export type ClientConfig<
 // Client Provider
 // ============================================================================
 
-export type DeletionRecord<S> =
-  | { status: "deleted"; docId: string; copies: { id: string; snapshot: S }[] }
-  | { docId: string; status: "denied" }
-  | (DeleteDocRequest & { status: "pending" });
+export type DeletionRecord = { docId: string; status: "deleted" };
 
 /** A batch of operations as stored, identified by the id the store assigned. */
 export type OperationsBatch<O extends object> = { id: number; operations: O[] };
@@ -148,10 +144,9 @@ export type OperationsBatch<O extends object> = { id: number; operations: O[] };
 export type ClientProviderContext<S extends object, O extends object> = {
   /** All methods participate in the same transaction as snapshots and batches. */
   deletion?: {
-    get(docId: string): Promise<DeletionRecord<S> | undefined>;
-    listPending(): Promise<string[]>;
-    /** Saving a deleted record must also remove the active snapshot. */
-    save(record: DeletionRecord<S>): Promise<void>;
+    get(docId: string): Promise<DeletionRecord | undefined>;
+    /** Saving a deleted record atomically removes the snapshot and all local operations. */
+    save(record: DeletionRecord): Promise<void>;
   };
   getSerializedDoc(arg: {
     docId: string;

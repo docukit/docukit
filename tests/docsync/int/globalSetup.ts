@@ -33,16 +33,8 @@ declare global {
  * expired or was wiped while clients kept theirs.
  */
 const createForgetfulProvider = () => {
-  const failedOnce = new Set<string>();
   const base = inMemoryServerProvider({
-    canDelete: ({ source, userId, docId, condition }) => {
-      if (source === "server") return userId === "test-job";
-      if (condition === "fail-once" && !failedOnce.has(docId)) {
-        failedOnce.add(docId);
-        throw new Error("Test transaction failed");
-      }
-      return userId === "owner-" + docId && condition !== "expired";
-    },
+    canDelete: ({ userId }) => userId === "test-job",
   });
   const replacements = new Map<string, typeof base>();
   const provider: typeof base = {
@@ -100,8 +92,6 @@ export async function setup(project: TestProject) {
     docBinding: DocNodeBinding([testDocConfig]),
     port: serverPort,
     provider,
-    authorize: ({ type, userId }) =>
-      type !== "delete-doc" || userId.startsWith("owner-"),
     authenticate: ({ token }) => {
       if (!token) return undefined;
       const userId = parseTestToken(token);

@@ -2,52 +2,13 @@ import type { DocSyncClient } from "../../index.js";
 import { DocSyncError } from "../../utils/DocSyncError.js";
 import { dispatchLocalQueryError } from "../../utils/dispatchDocQueryAction.js";
 
-/** The marker, removal and any local rescue copy must commit together. */
-async function persistDeletion<
-  D extends object,
-  S extends object,
-  O extends object,
->(client: DocSyncClient<D, S, O>, docId: string) {
-  const { provider } = await client["_localPromise"];
-  const binding = client["_docBinding"];
-  await client["_flushLocalOperations"](docId, { sync: false });
-  return provider.transaction("readwrite", async (ctx) => {
-    const store = ctx.deletion;
-    if (!store) throw new Error("Local provider does not support deletion");
-    if ((await store.get(docId))?.status === "deleted") return false;
-    const batches = await ctx.getOperations({ docId });
-    const copies = [];
-    if (batches.length) {
-      const stored = await ctx.getSerializedDoc({ docId });
-      if (!stored) throw new Error("Pending edits have no base snapshot");
-      const copy = binding.deserialize(stored.serializedDoc, docId);
-      try {
-        for (const batch of batches) {
-          for (const operation of batch.operations)
-            binding.applyOperations(copy, operation, { skipUndo: true });
-        }
-        copies.push({
-          id: crypto.randomUUID(),
-          snapshot: binding.serialize(copy),
-        });
-      } finally {
-        binding.dispose(copy);
-      }
-      await ctx.deleteOperations({
-        docId,
-        ids: batches.map((batch) => batch.id),
-      });
-    }
-    await store.save({ docId, status: "deleted", copies });
-    return true;
-  });
-}
-
 export function invalidateDeletedDoc<
   D extends object,
   S extends object,
   O extends object,
 >(client: DocSyncClient<D, S, O>, docId: string) {
+  clearTimeout(client["_localOpsBatchState"].get(docId)?.timeout);
+  client["_localOpsBatchState"].delete(docId);
   const entry = client["_docsCache"].get(docId);
   if (!entry || entry.deleted) return;
   entry.deleted = true;
@@ -81,17 +42,16 @@ export function receiveDeletion<
   if (client["_docsCache"].get(docId)?.deleted) return Promise.resolve();
   const task = (async () => {
     try {
-      const changed = await persistDeletion(client, docId);
+      const { provider } = await client["_localPromise"];
+      const changed = await provider.transaction("readwrite", async (ctx) => {
+        if (!ctx.deletion)
+          throw new Error("Local provider does not support deletion");
+        if ((await ctx.deletion.get(docId))?.status === "deleted") return false;
+        await ctx.deletion.save({ docId, status: "deleted" });
+        return true;
+      });
       if (changed)
         client["_bcHelper"]?.broadcast({ type: "DELETION_CHANGED", docId });
-      // A tab may have committed the deletion while another was still editing.
-      // Save its last live state before disposing the document.
-      while (
-        client["_localWrites"].has(docId) ||
-        client["_localOpsBatchState"].has(docId)
-      ) {
-        await client["_flushLocalOperations"](docId, { sync: false });
-      }
     } catch (cause) {
       const error = new DocSyncError(
         "DatabaseError",

@@ -155,30 +155,11 @@ only, and subscribe before using `data.doc`.
 
 ---
 
-## deleteDoc
+## Permanent deletion
 
-```ts
-client.on("deletion", (event) => {
-  if (event.status === "error") return reportError(event.error);
-  showDeletionStatus(event.docId, event.status);
-});
-await client.deleteDoc({ docId });
-```
+When the server deletes a document, DocSync discards its local snapshot and all edits, including unsent changes. A device learns of the deletion through a live subscription or the next sync of that ID. Once recorded, `DocDeleted` takes precedence over `createIfMissing` even offline.
 
-With a local identity, this works offline even for a closed document. `"pending"` means the request is saved locally and sync for this ID is paused. Reconnecting retries it. Only `"deleted"` confirms permanent deletion. A refusal (`"denied"`) resumes sync.
-
-If your app tracks revisions, you can send `client.deleteDoc({ docId, condition: "7" })` to delete the document only if its current revision is still 7. DocSync forwards this optional string to your [server](./server#deletedoc). Your provider must enforce the rule.
-
-After reload, `await client.getDeletion({ docId })` returns the saved state or `undefined`. Deleted documents report `DocDeleted` even with `createIfMissing`. Unsent edits stay local as snapshots.
-
-```ts
-const result = await client.getDeletion({ docId });
-if (result?.status === "deleted") {
-  for (const snapshot of result.copies)
-    offerCopy(binding.deserialize(snapshot, freshId()));
-  // Call result.discard() only after the user saves or discards these copies.
-}
-```
+Listen for `client.on("deletion", listener)` to observe confirmations and storage errors. After reload, `await client.getDeletion({ docId })` returns `{ status: "deleted" }` or `undefined`.
 
 ## useDoc
 

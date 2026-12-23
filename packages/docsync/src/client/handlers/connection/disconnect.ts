@@ -31,7 +31,6 @@ export function handleDisconnect<
     // lets the reconnect start fresh attempts without waiting for them.
     client["_connectionGeneration"] += 1;
     client["_syncQueue"].clear();
-    client["_deleteRequests"].clear();
     client["_collabDocIds"].clear();
     clearAllSyncRetries(client);
     for (const state of client["_presenceDebounceState"].values()) {

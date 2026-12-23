@@ -18,7 +18,6 @@ import type {
 import type { ClientEventMap, ClientEventName } from "./utils/events.js";
 import { createClientEventEmitter } from "./utils/events.js";
 import { handleConnect } from "./handlers/connection/connect.js";
-import { enqueueDeletion } from "./handlers/clientInitiated/deleteDoc.js";
 import { handleDisconnect } from "./handlers/connection/disconnect.js";
 import { handleCollaboration } from "./handlers/serverInitiated/collaboration.js";
 import {
@@ -99,7 +98,6 @@ export class DocSyncClient<
   O extends object = object,
 > {
   protected _docBinding: DocBinding<D, S, O>;
-  protected _deleteRequests = new Map<string, Promise<void>>();
   protected _deletions = new Map<string, Promise<void>>();
   protected _docsCache = new Map<string, DocCacheEntry<D>>();
   protected _localPromise: Promise<LocalResolved<S, O>>;
@@ -766,26 +764,23 @@ export class DocSyncClient<
     if (opsToSave.length > 0) {
       const write = (async () => {
         const local = await this._localPromise;
-        await local.provider.transaction("readwrite", async (ctx) => {
-          const record = await ctx.deletion?.get(docId);
-          if (record?.status === "deleted") {
-            const doc = this._docsCache.get(docId)?.queryResult.data?.doc;
-            if (!doc || !ctx.deletion)
-              throw new Error("Cannot recover edits without a live document");
-            const snapshot = this._docBinding.serialize(doc);
-            await ctx.deletion.save({
-              ...record,
-              copies: [...record.copies, { id: crypto.randomUUID(), snapshot }],
-            });
-            return;
-          }
-          await ctx.saveOperations({ docId, operations: opsToSave });
-        });
+        const deleted = await local.provider.transaction(
+          "readwrite",
+          async (ctx) => {
+            // A disconnected tab may have missed another tab's deletion.
+            if ((await ctx.deletion?.get(docId))?.status === "deleted")
+              return true;
+            await ctx.saveOperations({ docId, operations: opsToSave });
+            return false;
+          },
+        );
+        if (deleted) await receiveDeletion(this, docId);
       })();
       this._localWrites.set(docId, write);
       try {
         await write;
       } catch (error) {
+        if (this._docsCache.get(docId)?.deleted) return false;
         const newer = this._localOpsBatchState.get(docId);
         this._localOpsBatchState.set(docId, {
           ...newer,
@@ -802,33 +797,13 @@ export class DocSyncClient<
     return false;
   }
 
-  /** Resolves after local persistence. Only "deleted" confirms a commit. */
-  deleteDoc(args: { docId: string; condition?: string }) {
-    return enqueueDeletion(this, args);
-  }
-
-  /** Read the durable outcome and any detached snapshots of unsent edits. */
+  /** A confirmed deletion permanently discards local edits, including unsent ones. */
   async getDeletion({ docId }: { docId: string }) {
     const { provider } = await this._localPromise;
-    const record = await provider.transaction("readonly", async (ctx) =>
-      ctx.deletion?.get(docId),
-    );
-    if (!record) return;
-    if (record.status !== "deleted") return { status: record.status };
-
-    const ids = new Set(record.copies.map((copy) => copy.id));
-    return {
-      status: record.status,
-      copies: record.copies.map((copy) => copy.snapshot),
-      // Another tab may have saved more copies since this read.
-      discard: () =>
-        provider.transaction("readwrite", async (ctx) => {
-          const current = await ctx.deletion?.get(docId);
-          if (current?.status !== "deleted") return;
-          const copies = current.copies.filter((copy) => !ids.has(copy.id));
-          await ctx.deletion?.save({ ...current, copies });
-        }),
-    };
+    return provider.transaction("readonly", async (ctx) => {
+      const record = await ctx.deletion?.get(docId);
+      return record && { status: record.status };
+    });
   }
 
   /**

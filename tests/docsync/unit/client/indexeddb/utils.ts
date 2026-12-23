@@ -1,13 +1,16 @@
 import { onTestFinished } from "vitest";
 
-export const openPreviousDatabase = (
+export const openTestDatabase = (
   userId: string,
   name = `docsync-${userId}`,
+  version?: number,
 ) =>
   new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(name, 1);
+    const request = indexedDB.open(name, version);
     request.onupgradeneeded = () => {
       const db = request.result;
+      if (version === 2)
+        db.createObjectStore("deletions").createIndex("status", "status");
       db.createObjectStore("docs", { keyPath: "docId" }).createIndex(
         "clock_idx",
         "clock",

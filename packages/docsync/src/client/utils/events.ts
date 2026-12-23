@@ -38,8 +38,8 @@ export type ClientEventMap<O = unknown, S = unknown> = {
   docLoad: DocLoadEvent;
   docUnload: DocUnloadEvent;
   deletion:
-    | { docId: string; status: "pending" | "denied" | "deleted" }
-    | { docId?: string; status: "error"; error: Error };
+    | { docId: string; status: "deleted" }
+    | { docId: string; status: "error"; error: Error };
   /**
    * The server runs another DocSync version and rejected this client. The
    * client stops trying to connect and keeps working offline. Ask the user

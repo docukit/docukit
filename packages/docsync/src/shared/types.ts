@@ -1,6 +1,5 @@
 // TODO: review this line! Importing socket.io and socket.io-client
 // as dynamic imports produces environment pollution errors.
-import type { DeleteDocHandler } from "../server/handlers/deleteDoc.js";
 import type { PresenceHandler } from "../server/handlers/presence.js";
 import type { SyncHandler } from "../server/handlers/sync.js";
 import type { UnsubscribeDocHandler } from "../server/handlers/unsubscribe.js";
@@ -98,26 +97,11 @@ export type PresenceResponse = Result<
   { type: "AuthorizationError"; message: string }
 >;
 
-/** Shared request/response for the delete-doc event. */
-export type DeleteDocRequest = {
-  docId: string;
-  requestId: string;
-  condition?: string;
-};
-export type DeleteDocResponse =
-  | { status: "deleted" }
-  | { status: "denied" }
-  | { status: "failed" };
-
 /** Shared request/response for the unsubscribe-doc event. */
 export type UnsubscribeDocRequest = { docId: string };
 export type UnsubscribeDocResponse = { success: boolean };
 
-export type DocSyncEventName =
-  | "sync"
-  | "presence"
-  | "delete-doc"
-  | "unsubscribe-doc";
+export type DocSyncEventName = "sync" | "presence" | "unsubscribe-doc";
 
 // ============================================================================
 // Presence (shared)
@@ -152,7 +136,6 @@ export type IdentityPayload = { userId: string };
 export type ClientToServerEvents<S, O> = {
   sync: SyncHandler<S, O>;
   presence: PresenceHandler;
-  "delete-doc": DeleteDocHandler;
   "unsubscribe-doc": UnsubscribeDocHandler;
 };
 
