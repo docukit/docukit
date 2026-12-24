@@ -113,6 +113,8 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", [7, 1, [[1, "p"]], 0]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, -1], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [3, 1], [3, 1, "title", "x"]), "its row 1 is not an"],
+    // The lives of a state patch, without it.
+    [batch("s.0", 3, "a.1", 1), "its row 1 is not an operation"],
     [
       batch("s.0", [3, "x", 1], [3, 1, "title", "x"]),
       "its row 1 is not an operation",

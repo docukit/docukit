@@ -3101,7 +3101,11 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "a letter as the node of a value",
-      ({ inA }) => [`'${inA}' is not a node`, 3, inA, 1],
+      ({ inA }) => [
+        `'${inA}' is not a node`,
+        [3, inA, 1],
+        [3, inA, "title", "x"],
+      ],
     ],
     [
       "a node as a letter that comes back",

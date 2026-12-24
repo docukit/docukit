@@ -608,7 +608,11 @@ export function decodeCrdtOperations(operations: Operations): CrdtDraft {
   // One row without its brackets, or left out: the head alone deletes its
   // item (see the format above).
   if (isFlat(operations))
-    return [[readRow(operations.slice(1), 1, batch)], new Map()];
+    return [
+      // The lives of the state patch are no batch without it.
+      [readRow(operations[1] === PATCH ? "" : operations.slice(1), 1, batch)],
+      new Map(),
+    ];
   if (operations.length === 1 && head !== "")
     return [[readRow([8, 1], 1, batch)], new Map()];
   const ordered: CrdtOperation[] = [];
