@@ -1,6 +1,5 @@
 import type { Operations, StatePatch } from "../../operations.js";
 import type {
-  CrdtDelete,
   CrdtDraft,
   CrdtInsertLetters,
   CrdtOperation,
@@ -210,18 +209,11 @@ const seqRefOf = ([node, key]: SeqRef, batch: Batch) =>
 const isLowByDefault = ([, key]: SeqRef, parent: string | 0, before: boolean) =>
   key !== undefined && parent !== 0 && !before;
 
-/** A delete as a row, the inverse of what is typed (see the format above). */
-const deleteRowOf = (
-  [, start, end, life]: CrdtDelete,
-  batch: Batch,
-): [CrdtRow[0], ...Json[]] =>
-  trimmed([8, refOf(start, batch), refOf(end, batch), life]);
-
 /** Another operation as a row of a batch (see the format above). */
 function rowOf(
-  op: Exclude<CrdtOperation, CrdtInsertLetters | CrdtDelete>,
+  op: Exclude<CrdtOperation, CrdtInsertLetters>,
   batch: Batch,
-): CrdtRow {
+): [CrdtRow[0], ...Json[]] {
   const refs = (...ids: (string | 0)[]) => ids.map((id) => refOf(id, batch));
   switch (op[0]) {
     case 0: {
@@ -232,6 +224,9 @@ function rowOf(
       if (isTypes) batch.counted = list.at(-1)![0];
       return [7, nodes, ...refs(op[3], op[3] ? 0 : op[2])];
     }
+    case 8:
+      // The inverse of what is typed: without `refs`, for its speed.
+      return [8, refOf(op[1], batch), refOf(op[2], batch), op[3]];
     case 9: {
       const top = op[1].find(({ real }) => real === undefined)?.item;
       const links = op[1].map((link, i): Json[] => {
@@ -279,13 +274,9 @@ export function encodeCrdtOperations(
 ): Operations {
   const batch = batchOf(tickOf(head));
   const patch = patchRowOf(draft[1], batch);
-  const rows = draft[0].map((op) => {
-    if (op[0] === 7) return letterRowOf(op, batch);
-    if (op[0] === 8) return deleteRowOf(op, batch);
-    const [tag, first, ...rest] = rowOf(op, batch);
-    const row: [CrdtRow[0], ...Json[]] = [tag, first!, ...rest];
-    return trimmed(row);
-  });
+  const rows = draft[0].map((op) =>
+    op[0] === 7 ? letterRowOf(op, batch) : trimmed(rowOf(op, batch)),
+  );
   const [row] = rows;
   if (patch) return [head, ...rows, patch];
   // One row without its brackets (see the format).
