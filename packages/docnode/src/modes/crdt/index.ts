@@ -1,3 +1,21 @@
+// These two first, and `main.ts` last in `exports/index.ts`: what compresses a
+// bundle finds only what repeats in 32 KB, and so what is alike is together.
+import {
+  decodeCrdtOperations,
+  encodeCrdtOperations,
+  encodeLoad,
+  isInverse,
+  loadIn,
+  markInverse,
+} from "./wire.js";
+import {
+  deleteNodes,
+  insertNodes,
+  moveNodes,
+  partGhosts,
+  rollback,
+  setOwnValue,
+} from "./tree.js";
 import type { Doc, DocNode } from "../../main.js";
 import type { DocDraft, Operations, StatePatch } from "../../operations.js";
 import type {
@@ -37,23 +55,7 @@ import { merge, readRuns } from "./merge.js";
 import type { Name, Run, Seq, Stamp } from "./seq.js";
 import { invalidLinks, readLinks, seqReader, seqWriter } from "./stored.js";
 import { crdtTexts, valueOf } from "./text.js";
-import {
-  deleteNodes,
-  insertNodes,
-  moveNodes,
-  partGhosts,
-  rollback,
-  setOwnValue,
-} from "./tree.js";
 import { invalid } from "../../wire.js";
-import {
-  decodeCrdtOperations,
-  encodeCrdtOperations,
-  encodeLoad,
-  isInverse,
-  loadIn,
-  markInverse,
-} from "./wire.js";
 
 // `crdt()`: documents that sync without a central order. Every replica
 // applies the batches of the others in any order, also more than once, and

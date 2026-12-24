@@ -1,5 +1,5 @@
-import { type Doc } from "./main.js";
-import { type DocDraft, type Operations } from "./operations.js";
+import type { Doc } from "./main.js";
+import type { DocDraft, Operations } from "./operations.js";
 import type { UndoManagerConfig } from "./types.js";
 import type { ModeEngine } from "./modes/mode.js";
 

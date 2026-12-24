@@ -1,4 +1,4 @@
-import { type Doc, type DocNode } from "./main.js";
+import type { Doc, DocNode } from "./main.js";
 import type { DocOperation, Operations } from "./operations.js";
 import type { JsonNodeLinks } from "./modes/crdt/types.js";
 import type { Mode } from "./modes/mode.js";

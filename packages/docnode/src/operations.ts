@@ -1,10 +1,10 @@
-import { type Doc, type DocNode } from "./main.js";
-import {
-  type ChangeEvent,
-  type Json,
-  type ResolvedNodeDefinition,
-  type StateDefinition,
-  type UnsafeDefinition,
+import type { Doc, DocNode } from "./main.js";
+import type {
+  ChangeEvent,
+  Json,
+  ResolvedNodeDefinition,
+  StateDefinition,
+  UnsafeDefinition,
 } from "./types.js";
 import { isObjectEmpty } from "./utils.js";
 import { decodeOperations, encodeOperations } from "./wire.js";
