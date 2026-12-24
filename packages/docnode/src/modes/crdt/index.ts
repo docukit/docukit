@@ -518,7 +518,10 @@ export class CrdtDoc {
     raise(errors);
   }
 
-  /** `Doc.fromJSON`: loads `json`, with the batches that are ready in it. */
+  /**
+   * `Doc.fromJSON`: loads `json`, with the batches that are ready in it. Also if
+   * a normalize listener refuses it: what others made stays (see `_make`).
+   */
   open(json: JsonDoc) {
     const doc = this._doc;
     const errors: unknown[] = [];
@@ -552,6 +555,9 @@ export class CrdtDoc {
     attempt(errors, make, undefined);
     this.isMaking = false;
     if (!this.isRefused) return;
+    // A load opens also then, as the document was before it was saved: the
+    // edits after it are refused until one fixes it.
+    if (isLoad) errors.length = 0;
     const listeners = doc["_normalizeListeners"];
     doc["_normalizeListeners"] = new Set();
     attempt(errors, make, undefined);

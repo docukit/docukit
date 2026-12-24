@@ -1890,7 +1890,7 @@ describe("crdt(), a normalize listener that throws or aborts", () => {
     expect(live.root.last).not.toBe(live.root.first);
   });
 
-  test("keeps a load, which a change listener gets", () => {
+  test("opens a load, which a change listener gets, and refuses the edits that do not fix it", () => {
     const { own, steps } = makeSteps();
     const doc = new Doc(own);
     exchange([doc, steps.slice(0, 4)]);
@@ -1898,10 +1898,20 @@ describe("crdt(), a normalize listener that throws or aborts", () => {
     const strict = listening({ ...own, ...normalizing(check) }, (event) =>
       sent.push(event.operations),
     );
-    expect(() => Doc.fromJSON(strict, doc.toJSON())).toThrow("not valid");
+    const opened = Doc.fromJSON(strict, doc.toJSON());
+    expect(opened.toJSON()).toStrictEqual(doc.toJSON());
     const other = new Doc({ ...own, ...normalizing(check) });
     expect(errorsOf(other, sent)).toStrictEqual(["Error: not valid"]);
     expect(other.toJSON()).toStrictEqual(doc.toJSON());
+    const { title, body } = first(opened).state;
+    expect(() => {
+      title.set("Other");
+      opened.forceCommit();
+    }).toThrow("not valid");
+    expect(title.get()).toBe("Book");
+    body.insert(0, "Text");
+    opened.forceCommit();
+    expect(body.get()).toBe("Text");
   });
 
   test("and a change listener that throws: both are thrown, and nothing is lost", () => {
@@ -2020,7 +2030,9 @@ describe("crdt(), a normalize listener that throws or aborts", () => {
     expect(errorsOf(live, bold)).toStrictEqual([expect.stringMatching(error)]);
     expect(sent).toStrictEqual([[""], [""]]);
     expect(live.toJSON()).toStrictEqual(loaded.toJSON());
-    expect(() => Doc.fromJSON(byLoad, loaded.toJSON())).toThrow(error);
+    expect(Doc.fromJSON(byLoad, loaded.toJSON()).toJSON()).toStrictEqual(
+      loaded.toJSON(),
+    );
     const merged = new Doc(own);
     exchange([merged, sent.slice(2)]);
     expect(merged.toJSON()).toStrictEqual(loaded.toJSON());
