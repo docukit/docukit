@@ -4,15 +4,7 @@ import { stateKeyToJson } from "../../operations.js";
 import { sizeOf } from "../../text/runs.js";
 import { idAfter } from "../../wire.js";
 import { applyLink, deleteRow, insertRow, takeId } from "./edit.js";
-import {
-  addChange,
-  asWritten,
-  check,
-  idAt,
-  idsOf,
-  itemsOf,
-  runsOf,
-} from "./items.js";
+import { addChange, check, idAt, idsOf, itemsOf, runsOf } from "./items.js";
 import {
   endOf,
   isNewer,
@@ -155,9 +147,7 @@ export function merge(doc: Doc, { crdt: theirs, nodes, runs }: State) {
       for (const own of idsOf(doc, run)) {
         const node = nodeOf(own);
         const birth = must(theirs.births.get(own));
-        const state = node["_stateJson"](false);
-        for (const key in state) state[key] = asWritten(state[key]!);
-        giveLife(doc, own, node.type, life, state, birth);
+        giveLife(doc, own, node.type, life, node["_stateJson"](false), birth);
       }
   }
   // Each one after the one before it: `sync` looks for that one.
@@ -171,7 +161,7 @@ export function merge(doc: Doc, { crdt: theirs, nodes, runs }: State) {
     const node = nodeOf(id);
     const run = theirs.items!.find(node["_session"], node["_clock"]);
     for (const [key, stamp] of stamps) {
-      const { held = asWritten(stateKeyToJson(node, key)) } = stamp;
+      const { held = stateKeyToJson(node, key) } = stamp;
       setValues(doc, id, { [key]: held }, run?.life ?? 0, stamp);
     }
   }
