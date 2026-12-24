@@ -1,7 +1,10 @@
 import type { Doc, DocNode } from "../main.js";
-import type { DocDraft, DocOperation, Operations } from "../operations.js";
+import type { DocDraft, Operations } from "../operations.js";
 import type { TextKit } from "../text/index.js";
-import type { TextEngine } from "../types.js";
+import type { JsonDoc, TextEngine, TransactionFlags } from "../types.js";
+
+/** Where nodes go: in a node, or next to it. */
+export type Position = "append" | "prepend" | "before" | "after";
 
 /**
  * How the operations of a mode travel and are applied (see `Mode`). The rest
@@ -16,20 +19,34 @@ export type ModeEngine = {
   encode(draft: DocDraft, doc?: Doc): Operations;
   /** Reads a batch that `encode` wrote. Throws if it is not valid. */
   decode(operations: Operations): DocDraft;
+  /** `Doc.applyOperations`. */
+  receive(
+    doc: Doc,
+    operations: Operations,
+    flags: TransactionFlags | undefined,
+  ): void;
+  /** Applies the operations of an undo, or of a batch that `receive` decoded. */
+  applyDraft(doc: Doc, draft: DocDraft): void;
   /**
-   * Applies the ordered operations of a batch, of another replica, of an
-   * undo, or of an abort. Its state patch is applied after them.
+   * Ends the transaction, if it changed something (or if `isForced`): calls the
+   * normalize listeners, then the undo manager and the change listeners.
    */
-  applyRows(doc: Doc, ordered: readonly DocOperation[]): void;
+  commit(doc: Doc, isForced: boolean): void;
+  /** Puts back what the transaction changed. */
+  abort(doc: Doc): void;
+  /** `Doc.fromJSON`: reads `json` into a new document. */
+  load(doc: Doc, json: JsonDoc): void;
   /**
-   * Writes the insert of `nodes` into `parent`, before `next` or at its end,
-   * before the tree has them.
+   * Writes the insert of `nodes` into `parent`, before `next` or at its end
+   * (`position` of `target`), before the tree has them.
    */
   insert(
     doc: Doc,
     nodes: readonly DocNode[],
     parent: DocNode,
     next: DocNode | undefined,
+    position: Position,
+    target: DocNode,
   ): void;
   /** Writes the delete of the nodes from `start` to `end`, and detaches them. */
   delete(doc: Doc, start: DocNode, end: DocNode): void;
@@ -44,9 +61,13 @@ export type ModeEngine = {
     parent: DocNode,
     prev: DocNode | undefined,
     next: DocNode | undefined,
-    position: "append" | "prepend" | "before" | "after",
+    position: Position,
     target: DocNode,
   ): void;
+  /** Sets the value of `key`, and records it if `node` is in the document. */
+  set(node: DocNode, key: string, value: unknown): void;
+  /** Joins what undoes an edit and what undoes the one before it, `first`. */
+  mergeUndo(last: DocDraft, first: DocDraft): DocDraft;
   /** What the texts of a document of this mode use, made with `text()`'s kit. */
   text(kit: TextKit): TextEngine;
   /** Sets up a new document of this mode. */

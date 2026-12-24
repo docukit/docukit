@@ -4,7 +4,7 @@ import { stateKeyToJson } from "../../operations.js";
 import { sizeOf } from "../../text/runs.js";
 import { idAfter } from "../../wire.js";
 import { applyLink, deleteRow, insertRow, takeId } from "./edit.js";
-import { addChange, check, idAt, itemsOf, runsOf } from "./items.js";
+import { addChange, check, idAt, idsOf, itemsOf, runsOf } from "./items.js";
 import {
   endOf,
   isNewer,
@@ -96,8 +96,7 @@ function addItems(doc: Doc, run: Run, nodeOf: (id: string) => DocNode) {
     place(origin, index, items, name, gone && to - at);
     if (!isNode) addChange(origin.seq, [index, "", items]);
     else
-      for (let i = 0; i < items.length; i++) {
-        const id = idAt(doc, { s, c: at + i });
+      for (const id of idsOf(doc, { s, c: at, text: items })) {
         const stored = nodeOf(id);
         const node = doc["_insertedNode"](id, stored.type);
         Object.assign(node["_values"](), stored["_values"]());
@@ -146,8 +145,7 @@ export function merge(doc: Doc, { crdt: theirs, nodes, runs }: State) {
     else if (life > 0 && !isNodes(run))
       insertRow(doc, [7, id, text, life, 0, false]);
     else if (life > 0)
-      for (let i = 0; i < text.length; i++) {
-        const own = idAfter(id, i);
+      for (const own of idsOf(doc, run)) {
         const node = nodeOf(own);
         const birth = must(theirs.births.get(own));
         giveLife(doc, own, node.type, life, node["_stateJson"](false), birth);

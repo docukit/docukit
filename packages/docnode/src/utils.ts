@@ -42,6 +42,13 @@ export function defineNode(nodeDefinition: {
   return { state: {}, ...nodeDefinition };
 }
 
+/** The node after `node` in preorder, in the tree of `root`. */
+export function nextIn(root: DocNode, node: DocNode) {
+  if (node.first) return node.first;
+  while (node !== root && !node.next) node = node.parent!;
+  return node === root ? undefined : node.next;
+}
+
 /** Whether `node` is among the children of `parent`, which it names. */
 export const isListed = (node: DocNode, parent: DocNode) =>
   (node.prev ? node.prev.next : parent.first) === node;
@@ -54,6 +61,22 @@ export function detachRange(startNode: DocNode, endNode: DocNode) {
   else oldParent["_set"]("first", endNode.next);
   if (oldNext) oldNext["_set"]("prev", oldPrev);
   else oldParent["_set"]("last", startNode.prev);
+}
+
+/** Puts the nodes from `start` to `end` between `prev` and `next` of `parent`. */
+export function attachRange(
+  start: DocNode,
+  end: DocNode,
+  parent: DocNode,
+  prev: DocNode | undefined,
+  next: DocNode | undefined,
+) {
+  start["_set"]("prev", prev);
+  if (prev) prev["_set"]("next", start);
+  else parent["_set"]("first", start);
+  end["_set"]("next", next);
+  if (next) next["_set"]("prev", end);
+  else parent["_set"]("last", end);
 }
 
 /**

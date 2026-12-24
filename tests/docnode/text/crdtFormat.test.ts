@@ -25,7 +25,7 @@ const batch = (head: unknown, ...rows: unknown[]) => {
 
 describe("a crdt() batch that does not follow the format", () => {
   test.each([
-    [batch([], "a.1|x"), "These operations are in the previous format"],
+    [batch([], "a.1|x"), "they have no head"],
     [batch("s.0", "a.1"), "its row 1 is not an operation"],
     [batch("s.0", "1+x>|a"), "its row 1 is not an operation"],
     [batch("s.0", "1+-1>|a"), "its row 1 is not an operation"],

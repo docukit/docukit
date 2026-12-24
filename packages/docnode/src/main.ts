@@ -21,8 +21,10 @@ import {
   type AdditionalStateMethods,
 } from "./types.js";
 import {
+  attachRange,
   detachRange,
   isListed,
+  nextIn,
   checkWritable,
   withTransaction,
   freezeInDev,
@@ -83,13 +85,6 @@ const stateClass = (type: string) => {
 };
 /** What `node.state[key]` gives. */
 type StateKeyMethods = NodeState.Methods<UnsafeDefinition>[string];
-
-/** The node after `node` in preorder, in the tree of `root`. */
-function nextIn(root: DocNode, node: DocNode) {
-  if (node.first) return node.first;
-  while (node !== root && !node.next) node = node.parent!;
-  return node === root ? undefined : node.next;
-}
 
 /** Where `position` of `target` is: in `parent`, before `next` or at its end. */
 function placeAt(
@@ -497,13 +492,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
             target,
           );
 
-          this["_set"]("prev", newPrev);
-          if (newPrev) newPrev["_set"]("next", this);
-          else newParent["_set"]("first", this);
-          laterSibling["_set"]("next", newNext);
-          if (newNext) newNext["_set"]("prev", laterSibling);
-          else newParent["_set"]("last", laterSibling);
-
+          attachRange(this, laterSibling, newParent, newPrev, newNext);
           if (this.parent !== newParent) {
             this.to(laterSibling).forEach((node) => {
               node["_set"]("parent", newParent);
@@ -734,8 +723,6 @@ export class Doc {
    * `_recordLoad`).
    */
   protected _undoListener: ((flags: TransactionFlags) => void) | undefined;
-  /** Puts back what is undone or redone, which normalize refused in `crdt()`. */
-  protected _undoRefused: (() => void) | undefined;
   private _normalizeListeners = new Set<(ev: { diff: Diff }) => void>();
   private _lifeCycleStage:
     | "init"
@@ -1019,14 +1006,12 @@ export class Doc {
   ) {
     if (nodes.length === 0) return;
     withTransaction(this, () => {
-      this._crdt?.checkDoc(target);
       if (
         (position === "before" || position === "after") &&
         target === this.root
       )
         throw new Error("Root node cannot have siblings");
-      if (position === "before" || position === "after")
-        this._crdt?.checkPlace(target, target.parent);
+      this._crdt?.checkInsert(target, position);
       // One pass per node and its descendants: inserting many nodes at once
       // (pasting, importing) costs the same per node as inserting one.
       for (const node of nodes) this._checkInsertable(node);
@@ -1057,10 +1042,9 @@ export class Doc {
       )
         target = this._live(target);
       const { parent, next } = placeAt(target, position);
-      if (position === "prepend" || position === "after")
-        this._crdt?.after(target, position === "prepend");
       const attached = parent!["_isAttached"]();
-      if (attached) this._mode.insert(this, nodes, parent!, next);
+      if (attached)
+        this._mode.insert(this, nodes, parent!, next, position, target);
       let prev = next ? next.prev : parent!.last;
       for (const node of nodes) {
         node["_attachNode"](parent!, prev, next, attached);
@@ -1083,7 +1067,7 @@ export class Doc {
     const id = node["_id"];
     if (id !== undefined && this._nodeMap.has(id) && !gone?.has(id))
       // TODO: replace node.id with ${JSON.stringify(this.toJSON())). But for that,
-      // I should probably setState in onApplyOperations, otherwise the state will not appear yet.
+      // I should probably setState in applyDraft, otherwise the state will not appear yet.
       throw new Error(
         `Node '${node.id}' cannot be inserted because it already exists in the doc.`,
       );
@@ -1190,12 +1174,11 @@ export class Doc {
   }
 
   applyOperations(operations: ops.Operations, flags?: TransactionFlags) {
-    if (this._crdt) return this._crdt.apply(operations, flags);
-    this._applyDraft(this._mode.decode(operations), flags);
+    this._mode.receive(this, operations, flags);
   }
 
   /** `applyOperations` of operations as this document records them. */
-  private _applyDraft(operations: ops.DocDraft, flags?: TransactionFlags) {
+  protected _applyDraft(operations: ops.DocDraft, flags?: TransactionFlags) {
     if (operations[0].length === 0 && operations[1].size === 0)
       return checkWritable(this);
     if (this._lifeCycleStage === "update") this.forceCommit();
@@ -1204,7 +1187,7 @@ export class Doc {
     withTransaction(
       this,
       () => {
-        ops.onApplyOperations(this, operations);
+        this._mode.applyDraft(this, operations);
         didApplyOperations = true;
       },
       true,
@@ -1250,14 +1233,7 @@ export class Doc {
     }
     // End update stage before normalization
     this._lifeCycleStage = "idle";
-    try {
-      ops.maybeTriggerListeners(this, ignoreEmptyDiff);
-    } catch (error) {
-      // The transaction is made: a listener that throws does not stop the next
-      // one, or the batches that wait would never be applied.
-      if (this._crdt) this._reset();
-      throw error;
-    }
+    this._mode.commit(this, ignoreEmptyDiff);
     this._reset();
   }
 
@@ -1284,21 +1260,7 @@ export class Doc {
    * Aborts the current transaction and rolls back all changes.
    */
   abort() {
-    // A copy, in the order that undoes them (see `maybeTriggerListeners`):
-    // applying them records new inverses, which must not change what it reads.
-    const [ordered, patch] = this._inverseOperations;
-    const inverseOps: ops.DocDraft = [
-      ordered.slice().reverse(),
-      new Map(patch),
-    ];
-    withTransaction(
-      this,
-      () => {
-        if (this._crdt) this._crdt.abort(inverseOps);
-        else ops.onApplyOperations(this, inverseOps);
-      },
-      true,
-    );
+    withTransaction(this, () => this._mode.abort(this), true);
     this._reset();
   }
 
@@ -1518,11 +1480,7 @@ export class Doc {
     // with it, where a delete of a loaded node would leave no operation and
     // the other replicas would keep the node. What changes the document in
     // the same microtask still skips undo, as after `new Doc`.
-    if (doc._crdt) doc._crdt.open(jsonDoc);
-    else {
-      withTransaction(doc, () => doc._readJson(jsonDoc));
-      doc.forceCommit();
-    }
+    doc._mode.load(doc, jsonDoc);
     doc._transactionFlags = { skipUndo: true };
     return doc;
   }
@@ -1540,11 +1498,6 @@ export class Doc {
     const [rootType, rootState] = json;
     const root = this._storedNode(id, rootType, -1, 0);
     const nodes = json.length === 2 ? undefined : json;
-    // `crdt()` always writes this column, which `ordered()` would lose.
-    if (!this._crdt && nodes?.[12] !== undefined)
-      throw new Error(
-        "A stored document of crdt() does not load in ordered(): every copy of a document must use the same mode.",
-      );
     const sessions = nodes ? readStoredSessions(nodes[7]) : [];
     // The index in `NodeIds` of each stored session.
     const nodeIds = this._nodeIds;
@@ -2166,7 +2119,7 @@ function additionalStateOf(
             : value === defaultValue
         )
           return;
-        writeState(current, state, name, value);
+        node.doc["_mode"].set(current, name, value);
       }),
     keys: () => {
       const keys: string[] = [];
@@ -2240,7 +2193,7 @@ function defaultMethods(key: string, defaultValue: unknown) {
           typeof valueOrUpdaterFn === "function"
             ? (valueOrUpdaterFn as (prev: unknown) => unknown)(state[key])
             : valueOrUpdaterFn;
-        writeState(current, state, key, value);
+        node.doc["_mode"].set(current, key, value);
 
         // TODO: Subdocs. This is not implemented yet
         // if (valueOrUpdaterFn instanceof Doc) {
@@ -2272,28 +2225,6 @@ function defaultMethods(key: string, defaultValue: unknown) {
       return [false, crdt && !(key in state) ? defaultValue : state[key]];
     },
   });
-}
-
-/**
- * Sets `key` of the node's `state` (its `_values`) to `value`, with its
- * operation and inverse.
- */
-function writeState(
-  node: DocNode,
-  state: Record<string, unknown>,
-  key: string,
-  value: unknown,
-) {
-  // [#4GOSK] we update patchState only when setting state for an attached
-  // node or when inserting a node, but not when setting state for a node
-  // that is not attached yet
-  const isAttached = node["_isAttached"]();
-  if (isAttached) ops.onSetState.inverseOps(node, key);
-  else node.doc["_crdt"]?.beforeLoose(node);
-  // Frozen in development: a value changed in place would change the
-  // document without an operation (see `freezeInDev`).
-  state[key] = freezeInDev(value);
-  if (isAttached) ops.onSetState.operations(node, key);
 }
 
 /**

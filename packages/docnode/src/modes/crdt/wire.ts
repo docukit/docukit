@@ -455,10 +455,7 @@ function gapOf(item: string, next = "") {
  */
 export function decodeCrdtOperations(operations: Operations): CrdtDraft {
   const [mark] = operations;
-  if (typeof mark !== "string")
-    throw new Error(
-      "These operations are in the previous format: convert them with `upgradeOperations` from `@docukit/compat/docnode`.",
-    );
+  if (typeof mark !== "string") throw invalid("they have no head");
   // An inverse reads as a batch (see the format above).
   const head = isInverse(operations) ? mark.slice(INVERSE.length) : mark;
   const batch = batchOf(tickOf(head));

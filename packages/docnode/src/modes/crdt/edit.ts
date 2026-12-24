@@ -20,6 +20,8 @@ import {
   isInNew,
   isNew,
   itemsOf,
+  lastIdOf,
+  nameIn,
   type Items,
 } from "./items.js";
 import {
@@ -120,9 +122,8 @@ function recordInsert(seq: Seq, index: number, operation: CrdtInsertLetters) {
 /** Applies an insert of letters. */
 export function insertRow(doc: Doc, operation: CrdtInsertLetters) {
   const [, start, text, life] = operation;
-  const { ids, isRemote } = doc["_crdt"]!;
-  const s = ids.split(start);
-  const c = ids.splitClock;
+  const { isRemote } = doc["_crdt"]!;
+  const { s, c } = nameIn(doc, start);
   if (isRemote && life === 0) checkNew(doc, start, { s, c });
   // Letters that are here already are left as they are, like nodes: a row
   // with some of them here puts back only the others (`insertMissing`).
@@ -215,10 +216,10 @@ function replaceOld(
 ) {
   for (let i = 0; i < next.length; i++) {
     const at = c + i;
-    const { run } = find(doc, idAt(doc, { s, c: at }))!;
+    const run = itemsOf(doc).find(s, at)!;
     if (life < run.life || (life === run.life && next[i]! <= old[i]!)) continue;
     deleteItems(run.owner, startOf(run.owner, run) + at - run.c, 1);
-    const mark = find(doc, idAt(doc, { s, c: at }))!.run;
+    const mark = itemsOf(doc).find(s, at)!;
     revive(partOf(mark, at, at + 1), next[i]!, life);
   }
 }
@@ -367,12 +368,7 @@ export function pushDeletes(
     if (b.s !== s || b.life !== life) return undefined;
     if (b.c === end) return b.c;
     if (isNew(doc, { s, c: end - 1 }) !== isNew(doc, b)) return undefined;
-    const items = itemsOf(doc);
-    for (
-      let run = items.from(s, end);
-      run && run.c < b.c;
-      run = items.from(s, run.c + sizeOf(run))
-    )
+    for (const [run] of itemsOf(doc).within(s, end, b.c - 1))
       if (!run.gone || run.life < life) return undefined;
     return b.c;
   };
@@ -396,15 +392,11 @@ export function pushDeletes(
  * now, in the life that it ends.
  */
 export function deleteRow(doc: Doc, [, start, end, life]: CrdtDelete) {
-  const { batches, ids, isRemote } = doc["_crdt"]!;
-  const s = ids.split(start);
-  let at = ids.splitClock;
-  const last = end === 0 ? at : ids.split(end) === s ? ids.splitClock : -1;
-  for (const items = itemsOf(doc); at <= last; ) {
-    const run = items.from(s, at);
-    if (!run || run.c > last) return;
-    const from = Math.max(at, run.c);
-    at = Math.min(last + 1, run.c + sizeOf(run));
+  const { batches, isRemote } = doc["_crdt"]!;
+  const { s, c } = nameIn(doc, start);
+  const last = nameIn(doc, end || start);
+  if (last.s !== s) return;
+  for (const [run, from, at] of itemsOf(doc).within(s, c, last.c)) {
     // An undo made here ends the life that they have now.
     const ended = isRemote ? life : run.life;
     // Deleted in that life already, or in a later one.
@@ -512,7 +504,7 @@ export function linksOf(
     stay.push(run);
     next = runAfter(tree, lastOfPiece(doc, run));
   }
-  const old = hole ? idAt(doc, { s: hole.s, c: hole.c + sizeOf(hole) - 1 }) : 0;
+  const old = hole ? lastIdOf(doc, hole) : 0;
   // They take the place among the others of the last top, if it is there.
   const top = tops.at(-1)!;
   const rank = rankOf(top);
@@ -591,11 +583,6 @@ function linkOf(
 
 /** What says how new a link is (see `stampOf`). */
 type LinkStamp = Pick<Link, "real" | "pin" | "seq">;
-
-const nameIn = (doc: Doc, id: string): Name => {
-  const { ids } = doc["_crdt"]!;
-  return { s: ids.split(id), c: ids.splitClock };
-};
 
 /** Applies a move (see `CrdtMove`). */
 export function applyMove(doc: Doc, operation: CrdtMove) {

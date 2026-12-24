@@ -2,12 +2,26 @@ import type { Doc, DocNode } from "../../main.js";
 import { Mode, type ModeEngine } from "../mode.js";
 import {
   addMovedInto,
+  changeEvent,
   copyInsertedToDiff,
+  hasChanges,
   isAllNew,
+  mergeDrafts,
+  parseStateKey,
+  patchOf,
+  stateKeyToJson,
+  type DraftOperations,
   type DocOperation,
   type OrderedOperation,
 } from "../../operations.js";
-import { detachRange } from "../../utils.js";
+import type { JsonDoc } from "../../types.js";
+import {
+  detachRange,
+  equalJson,
+  freezeInDev,
+  isObjectEmpty,
+  withTransaction,
+} from "../../utils.js";
 import { decodeOperations, encodeOperations } from "../../wire.js";
 import { applyLetters } from "./letters.js";
 import { orderedTexts } from "./text.js";
@@ -130,6 +144,99 @@ function applyRows(doc: Doc, ordered: readonly OrderedOperation[]) {
         break;
     }
   }
+}
+
+/** Applies the operations of a batch: its rows in order, then its state patch. */
+function applyDraft(doc: Doc, operations: DraftOperations) {
+  applyRows(doc, operations[0]);
+  // Apply state patch
+  const toApplyStatePatch = operations[1];
+  const currentStatePatch = doc["_operations"][1];
+  const currentInverseStatePatch = doc["_inverseOperations"][1];
+  for (const [id, state] of toApplyStatePatch) {
+    const node = doc.getNodeById(id);
+    if (!node) continue;
+    const insertedInSameTransaction = doc["_diff"].inserted.has(id);
+    const textKeys = doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
+    for (const key in state) {
+      // A text changes only through its letters (see `modes/ordered/text.ts`).
+      if (textKeys?.includes(key)) continue;
+      const value = state[key]!;
+      // The state of a node inserted in this transaction is part of its
+      // creation and needs no inverse: the inverse operation is a delete.
+      if (!insertedInSameTransaction) {
+        const current = stateKeyToJson(node, key);
+        // A value already in place is treated as applied, like an insert of
+        // an existing node. It changes nothing and needs no inverse.
+        if (equalJson(current, value)) continue;
+        doc["_diff"].updated.add(id);
+        // The first inverse of a key in the transaction wins, even `null`.
+        const inverse = patchOf(currentInverseStatePatch, id);
+        if (inverse[key] === undefined) inverse[key] = current;
+      }
+      patchOf(currentStatePatch, id)[key] = value;
+      // The value is the batch's: frozen, like a value set here.
+      node["_values"]()[key] = freezeInDev(parseStateKey(node, key, value));
+    }
+  }
+}
+
+/** Ends the transaction of `doc` (see `ModeEngine.commit`). */
+function commit(doc: Doc, isForced: boolean) {
+  if (!isForced && !hasChanges(doc)) return;
+  const normalize = () => {
+    for (const listener of doc["_normalizeListeners"])
+      listener({ diff: doc["_diff"] });
+  };
+  try {
+    doc["_lifeCycleStage"] = "normalize";
+    normalize();
+    if (doc["_strictMode"]) {
+      doc["_lifeCycleStage"] = "normalize2";
+      normalize();
+    }
+  } catch (error) {
+    // Back from the second pass, where nothing can change the document.
+    doc["_lifeCycleStage"] = "normalize";
+    doc.abort();
+    throw error;
+  }
+  if (!hasChanges(doc)) return;
+  // Inverses are recorded in order, normalize listeners included, and undo
+  // the transaction in the reverse order (push + reverse is faster than
+  // unshift): `abort` before this reverses a copy.
+  doc["_inverseOperations"][0].reverse();
+  doc["_lifeCycleStage"] = "change";
+  // The undo manager first: change listeners may ask it what it can undo.
+  doc["_undoListener"]?.(doc["_transactionFlags"]);
+  const listeners = doc["_changeListeners"];
+  if (listeners.size === 0) return;
+  const event = changeEvent(doc);
+  for (const listener of listeners) listener(event);
+}
+
+/** Puts back what the transaction changed (see `ModeEngine.abort`). */
+function abort(doc: Doc) {
+  // A copy, in the order that undoes them (see `commit`): applying them
+  // records new inverses, which must not change what it reads.
+  const [ordered, patch] = doc["_inverseOperations"];
+  doc["_mode"].applyDraft(doc, [ordered.slice().reverse(), new Map(patch)]);
+}
+
+/** Loads a stored document (see `Doc.fromJSON`). */
+function load(doc: Doc, json: JsonDoc) {
+  withTransaction(doc, () => {
+    // A type that is not registered throws first.
+    const [rootType] = json;
+    doc["_storedNode"](doc.root.id, rootType, -1, 0);
+    // `crdt()` always writes this column, which `ordered()` would lose.
+    if (json[12] !== undefined)
+      throw new Error(
+        "A stored document of crdt() does not load in ordered(): every copy of a document must use the same mode.",
+      );
+    doc["_readJson"](json);
+  });
+  doc.forceCommit();
 }
 
 /**
@@ -341,15 +448,59 @@ function moveRows(
   });
 }
 
+/** Sets a value of a node (see `ModeEngine.set`). */
+function setValue(node: DocNode, key: string, next: unknown) {
+  const values = node["_values"]();
+  // Not in the operations: its insert has it.
+  if (!node["_isAttached"]()) {
+    values[key] = freezeInDev(next);
+    return;
+  }
+  const { doc, id } = node;
+  const [, patch] = doc["_operations"];
+  const [, inversePatch] = doc["_inverseOperations"];
+  const { inserted, updated } = doc["_diff"];
+  if (!inserted.has(id)) {
+    const inverse = patchOf(inversePatch, id);
+    if (inverse[key] === undefined) inverse[key] = stateKeyToJson(node, key);
+  }
+  // Frozen in development, once it is accepted: a value changed in place would
+  // change the document without an operation (see `freezeInDev`).
+  values[key] = freezeInDev(next);
+  const value = stateKeyToJson(node, key);
+  const inverse = inversePatch.get(id);
+  const prevValue = inverse?.[key];
+  const nodePatch = patch.get(id);
+  if (prevValue !== undefined && nodePatch && equalJson(prevValue, value)) {
+    delete nodePatch[key];
+    if (isObjectEmpty(nodePatch)) {
+      patch.delete(id);
+      // A change of its text keeps it updated.
+      if (!doc["_textChanges"]?.has(node)) updated.delete(id);
+    }
+    delete inverse![key];
+  } else {
+    patchOf(patch, id)[key] = value;
+    if (!inserted.has(id)) updated.add(id);
+  }
+}
+
 /** What `ordered()` does (see `Mode`). */
 const engine: ModeEngine = {
   encode: encodeOperations,
   decode: decodeOperations,
-  applyRows,
+  receive: (doc, operations, flags) =>
+    doc["_applyDraft"](decodeOperations(operations), flags),
+  applyDraft,
+  commit,
+  abort,
+  load,
   insert: (doc, nodes, parent, next) =>
     insertRows(doc, nodes, parent, next ? next.prev : parent.last, next),
   delete: deleteRows,
   move: moveRows,
+  set: setValue,
+  mergeUndo: mergeDrafts,
   text: orderedTexts,
 };
 

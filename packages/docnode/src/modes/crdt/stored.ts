@@ -1,5 +1,5 @@
 import type { Doc, DocNode } from "../../main.js";
-import type { JsonNodeLinks, SeqRef, StoredSeqs } from "./types.js";
+import type { JsonNodeLinks, SeqRef } from "./types.js";
 import type { Json } from "../../types.js";
 import {
   MAX_STORED_NODES,
@@ -11,8 +11,16 @@ import {
 import { MAX_CLOCK } from "../../idGenerator.js";
 import { parseStateKey } from "../../operations.js";
 import { sizeOf, textOf } from "../../text/runs.js";
-import { invalidStored } from "../../utils.js";
-import { byName, idAt, isHidden, nameOf, stateOf } from "./items.js";
+import { invalidStored, nextIn } from "../../utils.js";
+import {
+  byName,
+  idAt,
+  idsOf,
+  isHidden,
+  nameIn,
+  nameOf,
+  stateOf,
+} from "./items.js";
 import {
   NODE,
   Run,
@@ -23,6 +31,7 @@ import {
   isSame,
   linkedTo,
   refOf,
+  tailOf,
   type Name,
   type Stamp,
 } from "./seq.js";
@@ -106,8 +115,7 @@ function parentIn(doc: Doc, open: Run[], run: Run) {
   for (;;) {
     const last = open.at(-1);
     if (!last) return undefined;
-    if (isNewer(doc, run, { s: last.s, c: last.c + sizeOf(last) - 1 }))
-      return last;
+    if (isNewer(doc, run, tailOf(last))) return last;
     open.pop();
   }
 }
@@ -126,18 +134,6 @@ function sortedValues(ghost: DocNode) {
   const sorted: typeof values = {};
   for (const key of Object.keys(values).sort()) sorted[key] = values[key]!;
   return sorted;
-}
-
-/** The nodes of the tree with `root`, in preorder. */
-function* treeNodes(root: DocNode) {
-  for (let node: DocNode | undefined = root; node; ) {
-    yield node;
-    if (node.first) node = node.first;
-    else {
-      while (node && node !== root && !node.next) node = node.parent;
-      node = node === root ? undefined : node?.next;
-    }
-  }
 }
 
 /** The runs of some sequences, as they are written (see `writeIdColumns`). */
@@ -266,7 +262,8 @@ export function seqWriter(sessionIndex: (session: number) => number) {
     const nextClocks: number[] = [];
     let lastMark = at;
     let lastSession = 0;
-    for (const node of treeNodes(doc.root)) {
+    let node: DocNode | undefined = doc.root;
+    for (; node; node = nextIn(doc.root, node)) {
       const seq = seqs.get(node.id);
       let last: Run | undefined;
       const open: Run[] = [];
@@ -314,27 +311,27 @@ export function seqWriter(sessionIndex: (session: number) => number) {
     },
     keeps: (value: unknown) =>
       value instanceof Seq && firstRun(value.tree) !== undefined,
-    /** Writes the other sequences, after the texts of the tree. */
-    links(doc: Doc): StoredSeqs {
+    /**
+     * The last part of a stored document (see `JsonNodeLinks`), after the texts
+     * of the tree.
+     */
+    links(doc: Doc) {
       const crdt = doc["_crdt"]!;
-      const { ids } = crdt;
       const out = [...crdt.seqs.values()].filter(
         (seq) => isHidden(seq) && firstRun(seq.tree),
       );
       // By key, and by node in each: so that the numbers of all repeat.
-      const sorted = byName(doc, out, ({ node }) => ({
-        s: ids.split(node.id),
-        c: ids.splitClock,
-      })).sort((a, b) =>
-        // Not by `??`: a text can have the key "".
-        a.key === b.key
-          ? 0
-          : a.key === undefined || (b.key !== undefined && a.key < b.key)
-            ? -1
-            : 1,
+      const sorted = byName(doc, out, ({ node }) => nameIn(doc, node.id)).sort(
+        (a, b) =>
+          // Not by `??`: a text can have the key "".
+          a.key === b.key
+            ? 0
+            : a.key === undefined || (b.key !== undefined && a.key < b.key)
+              ? -1
+              : 1,
       );
       for (const seq of sorted) {
-        const own = { s: ids.split(seq.node.id), c: ids.splitClock };
+        const own = nameIn(doc, seq.node.id);
         // It counts from the last run, and its first run from it.
         const session = sessionIndex(own.s);
         writeName(hidden, own, others.nextClocks[session] ?? 0);
@@ -342,9 +339,9 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         const { key } = seq;
         if (key === undefined) {
           hidden.push(-writeSeq(seq, others));
-          for (const { s, c, text } of seq.tree.runs())
-            for (let i = 0; i < text.length; i++) {
-              const ghost = crdt.ghosts.get(idAt(doc, { s, c: c + i }))!;
+          for (const run of seq.tree.runs())
+            for (const id of idsOf(doc, run)) {
+              const ghost = crdt.ghosts.get(id)!;
               ghosts.push([ghost.type, sortedValues(ghost)]);
             }
           continue;
@@ -357,17 +354,29 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         writeSeq(seq, others);
       }
       writeTree(doc);
-      return {
-        marks: writeRows(marks, 4),
-        links: writeRows(links, LINK_COLUMNS),
-        lives: writeRows(lives, 2),
-        hidden: writeRows(hidden, 3),
-        runs: writeRows(others.runs, 3),
+      const [covered, stamps, pending, held] = writeStamps(
+        doc,
         keys,
+        sessionIndex,
+      );
+      const stored: JsonNodeLinks = [
+        covered,
+        writeRows(links, LINK_COLUMNS),
+        writeRows(marks, 4),
+        stamps,
+        keys,
+        writeRows(lives, 2),
+        writeRows(hidden, 3),
+        writeRows(others.runs, 3),
         hiddenTexts,
         refs,
         ghosts,
-      };
+        pending,
+        held,
+      ];
+      // Without the parts at the end that are empty.
+      while (stored.at(-1)?.length === 0) stored.pop();
+      return stored;
     },
   };
 }
@@ -545,16 +554,13 @@ export function seqReader(
           : read(node, String(key), text);
       crdt.seqs.set(nameOf([id, seq.key]), seq);
       if (code < 0)
-        for (const { s, c, text } of seq.tree.runs())
-          for (let k = 0; k < text.length; k++) {
+        for (const run of seq.tree.runs())
+          for (const id of idsOf(doc, run)) {
             const [type, state] = must(ghosts?.[ghostAt++]);
-            const ghost = doc["_insertedNode"](
-              idAt(doc, { s, c: c + k }),
-              type,
-            );
+            const ghost = doc["_insertedNode"](id, type);
             for (const key in state)
               ghost["_values"]()[key] = parseStateKey(ghost, key, state[key]!);
-            crdt.ghosts.set(ghost.id, ghost);
+            crdt.ghosts.set(id, ghost);
           }
     }
     if (at - from !== steps!.length) throw invalidLinks();
@@ -565,7 +571,8 @@ export function seqReader(
       let mark = 0;
       let markAt = at + (skips![0] ?? NaN);
       let session = 0;
-      for (const box of treeNodes(doc.root)) {
+      let box: DocNode | undefined = doc.root;
+      for (; box; box = nextIn(doc.root, box)) {
         if (open.length > 0) open.length = 0;
         const runs: Run[] = [];
         // Only its id counts (see `Seq`).
@@ -645,14 +652,17 @@ export function seqReader(
 /** The numbers of a row of stamps (see `JsonNodeLinks`). */
 const STAMP_WIDTH = 5;
 
-/** The last part of a stored document (see `JsonNodeLinks`). */
-export function writeLinks(
+/**
+ * What the batches applied cover, the stamps of the values, whose keys go in
+ * `keys`, the batches that wait, and the values that wait (see
+ * `JsonNodeLinks`).
+ */
+function writeStamps(
   doc: Doc,
-  seqs: StoredSeqs,
+  keys: string[],
   sessionIndex: (session: number) => number,
-): JsonNodeLinks {
+) {
   const { batches, births, ids, stamps } = doc["_crdt"]!;
-  const { keys } = seqs;
   const root = doc.root.id;
   const write = nameWriter(sessionIndex);
   const rows: number[] = [];
@@ -661,7 +671,7 @@ export function writeLinks(
   // The root first, without an id: its own need not be session.clock.
   const named = [...new Set([...stamps.keys(), ...births.keys()])]
     .filter((id) => id !== root)
-    .map((id) => ({ id, s: ids.split(id), c: ids.splitClock }));
+    .map((id) => ({ id, ...nameIn(doc, id) }));
   for (const own of [
     { id: root, s: -1, c: 0 },
     ...byName(doc, named, (name) => name),
@@ -700,35 +710,20 @@ export function writeLinks(
   }
   // In the order that they were made in, as far as their clocks say.
   const pending = [...batches.pending.values()]
-    .map(({ key, batch }) => {
-      const s = ids.split(tickOf(batch[0]));
-      return { key, batch, s, c: ids.splitClock };
-    })
+    .map(({ key, batch }) => ({ key, batch, ...nameIn(doc, tickOf(batch[0])) }))
     .sort((a, b) =>
       isNewer(doc, a, b) || (!isNewer(doc, b, a) && a.key > b.key) ? 1 : -1,
     )
     .map(({ batch }) => batch);
-  const stored: JsonNodeLinks = [
+  return [
     writeColumn(covered),
-    seqs.links,
-    seqs.marks,
     writeRows(rows, STAMP_WIDTH),
-    keys,
-    seqs.lives,
-    seqs.hidden,
-    seqs.runs,
-    seqs.hiddenTexts,
-    seqs.refs,
-    seqs.ghosts,
     pending,
     held,
-  ];
-  // Without the parts at the end that are empty.
-  while (stored.at(-1)?.length === 0) stored.pop();
-  return stored;
+  ] as const;
 }
 
-/** Reads the batches and stamps that `writeLinks` wrote. */
+/** Reads the batches and stamps that `writeStamps` wrote. */
 export function readLinks(
   doc: Doc,
   sessions: number[],

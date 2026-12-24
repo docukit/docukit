@@ -137,16 +137,3 @@ export type JsonNodeLinks = [
   pending?: Operations[],
   held?: Json[],
 ];
-
-/** The parts of `JsonNodeLinks` that say the sequences. */
-export type StoredSeqs = {
-  marks: string;
-  links: string;
-  lives: string;
-  hidden: string;
-  runs: string;
-  keys: string[];
-  hiddenTexts: string[];
-  refs: SeqRef[];
-  ghosts: [type: string, state: Record<string, Json>][];
-};

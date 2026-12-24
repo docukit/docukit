@@ -1,5 +1,5 @@
 import { type Doc } from "./main.js";
-import { mergeDrafts, type DocDraft, type Operations } from "./operations.js";
+import { type DocDraft, type Operations } from "./operations.js";
 import type { UndoManagerConfig } from "./types.js";
 import type { ModeEngine } from "./modes/mode.js";
 
@@ -33,9 +33,9 @@ export class UndoManager {
   private readonly _mergeInterval: number;
   protected _undoStack: UndoStackItem[] = [];
   protected _redoStack: UndoStackItem[] = [];
-  private _txType: "undo" | "redo" | "update" = "update";
-  /** What is undone or redone now, and the stack that it was in. */
-  private _popped:
+  protected _txType: "undo" | "redo" | "update" = "update";
+  /** What is undone or redone now, and its stack. `crdt()` can refuse it. */
+  protected _popped:
     | { stack: UndoStackItem[]; item: UndoStackItem; isRefused: boolean }
     | undefined;
   private _lastUpdate: number | undefined;
@@ -47,17 +47,6 @@ export class UndoManager {
     this._maxUndoSteps = options?.maxUndoSteps ?? 0;
     this._mergeInterval = options?.mergeInterval ?? 500;
     if (!this.isEnabled) return;
-
-    // In `crdt()`, a document can be not valid for a normalize listener, after
-    // the batches of others: it refuses every edit then, until it is fixed.
-    this._doc["_undoRefused"] = () => {
-      const popped = this._popped;
-      if (this._txType === "update" || !popped) return;
-      popped.stack.push(popped.item);
-      popped.isRefused = true;
-      // What a listener changes after its abort is an edit.
-      this._txType = "update";
-    };
 
     // Not a change listener: a load, which skips undo, needs no record for it.
     this._doc["_undoListener"] = (flags) => {
@@ -76,32 +65,39 @@ export class UndoManager {
         // them: they still see there what could be redone.
         if (this._doc["_crdt"]) this._edited(now);
         if (lastItem && isMerged) {
-          const drafts = [item.operations, lastItem.operations] as const;
-          lastItem.operations =
-            this._doc["_crdt"]?.mergeUndo(...drafts) ?? mergeDrafts(...drafts);
-          this._pushHandlers.forEach((h) =>
-            h({ meta: lastItem.meta, type: "undo" }),
+          lastItem.operations = this._doc["_mode"].mergeUndo(
+            item.operations,
+            lastItem.operations,
           );
+          this._notify(this._pushHandlers, lastItem, "undo");
         } else {
           if (this._undoStack.length >= this._maxUndoSteps) {
             this._undoStack.shift();
           }
-          this._undoStack.push(item);
-          this._pushHandlers.forEach((h) =>
-            h({ meta: item.meta, type: "undo" }),
-          );
+          this._push("undo", item);
         }
         this._edited(now);
-      } else if (this._txType === "undo") {
-        this._redoStack.push(item);
-        this._txType = "update";
-        this._pushHandlers.forEach((h) => h({ meta: item.meta, type: "redo" }));
-      } else {
-        this._undoStack.push(item);
-        this._txType = "update";
-        this._pushHandlers.forEach((h) => h({ meta: item.meta, type: "undo" }));
-      }
+      } else this._push(this._txType === "undo" ? "redo" : "undo", item);
     };
+  }
+
+  private _notify(
+    handlers: Set<Handler>,
+    { meta }: UndoStackItem,
+    type: "undo" | "redo",
+  ) {
+    handlers.forEach((handler) => handler({ meta, type }));
+  }
+
+  /** Adds `item` to the stack of `type`. */
+  private _push(type: "undo" | "redo", item: UndoStackItem) {
+    this._stackOf(type).push(item);
+    this._txType = "update";
+    this._notify(this._pushHandlers, item, type);
+  }
+
+  private _stackOf(type: "undo" | "redo") {
+    return type === "undo" ? this._undoStack : this._redoStack;
   }
 
   /** An edit at `now` has its undo: there is nothing to redo any more. */
@@ -126,7 +122,7 @@ export class UndoManager {
   private _pop(type: "undo" | "redo") {
     // First: the commit of an edit empties the redo stack.
     this._doc.forceCommit();
-    const stack = type === "undo" ? this._undoStack : this._redoStack;
+    const stack = this._stackOf(type);
     const item = stack.pop();
     if (!item) return;
     const popped = { stack, item, isRefused: false };
@@ -141,8 +137,7 @@ export class UndoManager {
       this._txType = "update";
       this._popped = undefined;
     }
-    if (popped.isRefused) return;
-    this._popHandlers.forEach((h) => h({ meta: item.meta, type }));
+    if (!popped.isRefused) this._notify(this._popHandlers, item, type);
   }
 
   canUndo() {

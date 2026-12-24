@@ -342,7 +342,7 @@ function applyRemote(doc: Doc, draft: CrdtDraft, { s, t }: Head) {
           for (const [id, type] of list) {
             giveLife(doc, id, type, life, patch.get(id) ?? {}, stamp);
             // Its values are set already.
-            (lives ??= new Map<string, number>()).set(id, -1);
+            (lives ??= new Map()).set(id, -1);
           }
         break;
       }

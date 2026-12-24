@@ -321,6 +321,12 @@ export function partOf(run: Run, from: number, to: number) {
   return run;
 }
 
+/** The last item of `run`. */
+export const tailOf = (run: Run): Name => ({
+  s: run.s,
+  c: run.c + sizeOf(run) - 1,
+});
+
 /** The items before the end of `run`. */
 export const endOf = (run: Run) => startOf(run.owner, run) + run.text.length;
 
@@ -713,24 +719,22 @@ const boxRun = (doc: Doc, [node]: SeqRef) =>
  */
 function cutsOf(doc: Doc, starts: ReadonlySet<Run>) {
   const cuts = new Map<Run, 1 | 2>();
-  const next = {
-    1: (run: Run) => linkedTo(doc, run),
-    2: (run: Run) => {
+  for (const level of [1, 2] as const) {
+    const next = (run: Run) => {
       const { owner, link } = run;
+      if (level === 1) return linkedTo(doc, run);
       if (owner.key !== undefined) return undefined;
       return (
         (cuts.has(run) ? undefined : linkedTo(doc, run)) ??
         boxRun(doc, link?.to ?? refOf(owner))
       );
-    },
-  };
-  for (const level of [1, 2] as const) {
+    };
     const found: Run[] = [];
     const done = new Set<Run>();
     for (const start of starts) {
       const path: Run[] = [];
       let at: Run | undefined = start;
-      for (; at && !done.has(at); at = next[level](at)) {
+      for (; at && !done.has(at); at = next(at)) {
         done.add(at);
         path.push(at);
       }

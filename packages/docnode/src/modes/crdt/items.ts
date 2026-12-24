@@ -4,7 +4,7 @@ import type { SeqRef } from "./types.js";
 import type { Splice } from "../../text/methods.js";
 import { lowerBound, valueAt } from "../../text/methods.js";
 import { sizeOf } from "../../text/runs.js";
-import { Run, Seq, record, type Name } from "./seq.js";
+import { Run, Seq, record, tailOf, type Name } from "./seq.js";
 import { numberToBase64 } from "../../idGenerator.js";
 import { invalid } from "../../wire.js";
 
@@ -106,6 +106,20 @@ export class Items {
     if (run) this._last = run;
     return run;
   }
+
+  /**
+   * The runs of session `s` with items from clock `from` to `last`: which of
+   * those items each one has, from a clock to the one after them.
+   */
+  *within(s: number, from: number, last: number) {
+    for (let at = from; at <= last; ) {
+      const run = this.from(s, at);
+      if (!run || run.c > last) return;
+      const start = Math.max(at, run.c);
+      at = Math.min(last + 1, run.c + sizeOf(run));
+      yield [run, start, at] as const;
+    }
+  }
 }
 
 /** The runs of all the sequences of `doc`. */
@@ -131,6 +145,48 @@ export function itemsOf(doc: Doc) {
 /** The id of the item `name`. */
 export const idAt = (doc: Doc, { s, c }: Name) =>
   `${doc["_crdt"]!.ids.session(s)}.${numberToBase64(c)}`;
+
+/** The ids of the nodes of `run` that are there. */
+export function idsOf(doc: Doc, { s, c, text }: Pick<Run, "s" | "c" | "text">) {
+  const ids: string[] = [];
+  for (let i = 0; i < text.length; i++) ids.push(idAt(doc, { s, c: c + i }));
+  return ids;
+}
+
+/** The id of the last item of `run`. */
+export const lastIdOf = (doc: Doc, run: Run) => idAt(doc, tailOf(run));
+
+/** The name of the item `id`. */
+export const nameIn = (doc: Doc, id: string): Name => {
+  const { ids } = doc["_crdt"]!;
+  return { s: ids.split(id), c: ids.splitClock };
+};
+
+/** Node `id`, in the tree or out of it. */
+export const nodeAt = (doc: Doc, id: string) =>
+  doc.getNodeById(id) ?? doc["_crdt"]!.ghosts.get(id);
+
+/**
+ * What puts `key` of `values` back as it is now. Of that key alone: a copy of
+ * all of them for each one that changes would be quadratic.
+ */
+export function keepKey(values: Record<string, unknown>, key: string) {
+  const old = key in values ? { value: values[key] } : undefined;
+  return () => {
+    if (old) values[key] = old.value;
+    else Reflect.deleteProperty(values, key);
+  };
+}
+
+/** Puts `key` of `values` back as it is in `old`. */
+export function putKey(
+  values: Record<string, unknown>,
+  old: Readonly<Record<string, unknown>>,
+  key: string,
+) {
+  if (key in old) values[key] = old[key];
+  else Reflect.deleteProperty(values, key);
+}
 
 /**
  * The text of the node's key, which must be in the tree or being inserted. A
@@ -162,12 +218,9 @@ export function stateOf(node: DocNode, key: string) {
 export function setText(seq: Seq, node: DocNode, value: Seq | string) {
   const key = seq.key!;
   const values = node["_values"]();
-  const old = values[key];
+  const putBack = keepKey(values, key);
   values[key] = value;
-  record(seq, () => {
-    if (old === undefined) Reflect.deleteProperty(values, key);
-    else values[key] = old;
-  });
+  record(seq, putBack);
 }
 
 /**
@@ -216,21 +269,14 @@ export function check(
   length = 1,
   isInsert = false,
 ) {
-  const { ids } = doc["_crdt"]!;
-  const s = ids.split(id);
-  const items = itemsOf(doc);
-  const end = ids.splitClock + length;
-  for (let at = ids.splitClock; at < end; ) {
-    const run = items.from(s, at);
-    if (isInsert && !(run && run.c < end)) return;
-    if (
-      !run ||
-      (run.c > at && !isInsert) ||
-      (run.owner.key === undefined) !== isNode
-    )
-      throw notA(id, isNode);
-    at = run.c + sizeOf(run);
+  const { s, c } = nameIn(doc, id);
+  const end = c + length;
+  let next = isInsert ? end : c;
+  for (const [{ owner }, from, to] of itemsOf(doc).within(s, c, end - 1)) {
+    if ((owner.key === undefined) !== isNode) throw notA(id, isNode);
+    if (from === next) next = to;
   }
+  if (next < end) throw notA(id, isNode);
 }
 
 /** The children of the node `id`. */
@@ -259,11 +305,11 @@ export const isNew = (doc: Doc, { s, c }: Name) => {
 export function isInNew({ node }: Seq) {
   const { doc, id } = node;
   // Every insert of letters asks it: mostly of a node that knows its name.
-  if (node["_session"] >= 0)
-    return isNew(doc, { s: node["_session"], c: node["_clock"] });
-  const { ids } = doc["_crdt"]!;
-  const s = ids.split(id);
-  return s >= 0 && isNew(doc, { s, c: ids.splitClock });
+  const name =
+    node["_session"] < 0
+      ? nameIn(doc, id)
+      : { s: node["_session"], c: node["_clock"] };
+  return name.s >= 0 && isNew(doc, name);
 }
 
 /**
@@ -276,10 +322,8 @@ export const isAllNew = (seq: Seq) =>
 
 /** The nodes of `run` may have to change in the tree (see `sync`). */
 export function touch(run: Run) {
-  if (run.text === "") return;
   const { doc } = run.owner.node;
-  for (let i = 0; i < run.text.length; i++)
-    doc["_crdt"]!.touch(idAt(doc, { s: run.s, c: run.c + i }));
+  for (const id of idsOf(doc, run)) doc["_crdt"]!.touch(id);
 }
 
 /** Adds the node of a text that changes to `diff.updated`, if not new. */

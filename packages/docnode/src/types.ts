@@ -1,6 +1,6 @@
 import { type Doc, type DocNode } from "./main.js";
 import type { DocOperation, Operations } from "./operations.js";
-import type { JsonNodeLinks, StoredSeqs } from "./modes/crdt/types.js";
+import type { JsonNodeLinks } from "./modes/crdt/types.js";
 import type { Mode } from "./modes/mode.js";
 
 // For convention, we are not goint to uppercase all letters in Json (JSON),
@@ -198,7 +198,7 @@ export type TextEngine = {
      */
     keeps?(value: unknown): boolean;
     /** In `crdt()`, writes the sequences that are not texts of the tree. */
-    links?(doc: Doc): StoredSeqs;
+    links?(doc: Doc): JsonNodeLinks;
   };
   /**
    * Reads the `letters` column of a stored document, one text at a time.

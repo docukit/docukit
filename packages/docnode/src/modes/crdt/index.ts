@@ -1,7 +1,6 @@
 import type { Doc, DocNode } from "../../main.js";
 import type { DocDraft, Operations, StatePatch } from "../../operations.js";
 import type {
-  ChangeEvent,
   Json,
   JsonDoc,
   TextEngine,
@@ -10,25 +9,21 @@ import type {
 import { textBefore, type Splice } from "../../text/methods.js";
 import type { CrdtDraft, LongJson } from "./types.js";
 import {
+  changeEvent,
   defaultJsonOf,
+  hasChanges,
   mergeDrafts,
   parseStateKey,
   stateKeyToJson,
 } from "../../operations.js";
-import { type Items, sameJson, textKeysOf } from "./items.js";
-import { Mode } from "../mode.js";
+import { type Items, putKey, sameJson, textKeysOf } from "./items.js";
+import { Mode, type Position } from "../mode.js";
 import { NodeIds, clockAt } from "../../idGenerator.js";
 import { checkWritable, isListed, withTransaction } from "../../utils.js";
 import { Batches, applyLocal, commit, type Waiting } from "./batch.js";
 import { merge, readRuns } from "./merge.js";
 import type { Name, Run, Seq, Stamp } from "./seq.js";
-import {
-  invalidLinks,
-  readLinks,
-  seqReader,
-  seqWriter,
-  writeLinks,
-} from "./stored.js";
+import { invalidLinks, readLinks, seqReader, seqWriter } from "./stored.js";
 import { crdtTexts, valueOf } from "./text.js";
 import {
   deleteNodes,
@@ -36,8 +31,9 @@ import {
   moveNodes,
   partGhosts,
   rollback,
-  sync,
+  setOwnValue,
 } from "./tree.js";
+import { invalid } from "../../wire.js";
 import {
   decodeCrdtOperations,
   encodeCrdtOperations,
@@ -112,18 +108,22 @@ export class CrdtIds extends NodeIds {
  */
 const heads = new WeakMap<DocDraft, string | JsonDoc | undefined>();
 
-/** Calls `act` with `args`, and adds what it throws to `errors`. */
-function attempt<Args extends unknown[]>(
-  errors: unknown[],
-  act: (...args: Args) => void,
-  ...args: Args
-) {
+/** Calls `act` with `value`, and adds what it throws to `errors`. */
+function attempt<T>(errors: unknown[], act: (value: T) => void, value: T) {
   try {
-    act(...args);
+    act(value);
   } catch (error) {
     errors.push(error);
   }
 }
+
+const notInNormalize = () =>
+  new Error(
+    "In crdt(), a normalize listener cannot commit, nor apply operations.",
+  );
+
+const needsClocks = () =>
+  new Error("In crdt(), node ids must be of the form session.clock.");
 
 /** Throws `errors`, if any: as it is if it is only one. */
 function raise(errors: unknown[]) {
@@ -177,8 +177,6 @@ export class CrdtDoc {
    * `setValue` in `tree.ts`).
    */
   prevValues: StatePatch | undefined;
-  /** As every replica stores the same text, also of a value set back. */
-  readonly isSame = sameJson;
   /**
    * What the nodes that the transaction took out had before it, if they changed
    * since or are there again (see `_keep`).
@@ -205,8 +203,6 @@ export class CrdtDoc {
     this.deletes,
     this._before,
   ];
-  /** After which node the next insert goes, `0` for the start. */
-  left: string | 0 | undefined;
 
   /** What a load leaves for later (see `seqReader`). */
   private _later: (() => void) | undefined;
@@ -218,7 +214,7 @@ export class CrdtDoc {
   /** Whether a normalize listener threw in the last transaction, or aborted it. */
   isRefused = false;
   /** Whether `_make` calls the normalize listeners. */
-  private _isMaking = false;
+  isMaking = false;
 
   constructor(doc: Doc, ids: CrdtIds) {
     this._doc = doc;
@@ -243,15 +239,11 @@ export class CrdtDoc {
     this._journal.push(undo);
   }
 
-  /** Whether the transaction took node `id` out and inserted it again. */
-  isReinserted(id: string) {
-    return !!this._doc["_reinserted"]?.has(id);
-  }
-
   /** The transaction inserts `node`, which it took out, or another object of it. */
   reinsert(node: DocNode) {
-    if (this.isReinserted(node.id)) return;
-    (this._doc["_reinserted"] ??= new Map()).set(node.id, node);
+    const reinserted = (this._doc["_reinserted"] ??= new Map());
+    if (reinserted.has(node.id)) return;
+    reinserted.set(node.id, node);
     this._keep(node);
   }
 
@@ -281,9 +273,7 @@ export class CrdtDoc {
     for (const key in inverse)
       old[key] = parseStateKey(node, key, inverse[key]!);
     this.recordQuietly(() => {
-      for (const key in { ...old, ...values })
-        if (key in old) values[key] = old[key];
-        else Reflect.deleteProperty(values, key);
+      for (const key in { ...old, ...values }) putKey(values, old, key);
     });
     const texts: Record<string, string> = {};
     for (const key of textKeysOf(node))
@@ -393,40 +383,12 @@ export class CrdtDoc {
   }
 
   /**
-   * Whether a normalize listener refused what others made: until it is made
-   * again without them, all that they change is discarded.
-   */
-  get isStopped() {
-    return this.isRefused && this._isMaking;
-  }
-
-  /**
    * Throws in a normalize listener after batches of others: what it changed
    * would be sent, and it can still refuse it.
    */
   checkCommit() {
-    if (this._isMaking && this._doc["_lifeCycleStage"] !== "change")
-      throw new Error(
-        "In crdt(), a normalize listener cannot commit what it changes after operations of others.",
-      );
-  }
-
-  /**
-   * Calls the change listeners. One that throws does not stop the next one,
-   * which can be the one that sends the change: it is thrown at the end.
-   */
-  notify(eventOf: (doc: Doc) => ChangeEvent) {
-    const doc = this._doc;
-    const errors: unknown[] = [];
-    // The undo manager first: change listeners may ask it what it can undo.
-    const undoListener = doc["_undoListener"];
-    if (undoListener) attempt(errors, undoListener, doc["_transactionFlags"]);
-    const listeners = doc["_changeListeners"];
-    if (listeners.size > 0) {
-      const event = eventOf(doc);
-      for (const listener of listeners) attempt(errors, listener, event);
-    }
-    raise(errors);
+    if (this.isMaking && this._doc["_lifeCycleStage"] !== "change")
+      throw notInNormalize();
   }
 
   /**
@@ -467,19 +429,26 @@ export class CrdtDoc {
     while (at && at["_id"] === undefined) at = at.parent;
     if (at || !parent)
       throw new Error(
-        "In crdt(), a node that is not in the document cannot be deleted, moved or taken as a place. If an undo put it back, `doc.getNodeById` gives the one that is there.",
+        "This node is not in the document: `doc.getNodeById` gives the one of its id, if an undo put it back.",
       );
   }
 
+  /** Throws unless the app can insert nodes at `position` of `target`. */
+  checkInsert(target: DocNode, position: Position) {
+    this._checkDoc(target);
+    if (position === "before" || position === "after")
+      this.checkPlace(target, target.parent);
+  }
+
   /** Throws if `target`, where nodes go, is of another document. */
-  checkDoc(target: DocNode) {
+  private _checkDoc(target: DocNode) {
     if (target.doc !== this._doc)
       throw new Error("The target is from a different doc");
   }
 
   /** Throws unless the nodes from `start` to `end` can move to `target`. */
   checkMove(start: DocNode, end: DocNode, target: DocNode) {
-    this.checkDoc(target);
+    this._checkDoc(target);
     this.checkPlace(start);
     this.checkPlace(target);
     // Also if they would not move: `end` can be out of the document.
@@ -505,11 +474,6 @@ export class CrdtDoc {
     });
   }
 
-  /** An insert right after `target`, or at its start (`isStart`). */
-  after(target: DocNode, isStart: boolean) {
-    if (target["_isAttached"]()) this.left = isStart ? 0 : target.id;
-  }
-
   /** A transaction starts (`isNew`), or goes on. */
   begin(isNew: boolean) {
     // Before the tree changes: what a load left for later reads it.
@@ -523,15 +487,11 @@ export class CrdtDoc {
    */
   apply(operations: Operations, flags: TransactionFlags | undefined) {
     if (isInverse(operations))
-      throw new Error(
-        "In crdt(), inverseOperations cannot be applied: undo with doc.undoManager.",
-      );
+      throw invalid("only doc.undoManager applies an inverse");
     const doc = this._doc;
     checkWritable(doc);
-    if (doc["_lifeCycleStage"] === "normalize" || this._isMaking)
-      throw new Error(
-        "In crdt(), applyOperations cannot be called in a normalize listener.",
-      );
+    if (doc["_lifeCycleStage"] === "normalize" || this.isMaking)
+      throw notInNormalize();
     // It throws there, before anything is applied.
     if (doc["_isForceCommitCallback"]) doc.forceCommit();
     const json = loadIn(operations);
@@ -540,7 +500,7 @@ export class CrdtDoc {
     const errors: unknown[] = [];
     // The edit of this replica that is not made yet.
     if (doc["_lifeCycleStage"] === "update")
-      attempt(errors, () => doc.forceCommit());
+      attempt(errors, () => doc.forceCommit(), undefined);
     const receive = (apply: () => void) =>
       this._make(errors, () => {
         doc["_transactionFlags"] = { ...flags, skipUndo: true };
@@ -588,13 +548,13 @@ export class CrdtDoc {
       if (doc["_lifeCycleStage"] === "update") doc["_forceCommit"](isLoad);
     };
     this.isRefused = false;
-    this._isMaking = true;
-    attempt(errors, make);
-    this._isMaking = false;
+    this.isMaking = true;
+    attempt(errors, make, undefined);
+    this.isMaking = false;
     if (!this.isRefused) return;
     const listeners = doc["_normalizeListeners"];
     doc["_normalizeListeners"] = new Set();
-    attempt(errors, make);
+    attempt(errors, make, undefined);
     doc["_normalizeListeners"] = listeners;
   }
 
@@ -681,20 +641,6 @@ export class CrdtDoc {
     }
   }
 
-  /** Rolls back the transaction. */
-  abort(inverse: DocDraft) {
-    this.isAborting = true;
-    if (this._doc["_lifeCycleStage"] === "normalize") {
-      this.isRefused = true;
-      this._doc["_undoRefused"]?.();
-    }
-    try {
-      rollback(this._doc, inverse);
-    } finally {
-      this.isAborting = false;
-    }
-  }
-
   /** Clears what the transaction recorded, to start the next one. */
   reset() {
     this._journal = [];
@@ -703,38 +649,7 @@ export class CrdtDoc {
     this.hasHiddenChanges = false;
     this.prevValues = undefined;
     this._loaded = undefined;
-    this.left = undefined;
     this.isRemoteTx = false;
-  }
-
-  /**
-   * Applies operations of this replica that are not made through the API (an
-   * undo or a redo).
-   */
-  applyLocal(operations: DocDraft) {
-    applyLocal(this._doc, operations);
-    return true;
-  }
-
-  /**
-   * Joins what undoes an edit, `last`, and the one before it, `first`. The nodes
-   * that `first` puts back have all of their values in it: not the ones of
-   * `last`, which would be for a key that has its default there.
-   */
-  mergeUndo(last: DocDraft, first: DocDraft) {
-    let patch: StatePatch | undefined;
-    for (const op of first[0])
-      if (op[0] === 0)
-        for (const [id] of op[1]) (patch ??= new Map(last[1])).delete(id);
-    return mergeDrafts(patch ? [last[0], patch] : last, first);
-  }
-
-  /**
-   * Forgets what a transaction of this replica that changed nothing made
-   * (nodes made and deleted in it): no one gets its batch.
-   */
-  discard() {
-    if (!this.isRemoteTx) this.undoJournal();
   }
 
   /**
@@ -782,11 +697,8 @@ export class CrdtDoc {
     ids: { index(session: number): number },
   ) {
     this.ready();
-    const doc = this._doc;
     const index = (session: number) => ids.index(session);
-    const writer = letters ?? seqWriter(index);
-    const seqs = writer.links!(doc);
-    const links = writeLinks(doc, seqs, index);
+    const links = (letters ?? seqWriter(index)).links!(this._doc);
     return (json: LongJson) => {
       // The columns before it that are not there, empty. Always: a stored
       // document with nodes or letters and no links is of another mode (see
@@ -818,10 +730,7 @@ export class CrdtDoc {
     // these (see `CrdtIds`).
     for (const node of doc["_nodeMap"].values()) {
       if (node === doc.root) continue;
-      if (node["_session"] < 0)
-        throw new Error(
-          `A document of crdt() needs node ids of the form session.clock, not '${node.id}'.`,
-        );
+      if (node["_session"] < 0) throw needsClocks();
       this.ids.saw(node["_clock"] + 1);
     }
     const reader = letters ?? seqReader("", sessions, stored);
@@ -830,7 +739,7 @@ export class CrdtDoc {
     // no batch of crdt() covers.
     if (!stored && (doc.root.first || hasLetters))
       throw new Error(
-        "A stored document of ordered() does not load in crdt(): every copy of a document must use the same mode.",
+        "A stored document of ordered() does not load in crdt().",
       );
     readLinks(doc, sessions, stored);
     // What normalize changes after the load is an edit, newer than what it
@@ -843,8 +752,96 @@ export class CrdtDoc {
 }
 
 /**
+ * After the batches of others, a document can be not valid for a normalize
+ * listener: it refuses every edit then, until it is fixed. What was undone or
+ * redone goes back to its stack.
+ */
+function refuseUndo({ undoManager }: Doc) {
+  // Not yet, while the document is made.
+  const type = undoManager?.["_txType"] ?? "update";
+  const popped = undoManager?.["_popped"];
+  if (type === "update" || !popped) return;
+  popped.stack.push(popped.item);
+  popped.isRefused = true;
+  // What a listener changes after its abort is an edit.
+  undoManager["_txType"] = "update";
+}
+
+/**
+ * Joins what undoes an edit, `last`, and the one before it, `first`. The nodes
+ * that `first` puts back have all of their values in it: not the ones of `last`,
+ * which would be for a key that has its default there.
+ */
+function mergeUndo([ordered, patch]: DocDraft, first: DocDraft) {
+  const own = new Map(patch);
+  for (const op of first[0])
+    if (op[0] === 0) for (const [id] of op[1]) own.delete(id);
+  return mergeDrafts([ordered, own], first);
+}
+
+/**
+ * Whether a transaction changed nothing. Then no one gets the batch of an edit:
+ * what it made is forgotten (nodes made and deleted in it).
+ */
+function isEmpty(doc: Doc, crdt: CrdtDoc) {
+  if (hasChanges(doc) || crdt.hasHiddenChanges) return false;
+  if (!crdt.isRemoteTx) crdt.undoJournal();
+  return true;
+}
+
+/**
+ * Calls the normalize listeners. Returns whether one refused what others made:
+ * until it is made again without them, all that they change is discarded.
+ */
+function normalize(doc: Doc, crdt: CrdtDoc, stage: "normalize" | "normalize2") {
+  doc["_lifeCycleStage"] = stage;
+  for (const listener of doc["_normalizeListeners"]) {
+    listener({ diff: doc["_diff"] });
+    if (crdt.isRefused && crdt.isMaking) return true;
+  }
+  return false;
+}
+
+/**
+ * Ends the transaction of `doc` (see `ModeEngine.commit`), as `ordered()` does.
+ * It makes no closures: it runs in every one.
+ */
+function finish(doc: Doc, isForced: boolean) {
+  const crdt = doc["_crdt"]!;
+  if (!isForced && isEmpty(doc, crdt)) return;
+  crdt.isRefused = false;
+  crdt.addUpdated();
+  try {
+    if (normalize(doc, crdt, "normalize")) return doc.abort();
+    // Not if they aborted it: what others made stays, so they could abort it
+    // again.
+    if (doc["_strictMode"] && !crdt.isRefused)
+      normalize(doc, crdt, "normalize2");
+  } catch (error) {
+    doc["_lifeCycleStage"] = "normalize";
+    doc.abort();
+    throw error;
+  }
+  if (isEmpty(doc, crdt)) return;
+  doc["_inverseOperations"][0].reverse();
+  crdt.commit();
+  doc["_lifeCycleStage"] = "change";
+  // One that throws does not stop the next one, which can be the one that sends
+  // the change: it is thrown at the end.
+  const errors: unknown[] = [];
+  const undoListener = doc["_undoListener"];
+  if (undoListener) attempt(errors, undoListener, doc["_transactionFlags"]);
+  const listeners = doc["_changeListeners"];
+  if (listeners.size > 0) {
+    const event = changeEvent(doc);
+    for (const listener of listeners) attempt(errors, listener, event);
+  }
+  raise(errors);
+}
+
+/**
  * How documents of `crdt()` write, read and apply their operations (see
- * `ModeEngine`). An abort applies only rows of letters (see `abort`).
+ * `ModeEngine`).
  */
 const engine = {
   // A draft of this mode has only its own rows (see `types.ts`).
@@ -865,18 +862,45 @@ const engine = {
     parent: DocNode,
     _prev: DocNode | undefined,
     _next: DocNode | undefined,
-    position: "append" | "prepend" | "before" | "after",
+    position: Position,
     target: DocNode,
   ) => moveNodes(doc, startNode, endNode, parent, position, target),
-  // Nothing gets here: `applyLocal` applies the operations of an undo, and
-  // `abort` applies none.
-  applyRows: sync,
+  receive: (
+    doc: Doc,
+    operations: Operations,
+    flags: TransactionFlags | undefined,
+  ) => doc["_crdt"]!.apply(operations, flags),
+  // Only those of an undo.
+  applyDraft: applyLocal,
+  commit: (doc: Doc, isForced: boolean) => {
+    try {
+      finish(doc, isForced);
+    } catch (error) {
+      // The next transaction goes on, or the batches that wait would never be
+      // applied.
+      doc["_reset"]();
+      throw error;
+    }
+  },
+  abort: (doc: Doc) => {
+    const crdt = doc["_crdt"]!;
+    crdt.isAborting = true;
+    if (doc["_lifeCycleStage"] === "normalize") {
+      crdt.isRefused = true;
+      refuseUndo(doc);
+    }
+    try {
+      rollback(doc);
+    } finally {
+      crdt.isAborting = false;
+    }
+  },
+  load: (doc: Doc, json: JsonDoc) => doc["_crdt"]!.open(json),
+  set: setOwnValue,
+  mergeUndo,
   text: () => crdtTexts,
   init: (doc: Doc) => {
-    if (!doc["_compactIds"])
-      throw new Error(
-        "A document of crdt() needs node ids of the form session.clock: its nodeIdGenerator cannot have `allNodes: true`.",
-      );
+    if (!doc["_compactIds"]) throw needsClocks();
     const ids = new CrdtIds();
     doc["_nodeIds"] = ids;
     doc["_crdt"] = new CrdtDoc(doc, ids);

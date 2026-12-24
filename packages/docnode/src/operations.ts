@@ -6,7 +6,7 @@ import {
   type StateDefinition,
   type UnsafeDefinition,
 } from "./types.js";
-import { equalJson, freezeInDev, isObjectEmpty } from "./utils.js";
+import { isObjectEmpty } from "./utils.js";
 import { decodeOperations, encodeOperations } from "./wire.js";
 import type { CrdtLetterRow, CrdtRow } from "./modes/crdt/types.js";
 
@@ -86,50 +86,6 @@ export function parseStateKey(node: DocNode, key: string, json: Json): unknown {
   return definitionOf(definition, key)?.fromJSON(json);
 }
 
-export const onSetState = {
-  operations: (node: DocNode, key: string) => {
-    const { doc } = node;
-    const statePatchs = doc["_operations"][1];
-    const value = stateKeyToJson(node, key);
-
-    const inversePatch = doc["_inverseOperations"][1].get(node.id);
-    const prevValue = inversePatch?.[key];
-    const nodePatch = statePatchs.get(node.id);
-    const isSame = doc["_crdt"]?.isSame ?? equalJson;
-    if (
-      prevValue !== undefined &&
-      nodePatch &&
-      isSame(prevValue, value) &&
-      !doc["_crdt"]?.isReinserted(node.id)
-    ) {
-      delete nodePatch[key];
-      if (isObjectEmpty(nodePatch)) {
-        statePatchs.delete(node.id);
-        // A change of its text, or of others, keeps it updated.
-        const { prevValues } = doc["_crdt"] ?? {};
-        if (!doc["_textChanges"]?.has(node) && !prevValues?.has(node.id))
-          doc["_diff"].updated.delete(node.id);
-      }
-      delete inversePatch![key];
-    } else {
-      patchOf(statePatchs, node.id)[key] = value;
-      if (!doc["_diff"].inserted.has(node.id))
-        doc["_diff"].updated.add(node.id);
-    }
-  },
-  inverseOps: (node: DocNode, key: string) => {
-    const { doc } = node;
-    const insertedInSameTransaction = doc["_diff"].inserted.has(node.id);
-    if (insertedInSameTransaction) return;
-    const inverseStatePatchs = doc["_inverseOperations"][1];
-    const inverse = patchOf(inverseStatePatchs, node.id);
-    if (inverse[key] !== undefined) return;
-    // Not the one that it has since the transaction took it out.
-    const before = doc["_crdt"]?.valueBefore(node, key);
-    inverse[key] = before === undefined ? stateKeyToJson(node, key) : before;
-  },
-};
-
 /**
  * Whether a node, and all that is or was in it, is of this transaction. Its
  * undo deletes the node, so a change in it needs no inverse. A change in a
@@ -178,70 +134,23 @@ export function copyInsertedToDiff(node: DocNode) {
     doc["_textEngine"]!.attach(node, textKeys, doc["_operations"][0]);
 }
 
-/** Applies the operations of a batch: its rows in order, then its state patch. */
-export const onApplyOperations = (doc: Doc, operations: DocDraft) => {
-  if (doc["_crdt"]?.applyLocal(operations)) return;
-  doc["_mode"].applyRows(doc, operations[0]);
-  // Apply state patch
-  const toApplyStatePatch = operations[1];
-  const currentStatePatch = doc["_operations"][1];
-  const currentInverseStatePatch = doc["_inverseOperations"][1];
-  for (const [id, state] of toApplyStatePatch) {
-    const node = doc.getNodeById(id);
-    if (!node) continue;
-    const insertedInSameTransaction = doc["_diff"].inserted.has(id);
-    const textKeys = doc["_resolvedNodeDefs"].get(node.type)!.textKeys;
-    for (const key in state) {
-      // A text changes only through its letters (see `modes/ordered/text.ts`).
-      if (textKeys?.includes(key)) continue;
-      const value = state[key]!;
-      // The state of a node inserted in this transaction is part of its
-      // creation and needs no inverse: the inverse operation is a delete.
-      if (!insertedInSameTransaction) {
-        const current = stateKeyToJson(node, key);
-        // A value already in place is treated as applied, like an insert of
-        // an existing node. It changes nothing and needs no inverse.
-        if (equalJson(current, value)) continue;
-        doc["_diff"].updated.add(id);
-        // The first inverse of a key in the transaction wins, even `null`.
-        const inverse = patchOf(currentInverseStatePatch, id);
-        if (inverse[key] === undefined) inverse[key] = current;
-      }
-      patchOf(currentStatePatch, id)[key] = value;
-      // The value is the batch's: frozen, like a value set here.
-      node["_values"]()[key] = freezeInDev(parseStateKey(node, key, value));
-    }
-  }
-};
-
-/** Whether the transaction of `doc` changed something. */
-const hasChanges = (doc: Doc) => {
+/** Whether the transaction of `doc` changed something that is seen. */
+export const hasChanges = (doc: Doc) => {
   const diff = doc["_diff"];
   return (
     diff.inserted.size > 0 ||
     diff.deleted.size > 0 ||
     diff.moved.size > 0 ||
     diff.updated.size > 0 ||
-    doc["_operations"][1].size > 0 ||
-    doc["_crdt"]?.hasHiddenChanges
+    doc["_operations"][1].size > 0
   );
-};
-
-/** Calls each normalize listener of `doc`, if it has any. */
-const normalize = (doc: Doc) => {
-  const listeners = doc["_normalizeListeners"];
-  if (listeners.size === 0) return;
-  for (const listener of listeners) {
-    listener({ diff: doc["_diff"] });
-    if (doc["_crdt"]?.isStopped) return;
-  }
 };
 
 /**
  * The event of a change. Its own function, so the closures of its getters
  * are made only when someone listens, not in every transaction.
  */
-const changeEvent = (doc: Doc): ChangeEvent => {
+export const changeEvent = (doc: Doc): ChangeEvent => {
   // The mode, not `doc`: an event that is kept does not keep the document.
   const mode = doc["_mode"];
   const operations = doc["_operations"];
@@ -262,46 +171,6 @@ const changeEvent = (doc: Doc): ChangeEvent => {
     diff: doc["_diff"],
     flags: doc["_transactionFlags"],
   };
-};
-
-/** We trigger listeners at the end of each update if there were operations (i.e. something changed) */
-export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
-  const crdt = doc["_crdt"];
-  if (!ignoreEmptyDiff && !hasChanges(doc)) return crdt?.discard();
-  if (crdt) {
-    crdt.isRefused = false;
-    crdt.addUpdated();
-  }
-  try {
-    doc["_lifeCycleStage"] = "normalize";
-    normalize(doc);
-    if (crdt?.isStopped) return doc.abort();
-    // Not if they aborted it in `crdt()`: what others made stays, so they could
-    // abort it again.
-    if (doc["_strictMode"] && !crdt?.isRefused) {
-      doc["_lifeCycleStage"] = "normalize2";
-      normalize(doc);
-    }
-  } catch (error) {
-    // Back from the second pass, where nothing can change the document.
-    doc["_lifeCycleStage"] = "normalize";
-    doc.abort();
-    throw error;
-  }
-  if (!hasChanges(doc)) return crdt?.discard();
-  // Inverses are recorded in order, normalize listeners included, and undo
-  // the transaction in the reverse order (push + reverse is faster than
-  // unshift): `abort` before this reverses a copy.
-  doc["_inverseOperations"][0].reverse();
-  crdt?.commit();
-  doc["_lifeCycleStage"] = "change";
-  if (crdt) return crdt.notify(changeEvent);
-  // The undo manager first: change listeners may ask it what it can undo.
-  doc["_undoListener"]?.(doc["_transactionFlags"]);
-  const listeners = doc["_changeListeners"];
-  if (listeners.size === 0) return;
-  const event = changeEvent(doc);
-  for (const listener of listeners) listener(event);
 };
 
 // The operations, one type for each, whose first item is its number (see
@@ -374,7 +243,7 @@ export type InsertLetters =
 /**
  * A delete of the letters from `start` to `end` (`0` is `start` alone).
  * Nothing if they are not in one text: THE RANGE RULE (see
- * `onApplyOperations`).
+ * `applyDraft` in `modes/ordered/index.ts`).
  */
 export type DeleteLetters = [operation: 5, start: string, end: string | 0];
 

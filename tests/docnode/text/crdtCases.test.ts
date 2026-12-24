@@ -582,8 +582,7 @@ describe("crdt(), a stored document", () => {
   });
 
   test("of ordered() does not load, if it has nodes or letters", () => {
-    const refused =
-      "A stored document of ordered() does not load in crdt(): every copy of a document must use the same mode.";
+    const refused = "A stored document of ordered() does not load in crdt().";
     const doc = textDoc();
     paragraph(doc);
     doc.forceCommit();
@@ -608,6 +607,15 @@ describe("crdt(), a stored document", () => {
     ).toThrowError(
       "A stored document of crdt() does not load in ordered(): every copy of a document must use the same mode.",
     );
+  });
+
+  test("whose root type is not registered throws that first in ordered()", () => {
+    const doc = textDoc({ type: "other" }, true);
+    paragraph(doc, "ab");
+    doc.forceCommit();
+    expect(() =>
+      Doc.fromJSON({ ...config, id: doc.root.id }, doc.toJSON()),
+    ).toThrowError("'other' that was not registered");
   });
 
   test("of ordered() without nodes or letters loads", () => {
@@ -667,7 +675,7 @@ describe("crdt(), a stored document", () => {
         doc.toJSON(),
       );
     expect(load).toThrowError(
-      "A document of crdt() needs node ids of the form session.clock, not 'user-1'.",
+      "In crdt(), node ids must be of the form session.clock.",
     );
   });
 });
@@ -2052,7 +2060,10 @@ describe("crdt(), a normalize listener that throws or aborts", () => {
     doc.forceCommit();
     exchange([doc, steps.slice(1, 2)]);
     const texts = () => paragraphs(doc).map(({ state }) => state.body.get());
+    const popped = vi.fn();
+    doc.undoManager.onPop(popped);
     doc.undoManager.undo();
+    expect(popped).not.toHaveBeenCalled();
     expect(texts()).toStrictEqual(["", "mine", "of normalize"]);
     expect(doc.undoManager.canRedo()).toBe(false);
   });
@@ -2070,7 +2081,7 @@ describe("crdt(), a normalize listener that throws or aborts", () => {
   test("cannot apply batches: its own edits would not be sent", () => {
     const { own, steps } = makeSteps();
     const apply = (doc: Doc) => doc.applyOperations(steps[0]!);
-    const error = "in a normalize listener";
+    const error = "a normalize listener cannot commit";
     expect(() => new Doc({ ...own, ...normalizing(apply) })).toThrow(error);
     const doc = new Doc({ ...own, ...normalizing(refuseAnd(apply)) });
     const [thrown] = errorsOf(doc, steps.slice(0, 2));
@@ -2877,7 +2888,7 @@ describe("crdt(), inverse operations", () => {
     doc.root.first!.delete();
     doc.forceCommit();
     expect(() => doc.applyOperations(inverses[0]!)).toThrowError(
-      "In crdt(), inverseOperations cannot be applied: undo with doc.undoManager.",
+      "only doc.undoManager applies an inverse",
     );
     doc.undoManager.undo();
     expect(texts(doc)).toStrictEqual(["ab"]);
