@@ -3097,7 +3097,7 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "no stamp of a move, which each replica would give its own",
-      ({ b }) => ["'' is not an id of its batch", 9, [b], ""],
+      ({ b }) => ["'' is not an id of its batch", 9, "", [b]],
     ],
     [
       "a letter as the node of a value",

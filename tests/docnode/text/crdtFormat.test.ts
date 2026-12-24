@@ -1,11 +1,21 @@
-import { Doc, type JsonDoc, type Operations, crdt } from "@docukit/docnode";
+import {
+  Doc,
+  type DocNode,
+  type JsonDoc,
+  type Operations,
+  crdt,
+} from "@docukit/docnode";
 import { _INTERNAL_decodeCrdtOperations as decode } from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import { readSignedColumn, reloaded, signedColumn } from "../utils.js";
 import {
+  Paragraph,
   RootWithText,
+  batchesOf,
+  byText,
   config,
   exchange,
+  normalizing,
   orderedServer,
   paragraph,
   paragraphs,
@@ -51,10 +61,13 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", "a.1@a.2,body|x"), "its row 1 is not an operation"],
     [batch("s.0", [7, []], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0.5], [8, 1]), "its row 1 is not an operation"],
-    [
-      batch("s.0", [9, [1, 0, [1, "body"]], 5, 5]),
-      "its row 1 is not an operation",
-    ],
+    // A move of nothing, and two with a stamp that no edit has.
+    [batch("s.0", 9), "undefined is not a node of the head's session"],
+    [batch("s.0", 9, 0, [1]), "0 is not a node of the head's session"],
+    [batch("s.0", 9, "x", [1]), "names 'x', not a session.clock"],
+    // One to a text without its node, and one with no session before it to take.
+    [batch("s.0", 9, 1, 0, []), "its row 1 names a text before a key"],
+    [batch("s.0", 9, ".1"), "names '.1', not a session.clock"],
     [
       batch("s.0", [9, [1, 0, [1, "body"], 0.5]]),
       "its row 1 is not an operation",
@@ -304,13 +317,18 @@ describe("a stored document of crdt() that is not valid", () => {
     expect(next).not.toThrow();
   });
 
-  test.each(["oops", ""])("a batch with the head '%s' throws", (head) => {
-    const { doc } = stored();
-    const before = doc.toJSON();
-    const bad = batch(head, [3, doc.root.first!.id, "title", "bad"]);
-    expect(() => doc.applyOperations(bad)).toThrow("is not the id of an edit");
-    expect(doc.toJSON()).toStrictEqual(before);
-  });
+  test.each(["oops", "", "q.3,>r.3"])(
+    "a batch with the head '%s' throws",
+    (head) => {
+      const { doc } = stored();
+      const before = doc.toJSON();
+      const bad = batch(head, [3, doc.root.first!.id, "title", "bad"]);
+      expect(() => doc.applyOperations(bad)).toThrow(
+        "is not the id of an edit",
+      );
+      expect(doc.toJSON()).toStrictEqual(before);
+    },
+  );
 
   test.each<[string, (json: JsonDoc) => Operations]>([
     ["with a row more", (json) => batch("=", 10, json, [7, "box"])],
@@ -418,6 +436,252 @@ describe("a crdt() insert from a replica that no one knows", () => {
     expect(texts(doc)).toStrictEqual(["ab"]);
     expect(texts(reloaded(doc))).toStrictEqual(["ab"]);
   });
+});
+
+describe("a crdt() move", () => {
+  type Nodes = DocNode<typeof Paragraph>[];
+  const setup = (doc: Doc) => {
+    for (const text of ["ab", "cd", "ef"]) paragraph(doc, text);
+  };
+
+  const withX = ({ doc }: DocNode) => {
+    const node = doc.createNode(Paragraph);
+    node.state.body.insert(0, "x");
+    return node;
+  };
+
+  // Each paragraph hangs from the one before, and each letter too. The setup
+  // made "s.-" (the first paragraph), "s.0" ("a"), "s.1" ("b"), "s.2" (the
+  // second paragraph), and so on up to "s.7" ("f").
+  test.each<
+    [string, (nodes: Nodes) => void, move: string, undo: string, redo: string]
+  >([
+    [
+      "of a node after the next one, which stays",
+      ([a, b]) => a!.move(b!, "after"),
+      '9,["s.2",0,0,-5],".-",".2"',
+      '9,["s.-",0,0,0,".-"],".2",".-",0,-13,".2"',
+      '9,["s.2",0,0,-5],".-",".2",0,0,-3',
+    ],
+    [
+      "of a node to the end",
+      ([a, , c]) => a!.move(c!, "after"),
+      '9,["s.2",0,0,-5],".-",".5"',
+      '9,["s.-",0,0,0,".-"],".2",".-",0,-13,".2"',
+      '9,["s.2",0,0,-5],".-",".5",0,0,-3',
+    ],
+    [
+      "of a node to the start",
+      ([, , c]) => c!.move(c!.doc.root, "prepend"),
+      '9,"s.5"',
+      '9,"s.5",".2",0,0,".5"',
+      '9,"s.5",0,0,0,-2',
+    ],
+    [
+      "of a node into another one",
+      ([, b, c]) => b!.move(c!, "append"),
+      '9,["s.5",".-",0,-5],".2",0,".5"',
+      '9,["s.2",".-",0,0,".2"],".5",".2",0,-13,".5"',
+      '9,["s.5",".-",0,-5],".2",0,".5",0,-3',
+    ],
+    [
+      "of a letter to another text",
+      ([a, b]) => a!.state.body.moveTo(0, 1, b!.state.body, 1),
+      '9,["s.1",0,[".-","body"],-5],".0",".3",[".2"],-3',
+      '9,["s.0",0,[".-","body"],0,".0"],".1",".0",[".-"],-15,".1"',
+      '9,["s.1",0,[".-","body"],-5],".0",".3",[".2"],-3,-3',
+    ],
+    [
+      "of a whole text to the end of another one",
+      ([a, b]) => b!.state.body.moveTo(0, 2, a!.state.body, 2),
+      '9,"s.3",".1",[".-","body"],4',
+      '9,"s.3",0,[".2","body"],4,".3"',
+      '9,"s.3",".1",[".-","body"],4,-2',
+    ],
+  ])("%s names what moves and where it hangs", (_, move, ...expected) => {
+    const { server, replica, edit } = orderedServer(setup, true);
+    const doc = replica({ undoManager: { maxUndoSteps: 1, mergeInterval: 0 } });
+    const batches = [
+      ...edit(doc, (doc) => move(paragraphs(doc))),
+      ...edit(doc, (doc) => doc.undoManager.undo()),
+      ...edit(doc, (doc) => doc.undoManager.redo()),
+    ];
+    const session = `"${server.root.first!.id.split(".")[0]}.`;
+    const rows = batches.map(([, ...row]) =>
+      JSON.stringify(row).slice(1, -1).replaceAll(session, '"s.'),
+    );
+    expect(rows).toStrictEqual(expected);
+    const other = replica();
+    exchange([other, batches]);
+    expect(other.toJSON()).toStrictEqual(doc.toJSON());
+  });
+
+  test("of a node that is not right after the one it hangs from says it for what stays", () => {
+    const { replica, edit } = orderedServer(setup, true);
+    const doc = replica();
+    // "older" and "newer" hang from "ab", and "next" from "older".
+    const [a] = paragraphs(doc);
+    const [older, newer, next] = [withX(a!), withX(a!), withX(a!)];
+    const batches = [
+      ...edit(doc, () => {
+        a!.insertAfter(older);
+        a!.insertAfter(newer);
+        older.insertAfter(next);
+      }),
+      ...edit(doc, () => older.move(doc.root, "prepend")),
+    ];
+    expect(batches.at(-1)!.slice(1)).toStrictEqual([
+      ...[9, [-2, -4, 0, -13], -6],
+    ]);
+    const other = replica();
+    exchange([other, batches]);
+    expect(other.toJSON()).toStrictEqual(doc.toJSON());
+  });
+
+  test.each<[string, (nodes: Nodes) => void, (nodes: Nodes) => void, string]>([
+    [
+      "of a node to the end takes nothing put after it",
+      ([a, , c]) => a!.move(c!, "after"),
+      ([a]) => a!.insertAfter(withX(a!)),
+      "cd ef ab x",
+    ],
+    [
+      "of a node to the end leaves what is put before the next one",
+      ([a, , c]) => a!.move(c!, "after"),
+      ([, b]) => b!.insertBefore(withX(b!)),
+      "cd ef ab x",
+    ],
+    [
+      "of a range takes what is put in it",
+      ([a, b, c]) => a!.to(b!).move(c!, "after"),
+      ([a]) => a!.insertAfter(withX(a!)),
+      "ef ab x cd",
+    ],
+    [
+      "of a node to the start takes what is put after it",
+      ([a, b]) => b!.move(a!, "before"),
+      ([, b]) => b!.insertAfter(withX(b!)),
+      "cd x ab ef",
+    ],
+    [
+      "that crosses another one ends in one order",
+      ([a, , c]) => a!.move(c!, "after"),
+      ([a, , c]) => c!.move(a!, "before"),
+      "ef ab cd",
+    ],
+  ])("%s", (_, move, meanwhile, expected) => {
+    const { replica, edit } = orderedServer(setup, true);
+    const [a, b] = [replica(), replica()];
+    const byA = edit(a, (doc) => move(paragraphs(doc)));
+    const byB = edit(b, (doc) => meanwhile(paragraphs(doc)));
+    exchange([a, byB], [b, byA]);
+    expect(texts(a).join(" ")).toBe(expected);
+    expect(b.toJSON()).toStrictEqual(a.toJSON());
+  });
+});
+
+describe("a crdt() move that hangs again what others moved", () => {
+  /** Of two bold paragraphs one after the other, only the first one stays so. */
+  const noTwoBold = normalizing((doc) => {
+    for (const { prev, state } of paragraphs(doc))
+      if (prev?.is(Paragraph) && prev.state.bold.get() && state.bold.get())
+        state.bold.set(false);
+  });
+  const shown = (doc: Doc) =>
+    paragraphs(doc)
+      .map(({ state }) => state.body.get() + (state.bold.get() ? "*" : ""))
+      .join(" ");
+
+  /** "a b* c d*", where Ana moved "a" after "c", and Bob has seen it. */
+  const setup = () => {
+    const { replica, edit } = orderedServer((doc) => {
+      for (const text of ["a", "b", "c", "d"]) paragraph(doc, text);
+      for (const text of ["b", "d"]) byText(doc, text).state.bold.set(true);
+    }, true);
+    const open = () =>
+      replica({ ...noTwoBold, undoManager: { maxUndoSteps: 5 } });
+    const [ana, bob, cleo] = [open(), open(), open()];
+    const move =
+      (name: string, target: string, place: "before" | "after" = "after") =>
+      (doc: Doc) =>
+        byText(doc, name).move(byText(doc, target), place);
+    const byAna = edit(ana, move("a", "c"));
+    exchange([bob, byAna]);
+    expect(shown(bob)).toBe("b* c a d*");
+    return { ana, bob, cleo, byAna, edit, move };
+  };
+
+  test.each([false, true])(
+    "waits for that move, so nobody normalizes a tree that nobody had (saved: %s)",
+    (isSaved) => {
+      const { ana, bob, cleo, byAna, edit, move } = setup();
+      // "a", which hung from "c", stays.
+      const byBob = edit(bob, move("c", "b", "before"));
+      expect(batchesOf(cleo, () => exchange([cleo, byBob]))).toStrictEqual([]);
+      expect(shown(cleo)).toBe("a b* c d*");
+      const last = isSaved ? reloaded(cleo) : cleo;
+      exchange([last, byAna], [ana, byBob]);
+      for (const doc of [ana, bob, last]) expect(shown(doc)).toBe("c b* a d*");
+      expect(last.toJSON()).toStrictEqual(bob.toJSON());
+      expect(ana.toJSON()).toStrictEqual(bob.toJSON());
+    },
+  );
+
+  // Bob's move only leaves "c" where Ana's left it, so it does not wait for hers.
+  // If it did, Cleo's, which came later and waits for none, would go before it:
+  // "d*" next to "a*", which no author had, takes a mark off.
+  test.each<[order: number[], shown: string[]]>([
+    [
+      [0, 1, 2],
+      ["a* c b d*", "c a* b d*", "d* c a* b"],
+    ],
+    [
+      [0, 2, 1],
+      ["a* c b d*", "d* a c b", "d* c a b"],
+    ],
+    [
+      [1, 0, 2],
+      ["c a* b d*", "c a* b d*", "d* c a* b"],
+    ],
+    [
+      [1, 2, 0],
+      ["c a* b d*", "d* c a* b", "d* c a* b"],
+    ],
+    [
+      [2, 0, 1],
+      ["d* a b c", "d* a c b", "d* c a b"],
+    ],
+    [
+      [2, 1, 0],
+      ["d* a b c", "d* c a b", "d* c a b"],
+    ],
+  ])(
+    "does not wait for one that left them there, in the order %j",
+    (order, trees) => {
+      const { replica, edit } = orderedServer((doc) => {
+        for (const text of ["a", "b", "c", "d"]) paragraph(doc, text);
+        for (const text of ["a", "d"]) byText(doc, text).state.bold.set(true);
+      }, true);
+      const [ana, bob, cleo, last] = [0, 1, 2, 3].map(() => replica(noTwoBold));
+      const byAna = edit(ana!, (doc) =>
+        byText(doc, "b").move(byText(doc, "c"), "after"),
+      );
+      exchange([bob!, byAna], [cleo!, byAna]);
+      const byBob = edit(bob!, (doc) =>
+        byText(doc, "a").move(byText(doc, "b"), "before"),
+      );
+      exchange([cleo!, byBob]);
+      const byCleo = edit(cleo!, (doc) =>
+        byText(doc, "d").move(doc.root, "prepend"),
+      );
+      const batches = [byAna, byBob, byCleo];
+      const seen = order.map((at) => {
+        exchange([last!, batches[at]!]);
+        return shown(last!);
+      });
+      expect(seen).toStrictEqual(trees);
+    },
+  );
 });
 
 describe("a crdt() move of letters from a replica that no one knows", () => {

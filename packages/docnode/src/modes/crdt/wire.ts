@@ -84,12 +84,15 @@ import {
 //   repair (it has `real`) or a `low` that is not the usual one writes
 //   `-1 - (before + 2 × low + 4 × repair + 8 × own + 16 × length)`, a negative
 //   number. A repair mostly takes the slot of the first item that moves, the
-//   one that it hung from: it writes its own `slot` only if `own`. A move of
-//   one link leaves out its brackets: `[9, item, parent, to, ...]`.
+//   one that it hung from: it writes its own `slot` only if `own`. The last
+//   link leaves out its brackets: `[9, [item, parent], item, parent, to]`.
+// - A move names the session of an item only if it is not the one that it named
+//   last: `[9, "Zk7qXv2Lp.4", ".3"]` hangs the item 4 of one from its item 3.
 // - A move takes an id too, its stamp: the next one of the count, unless the
-//   row has it at its end. An undo that is stored has `""` there: it takes its
-//   stamp when it is applied. Its links take the ids after it, one each: all of
-//   them are of the same edit (see "Links" in `seq.ts`).
+//   row starts with it: `[9, stamp, [item, parent], ...]`, where one link alone
+//   has its brackets. An undo that is stored has `""` there: it takes its stamp
+//   when it is applied. Its links take the ids after it, one each: all of them
+//   are of the same edit (see "Links" in `seq.ts`).
 // - The clocks of a session are one after the other, but for the ones that its
 //   replica left out: a new id is newer than all that it has (see `CrdtIds`).
 //   A head after some says how many, for the batch to wait for the one before
@@ -229,6 +232,19 @@ function rowOf(
       return [8, refOf(op[1], batch), refOf(op[2], batch), op[3]];
     case 9: {
       const top = op[1].find(({ real }) => real === undefined)?.item;
+      let session = "";
+      /** `ref` without its session, if it is the last one (see above). */
+      const short = (ref: Json): Json => {
+        if (isList(ref)) return [short(ref[0]!), ...ref.slice(1)];
+        if (typeof ref !== "string") return ref;
+        const dot = ref.lastIndexOf(".");
+        const last = session;
+        session = ref.slice(0, dot);
+        return session === last ? ref.slice(dot) : ref;
+      };
+      const stamp = op[2];
+      const row: Json[] =
+        stamp === nextId(batch) ? [] : [short(refOf(stamp, batch))];
       const links = op[1].map((link, i): Json[] => {
         const { to, item, before, low, real } = link;
         const isOwn = real === undefined || link.slot !== top;
@@ -242,21 +258,19 @@ function rowOf(
           (before ? 1 : 0) +
           (low === isLowByDefault(to, link.parent, before) ? 0 : 2) +
           (real === undefined ? 0 : isOwn ? 12 : 4);
-        return trimmed([
+        const names = [
           ...refs(item, link.parent),
           seqRefOf(to, batch),
           flags > 1 ? -1 - flags - size * 16 : flags + size * 2,
           ...refs(isOwn ? link.slot : 0, real ?? 0),
-        ]);
+        ];
+        return trimmed(names.map(short));
       });
-      const stamp = op[2];
-      // The stamp, if it is not the next id of the count.
-      const written =
-        stamp === nextId(batch) ? 0 : stamp && refOf(stamp, batch);
       if (stamp !== "") batch.next = idAfter(stamp, links.length);
-      return links.length === 1 && written === 0
-        ? [9, ...links[0]!]
-        : [9, ...links, written];
+      const last = links.pop()!;
+      // One link after a stamp would read as one without it.
+      if (row.length > 0 && links.length === 0) return [9, ...row, last];
+      return [9, ...row, ...links, ...last];
     }
     default:
       return [3, ...op[1].flatMap(([id, life]) => [refOf(id, batch), life])];
@@ -375,18 +389,26 @@ function readRow(
       return [3, lives];
     }
     case 9: {
-      // One link is written without its brackets: no list starts it.
-      const isOne = !isList(second);
-      const last = isOne ? 0 : row.at(-1);
-      const listIn = (link: Json | undefined) => {
-        if (!isList(link)) throw bad();
-        return link;
+      let session = "";
+      /** `ref` with its session (see the format above). */
+      const whole = (ref: Json | undefined): Json | undefined => {
+        if (isList(ref)) return [whole(ref[0]) ?? 0, ...ref.slice(1)];
+        if (typeof ref !== "string") return ref;
+        if (ref.startsWith(".")) return session + ref;
+        session = ref.slice(0, ref.lastIndexOf("."));
+        return ref;
       };
-      const lists = isOne
-        ? [row.slice(1)]
-        : row.slice(1, isList(last) ? row.length : -1).map(listIn);
+      // Its stamp, before the list of a link.
+      const hasStamp = !isList(second) && isList(a);
+      const written = hasStamp ? whole(second) : undefined;
+      let from = hasStamp ? 2 : 1;
       const links: ItemLink[] = [];
-      for (const link of lists) {
+      while (from < row.length || links.length === 0) {
+        const next = row[from++];
+        // The last one has no brackets.
+        const short = isList(next) ? next : row.slice(from - 1);
+        if (short !== next) from = row.length;
+        const link = short.map(whole);
         if (link.length > 6) throw bad();
         const to: SeqRef = isList(link[2])
           ? textIn(link[2], batch, index)
@@ -415,8 +437,8 @@ function readRow(
           if (!top) throw bad();
           link.slot = top.item;
         }
-      if (last === "") return [9, links, ""];
-      const stamp = own((!isList(last) && idIn(last)) || nextId(batch));
+      if (written === "") return [9, links, ""];
+      const stamp = own(hasStamp ? nodeOf(written, batch) : nextId(batch));
       batch.next = idAfter(stamp, links.length);
       batch.counted = undefined;
       return [9, links, stamp];
