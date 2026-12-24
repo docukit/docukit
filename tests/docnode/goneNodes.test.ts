@@ -1,12 +1,13 @@
 import { Doc } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import {
-  TextExtension,
   assertDoc,
   assertError,
   checkUndoManager,
   createTextDocWithUndo,
   text,
+  textDoc,
+  textDocConfig,
 } from "./utils.js";
 
 // A deleted node still names the parent and siblings it had. A change next to
@@ -17,7 +18,7 @@ const notInDoc = "This node is not in the document";
 
 describe("a deleted node", () => {
   test("cannot be moved, deleted, replaced, nor be a target", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = textDoc();
     checkUndoManager(2, doc, () => {
       const [a, b] = text(doc, "a", "b");
       doc.root.append(a!, b!);
@@ -37,7 +38,7 @@ describe("a deleted node", () => {
   });
 
   test("can still be filled, apart from the document", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = textDoc();
     const [a, b] = text(doc, "a", "b");
     doc.root.append(a!, b!);
     a!.delete();
@@ -49,7 +50,7 @@ describe("a deleted node", () => {
 });
 
 test("a node that was never inserted is not a target of a move", () => {
-  const doc = new Doc({ type: "root", extensions: [TextExtension] });
+  const doc = textDoc();
   checkUndoManager(1, doc, () => {
     const [a, b] = text(doc, "a", "b");
     doc.root.append(a!, b!);
@@ -87,7 +88,7 @@ describe("a node that an undo put back", () => {
   function putBack() {
     const doc = createTextDocWithUndo();
     const peer = Doc.fromJSON(
-      { type: "root", id: doc.root.id, extensions: [TextExtension] },
+      { ...textDocConfig, id: doc.root.id },
       doc.toJSON(),
     );
     doc.onChange(({ operations }) => peer.applyOperations(operations));
