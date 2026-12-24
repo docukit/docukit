@@ -171,7 +171,8 @@ export function BundleSizeFeature() {
             <code>Doc</code>, <code>Text</code>, <code>XmlFragment</code>,{" "}
             <code>XmlElement</code>, <code>UndoManager</code>,{" "}
             <code>applyUpdate</code>, <code>encodeStateAsUpdate</code> and{" "}
-            <code>encodeStateVector</code>. Both minified with esbuild 0.27.
+            <code>encodeStateVector</code>. Both minified with esbuild 0.27, in
+            a production build.
           </p>
         </div>
       }
