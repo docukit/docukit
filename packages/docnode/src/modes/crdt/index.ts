@@ -32,11 +32,16 @@ import {
   defaultJsonOf,
   hasChanges,
   mergeDrafts,
-  parseStateKey,
   stateKeyToJson,
   stateValueToJson,
 } from "../../operations.js";
-import { type Items, putKey, sameJson, textKeysOf } from "./items.js";
+import {
+  type Items,
+  putKey,
+  readValues,
+  sameJson,
+  textKeysOf,
+} from "./items.js";
 import { Mode, type Position } from "../mode.js";
 import { NodeIds, clockAt } from "../../idGenerator.js";
 import {
@@ -214,8 +219,8 @@ export class CrdtDoc {
     this._before,
   ];
 
-  /** What a load leaves for later (see `seqReader`). */
-  private _later: (() => void) | undefined;
+  /** What a load leaves until the children of the nodes are needed. */
+  later: (() => void) | undefined;
   /**
    * The stored document that this transaction loads, if any: it is no edit of
    * this replica, and takes no tick. What normalize changes in it is.
@@ -280,8 +285,7 @@ export class CrdtDoc {
     const values = node["_values"]();
     const old = { ...values };
     const inverse = doc["_inverseOperations"][1].get(id);
-    for (const key in inverse)
-      old[key] = parseStateKey(node, key, inverse[key]!);
+    readValues(node, inverse, old);
     this.onAbort(() => {
       for (const key in { ...old, ...values }) putKey(values, old, key);
     });
@@ -375,16 +379,11 @@ export class CrdtDoc {
     this.allTouched.add(id);
   }
 
-  /** Leaves `make` until the children of the nodes are needed. */
-  later(make: () => void) {
-    this._later = make;
-  }
-
   /** Makes what a load left for later. */
   ready() {
-    const make = this._later;
-    this._later = undefined;
-    make?.();
+    const { later } = this;
+    this.later = undefined;
+    later?.();
   }
 
   /** The next edit is of this replica, from the next id on. */
@@ -627,18 +626,6 @@ export class CrdtDoc {
     }
   }
 
-  /** Forgets all that this keeps. */
-  private _clear() {
-    this.items = undefined;
-    this._later = undefined;
-    this.batches = new Batches(this._doc);
-    this.seqs.clear();
-    this.ghosts.clear();
-    this.stamps.clear();
-    this.births.clear();
-    this.cuts.clear();
-  }
-
   /**
    * What `apply` changes in the transaction is of others. What its normalize
    * listeners change after it is an edit of this replica, with its own tick.
@@ -749,7 +736,16 @@ export class CrdtDoc {
     // What the document had before (what normalize made when it was created)
     // is of a tree that is gone.
     this._journal = [];
-    this._clear();
+    this.items = this.later = undefined;
+    this.batches = new Batches(doc);
+    for (const own of [
+      this.seqs,
+      this.ghosts,
+      this.stamps,
+      this.births,
+      this.cuts,
+    ])
+      own.clear();
     // Its rows name nodes by session and clock. New ids come after all of
     // these (see `CrdtIds`).
     for (const node of doc["_nodeMap"].values()) {

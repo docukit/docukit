@@ -6,6 +6,8 @@ import { lowerBound, valueAt } from "../../text/methods.js";
 import { sizeOf } from "../../text/runs.js";
 import { Run, Seq, record, tailOf, type Name } from "./seq.js";
 import { numberToBase64 } from "../../idGenerator.js";
+import { parseStateKey } from "../../operations.js";
+import { freezeInDev } from "../../utils.js";
 import { invalid } from "../../wire.js";
 
 // Where the sequences of a document are, and who has to know when one changes.
@@ -178,6 +180,16 @@ export function keepKey(values: Record<string, unknown>, key: string) {
   };
 }
 
+/** Sets the values of `state` on `node`, or in `values`. */
+export function readValues(
+  node: DocNode,
+  state: Record<string, Json> | undefined,
+  values = node["_values"](),
+) {
+  for (const key in state)
+    values[key] = freezeInDev(parseStateKey(node, key, state[key]!));
+}
+
 /** Puts `key` of `values` back as it is in `old`. */
 export function putKey(
   values: Record<string, unknown>,
@@ -301,14 +313,17 @@ export const isNew = (doc: Doc, { s, c }: Name) => {
   return s === edit.s && c >= edit.c;
 };
 
+/** The name of the item of `node`. */
+export const nameOfNode = (node: DocNode): Name => ({
+  s: node["_session"],
+  c: node["_clock"],
+});
+
 /** Whether that edit made the node of `seq`. */
 export function isInNew({ node }: Seq) {
   const { doc, id } = node;
   // Every insert of letters asks it: mostly of a node that knows its name.
-  const name =
-    node["_session"] < 0
-      ? nameIn(doc, id)
-      : { s: node["_session"], c: node["_clock"] };
+  const name = node["_session"] < 0 ? nameIn(doc, id) : nameOfNode(node);
   return name.s >= 0 && isNew(doc, name);
 }
 
@@ -335,19 +350,21 @@ export function addUpdated(seq: Seq) {
     doc["_diff"].updated.add(id);
 }
 
+/** The map of `key` in `maps`. */
+export function mapIn<K, L, V>(maps: Map<K, Map<L, V>>, key: K) {
+  let map = maps.get(key);
+  if (!map) maps.set(key, (map = new Map<L, V>()));
+  return map;
+}
+
 /** Keeps a change of a text for `changes` and `getPrev`. */
 export function addChange(seq: Seq, splice: Splice) {
   addUpdated(seq);
   if (isHidden(seq)) return;
   const { node } = seq;
   const { doc } = node;
-  let byNode = doc["_textChanges"];
-  if (!byNode) doc["_textChanges"] = byNode = new Map();
-  let byKey = byNode.get(node);
-  if (!byKey) {
-    byKey = new Map();
-    byNode.set(node, byKey);
-  }
+  doc["_textChanges"] ??= new Map();
+  const byKey = mapIn(doc["_textChanges"], node);
   const splices = byKey.get(seq.key!);
   if (splices) splices.push(splice);
   else byKey.set(seq.key!, [splice]);

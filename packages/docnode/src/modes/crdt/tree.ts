@@ -39,10 +39,13 @@ import {
   isNew,
   itemsOf,
   lastIdOf,
+  mapIn,
   nameIn,
   nameOf,
+  nameOfNode,
   nodeAt,
   putKey,
+  readValues,
   keepKey,
   setText,
   stateOf,
@@ -80,12 +83,6 @@ import { replace, valueOf } from "./text.js";
 //   moves out of it or the box comes back.
 // - `DocNode` has pointers (`prev`, `next`, `first`...) that the app reads:
 //   `sync` makes them what the sequences say.
-
-/** The name of the item of `node`. */
-const nameOfNode = (node: DocNode): Name => ({
-  s: node["_session"],
-  c: node["_clock"],
-});
 
 /** A node and what is in it. */
 function listOf(range: {
@@ -125,7 +122,7 @@ function isVisible(doc: Doc, id: string) {
  */
 function itemBefore(doc: Doc, { tree }: Seq, next: DocNode | undefined) {
   const at = next && find(doc, next.id);
-  if (at && at.offset > 0)
+  if (at?.offset)
     return idAt(doc, { s: at.run.s, c: at.run.c + at.offset - 1 });
   const run = at ? runBefore(tree, at.run) : lastRun(tree);
   return run ? lastIdOf(doc, run) : 0;
@@ -315,12 +312,9 @@ function giveBack(doc: Doc, run: Run, { id, type }: DocNode) {
 /** Node `id`, of `run`, has the life `life`: with no values set after it. */
 function bear(doc: Doc, id: string, run: Run, life: number, stamp: Stamp) {
   const crdt = doc["_crdt"]!;
-  crdt.touch(id);
   revive(run, NODE, life);
-  crdt.keepIn(crdt.births, id, stamp);
-  crdt.keepIn(crdt.stamps, id, undefined);
+  setBirth(doc, id, stamp);
   crdt.revived.add(id);
-  crdt.batches.wake(id);
   // Sent even if no one sees it (its box can be deleted), unless the edit
   // made it.
   if (!isNew(doc, run)) crdt.isDirty = true;
@@ -365,7 +359,6 @@ export function deleteNodes(doc: Doc, startNode: DocNode, endNode: DocNode) {
   detachRange(startNode, endNode);
   const back: [string, string][] = [];
   const restores: DocOperation[] = [];
-  const diff = doc["_diff"];
   for (const node of nodes) {
     const { id, type } = node;
     if (node.first) {
@@ -373,10 +366,13 @@ export function deleteNodes(doc: Doc, startNode: DocNode, endNode: DocNode) {
       for (const run of keepMarks(seq, 0, seq.length)) taken.push(run);
     }
     drop(doc, id);
-    if (!isNew(doc, nameOfNode(node))) back.push([id, type]);
-    copyDeletedToDiff(node);
+    leaveDiff(node);
+    if (!isNew(doc, nameOfNode(node))) {
+      back.push([id, type]);
+      // For the undo.
+      keepValues(node);
+    }
     doc["_operations"][1].delete(id);
-    diff.updated.delete(id);
     const letters = new Map<
       string,
       { text: string; inserts: CrdtInsertLetters[] }
@@ -459,19 +455,14 @@ export function attachTexts(
   buried.delete(node);
 }
 
-/**
- * Takes a node that the transaction deletes out of the diff, and keeps its
- * values for the undo (see `copyDeletedToDiff` in `../ordered/`).
- */
-function copyDeletedToDiff(node: DocNode) {
-  const doc = node.doc;
-  const { id } = node;
-  const diff = doc["_diff"];
-  const isShownNow = diff.inserted.delete(id);
-  diff.moved.delete(id);
+/** The diff has `node`, which leaves the tree, as deleted, if it was in it. */
+function leaveDiff(node: DocNode) {
+  const { doc, id } = node;
+  const { inserted, moved, updated, deleted } = doc["_diff"];
+  moved.delete(id);
+  updated.delete(id);
   // Not one that was in a deleted box or deleted before.
-  if (!isShownNow) diff.deleted.set(id, node);
-  if (!isNew(doc, nameOfNode(node))) keepValues(node);
+  if (!inserted.delete(id)) deleted.set(id, node);
 }
 
 /** Keeps the values that `node`, which is deleted, had before the transaction. */
@@ -483,14 +474,20 @@ function keepValues(node: DocNode) {
   patch.set(id, { ...node["_stateJson"](false), ...patch.get(id) });
 }
 
-/** Node `id` is deleted: its values are dropped. */
-function drop(doc: Doc, id: string) {
+/** The life of node `id` starts, by `stamp`, or ends: its values are dropped. */
+function setBirth(doc: Doc, id: string, stamp?: Stamp) {
   const crdt = doc["_crdt"]!;
   crdt.touch(id);
-  crdt.keepIn(crdt.births, id, undefined);
+  crdt.keepIn(crdt.births, id, stamp);
   crdt.keepIn(crdt.stamps, id, undefined);
-  crdt.keepIn(crdt.ghosts, id, undefined);
   crdt.batches.wake(id);
+}
+
+/** Node `id` is deleted. */
+function drop(doc: Doc, id: string) {
+  const crdt = doc["_crdt"]!;
+  setBirth(doc, id);
+  crdt.keepIn(crdt.ghosts, id, undefined);
 }
 
 /** The ghost `node`, and the ones in it. */
@@ -650,11 +647,7 @@ export function restoreNodes(
     if (!find(doc, id)?.run.gone) continue;
     const node = doc["_insertedNode"](id, type);
     crdt.keepIn(crdt.ghosts, id, node);
-    const state = patch.get(id);
-    for (const key in state)
-      node["_values"]()[key] = freezeInDev(
-        parseStateKey(node, key, state[key]!),
-      );
+    readValues(node, patch.get(id));
     const values = node["_stateJson"](false);
     if (!isObjectEmpty(values)) doc["_operations"][1].set(id, values);
     const run = runOf(doc, id);
@@ -670,11 +663,11 @@ export function restoreNodes(
 export function deleteShown(doc: Doc, start: string, end: string | 0) {
   const { s, c } = nameIn(doc, start);
   const last = nameIn(doc, end || start).c;
-  const nodes: string[] = [];
-  for (const [run, from, to] of itemsOf(doc).within(s, c, last))
-    if (run.owner.key === undefined && !run.gone)
-      for (let at = from; at < to; at++) nodes.push(idAt(doc, { s, c: at }));
-  for (const id of nodes) doc.getNodeById(id)?.delete();
+  // All of them first: a delete joins the runs.
+  for (const [run, from, to] of [...itemsOf(doc).within(s, c, last)])
+    if (run.owner.key === undefined)
+      for (const id of idsOf(doc, { s, c: from, text: NODE.repeat(to - from) }))
+        doc.getNodeById(id)?.delete();
 }
 
 // ### State values
@@ -691,9 +684,7 @@ const isValue = (node: DocNode, key: string) =>
 /** Sets the stamp of the value of `key` of node `id`. */
 export function setStamp(doc: Doc, id: string, key: string, stamp: Stamp) {
   const { stamps, keepIn } = doc["_crdt"]!;
-  let keys = stamps.get(id);
-  if (!keys) stamps.set(id, (keys = new Map<string, Stamp>()));
-  keepIn(keys, key, stamp);
+  keepIn(mapIn(stamps, id), key, stamp);
 }
 
 /**
@@ -809,7 +800,7 @@ export function setLocalValues(
     if (!inserted.has(node.id)) updated.add(node.id);
     patchOf(doc["_inverseOperations"][1], node.id)[key] = current;
     patchOf(doc["_operations"][1], node.id)[key] = value;
-    node["_values"]()[key] = freezeInDev(parseStateKey(node, key, value));
+    readValues(node, { [key]: value });
   }
 }
 
@@ -981,7 +972,6 @@ function textBefore(node: DocNode, key: string, seq: Seq) {
 /** Takes `node` and what is in it out of the tree. */
 function hide(doc: Doc, node: DocNode) {
   const crdt = doc["_crdt"]!;
-  const diff = doc["_diff"];
   for (const each of subtreeOf(node)) {
     const { id } = each;
     const isGone = boxOf(doc, id) === undefined;
@@ -996,28 +986,27 @@ function hide(doc: Doc, node: DocNode) {
     const ghost = crdt.ghosts.get(id);
     if (!isGone && !ghost) crdt.keepIn(crdt.ghosts, id, each);
     // An abort put back the one that it was before.
-    if (ghost === each) partGhost(doc, each);
-    diff.moved.delete(id);
-    diff.updated.delete(id);
-    if (!diff.inserted.delete(id)) diff.deleted.set(id, each);
+    if (ghost === each) crdt.ghosts.set(id, copyIn(doc, each));
+    leaveDiff(each);
   }
 }
 
 /**
- * The ghost `node` is a copy from now on: the app can have the one that was in
- * the tree, and what it writes in it is not in the document.
+ * A copy of `node`, with its values, that is not in the tree of `doc`: the app
+ * can have the one that was in it, and what it writes in that is not in the
+ * document.
  */
-function partGhost(doc: Doc, node: DocNode) {
-  const ghost = doc["_insertedNode"](node.id, node.type);
-  Object.assign(ghost["_values"](), node["_values"]());
-  doc["_crdt"]!.ghosts.set(node.id, ghost);
+export function copyIn(doc: Doc, node: DocNode) {
+  const copy = doc["_insertedNode"](node.id, node.type);
+  Object.assign(copy["_values"](), node["_values"]());
+  return copy;
 }
 
 /** Parts the nodes that left the tree and wait as ghosts. */
 export function partGhosts(doc: Doc) {
   const { ghosts } = doc["_crdt"]!;
   for (const [id, node] of doc["_diff"].deleted)
-    if (ghosts.get(id) === node) partGhost(doc, node);
+    if (ghosts.get(id) === node) ghosts.set(id, copyIn(doc, node));
 }
 
 /**
@@ -1049,9 +1038,7 @@ export function rollback(doc: Doc) {
     // `recordValues`).
     const node = doc.getNodeById(id) ?? doc["_diff"].deleted.get(id);
     // Not a ghost that an undo deleted: its values did not change.
-    if (node)
-      for (const key in state)
-        node["_values"]()[key] = parseStateKey(node, key, state[key]!);
+    if (node) readValues(node, state);
   }
   crdt.abort();
   // The nodes that left the tree wait to come back in it (see `sync`), also if

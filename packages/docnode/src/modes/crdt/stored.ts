@@ -9,7 +9,6 @@ import {
   writeColumns,
 } from "../../columns.js";
 import { MAX_CLOCK } from "../../idGenerator.js";
-import { parseStateKey } from "../../operations.js";
 import { sizeOf, textOf } from "../../text/runs.js";
 import { invalidStored, nextIn } from "../../utils.js";
 import {
@@ -17,8 +16,10 @@ import {
   idAt,
   idsOf,
   isHidden,
+  mapIn,
   nameIn,
   nameOf,
+  readValues,
   stateOf,
 } from "./items.js";
 import {
@@ -439,9 +440,9 @@ export function seqReader(
       const real = name(5);
       const pin = name(7);
       const to = (flags & 8) > 0 ? refs?.[ref++] : refOf(run.owner);
-      const cut = (flags >> 4) & 3;
+      const cut = ([0, 1, 2] as const)[(flags >> 4) & 3];
       must(real ?? pin);
-      if (!isRef(to) || cut === 3) throw invalidLinks();
+      if (!isRef(to) || cut === undefined) throw invalidLinks();
       if (cut > 0) cuts.push(run);
       run.link = {
         slot: (flags & 64) > 0 ? real : name(9),
@@ -449,7 +450,7 @@ export function seqReader(
         pin,
         seq: Math.floor(flags / 128),
         low: (flags & 4) > 0,
-        cut: cut === 0 ? 0 : cut === 1 ? 1 : 2,
+        cut,
         to,
         length: links[2]![row]!,
       };
@@ -548,8 +549,7 @@ export function seqReader(
           for (const id of idsOf(doc, run)) {
             const [type, state] = must(ghosts?.[ghostAt++]);
             const ghost = doc["_insertedNode"](id, type);
-            for (const key in state)
-              ghost["_values"]()[key] = parseStateKey(ghost, key, state[key]!);
+            readValues(ghost, state);
             crdt.ghosts.set(id, ghost);
           }
     }
@@ -624,7 +624,7 @@ export function seqReader(
     // Mostly they say nothing that the tree does not: then only when they are
     // needed, as a load that is only read never needs them.
     const isPlain = !marks && Number.isNaN(rowRun) && Number.isNaN(lifeRun);
-    if (isPlain) crdt.later(readTree);
+    if (isPlain) crdt.later = readTree;
     else readTree();
     return !!column;
   };
@@ -740,9 +740,7 @@ export function readLinks(
         stamp.held = must(held[heldAt++]);
         index = -2 - index;
       }
-      let of = stamps.get(id);
-      if (!of) stamps.set(id, (of = new Map<string, Stamp>()));
-      of.set(must(keys[index]), stamp);
+      mapIn(stamps, id).set(must(keys[index]), stamp);
     }
   }
   const numbers = readColumn(covered, MAX_STORED_NODES);

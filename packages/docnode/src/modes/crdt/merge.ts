@@ -16,7 +16,7 @@ import {
   type Run,
 } from "./seq.js";
 import { invalidLinks, must } from "./stored.js";
-import { giveLife, setValues, sync } from "./tree.js";
+import { copyIn, giveLife, setValues, sync } from "./tree.js";
 
 // The state that a replica sends when it loads a document, merged into the
 // one here, whatever each has already: as Yjs applies an update that has a
@@ -97,10 +97,7 @@ function addItems(doc: Doc, run: Run, nodeOf: (id: string) => DocNode) {
     if (!isNode) addChange(origin.seq, [index, "", items]);
     else
       for (const id of idsOf(doc, { s, c: at, text: items })) {
-        const stored = nodeOf(id);
-        const node = doc["_insertedNode"](id, stored.type);
-        Object.assign(node["_values"](), stored["_values"]());
-        crdt.keepIn(crdt.ghosts, id, node);
+        crdt.keepIn(crdt.ghosts, id, copyIn(doc, nodeOf(id)));
         crdt.touch(id);
       }
     at = to;
