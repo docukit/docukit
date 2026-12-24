@@ -62,12 +62,12 @@ test("a node that was never inserted is not a target of a move", () => {
 });
 
 test("a node of another replica, with the same ids, is not a target", () => {
-  const doc = new Doc({ type: "root", extensions: [TextExtension] });
+  const doc = textDoc();
   const [a, b] = text(doc, "a", "b");
   doc.root.append(a!, b!);
   doc.forceCommit();
   const replica = Doc.fromJSON(
-    { type: "root", id: doc.root.id, extensions: [TextExtension] },
+    { ...textDocConfig, id: doc.root.id },
     doc.toJSON(),
   );
   const theirs = replica.getNodeById(b!.id)!;
