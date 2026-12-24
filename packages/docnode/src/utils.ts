@@ -168,7 +168,8 @@ export function withTransaction(
   }
 }
 
-const isList = (json: Json): json is readonly Json[] => Array.isArray(json);
+export const isList = (json: Json): json is readonly Json[] =>
+  Array.isArray(json);
 
 /**
  * Whether state values are frozen, as Yjs does in development

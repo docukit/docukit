@@ -1950,7 +1950,7 @@ function writeMask(
     const fallback = defaults[k];
     // Most values are primitives: compared without a call.
     if (json === fallback && !letters?.keeps?.(state[key])) continue;
-    if (typeof json === "object" && ops.isDefault(node.doc, json, fallback))
+    if (typeof fallback === "object" && ops.isDefault(node.doc, json, fallback))
       continue;
     if (ints && typeof json === "number" && (json | 0) === json) {
       values.push(0);

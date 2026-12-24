@@ -6,7 +6,7 @@ import {
   type StateDefinition,
   type UnsafeDefinition,
 } from "./types.js";
-import { equalJson, isObjectEmpty } from "./utils.js";
+import { isList, isObjectEmpty } from "./utils.js";
 import { decodeOperations, encodeOperations } from "./wire.js";
 import type { CrdtLetterRow, CrdtRow } from "./modes/crdt/types.js";
 
@@ -45,14 +45,45 @@ export function defaultJsonOf(definition: ResolvedNodeDefinition, key: string) {
 }
 
 /**
- * Whether `json` is the default `fallback`, which documents and operations
- * leave out. In `crdt()` also in the order of its keys: a replica that does not
+ * Whether `json` is written as the default `fallback`, which documents and
+ * operations leave out. As `JSON.stringify` writes it: a member that is
+ * `undefined` is left out, and in a list it is `null`, like a `NaN`. The others
+ * only have what is written, so they would leave out a value that its author
+ * stores. In `crdt()` also in the order of its keys: a replica that does not
  * get it, or loads it, has the default as its definition gives it.
+ *
+ * It ends at the first difference: a save does not write each value twice.
  */
-export const isDefault = (doc: Doc, json: Json, fallback: Json | undefined) =>
-  json === fallback ||
-  (equalJson(json, fallback) &&
-    (!doc["_crdt"] || JSON.stringify(json) === JSON.stringify(fallback)));
+export function isDefault(
+  doc: Doc,
+  json: Json | undefined,
+  fallback: Json | undefined,
+): boolean {
+  if (json === fallback) return true;
+  if (fallback === null)
+    return json === undefined || (typeof json === "number" && !isFinite(json));
+  const plain = toPlainJson(json);
+  if (typeof plain !== "object" || !plain || typeof fallback !== "object")
+    return plain === fallback;
+  if (isList(plain) || isList(fallback))
+    return (
+      isList(plain) &&
+      isList(fallback) &&
+      plain.length === fallback.length &&
+      fallback.every((item, i) => isDefault(doc, plain[i], item))
+    );
+  const keys = doc["_crdt"] && Object.keys(fallback);
+  let count = 0;
+  for (const key in plain) {
+    if (plain[key] === undefined) continue;
+    if (keys ? keys[count] !== key : !Object.hasOwn(fallback, key))
+      return false;
+    if (!isDefault(doc, plain[key], fallback[key])) return false;
+    count++;
+  }
+  for (const _ in fallback) count--;
+  return count === 0;
+}
 
 /**
  * The plain JSON of a state `value` of `key` on a node of `type`, through

@@ -2955,6 +2955,14 @@ describe("crdt(), a value that its type changes when it reads it", () => {
       size: defineState({
         fromJSON: (json) => (typeof json === "number" ? Math.min(json, 9) : 1),
       }),
+      names: defineState({
+        fromJSON: (json = []): Json =>
+          typeof json === "object" && json && !Array.isArray(json)
+            ? "first" in json
+              ? json
+              : ["nobody"]
+            : json,
+      }),
       even: defineState({
         fromJSON: (json = 0) => {
           if (typeof json === "number" && json % 2 === 0) return json;
@@ -2997,6 +3005,15 @@ describe("crdt(), a value that its type changes when it reads it", () => {
     });
     expect(JSON.stringify(mark.state.at.get())).toBe('{"x":1,"y":2}');
     expect(mark.state.size.get()).toBe(9);
+    expect(saved(docs[0]!)).toBe(saved(docs[1]!));
+  });
+
+  test("is the same if its type asks for a member that is undefined", () => {
+    const { mark, docs } = marked((mark, doc) => {
+      doc.root.append(mark);
+      mark.state.names.set({ first: undefined });
+    });
+    expect(mark.state.names.get()).toStrictEqual(["nobody"]);
     expect(saved(docs[0]!)).toBe(saved(docs[1]!));
   });
 

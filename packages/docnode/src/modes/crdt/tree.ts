@@ -11,6 +11,7 @@ import {
   patchOf,
   stateKeyToJson,
   stateValueToJson,
+  toPlainJson,
 } from "../../operations.js";
 import { valueAt } from "../../text/methods.js";
 import { startOf, textOf } from "../../text/runs.js";
@@ -18,6 +19,7 @@ import {
   attachRange,
   detachRange,
   freezeInDev,
+  isList,
   isObjectEmpty,
 } from "../../utils.js";
 import {
@@ -814,11 +816,22 @@ export function setLocalValues(
   }
 }
 
+/** Whether the others get `json` as it is: `JSON.stringify` changes nothing. */
+function isPlain(json: Json | undefined): boolean {
+  if (typeof json === "string") return true;
+  if (typeof json === "number") return isFinite(json);
+  if (typeof json !== "object" || !json) return json !== undefined;
+  if (toPlainJson(json) !== json) return false;
+  if (isList(json)) return json.every(isPlain);
+  for (const key in json) if (!isPlain(json[key])) return false;
+  return true;
+}
+
 /**
  * `next` as the others will read it, if its type changes what it reads (the
- * order of the keys, a number out of its range): else this replica would store
- * another value than them. One that cannot be written or read stays as it is:
- * what writes it throws.
+ * order of the keys, a number out of its range) or JSON does (a member that is
+ * `undefined`): else this replica would store another value than them. One that
+ * cannot be written or read stays as it is: what writes it throws.
  */
 function asRead(node: DocNode, key: string, next: unknown) {
   const definition = definitionOf(
@@ -828,9 +841,12 @@ function asRead(node: DocNode, key: string, next: unknown) {
   const jsonOf = (value: unknown) =>
     stateValueToJson(node.type, key, definition, value);
   try {
-    const json = jsonOf(next);
+    const given = jsonOf(next);
+    const json = isPlain(given)
+      ? given
+      : toPlainJson(JSON.parse(JSON.stringify(given)));
     const read = parseStateKey(node, key, json);
-    return sameJson(jsonOf(read), json) ? next : read;
+    return json === given && sameJson(jsonOf(read), json) ? next : read;
   } catch {
     return next;
   }
