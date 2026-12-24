@@ -7,7 +7,6 @@ import { sizeOf } from "../../text/runs.js";
 import { Run, Seq, record, tailOf, type Name } from "./seq.js";
 import { numberToBase64 } from "../../idGenerator.js";
 import { invalid } from "../../wire.js";
-import { equalJson } from "../../utils.js";
 
 // Where the sequences of a document are, and who has to know when one changes.
 //
@@ -254,13 +253,6 @@ export function checkNew(doc: Doc, id: string, name: Name) {
 /** Whether two JSON values are written the same, also the order of their keys. */
 export const sameJson = (a: Json | undefined, b: Json | undefined) =>
   a === b || (typeof a === "object" && JSON.stringify(a) === JSON.stringify(b));
-
-/**
- * `ModeEngine.isDefault`: also in the order of its keys. A replica that does
- * not get a value, or loads it, has the default as its definition gives it.
- */
-export const isDefault = (json: Json, fallback: Json | undefined) =>
-  json === fallback || (equalJson(json, fallback) && sameJson(json, fallback));
 
 export const notA = (id: string, isNode: boolean) =>
   invalid(`'${id}' is not a ${isNode ? "node" : "letter"}`);

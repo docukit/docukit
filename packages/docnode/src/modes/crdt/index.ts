@@ -35,13 +35,7 @@ import {
   parseStateKey,
   stateKeyToJson,
 } from "../../operations.js";
-import {
-  type Items,
-  isDefault,
-  putKey,
-  sameJson,
-  textKeysOf,
-} from "./items.js";
+import { type Items, putKey, sameJson, textKeysOf } from "./items.js";
 import { Mode, type Position } from "../mode.js";
 import { NodeIds, clockAt } from "../../idGenerator.js";
 import {
@@ -915,7 +909,9 @@ const engine = {
     doc["_operations"] = [[], new Map()];
   },
   set: setOwnValue,
-  isDefault,
+  // Also in the order of its keys. A replica that does not get a value, or loads
+  // it, has the default as its definition gives it.
+  isDefault: sameJson,
   mergeUndo,
   text: () => crdtTexts,
   init: (doc: Doc) => {

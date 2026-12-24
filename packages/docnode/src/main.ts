@@ -28,6 +28,7 @@ import {
   checkWritable,
   withTransaction,
   freezeInDev,
+  equalJson,
   ULID_REGEX,
   defineNode,
   ownId,
@@ -1938,6 +1939,16 @@ function writeValues(
   } while (k < type.keys.length);
 }
 
+/**
+ * Adds `value` to the integer column, and its place in `values`. Apart from
+ * `writeMask`, which is only as fast as it is small.
+ */
+function addInt(ints: Ints, values: Json[], value: number) {
+  values.push(0);
+  ints.list.push(value);
+  ints.bits |= value ^ (value >> 31);
+}
+
 /** The mask of the keys `from` up to `to` (see `writeValues`). */
 function writeMask(
   node: DocNode,
@@ -1963,15 +1974,19 @@ function writeMask(
       state[key],
     );
     const fallback = defaults[k];
-    // Most values are primitives: compared without a call.
-    if (json === fallback && !letters?.keeps?.(state[key])) continue;
-    if (typeof json === "object" && node.doc["_mode"].isDefault(json, fallback))
+    // Most values are primitives: compared without a call. The mode, which can
+    // be stricter, is asked only if they are equal: a call through it is slower.
+    if (
+      json === fallback
+        ? !letters?.keeps?.(state[key])
+        : typeof json === "object" &&
+          equalJson(json, fallback) &&
+          node.doc["_mode"].isDefault(json, fallback)
+    )
       continue;
-    if (ints && typeof json === "number" && (json | 0) === json) {
-      values.push(0);
-      ints.list.push(json);
-      ints.bits |= json ^ (json >> 31);
-    } else values.push(json);
+    if (ints && typeof json === "number" && (json | 0) === json)
+      addInt(ints, values, json);
+    else values.push(json);
     mask += bit;
     // A text that is not empty: the ids of its letters.
     if (letters && type.texts?.[k]) letters.write(node, key);
