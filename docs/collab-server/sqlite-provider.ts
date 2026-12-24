@@ -95,7 +95,7 @@ export function sqliteProvider({
     ): Promise<T> {
       const runTransaction = async () => {
         const ctx: ServerProviderContext<JsonDoc, Operations> = {
-          deleteDoc: () => Promise.resolve(false),
+          deleteSerializedDoc: () => Promise.resolve(false),
           // eslint-disable-next-line @typescript-eslint/require-await -- sync SQLite implementation of async provider interface
           getSerializedDoc: async ({ docId }) => {
             const doc = db
@@ -128,6 +128,12 @@ export function sqliteProvider({
 
           // eslint-disable-next-line @typescript-eslint/require-await -- sync SQLite implementation of async provider interface
           deleteOperations: async ({ docId, count }) => {
+            if (count === "all") {
+              db.delete(schema.operations)
+                .where(eq(schema.operations.docId, docId))
+                .run();
+              return;
+            }
             db.run(sql`
               delete from ${schema.operations}
               where ${schema.operations.docId} = ${docId}

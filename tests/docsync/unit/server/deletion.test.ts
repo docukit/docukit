@@ -11,16 +11,20 @@ const removal = { docId, userId: "owner" };
 const deleted = { data: { docId, deleted: true } };
 
 test("denial preserves the snapshot and log, deletion is terminal even on an authorized socket", async () => {
-  const { provider } = createHoldableProvider();
+  const afterDeleteOperations = vi.fn();
+  const { provider } = createHoldableProvider(afterDeleteOperations);
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
     const serializedDoc = await T.seedDocument(docId, 1);
+    const before = await T.storedState(docId);
     expect(await T.server.deleteDoc({ ...removal, userId: "other" })).toBe(
       "denied",
     );
-    expect((await T.storedState(docId)).batches).toHaveLength(1);
+    expect(await T.storedState(docId)).toStrictEqual(before);
+    expect(afterDeleteOperations).not.toHaveBeenCalled();
     expect(await T.server.deleteDoc(removal)).toBe("deleted");
     expect(await T.server.deleteDoc(removal)).toBe("deleted");
+    expect(afterDeleteOperations).toHaveBeenCalledWith("all");
     for (const request of [
       { clock: 1 },
       { serializedDoc },
@@ -32,6 +36,29 @@ test("denial preserves the snapshot and log, deletion is terminal even on an aut
       snapshot: { deleted: true },
       batches: [],
     });
+  });
+});
+
+test("a failed log deletion rolls back the snapshot and keeps subscribers connected", async () => {
+  const afterDeleteOperations = vi.fn();
+  const { provider } = createHoldableProvider(afterDeleteOperations);
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    await T.seedDocument(docId, 2);
+    const before = await T.storedState(docId);
+    const unsubscribed = vi.fn();
+    T.server.onDocUnsubscribe(unsubscribed);
+    afterDeleteOperations.mockImplementationOnce(() => {
+      throw new Error("Could not clear edits");
+    });
+
+    await expect(T.server.deleteDoc(removal)).rejects.toThrow(
+      "Could not clear edits",
+    );
+    expect(await T.storedState(docId)).toStrictEqual(before);
+    expect(unsubscribed).not.toHaveBeenCalled();
+    expect(await T.server.deleteDoc(removal)).toBe("deleted");
+    expect(unsubscribed).toHaveBeenCalledOnce();
   });
 });
 
@@ -123,6 +150,21 @@ test("deletion serializes with compaction", async () => {
   });
 });
 
+test("a numeric count removes whole batches, even when a batch contains multiple edits", async () => {
+  const { provider } = createHoldableProvider();
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    const first = [createTestOperation(), createTestOperation()];
+    const last = [createTestOperation()];
+    await T.sync({ docId, operations: first });
+    await T.sync({ docId, operations: last, clock: 1 });
+    await provider.transaction({ docId, mode: "readwrite" }, async (ctx) => {
+      await ctx.deleteOperations({ docId, count: 1 });
+    });
+    expect((await T.storedState(docId)).batches).toStrictEqual([last]);
+  });
+});
+
 test("aborting deletion restores a log even when there was no snapshot", async () => {
   const { provider } = createHoldableProvider();
   await testWrapper({ auth, provider }, async (T) => {
@@ -133,17 +175,24 @@ test("aborting deletion restores a log even when there was no snapshot", async (
     expect(before.batches).toHaveLength(1);
     await expect(
       provider.transaction({ docId, mode: "readwrite" }, async (ctx) => {
-        expect(await ctx.deleteDoc({ ...removal, source: "server" })).toBe(
-          true,
-        );
+        expect(await ctx.deleteSerializedDoc(removal)).toBe(true);
         expect(await ctx.getSerializedDoc({ docId })).toStrictEqual({
           deleted: true,
         });
+        expect(await ctx.getOperations({ docId, clock: 0 })).toStrictEqual(
+          before.batches,
+        );
+        await ctx.deleteOperations({ docId, count: "all" });
         expect(await ctx.getOperations({ docId, clock: 0 })).toStrictEqual([]);
         throw new Error("abort");
       }),
     ).rejects.toThrow("abort");
     expect(await T.storedState(docId)).toStrictEqual(before);
+    expect(await T.server.deleteDoc(removal)).toBe("deleted");
+    expect(await T.storedState(docId)).toStrictEqual({
+      snapshot: { deleted: true },
+      batches: [],
+    });
   });
 });
 

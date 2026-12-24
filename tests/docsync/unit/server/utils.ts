@@ -129,7 +129,9 @@ const createServer = (port: number, provider: TestServerProvider) => {
  * they read the log. This forces interleavings a socket cannot produce on
  * demand, without replacing any storage behaviour.
  */
-export const createHoldableProvider = () => {
+export const createHoldableProvider = (
+  afterDeleteOperations?: (count: number | "all") => void,
+) => {
   const inner: TestServerProvider = inMemoryServerProvider();
   const holds = new Map<number, number>();
   const pendingChecks = new Set<() => void>();
@@ -156,10 +158,14 @@ export const createHoldableProvider = () => {
       return inner.transaction(options, (ctx) =>
         callback({
           ...ctx,
-          deleteDoc: (request) =>
-            request.userId === "owner" && request.source === "server"
-              ? ctx.deleteDoc(request)
+          deleteSerializedDoc: (request) =>
+            request.userId === "owner"
+              ? ctx.deleteSerializedDoc(request)
               : Promise.resolve(false),
+          async deleteOperations(args) {
+            await ctx.deleteOperations(args);
+            afterDeleteOperations?.(args.count);
+          },
           getOperations: async (args) => {
             const batches = await ctx.getOperations(args);
             if (until !== undefined) await requestedAtLeast(until);

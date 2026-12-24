@@ -32,13 +32,12 @@ type ServerProviderContext<S, O> = {
     | { deleted: true }
     | undefined
   >;
-  deleteDoc(arg: {
-    docId: string;
-    source: "server";
-    userId: string;
-  }): Promise<boolean>;
+  deleteSerializedDoc(arg: { docId: string; userId: string }): Promise<boolean>;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
-  deleteOperations(arg: { docId: string; count: number }): Promise<void>;
+  deleteOperations(arg: {
+    docId: string;
+    count: number | "all";
+  }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
   saveSerializedDoc(arg: {
     docId: string;
@@ -201,13 +200,12 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
         };
 
         return callback({
-          deleteDoc: async (request) => {
+          deleteSerializedDoc: async (request) => {
             if (mode !== "readwrite" || request.docId !== docId) return false;
             const row = await metadata();
             if (!row || row.userId !== request.userId) return false;
             if (row.deleted) return true; // The first reply may have been lost.
 
-            await tx.delete(edits).where(itsEdits);
             await tx
               .update(documents)
               .set({ doc: null, deleted: true })
@@ -247,6 +245,10 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
           },
 
           deleteOperations: async ({ count }) => {
+            if (count === "all") {
+              await tx.delete(edits).where(itsEdits);
+              return;
+            }
             const oldest = tx
               .select({ clock: edits.clock })
               .from(edits)
@@ -322,20 +324,20 @@ An isolation level is not enough on its own, because a write can take a lower cl
   <dd>Append a new batch and return its assigned clock, which must be greater than both the snapshot clock and the latest operation clock. If `operations` is empty, return `max(snapshotClock, latestOperationClock)`, or `0` if the doc has neither. Squashing trims the log, so the snapshot clock must count or clients would be sent a clock that went backwards.</dd>
 
   <dt>`deleteOperations({ docId, count })`</dt>
-  <dd>Delete the oldest `count` operation batches for the doc. Used during squashing.</dd>
+  <dd>For a number, remove that many of the oldest batches. For `"all"`, remove every batch for this document.</dd>
 
   <dt>`saveSerializedDoc({ docId, serializedDoc, clock })`</dt>
   <dd>Save a copy of the document at this clock. This leaves the operation log alone.</dd>
 
-  <dt>`deleteDoc(request)`</dt>
-  <dd>Delete the whole document, including its saved copy and all edits.</dd>
+  <dt>`deleteSerializedDoc({ docId, userId })`</dt>
+  <dd>Check permission. If denied, return `false` and leave everything unchanged. If allowed, replace the saved copy with a deletion marker and return `true`. Record the marker even if the document only has edits so far.</dd>
 </dl>
 
 ### Permanent deletion
 
-The example checks ownership inside the transaction, even for a [server job](./server#deletedoc). It removes the copy and edits together. It keeps the ID and owner so a retry from the same user succeeds if the first reply got lost.
+When you call [`server.deleteDoc`](./server#deletedoc), DocSync calls `deleteSerializedDoc` first. If it returns `true`, DocSync checks the marker and calls `deleteOperations({ docId, count: "all" })` in the same transaction. If either step fails, roll back both changes.
 
-Every server provider needs `deleteDoc`. To turn deletion off, use `deleteDoc: () => Promise.resolve(false)`.
+The example keeps the ID and owner so an authorized retry succeeds if the first reply got lost. To disable deletion, implement `deleteSerializedDoc: () => Promise.resolve(false)`.
 
 ### In-memory provider
 

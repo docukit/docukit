@@ -158,13 +158,14 @@ export type ServerProviderContext<S extends object, O extends object> = {
     | undefined
   >;
   /**
-   * Check permission in this transaction. Return false without changing anything
-   * to deny deletion. Otherwise remove the snapshot and edits, mark the ID as
-   * deleted and return true. An allowed retry should also return true.
+   * Check permission here. Return false to leave everything unchanged.
+   * If allowed, replace the snapshot with a deletion marker, even if only
+   * edits exist. Return true on an allowed retry too. DocSync clears the edits.
    */
-  deleteDoc(arg: { docId: string; source: "server"; userId: string }): Promise<boolean>;
+  deleteSerializedDoc(arg: { docId: string; userId: string }): Promise<boolean>;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
-  deleteOperations(arg: { docId: string; count: number }): Promise<void>;
+  /** Remove the oldest batches after compaction, or all batches on deletion. */
+  deleteOperations(arg: { docId: string; count: number | "all" }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
   saveSerializedDoc(arg: SerializedDocPayload<S>): Promise<void>;
 };

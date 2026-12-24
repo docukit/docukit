@@ -13,7 +13,7 @@ export function inMemoryServerProvider<
     string,
     { serializedDoc: S; clock: number } | { deleted: true }
   >();
-  const operationsMap = new Map<string, { operations: O; clock: number }[]>();
+  const operationsMap = new Map<string, { operations: O[]; clock: number }[]>();
   const clockCounterByDocId = new Map<string, number>();
   const queueByDocId = new Map<string, Promise<void>>();
 
@@ -34,7 +34,13 @@ export function inMemoryServerProvider<
       { mode, docId }: { mode: "readonly" | "readwrite"; docId: string },
       callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,
     ): Promise<T> {
+      // Publish the marker and any log removal only if the callback succeeds.
       let deleting = false;
+      let remainingBatches: { operations: O[]; clock: number }[] | undefined;
+      function batchesFor(id: string) {
+        if (id !== docId) throw new Error("Unexpected document ID");
+        return remainingBatches ?? operationsMap.get(id) ?? [];
+      }
       function snapshotForWrite(id: string) {
         const snapshot = docs.get(id);
         if (deleting || (snapshot && "deleted" in snapshot))
@@ -43,7 +49,7 @@ export function inMemoryServerProvider<
       }
 
       const ctx: ServerProviderContext<S, O> = {
-        deleteDoc(request) {
+        deleteSerializedDoc(request) {
           if (mode !== "readwrite" || request.docId !== docId)
             return Promise.resolve(false);
           deleting = true;
@@ -56,40 +62,30 @@ export function inMemoryServerProvider<
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         getOperations: async ({ docId: id, clock }) => {
-          if (deleting && id === docId) return [];
-          const allOps = operationsMap.get(id) ?? [];
-          const serverOps = allOps
+          return batchesFor(id)
             .filter((op) => op.clock > clock)
-            .map((op) => [op.operations]);
-          return serverOps;
+            .map((op) => op.operations);
         },
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
-        deleteOperations: async ({ docId, count }) => {
-          const allOps = operationsMap.get(docId) ?? [];
-          allOps.splice(0, count);
-          if (allOps.length === 0) {
-            operationsMap.delete(docId);
-          } else {
-            operationsMap.set(docId, allOps);
-          }
+        deleteOperations: async ({ docId: id, count }) => {
+          if (mode !== "readwrite" || id !== docId)
+            throw new Error("Invalid operation deletion");
+          remainingBatches = count === "all" ? [] : batchesFor(id).slice(count);
         },
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         saveOperations: async ({ docId, operations }) => {
           const snapshotClock = snapshotForWrite(docId)?.clock ?? 0;
+          const batches = batchesFor(docId);
           if (operations.length === 0) {
-            const allOps = operationsMap.get(docId) ?? [];
             // A trimmed log must not rewind the clock of the document.
-            return Math.max(snapshotClock, ...allOps.map((op) => op.clock));
+            return Math.max(snapshotClock, batches.at(-1)?.clock ?? 0);
           }
 
           const newClock = nextClock(docId, snapshotClock);
-          const docOps = operationsMap.get(docId) ?? [];
-          for (const op of operations) {
-            docOps.push({ operations: op, clock: newClock });
-          }
-          operationsMap.set(docId, docOps);
+          batches.push({ operations, clock: newClock });
+          if (!remainingBatches) operationsMap.set(docId, batches);
           return newClock;
         },
 
@@ -107,9 +103,11 @@ export function inMemoryServerProvider<
         const value = await callback(ctx);
         if (deleting) {
           docs.set(docId, { deleted: true });
-          operationsMap.delete(docId);
           clockCounterByDocId.delete(docId);
         }
+        if (remainingBatches?.length)
+          operationsMap.set(docId, remainingBatches);
+        else if (remainingBatches) operationsMap.delete(docId);
         return value;
       });
       const settled = result.then(
