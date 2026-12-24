@@ -157,6 +157,16 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
   }
 
   /**
+   * The document's own object of this node: when an undo puts a deleted node
+   * back, the document has a new object with its id. This one if it has none.
+   */
+  private _current(): DocNode {
+    const id = this._id;
+    const own = id === undefined ? undefined : this[DOC]["_nodeMap"].get(id);
+    return own ?? this;
+  }
+
+  /**
    * The node's state to write to. Its first value gives it an object of the
    * class of its type (`stateClass`): V8 then fits that object to the keys
    * its type uses (slack tracking), where an object literal always reserves
@@ -360,6 +370,12 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
         withTransaction(doc, () => {
           if (this === this.doc.root)
             throw new Error("Root node cannot be deleted");
+          const first = doc["_live"](this);
+          const last = doc["_live"](laterSibling);
+          if (first !== this || last !== laterSibling) {
+            first.to(last).delete();
+            return;
+          }
           ops.onDeleteRange(this.doc, this, laterSibling);
           this.to(laterSibling).forEach((node) => {
             node.descendants({ includeSelf: true }).forEach((node) => {
@@ -373,6 +389,12 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
       replace: (...nodes: DocNode[]) => {
         // TODO: Possible micro-optimization: make delete depend on
         // replace to avoid changing siblings' prev and next twice
+        const first = doc["_live"](this);
+        const last = doc["_live"](laterSibling);
+        if (first !== this || last !== laterSibling) {
+          first.to(last).replace(...nodes);
+          return;
+        }
         this.to(laterSibling).delete();
         if (this.prev) this.prev.insertAfter(...nodes);
         else if (laterSibling.next) laterSibling.next.insertBefore(...nodes);
@@ -388,6 +410,13 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
       ) =>
         withTransaction(doc, () => {
           // PART 1: Validations
+          const first = doc["_live"](this);
+          const last = doc["_live"](laterSibling);
+          const to = doc["_live"](target);
+          if (first !== this || last !== laterSibling || to !== target) {
+            first.to(last).move(to, position);
+            return;
+          }
           if (
             (position === "before" && target.prev === laterSibling) ||
             (position === "after" && target.next === this) ||
@@ -945,6 +974,18 @@ export class Doc {
     return node;
   }
 
+  /**
+   * The document's own object of `node` (see `_current`). Throws if it is not
+   * in the document: a deleted node still names the parent and siblings it
+   * had, and a change next to them would break the tree.
+   */
+  private _live(node: DocNode) {
+    const id = node["_id"];
+    const live = id === undefined ? undefined : this._nodeMap.get(id);
+    if (!live) throw new Error("This node is not in the document");
+    return live;
+  }
+
   /** Internal utility used for all the high level insert methods. */
   private _insertRange(
     target: DocNode,
@@ -978,6 +1019,14 @@ export class Doc {
         )
           detachRange(node, node);
       }
+      // Next to a node of the document, or in one: its own object. Nodes
+      // that are not in it (new or deleted) can still be filled.
+      const isBeside = position === "before" || position === "after";
+      if (
+        target["_isAttached"]() ||
+        (isBeside && target.parent?.["_isAttached"]())
+      )
+        target = this._live(target);
       switch (position) {
         case "append": {
           const attached = target["_isAttached"]();
@@ -2184,14 +2233,15 @@ function additionalStateOf(
     // (the `null` of a definition whose default is not `null`) is not.
     set: (name, value) =>
       withTransaction(node.doc, () => {
-        const state = node["_values"]();
+        const current = node["_current"]();
+        const state = current["_values"]();
         if (
           checked(name) in state
             ? state[name] === value
             : value === defaultValue
         )
           return;
-        writeState(node, state, name, value);
+        writeState(current, state, name, value);
       }),
     keys: () => {
       const keys: string[] = [];
@@ -2254,7 +2304,9 @@ function defaultMethods(key: string, defaultValue: unknown) {
      */
     set: (valueOrUpdaterFn) =>
       withTransaction(node.doc, () => {
-        const state = node["_values"]();
+        // After an undo, the node the document has (see `_current`).
+        const current = node["_current"]();
+        const state = current["_values"]();
         state[key] ??= defaultValue;
         if (state[key] === valueOrUpdaterFn) return;
 
@@ -2262,7 +2314,7 @@ function defaultMethods(key: string, defaultValue: unknown) {
           typeof valueOrUpdaterFn === "function"
             ? (valueOrUpdaterFn as (prev: unknown) => unknown)(state[key])
             : valueOrUpdaterFn;
-        writeState(node, state, key, value);
+        writeState(current, state, key, value);
 
         // TODO: Subdocs. This is not implemented yet
         // if (valueOrUpdaterFn instanceof Doc) {
