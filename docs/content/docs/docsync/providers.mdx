@@ -234,7 +234,7 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
 
           saveOperations: async ({ operations }) => {
             const row = await metadata();
-            if (!row || row.deleted) throw new Error("Document unavailable");
+            if (!row) throw new Error("Document unavailable");
             const current = await latestClock(row.clock);
             if (!operations.length) return current;
             const clock = current + 1;
@@ -264,7 +264,7 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
             const saved = await tx
               .update(documents)
               .set({ doc: JSON.stringify(serializedDoc), clock })
-              .where(and(thisDoc, eq(documents.deleted, false)))
+              .where(thisDoc)
               .returning({ docId: documents.docId });
             if (!saved.length) throw new Error("Document unavailable");
           },
@@ -335,6 +335,8 @@ An isolation level is not enough on its own, because a write can take a lower cl
 
 ### Permanent deletion
 
+DocSync checks for a deletion marker before saving a copy or edits. The check and the write run in the same transaction, so another writer can't delete the document in between. If you write directly to a provider, you need to check the marker yourself.
+
 When you call [`server.deleteDoc`](./server#deletedoc), DocSync calls `deleteSerializedDoc` first. If it returns `true`, DocSync checks the marker and calls `deleteOperations({ docId, count: "all" })` in the same transaction. If either step fails, roll back both changes.
 
 The example keeps the ID and owner so an authorized retry succeeds if the first reply got lost. To disable deletion, implement `deleteSerializedDoc: () => Promise.resolve(false)`.
@@ -387,7 +389,7 @@ type ClientProviderContext<S, O> = {
 
 When the server confirms a batch of edits, the client removes it by ID. This keeps edits from other tabs safe.
 
-To support deletion, add `ctx.deletion` to your client provider. Use `get(docId)` to check for a deletion and `save(record)` to record it. Keep each account's data separate. When saving `"deleted"`, remove the snapshot and all local edits in the same transaction.
+To support deletion, add `ctx.deletion` to your client provider. DocSync calls `get(docId)` before writing a copy or edits. Keep that check and the write in one transaction, even across tabs and workers. When DocSync calls `save(record)`, store the marker and remove the snapshot and all local edits together. Keep each account's data separate.
 
 In the client config, `provider` is a **factory** that receives an `Identity` and returns the provider instance:
 

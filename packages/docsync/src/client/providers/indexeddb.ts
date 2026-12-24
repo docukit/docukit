@@ -29,10 +29,10 @@ export function indexedDBProvider<S extends object, O extends object>(
       const docs = db.createObjectStore("docs", { keyPath: "docId" });
       docs.createIndex("clock_idx", "clock");
       docs.createIndex("deletion_idx", ["docId", "status"]);
-      const operations = db.createObjectStore("operations", {
+      const operationsStore = db.createObjectStore("operations", {
         autoIncrement: true,
       });
-      operations.createIndex("docId_idx", "docId");
+      operationsStore.createIndex("docId_idx", "docId");
     },
   });
 
@@ -42,33 +42,18 @@ export function indexedDBProvider<S extends object, O extends object>(
 
       // Cast as readwrite to support all context operations in compile time
       const tx = db.transaction(["docs", "operations"], mode as "readwrite");
-      const docs = tx.objectStore("docs");
-      const operations = tx.objectStore("operations");
-      const deletions = docs.index("deletion_idx");
-      // Reuse the client's check only within this transaction. A deletion
-      // scheduled while getKey is pending takes precedence over its result.
-      const deleted = new Map<string, boolean>();
-      const checkDeletion = async (docId: string) => {
-        if (deleted.has(docId)) return;
-        const key = await deletions.getKey([docId, "deleted"]);
-        if (!deleted.has(docId)) deleted.set(docId, key !== undefined);
-      };
-      const getSerializedDoc = async ({ docId }: { docId: string }) => {
-        const row = await docs.get(docId);
-        if (!row || !("serializedDoc" in row)) return;
-        return { docId, clock: row.clock, serializedDoc: row.serializedDoc };
-      };
 
       try {
         const result = await callback({
           deletion: {
             async get(docId) {
-              await checkDeletion(docId);
-              if (deleted.get(docId)) return { docId, status: "deleted" };
+              const index = tx.objectStore("docs").index("deletion_idx");
+              const key = await index.getKey([docId, "deleted"]);
+              if (key !== undefined) return { docId, status: "deleted" };
             },
             async save({ docId }) {
-              deleted.set(docId, true);
-              await docs.put({ docId, status: "deleted" });
+              await tx.objectStore("docs").put({ docId, status: "deleted" });
+              const operations = tx.objectStore("operations");
               const ids = await operations.index("docId_idx").getAllKeys(docId);
               await Promise.all(ids.map((id) => operations.delete(id)));
             },
@@ -76,7 +61,10 @@ export function indexedDBProvider<S extends object, O extends object>(
           async listClocks(arg) {
             const wanted = arg?.docIds && new Set(arg.docIds);
             const clocks: Array<{ docId: string; clock: number }> = [];
-            let cursor = await docs.index("clock_idx").openKeyCursor();
+            let cursor = await tx
+              .objectStore("docs")
+              .index("clock_idx")
+              .openKeyCursor();
             while (cursor) {
               if (!wanted || wanted.has(cursor.primaryKey))
                 clocks.push({ docId: cursor.primaryKey, clock: cursor.key });
@@ -85,18 +73,22 @@ export function indexedDBProvider<S extends object, O extends object>(
             return clocks;
           },
 
-          getSerializedDoc,
+          async getSerializedDoc({ docId }) {
+            const row = await tx.objectStore("docs").get(docId);
+            if (row && "serializedDoc" in row) return row;
+          },
+
           async saveSerializedDoc(payload) {
-            await checkDeletion(payload.docId);
-            if (deleted.get(payload.docId)) return;
-            await docs.put(payload);
+            const store = tx.objectStore("docs");
+            await store.put(payload);
           },
 
           async getOperations({ docId }) {
             // TODO: maybe the binding should join these batches here, to send
             // less. For DocNode, see `mergeOperations` in its `operations.ts`:
             // `crdt()` needs a new format for it first.
-            const index = operations.index("docId_idx");
+            const store = tx.objectStore("operations");
+            const index = store.index("docId_idx");
             // A cursor reads each batch together with the key the store gave
             // it, so the id always belongs to the operations next to it.
             const batches = [];
@@ -111,14 +103,14 @@ export function indexedDBProvider<S extends object, O extends object>(
             return batches;
           },
 
-          async saveOperations({ docId, operations: batch }) {
-            await checkDeletion(docId);
-            if (deleted.get(docId)) return;
-            await operations.add({ operations: batch, docId });
+          async saveOperations({ docId, operations }) {
+            const store = tx.objectStore("operations");
+            await store.add({ operations, docId });
           },
 
           async deleteOperations({ ids }) {
-            await Promise.all(ids.map((id) => operations.delete(id)));
+            const store = tx.objectStore("operations");
+            await Promise.all(ids.map((id) => store.delete(id)));
           },
         });
         await tx.done;

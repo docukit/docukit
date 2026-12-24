@@ -41,12 +41,6 @@ export function inMemoryServerProvider<
         if (id !== docId) throw new Error("Unexpected document ID");
         return remainingBatches ?? operationsMap.get(id) ?? [];
       }
-      function snapshotForWrite(id: string) {
-        const snapshot = docs.get(id);
-        if (deleting || (snapshot && "deleted" in snapshot))
-          throw new Error("Document deleted");
-        return snapshot;
-      }
 
       const ctx: ServerProviderContext<S, O> = {
         deleteSerializedDoc(request) {
@@ -76,7 +70,9 @@ export function inMemoryServerProvider<
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         saveOperations: async ({ docId, operations }) => {
-          const snapshotClock = snapshotForWrite(docId)?.clock ?? 0;
+          const snapshot = docs.get(docId);
+          const snapshotClock =
+            snapshot && "clock" in snapshot ? snapshot.clock : 0;
           const batches = batchesFor(docId);
           if (operations.length === 0) {
             // A trimmed log must not rewind the clock of the document.
@@ -91,7 +87,6 @@ export function inMemoryServerProvider<
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         saveSerializedDoc: async ({ docId, serializedDoc, clock }) => {
-          snapshotForWrite(docId);
           docs.set(docId, { serializedDoc, clock });
         },
       };

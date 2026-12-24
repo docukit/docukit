@@ -255,6 +255,7 @@ test("a tab that missed the deletion cannot persist a late edit", async () => {
       otherTab.client.getDocObserver({ id: docId, type: "test" }).getSnapshot(),
     ).toStrictEqual(deleted(docId));
     await otherTab.assertIDBDoc();
+    expect(await hasStoredDeletion(otherTab, docId)).toBe(true);
   });
 });
 
@@ -309,6 +310,7 @@ test("a sync response discovers a marker persisted by another tab without a broa
           .getSnapshot(),
       ).toStrictEqual(deleted(docId));
       await reference.assertIDBDoc();
+      expect(await hasStoredDeletion(reference, docId)).toBe(true);
     } finally {
       held.restore();
     }

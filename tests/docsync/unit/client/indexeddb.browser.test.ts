@@ -166,13 +166,12 @@ test("confirmed deletion leaves only the ID and status in docs", async () => {
     await ctx.deletion!.save({ docId, status: "deleted" });
     expect(await ctx.listClocks!()).toStrictEqual([]);
   });
-  await provider.transaction("readwrite", async (ctx) => {
-    await ctx.saveSerializedDoc({
+  await provider.transaction("readonly", async (ctx) => {
+    expect(await ctx.deletion?.get(docId)).toStrictEqual({
       docId,
-      clock: 2,
-      serializedDoc: { text: "late" },
+      status: "deleted",
     });
-    await ctx.saveOperations({ docId, operations: [{ insert: "late" }] });
+    expect(await ctx.getSerializedDoc({ docId })).toBeUndefined();
   });
   const db = await openTestDatabase(`docsync:v5:${userId}`);
   expect(db.version).toBe(1);

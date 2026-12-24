@@ -183,7 +183,8 @@ export type ClientProviderContext<S extends object, O extends object> = {
 
 /**
  * Storage provider for the client.
- * All operations must be performed within a transaction.
+ * Serialize readwrite transactions for the same document across tabs and
+ * workers. DocSync checks for deletion and writes in the same transaction.
  */
 export type ClientProvider<S extends object, O extends object> = {
   transaction<T>(

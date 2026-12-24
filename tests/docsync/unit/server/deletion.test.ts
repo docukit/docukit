@@ -118,20 +118,26 @@ test("throwing subscription observers cannot change committed results or hide th
   });
 });
 
-test("direct writes cannot replace a committed tombstone", async () => {
-  const { provider } = createHoldableProvider();
+test("compaction skips a document deleted after sync read its operations", async () => {
+  const afterDeleteOperations = vi.fn();
+  const { provider } = createHoldableProvider(afterDeleteOperations);
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
-    const serializedDoc = await T.seedDocument(docId, 0);
-    await T.server.deleteDoc(removal);
-    await provider.transaction({ docId, mode: "readwrite" }, async (ctx) => {
-      await expect(
-        ctx.saveSerializedDoc({ docId, serializedDoc, clock: 1 }),
-      ).rejects.toThrow("Document deleted");
-      await expect(
-        ctx.saveOperations({ docId, operations: [createTestOperation()] }),
-      ).rejects.toThrow("Document deleted");
+    const serializedDoc = await T.seedDocument(docId, 100);
+    // The server emits the sync result before queuing compaction.
+    const deletion = new Promise((resolve) => {
+      T.server.onSyncRequest(() => resolve(T.server.deleteDoc(removal)));
     });
+    await T.sync({ docId, serializedDoc });
+    expect(await deletion).toBe("deleted");
+    // Wait behind the queued compaction before inspecting the stored state.
+    await provider.transaction({ docId, mode: "readwrite" }, async (ctx) => {
+      expect(await ctx.getSerializedDoc({ docId })).toStrictEqual({
+        deleted: true,
+      });
+      expect(await ctx.getOperations({ docId, clock: 0 })).toStrictEqual([]);
+    });
+    expect(afterDeleteOperations.mock.calls).toStrictEqual([["all"]]);
   });
 });
 
