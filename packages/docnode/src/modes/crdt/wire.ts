@@ -398,8 +398,11 @@ function readRow(
 ): CrdtOperation {
   const bad = () => invalid(`its row ${index} is not an operation`);
   /** A node or a letter that a row names, of a session. */
-  const own = (id: string | 0 | undefined) => {
-    if (!id || clockOf(id) < 0) throw bad();
+  const own = (id: string | 0 = "") => {
+    if (id === 0 || clockOf(id) < 0)
+      throw invalid(
+        `its row ${index} names '${id === 0 ? "" : id}', not a session.clock`,
+      );
     return id;
   };
   /** The whole number `value`, `min` at least. */

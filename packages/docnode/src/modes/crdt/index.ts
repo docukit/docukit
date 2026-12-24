@@ -126,7 +126,9 @@ function attempt<T>(errors: unknown[], act: (value: T) => void, value: T) {
 }
 
 const notInNormalize = () =>
-  new Error("In crdt(), a normalize listener cannot commit nor apply.");
+  new Error(
+    "In crdt(), a normalize listener cannot commit, nor apply operations.",
+  );
 
 const needsClocks = () =>
   new Error("In crdt(), node ids must be of the form session.clock.");
@@ -135,7 +137,7 @@ const needsClocks = () =>
 function raise(errors: unknown[]) {
   // Its message has none of them: what is thrown can have no text.
   if (errors.length > 1)
-    throw new AggregateError(errors, "Several listeners threw");
+    throw new AggregateError(errors, "Several listeners threw: see `errors`.");
   if (errors.length > 0) throw errors[0];
 }
 
@@ -417,7 +419,9 @@ export class CrdtDoc {
       const { size } = seen;
       const name = node["_id"] ?? node;
       if (seen.add(name).size === size)
-        throw new Error(`Node '${node.type}' is inserted twice`);
+        throw new Error(
+          `A node of type '${node.type}' cannot be inserted twice.`,
+        );
     };
     for (const node of nodes)
       node.descendants({ includeSelf: true }).forEach(check);
@@ -434,7 +438,7 @@ export class CrdtDoc {
     while (at && at["_id"] === undefined) at = at.parent;
     if (at || !parent)
       throw new Error(
-        "The node is not in the document: get it again by its id",
+        "This node is not in the document: `doc.getNodeById` gives the one of its id, if an undo put it back.",
       );
   }
 
@@ -448,7 +452,7 @@ export class CrdtDoc {
   /** Throws if `target`, where nodes go, is of another document. */
   private _checkDoc(target: DocNode) {
     if (target.doc !== this._doc)
-      throw new Error("Node is from a different doc");
+      throw new Error("The target is from a different doc");
   }
 
   /** Throws unless the nodes from `start` to `end` can move to `target`. */

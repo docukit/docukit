@@ -40,7 +40,7 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", "1+x>|a"), "its row 1 is not an operation"],
     [batch("s.0", "1+-1>|a"), "its row 1 is not an operation"],
     [batch("s.0", "a.1|"), "its row 1 is not an operation"],
-    [batch("s.0", "a.|x"), "its row 1 is not an operation"],
+    [batch("s.0", "a.|x"), "names 'a.', not a session.clock"],
     // Letters past the last clock.
     [batch("s.0", "a.zzzzzzzz>a.1|xy"), "its row 1 is not an operation"],
     // A life that is not a safe integer: it would be another one.
@@ -62,9 +62,9 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", [7, []], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0.5], [8, 1]), "its row 1 is not an operation"],
     // A move of nothing, and two with a stamp that no edit has.
-    [batch("s.0", 9), "its row 1 is not an operation"],
-    [batch("s.0", -20, 0, 1), "its row 1 is not an operation"],
-    [batch("s.0", -20, "x", 1), "its row 1 is not an operation"],
+    [batch("s.0", 9), "names '', not a session.clock"],
+    [batch("s.0", -20, 0, 1), "names '', not a session.clock"],
+    [batch("s.0", -20, "x", 1), "names 'x', not a session.clock"],
     [batch("s.0", -3, [], 0), "its row 1 is not an operation"],
     [batch("s.0", -3, 1, 0, [0], [2, 3], 0), "its row 1 is not an operation"],
     // Numbers that are not of a move.
@@ -77,7 +77,7 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", -2, 1), "its row 1 is not an operation"],
     // One to a list without its node, and one with no session before it to take.
     [batch("s.0", 9, 1, 0, []), "its row 1 is not an operation"],
-    [batch("s.0", 9, ".1"), "its row 1 is not an operation"],
+    [batch("s.0", 9, ".1"), "names '.1', not a session.clock"],
     [batch("s.0", [9, 1, 0, 1, "body", 0.5]), "its row 1 is not an operation"],
     // A link with one part too many.
     [batch("s.0", [9, 1, 0, 0, 0, 0, 0, 0]), "its row 1 is not an operation"],
@@ -85,7 +85,7 @@ describe("a crdt() batch that does not follow the format", () => {
       batch("s.0", [-3, 1, 0, [0, 0, 0, 0, 0]]),
       "its row 1 is not an operation",
     ],
-    [batch("s.0", [-3, 1, 0, "x", 0]), "its row 1 is not an operation"],
+    [batch("s.0", [-3, 1, 0, "x", 0]), "names 'x', not a session.clock"],
     // A slot of what is the newest there, and what a link that is no repair
     // hung from.
     [batch("s.0", 9, 1, 0, 0, -9, 2), "its row 1 is not an operation"],
@@ -93,17 +93,17 @@ describe("a crdt() batch that does not follow the format", () => {
     // Parts that are no ids, and several items in a place for one.
     [batch("s.0", 9, 1, 0, 0, 0, false), "false is not a node of the head's"],
     [batch("s.0", 9, 1, 0, 0, 0, 0, false), "false is not a node of the"],
-    [batch("s.0", 9, 1, 0, "", "unused"), "its row 1 is not an operation"],
+    [batch("s.0", 9, 1, 0, "", "unused"), "names '', not a session.clock"],
     [batch("s.0", 9, [1, 2]), "its row 1 is not an operation"],
     [batch("s.0", -3, 1), "its row 1 is not an operation"],
     [batch("s.0", -3, 1, 0, [0], [[2], false]), "its row 1 is not an"],
     [batch("s.0", [7], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0, 0], [8, 1]), "its row 1 is not an operation"],
     // A delete, and the life of a value, of nothing.
-    [batch("s.0", 8, 0, 1), "its row 1 is not an operation"],
+    [batch("s.0", 8, 0, 1), "names '', not a session.clock"],
     [
       batch("s.0", [3, 0, 1], [3, 1, "title", "x"]),
-      "its row 1 is not an operation",
+      "names '', not a session.clock",
     ],
     // The life of a node: which one it gets, ends, or was given a value in.
     [batch("s.0", [7, 0, [[1, "p"]]], [8, 1]), "its row 1 is not an operation"],
@@ -117,11 +117,11 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", 3, "a.1", 1), "its row 1 is not an operation"],
     [
       batch("s.0", [3, "x", 1], [3, 1, "title", "x"]),
-      "its row 1 is not an operation",
+      "names 'x', not a session.clock",
     ],
     [batch("s.0", "a.1|x", 5), "its row 2 is not an operation"],
     // Its links name nodes by session and clock (see `modes/crdt/seq.ts`).
-    [batch("", [7, [["a,b|c", "p"]]]), "its row 1 is not an operation"],
+    [batch("", [7, [["a,b|c", "p"]]]), "names 'a,b|c', not a session.clock"],
     [batch("s.0", '@"a,b|c",body|x'), "names '\"a', which is not a node"],
   ])("%j throws and changes nothing", (operations, message) => {
     const doc = textDoc({}, true);

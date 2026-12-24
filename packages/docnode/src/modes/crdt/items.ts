@@ -247,7 +247,7 @@ export function seqOf(doc: Doc, ref: SeqRef) {
 
 /** Throws unless the batch being applied made the item `name`, of id `id`. */
 export function checkNew(doc: Doc, id: string, name: Name) {
-  if (!isNew(doc, name)) throw invalid(`'${id}' is not an id of the edit`);
+  if (!isNew(doc, name)) throw invalid(`'${id}' is not an id of its batch`);
 }
 
 /** Whether two JSON values are written the same, also the order of their keys. */
