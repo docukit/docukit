@@ -16,7 +16,7 @@ import {
   rollback,
   setOwnValue,
 } from "./tree.js";
-import type { Doc, DocNode } from "../../main.js";
+import type { Doc, DocNode, StoredType } from "../../main.js";
 import type { DocDraft, Operations, StatePatch } from "../../operations.js";
 import type {
   Json,
@@ -34,6 +34,7 @@ import {
   mergeDrafts,
   parseStateKey,
   stateKeyToJson,
+  stateValueToJson,
 } from "../../operations.js";
 import { type Items, putKey, sameJson, textKeysOf } from "./items.js";
 import { Mode, type Position } from "../mode.js";
@@ -685,6 +686,25 @@ export class CrdtDoc {
     const isChanged = loaded && isEdit && doc["_changeListeners"].size > 0;
     const state = isChanged ? doc.toJSON({ unsafe: true }) : loaded;
     heads.set(doc["_operations"], state ?? head);
+  }
+
+  /**
+   * `Doc.toJSON` compares the values of `type` with their defaults as
+   * `ordered()` does. A default with several keys, whose order counts here, is
+   * written as one that only itself is equal to.
+   */
+  keepOrder({ definitions, defaults, name, keys }: StoredType) {
+    defaults.forEach((json, k) => {
+      const text = JSON.stringify(json);
+      if (!text.includes(",")) return;
+      const own = definitions[k]!;
+      const fallback = (defaults[k] = [NaN]);
+      const toJSON = (value: unknown) => {
+        const written = stateValueToJson(name, keys[k]!, own, value);
+        return JSON.stringify(written) === text ? fallback : written;
+      };
+      definitions[k] = { ...own, toJSON };
+    });
   }
 
   /** Whether a stored document needs the long form for what this keeps. */
