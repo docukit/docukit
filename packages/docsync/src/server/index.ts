@@ -206,22 +206,58 @@ export class DocSyncServer<
     });
   }
 
-  /** A trusted job still goes through the provider's transactional policy. */
-  async deleteDoc({ docId, userId }: { docId: string; userId: string }) {
-    if (typeof docId !== "string" || !docId || !userId)
-      return "denied" as const;
-    const deleted = await this._provider.transaction(
-      { mode: "readwrite", docId },
+  /** Delete one batch under the application's policy, then notify subscribers. */
+  async deleteDocs({
+    docIds,
+    userId,
+  }: {
+    docIds: readonly string[];
+    userId: string;
+  }) {
+    if (!Array.isArray(docIds))
+      throw new TypeError("Expected an array of document IDs");
+    const requested = new Set<string>(docIds);
+    const ids = [...requested];
+    if (ids.some((id) => typeof id !== "string" || !id))
+      throw new TypeError("Invalid document IDs");
+    if (
+      !ids.length ||
+      typeof userId !== "string" ||
+      !userId ||
+      !this._provider.deletionTransaction
+    )
+      return { deleted: [], denied: ids };
+
+    const { allowed, changed } = await this._provider.deletionTransaction(
+      { docIds: ids, userId },
       async (ctx) => {
-        if (!(await ctx.deleteSerializedDoc({ docId, userId }))) return false;
-        const marker = await ctx.getSerializedDoc({ docId });
-        if (!marker?.deleted) throw new Error("Deletion was not recorded");
-        await ctx.deleteOperations({ docId, count: "all" });
-        return true;
+        const allowed = new Set(ctx.allowedDocIds);
+        for (const id of allowed) {
+          if (!requested.has(id)) throw new Error("Unexpected document ID");
+        }
+        if (allowed.size) {
+          const marked = new Set(await ctx.deleteSerializedDocs());
+          if (
+            marked.size !== allowed.size ||
+            [...allowed].some((id) => !marked.has(id))
+          )
+            throw new Error("Deletion was not recorded");
+          await ctx.deleteOperations();
+        }
+        return { allowed, changed: new Set(ctx.changedDocIds) };
       },
     );
-    if (!deleted) return "denied" as const;
-    // Only publish after commit. Replays also repair a missed notification.
+    // Nothing leaves the server before commit. Retries repair missed messages.
+    const deleted = ids.filter((id) => allowed.has(id));
+    for (const id of deleted) this._notifyDeleted(id);
+    for (const docId of changed) {
+      if (!allowed.has(docId))
+        this._io.to(`doc:${docId}`).emit("dirty", { docId });
+    }
+    return { deleted, denied: ids.filter((id) => !allowed.has(id)) };
+  }
+
+  private _notifyDeleted(docId: string) {
     const room = `doc:${docId}`;
     this._io.to(room).emit("doc-deleted", { docId });
     const subscribers = [];
@@ -243,7 +279,6 @@ export class DocSyncServer<
         reason: "doc-deleted",
       });
     }
-    return "deleted" as const;
   }
 
   /**

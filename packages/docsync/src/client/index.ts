@@ -573,7 +573,7 @@ export class DocSyncClient<
     }
     const { provider } = local;
     const loaded = await provider.transaction("readwrite", async (ctx) => {
-      if ((await ctx.deletion?.get(docId))?.status === "deleted")
+      if ((await ctx.deletion.get(docId))?.status === "deleted")
         return "deleted" as const;
       // Try to load existing doc
       const stored = await ctx.getSerializedDoc({ docId });
@@ -772,7 +772,7 @@ export class DocSyncClient<
           "readwrite",
           async (ctx) => {
             // A disconnected tab may have missed another tab's deletion.
-            if ((await ctx.deletion?.get(docId))?.status === "deleted")
+            if ((await ctx.deletion.get(docId))?.status === "deleted")
               return true;
             await ctx.saveOperations({ docId, operations: opsToSave });
             return false;
@@ -804,7 +804,7 @@ export class DocSyncClient<
   protected async _checkDeletion(docId: string) {
     const { provider } = await this._localPromise;
     const record = await provider.transaction("readonly", async (ctx) =>
-      ctx.deletion?.get(docId),
+      ctx.deletion.get(docId),
     );
     if (record?.status !== "deleted") return false;
     // The socket may already have invalidated this entry while we read the marker.

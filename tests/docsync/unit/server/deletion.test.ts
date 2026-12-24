@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { expect, expectTypeOf, test, vi } from "vitest";
 import {
   createHoldableProvider,
   createTestOperation,
@@ -7,7 +7,9 @@ import {
 
 const auth = { mode: "token" as const, getToken: () => "valid-owner" };
 const docId = "01kfpgjsabrpdcw0qgh5evhy2n";
-const removal = { docId, userId: "owner" };
+const other = "01kfpgjsabrpdcw0qgh5evhy2p";
+const removal = { docIds: [docId], userId: "owner" };
+const success = { deleted: [docId], denied: [] };
 const deleted = { data: { docId, deleted: true } };
 
 test("denial preserves the snapshot and log, deletion is terminal even on an authorized socket", async () => {
@@ -17,13 +19,13 @@ test("denial preserves the snapshot and log, deletion is terminal even on an aut
     await T.waitForConnect();
     const serializedDoc = await T.seedDocument(docId, 1);
     const before = await T.storedState(docId);
-    expect(await T.server.deleteDoc({ ...removal, userId: "other" })).toBe(
-      "denied",
-    );
+    expect(
+      await T.server.deleteDocs({ ...removal, userId: "other" }),
+    ).toStrictEqual({ deleted: [], denied: [docId] });
     expect(await T.storedState(docId)).toStrictEqual(before);
     expect(afterDeleteOperations).not.toHaveBeenCalled();
-    expect(await T.server.deleteDoc(removal)).toBe("deleted");
-    expect(await T.server.deleteDoc(removal)).toBe("deleted");
+    expect(await T.server.deleteDocs(removal)).toStrictEqual(success);
+    expect(await T.server.deleteDocs(removal)).toStrictEqual(success);
     expect(afterDeleteOperations).toHaveBeenCalledWith("all");
     for (const request of [
       { clock: 1 },
@@ -39,26 +41,31 @@ test("denial preserves the snapshot and log, deletion is terminal even on an aut
   });
 });
 
-test("a failed log deletion rolls back the snapshot and keeps subscribers connected", async () => {
+test("a failed log deletion rolls back the whole batch and keeps subscribers connected", async () => {
   const afterDeleteOperations = vi.fn();
   const { provider } = createHoldableProvider(afterDeleteOperations);
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
-    await T.seedDocument(docId, 2);
-    const before = await T.storedState(docId);
+    const batch = { userId: "owner", docIds: [docId, other] };
+    for (const id of batch.docIds) await T.seedDocument(id, 2);
+    const readBatch = () => Promise.all(batch.docIds.map(T.storedState));
+    const before = await readBatch();
     const unsubscribed = vi.fn();
     T.server.onDocUnsubscribe(unsubscribed);
     afterDeleteOperations.mockImplementationOnce(() => {
       throw new Error("Could not clear edits");
     });
 
-    await expect(T.server.deleteDoc(removal)).rejects.toThrow(
+    await expect(T.server.deleteDocs(batch)).rejects.toThrow(
       "Could not clear edits",
     );
-    expect(await T.storedState(docId)).toStrictEqual(before);
+    expect(await readBatch()).toStrictEqual(before);
     expect(unsubscribed).not.toHaveBeenCalled();
-    expect(await T.server.deleteDoc(removal)).toBe("deleted");
-    expect(unsubscribed).toHaveBeenCalledOnce();
+    expect(await T.server.deleteDocs(batch)).toStrictEqual({
+      deleted: batch.docIds,
+      denied: [],
+    });
+    expect(unsubscribed).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -66,7 +73,7 @@ test("a late sync cannot publish presence while waiting to read the tombstone", 
   const { provider } = createHoldableProvider();
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
-    await T.server.deleteDoc(removal);
+    await T.server.deleteDocs(removal);
     const subscribed = vi.fn();
     T.server.onDocSubscribe(subscribed);
     const { sync, presence } = await provider.transaction(
@@ -107,7 +114,7 @@ test("throwing subscription observers cannot change committed results or hide th
       await T.syncOperations(docId, 1);
       expect(subscribed).toHaveBeenCalledOnce();
       expect((await T.storedState(docId)).batches).toHaveLength(1);
-      expect(await T.server.deleteDoc(removal)).toBe("deleted");
+      expect(await T.server.deleteDocs(removal)).toStrictEqual(success);
       expect(observer).toHaveBeenCalledWith(
         expect.objectContaining({ docId, reason: "doc-deleted" }),
       );
@@ -126,10 +133,10 @@ test("compaction skips a document deleted after sync read its operations", async
     const serializedDoc = await T.seedDocument(docId, 100);
     // The server emits the sync result before queuing compaction.
     const deletion = new Promise((resolve) => {
-      T.server.onSyncRequest(() => resolve(T.server.deleteDoc(removal)));
+      T.server.onSyncRequest(() => resolve(T.server.deleteDocs(removal)));
     });
     await T.sync({ docId, serializedDoc });
-    expect(await deletion).toBe("deleted");
+    expect(await deletion).toStrictEqual(success);
     // Wait behind the queued compaction before inspecting the stored state.
     await provider.transaction({ docId, mode: "readwrite" }, async (ctx) => {
       expect(await ctx.getSerializedDoc({ docId })).toStrictEqual({
@@ -148,7 +155,7 @@ test("deletion serializes with compaction", async () => {
     const serializedDoc = await T.seedDocument(docId, 100);
     hold({ transaction: 2, until: 3 });
     await T.sync({ docId, serializedDoc });
-    expect(await T.server.deleteDoc(removal)).toBe("deleted");
+    expect(await T.server.deleteDocs(removal)).toStrictEqual(success);
     expect(await T.storedState(docId)).toStrictEqual({
       snapshot: { deleted: true },
       batches: [],
@@ -179,22 +186,17 @@ test("aborting deletion restores a log even when there was no snapshot", async (
     const before = await T.storedState(docId);
     expect(before.snapshot).toBeUndefined();
     expect(before.batches).toHaveLength(1);
+    if (!provider.deletionTransaction)
+      throw new Error("Expected deletion support");
     await expect(
-      provider.transaction({ docId, mode: "readwrite" }, async (ctx) => {
-        expect(await ctx.deleteSerializedDoc(removal)).toBe(true);
-        expect(await ctx.getSerializedDoc({ docId })).toStrictEqual({
-          deleted: true,
-        });
-        expect(await ctx.getOperations({ docId, clock: 0 })).toStrictEqual(
-          before.batches,
-        );
-        await ctx.deleteOperations({ docId, count: "all" });
-        expect(await ctx.getOperations({ docId, clock: 0 })).toStrictEqual([]);
+      provider.deletionTransaction(removal, async (ctx) => {
+        expect(await ctx.deleteSerializedDocs()).toStrictEqual([docId]);
+        await ctx.deleteOperations();
         throw new Error("abort");
       }),
     ).rejects.toThrow("abort");
     expect(await T.storedState(docId)).toStrictEqual(before);
-    expect(await T.server.deleteDoc(removal)).toBe("deleted");
+    expect(await T.server.deleteDocs(removal)).toStrictEqual(success);
     expect(await T.storedState(docId)).toStrictEqual({
       snapshot: { deleted: true },
       batches: [],
@@ -206,7 +208,7 @@ test("a restarted server still reports deletion on replay against the same provi
   const { provider } = createHoldableProvider();
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
-    expect(await T.server.deleteDoc(removal)).toBe("deleted");
+    expect(await T.server.deleteDocs(removal)).toStrictEqual(success);
   });
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
@@ -219,7 +221,7 @@ test("a restarted server still reports deletion on replay against the same provi
 test("the in-memory provider allows deletion before the first upload without configuration", async () => {
   await testWrapper({ auth }, async (T) => {
     await T.waitForConnect();
-    expect(await T.server.deleteDoc(removal)).toBe("deleted");
+    expect(await T.server.deleteDocs(removal)).toStrictEqual(success);
     const events: unknown[] = [];
     T.server.onSyncRequest(({ status, res, error }) => {
       events.push({ status, res, error });
@@ -228,5 +230,107 @@ test("the in-memory provider allows deletion before the first upload without con
     expect(events).toStrictEqual([
       { status: "success", res: deleted.data, error: undefined },
     ]);
+  });
+});
+
+test("one transaction deletes only allowed IDs and refreshes related documents after commit", async () => {
+  const denied = "01kfpgjsabrpdcw0qgh5evhy2q";
+  const related = "01kfpgjsabrpdcw0qgh5evhy2r";
+  const clear = vi.fn();
+  const { provider } = createHoldableProvider(clear);
+  const transact = provider.deletionTransaction;
+  if (!transact) throw new Error("Expected deletion support");
+  const requests: (readonly string[])[] = [];
+  provider.deletionTransaction = (request, callback) => {
+    requests.push(request.docIds);
+    const docIds = request.docIds.filter((id) => id !== denied);
+    return transact({ ...request, docIds }, (ctx) =>
+      callback({ ...ctx, changedDocIds: [related, related] }),
+    );
+  };
+
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    for (const id of [docId, other, denied, related])
+      await T.seedDocument(id, 1);
+    const before = await T.storedState(denied);
+    const notifications: string[] = [];
+    T.socket.on("doc-deleted", (ev) => notifications.push(ev.docId));
+    const dirty = vi.fn();
+    T.socket.on("dirty", dirty);
+    const result = await T.server.deleteDocs({
+      userId: "owner",
+      docIds: [docId, denied, other, docId],
+    });
+    expectTypeOf(result).toEqualTypeOf<{
+      deleted: string[];
+      denied: string[];
+    }>();
+    expect(result).toStrictEqual({ deleted: [docId, other], denied: [denied] });
+    expect(requests).toStrictEqual([[docId, denied, other]]);
+    expect(clear).toHaveBeenCalledExactlyOnceWith("all");
+    for (const id of result.deleted) {
+      expect(await T.storedState(id)).toStrictEqual({
+        snapshot: { deleted: true },
+        batches: [],
+      });
+      expect(await T.sync({ docId: id })).toStrictEqual({
+        data: { docId: id, deleted: true },
+      });
+    }
+    expect(await T.storedState(denied)).toStrictEqual(before);
+    expect(notifications).toStrictEqual([docId, other]);
+    expect(dirty).toHaveBeenCalledExactlyOnceWith({ docId: related });
+  });
+});
+
+test("a missing marker aborts the batch before clearing edits or notifying subscribers", async () => {
+  const clear = vi.fn();
+  const { provider } = createHoldableProvider(clear);
+  const transact = provider.deletionTransaction;
+  if (!transact) throw new Error("Expected deletion support");
+  provider.deletionTransaction = (request, callback) =>
+    transact(request, (ctx) =>
+      callback({
+        ...ctx,
+        async deleteSerializedDocs() {
+          const ids = await ctx.deleteSerializedDocs();
+          return ids.slice(1);
+        },
+      }),
+    );
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    await T.seedDocument(docId, 1);
+    const before = await T.storedState(docId);
+    const unsubscribe = vi.fn();
+    T.server.onDocUnsubscribe(unsubscribe);
+    await expect(T.server.deleteDocs(removal)).rejects.toThrow(
+      "Deletion was not recorded",
+    );
+    expect(await T.storedState(docId)).toStrictEqual(before);
+    expect(clear).not.toHaveBeenCalled();
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+});
+
+test("overlapping batches in opposite order serialize and both retries succeed", async () => {
+  await testWrapper({ auth }, async (T) => {
+    await T.waitForConnect();
+    await T.seedDocument(docId, 1);
+    await T.seedDocument(other, 1);
+    const unsubscribe = vi.fn();
+    T.server.onDocUnsubscribe(unsubscribe);
+    const orders = [
+      [docId, other],
+      [other, docId],
+    ];
+    const results = await Promise.all(
+      orders.map((docIds) => T.server.deleteDocs({ userId: "owner", docIds })),
+    );
+    expect(results).toStrictEqual(
+      orders.map((deleted) => ({ deleted, denied: [] })),
+    );
+    expect(unsubscribe).toHaveBeenCalledTimes(2);
   });
 });

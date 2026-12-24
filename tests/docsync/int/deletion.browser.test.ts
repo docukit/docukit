@@ -299,7 +299,7 @@ test("a sync response discovers a marker persisted by another tab without a broa
       await held.captured;
       const { provider } = await otherTab.client["_localPromise"];
       await provider.transaction("readwrite", async (ctx) =>
-        ctx.deletion?.save({ docId, status: "deleted" }),
+        ctx.deletion.save({ docId, status: "deleted" }),
       );
       held.release();
       await reference.client["_syncQueue"].get(docId)?.settled;

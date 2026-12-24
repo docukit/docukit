@@ -36,6 +36,15 @@ const createForgetfulProvider = () => {
   const base = inMemoryServerProvider();
   const replacements = new Map<string, typeof base>();
   const provider: typeof base = {
+    deletionTransaction: (request, callback) => {
+      const [id] = request.docIds;
+      if (!id || request.docIds.length !== 1)
+        throw new Error("Expected one test document");
+      const storage = replacements.get(id) ?? base;
+      if (!storage.deletionTransaction)
+        throw new Error("Missing test provider");
+      return storage.deletionTransaction(request, callback);
+    },
     transaction: (options, callback) =>
       (replacements.get(options.docId) ?? base).transaction(options, callback),
   };
@@ -99,7 +108,11 @@ export async function setup(project: TestProject) {
   });
 
   globalThis.__DOCSYNC_DELETE_SERVER_DOC__ = async (docId) => {
-    if ((await server?.deleteDoc({ docId, userId: "test-job" })) !== "deleted")
+    const result = await server?.deleteDocs({
+      docIds: [docId],
+      userId: "test-job",
+    });
+    if (!result?.deleted.includes(docId))
       throw new Error("Test deletion failed");
   };
   // Give the server a short moment to finish binding before browser workers connect.

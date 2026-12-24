@@ -29,13 +29,53 @@ export function inMemoryServerProvider<
     return next;
   }
 
+  // Reserve all IDs together so overlapping batches cannot deadlock.
+  function write<T>(ids: readonly string[], run: () => Promise<T>) {
+    const previous = ids.map((id) => queueByDocId.get(id) ?? Promise.resolve());
+    const result = Promise.all(previous).then(run);
+    const settled = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    for (const docId of ids) queueByDocId.set(docId, settled);
+    void settled.then(() => {
+      for (const docId of ids) {
+        if (queueByDocId.get(docId) === settled) queueByDocId.delete(docId);
+      }
+    });
+
+    return result;
+  }
+
   return {
+    deletionTransaction: ({ docIds }, callback) =>
+      write(docIds, async () => {
+        const markers = new Map<string, { deleted: true }>();
+        let clearOperations = false;
+        const result = await callback({
+          allowedDocIds: docIds,
+          deleteSerializedDocs() {
+            for (const id of docIds) markers.set(id, { deleted: true });
+            return Promise.resolve([...markers.keys()]);
+          },
+          deleteOperations() {
+            clearOperations = true;
+            return Promise.resolve();
+          },
+        });
+        for (const [id, marker] of markers) {
+          docs.set(id, marker);
+          clockCounterByDocId.delete(id);
+        }
+        if (clearOperations) {
+          for (const id of docIds) operationsMap.delete(id);
+        }
+        return result;
+      }),
     transaction<T>(
       { mode, docId }: { mode: "readonly" | "readwrite"; docId: string },
       callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,
     ): Promise<T> {
-      // Publish the marker and any log removal only if the callback succeeds.
-      let deleting = false;
       let remainingBatches: { operations: O[]; clock: number }[] | undefined;
       function batchesFor(id: string) {
         if (id !== docId) throw new Error("Unexpected document ID");
@@ -43,16 +83,7 @@ export function inMemoryServerProvider<
       }
 
       const ctx: ServerProviderContext<S, O> = {
-        deleteSerializedDoc(request) {
-          if (mode !== "readwrite" || request.docId !== docId)
-            return Promise.resolve(false);
-          deleting = true;
-          return Promise.resolve(true);
-        },
-        getSerializedDoc: ({ docId: id }) =>
-          Promise.resolve(
-            deleting && id === docId ? { deleted: true } : docs.get(id),
-          ),
+        getSerializedDoc: ({ docId }) => Promise.resolve(docs.get(docId)),
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         getOperations: async ({ docId: id, clock }) => {
@@ -65,7 +96,7 @@ export function inMemoryServerProvider<
         deleteOperations: async ({ docId: id, count }) => {
           if (mode !== "readwrite" || id !== docId)
             throw new Error("Invalid operation deletion");
-          remainingBatches = count === "all" ? [] : batchesFor(id).slice(count);
+          remainingBatches = batchesFor(id).slice(count);
         },
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
@@ -93,27 +124,13 @@ export function inMemoryServerProvider<
 
       if (mode === "readonly") return callback(ctx);
 
-      const previous = queueByDocId.get(docId) ?? Promise.resolve();
-      const result = previous.then(async () => {
+      return write([docId], async () => {
         const value = await callback(ctx);
-        if (deleting) {
-          docs.set(docId, { deleted: true });
-          clockCounterByDocId.delete(docId);
-        }
         if (remainingBatches?.length)
           operationsMap.set(docId, remainingBatches);
         else if (remainingBatches) operationsMap.delete(docId);
         return value;
       });
-      const settled = result.then(
-        () => undefined,
-        () => undefined,
-      );
-      queueByDocId.set(docId, settled);
-      void settled.then(() => {
-        if (queueByDocId.get(docId) === settled) queueByDocId.delete(docId);
-      });
-      return result;
     },
   };
 }

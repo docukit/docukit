@@ -153,7 +153,7 @@ display. Subscribe before using `data.doc`.
 
 ## Permanent deletion
 
-When someone clicks Delete, your app can hide the document immediately, even offline. Another device may still have a copy. [`server.deleteDoc`](./server#deletedoc) marks the ID as deleted so that copy can't bring it back.
+When someone clicks Delete, your app can hide the document immediately, even offline. Another device may still have a copy. [`server.deleteDocs`](./server#deletedocs) marks the ID as deleted so that copy can't bring it back.
 
 If you offer Undo, sync the change that hides the document. When it's time to delete it permanently, have your provider check for a restore in the same transaction that deletes it. If you want immediate deletion, your app can send the request right away or save it offline and send it on reconnect.
 

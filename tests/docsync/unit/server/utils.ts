@@ -101,6 +101,10 @@ export const createTestClientProvider = (): ClientProvider<
 > => ({
   transaction: (_mode, callback) =>
     callback({
+      deletion: {
+        get: () => Promise.resolve(undefined),
+        save: () => Promise.reject(new Error("Unexpected deletion")),
+      },
       getSerializedDoc: () => Promise.resolve(undefined),
       getOperations: () => Promise.resolve([]),
       deleteOperations: () => Promise.resolve(undefined),
@@ -148,20 +152,32 @@ export const createHoldableProvider = (
       check();
     });
 
+  const register = () => {
+    const number = ++requested;
+    for (const check of pendingChecks) check();
+    return holds.get(number);
+  };
+
   const provider: TestServerProvider = {
+    deletionTransaction: (request, callback) => {
+      register();
+      if (!inner.deletionTransaction) throw new Error("Missing test provider");
+      const docIds = request.userId === "owner" ? request.docIds : [];
+      return inner.deletionTransaction({ ...request, docIds }, (ctx) =>
+        callback({
+          ...ctx,
+          async deleteOperations() {
+            await ctx.deleteOperations();
+            afterDeleteOperations?.("all");
+          },
+        }),
+      );
+    },
     transaction: (options, callback) => {
-      const number = ++requested;
-      pendingChecks.forEach((check) => {
-        check();
-      });
-      const until = holds.get(number);
+      const until = register();
       return inner.transaction(options, (ctx) =>
         callback({
           ...ctx,
-          deleteSerializedDoc: (request) =>
-            request.userId === "owner"
-              ? ctx.deleteSerializedDoc(request)
-              : Promise.resolve(false),
           async deleteOperations(args) {
             await ctx.deleteOperations(args);
             afterDeleteOperations?.(args.count);

@@ -89,13 +89,13 @@ export function sqliteProvider({
   }, cleanupIntervalMs);
 
   return {
+    deletionTransaction: false,
     transaction<T>(
       { mode }: { mode: "readonly" | "readwrite"; docId: string },
       callback: (ctx: ServerProviderContext<JsonDoc, Operations>) => Promise<T>,
     ): Promise<T> {
       const runTransaction = async () => {
         const ctx: ServerProviderContext<JsonDoc, Operations> = {
-          deleteSerializedDoc: () => Promise.resolve(false),
           // eslint-disable-next-line @typescript-eslint/require-await -- sync SQLite implementation of async provider interface
           getSerializedDoc: async ({ docId }) => {
             const doc = db
@@ -128,12 +128,6 @@ export function sqliteProvider({
 
           // eslint-disable-next-line @typescript-eslint/require-await -- sync SQLite implementation of async provider interface
           deleteOperations: async ({ docId, count }) => {
-            if (count === "all") {
-              db.delete(schema.operations)
-                .where(eq(schema.operations.docId, docId))
-                .run();
-              return;
-            }
             db.run(sql`
               delete from ${schema.operations}
               where ${schema.operations.docId} = ${docId}

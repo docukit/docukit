@@ -185,6 +185,10 @@ describe("DocSyncClient", () => {
     > = {
       transaction: (_mode, callback) =>
         callback({
+          deletion: {
+            get: () => Promise.resolve(undefined),
+            save: () => Promise.reject(new Error("Unexpected deletion")),
+          },
           getSerializedDoc: ({ docId }) =>
             Promise.resolve({ serializedDoc: { docId }, clock: 0 }),
           getOperations: () => Promise.resolve([]),

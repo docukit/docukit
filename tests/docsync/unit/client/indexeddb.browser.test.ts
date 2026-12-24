@@ -163,11 +163,11 @@ test("confirmed deletion leaves only the ID and status in docs", async () => {
       serializedDoc: { text: "saved" },
     });
     await ctx.saveOperations({ docId, operations: [{ insert: "offline" }] });
-    await ctx.deletion!.save({ docId, status: "deleted" });
+    await ctx.deletion.save({ docId, status: "deleted" });
     expect(await ctx.listClocks!()).toStrictEqual([]);
   });
   await provider.transaction("readonly", async (ctx) => {
-    expect(await ctx.deletion?.get(docId)).toStrictEqual({
+    expect(await ctx.deletion.get(docId)).toStrictEqual({
       docId,
       status: "deleted",
     });
@@ -198,7 +198,7 @@ test("a failed local purge rolls back the marker and restores the snapshot and u
   });
   await expect(
     provider.transaction("readwrite", async (ctx) => {
-      await ctx.deletion?.save({ docId, status: "deleted" });
+      await ctx.deletion.save({ docId, status: "deleted" });
       expect(await ctx.getSerializedDoc({ docId })).toBeUndefined();
       expect(await ctx.getOperations({ docId })).toStrictEqual([]);
       throw new Error("abort");
@@ -207,6 +207,6 @@ test("a failed local purge rolls back the marker and restores the snapshot and u
   await provider.transaction("readonly", async (ctx) => {
     expect(await ctx.getSerializedDoc({ docId })).toStrictEqual(stored);
     expect(await ctx.getOperations({ docId })).toHaveLength(1);
-    expect(await ctx.deletion?.get(docId)).toBeUndefined();
+    expect(await ctx.deletion.get(docId)).toBeUndefined();
   });
 });

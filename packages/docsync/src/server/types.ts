@@ -157,15 +157,9 @@ export type ServerProviderContext<S extends object, O extends object> = {
     | { deleted: true }
     | undefined
   >;
-  /**
-   * Check permission here. Return false to leave everything unchanged.
-   * If allowed, replace the snapshot with a deletion marker, even if only
-   * edits exist. Return true on an allowed retry too. DocSync clears the edits.
-   */
-  deleteSerializedDoc(arg: { docId: string; userId: string }): Promise<boolean>;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
-  /** Remove the oldest batches after compaction, or all batches on deletion. */
-  deleteOperations(arg: { docId: string; count: number | "all" }): Promise<void>;
+  /** Remove the oldest batches after compaction. */
+  deleteOperations(arg: { docId: string; count: number }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
   saveSerializedDoc(arg: SerializedDocPayload<S>): Promise<void>;
 };
@@ -174,7 +168,7 @@ export type ServerProviderContext<S extends object, O extends object> = {
  * Storage provider for the server.
  * All operations must be performed within a transaction.
  *
- * Each transaction works on one document, `docId`. `readwrite` transactions
+ * Sync and compaction each work on one document. `readwrite` transactions
  * on the same document must run one at a time, from their start until they
  * commit. DocSync reads the snapshot and the log and then rewrites both, so an
  * interleaved write could be lost without an error. An isolation level alone
@@ -182,6 +176,26 @@ export type ServerProviderContext<S extends object, O extends object> = {
  * after a higher one was already read.
  */
 export type ServerProvider<S extends object, O extends object> = {
+  /**
+   * Set to false to deny all deletions. Otherwise lock the batch against sync,
+   * compaction and other deletions, check your app's rules and run the callback
+   * once inside that transaction. Roll back on error. Resolve only after commit.
+   */
+  deletionTransaction:
+    | false
+    | (<T>(
+        request: { userId: string; docIds: readonly string[] },
+        callback: (ctx: {
+          /** Include authorized retries. Both methods act only on these IDs. */
+          allowedDocIds: readonly string[];
+          /** Other docs updated in this transaction that subscribers should sync. */
+          changedDocIds?: readonly string[];
+          /** Replace snapshots with markers and return the IDs confirmed deleted by storage. */
+          deleteSerializedDocs(): Promise<readonly string[]>;
+          /** Remove all batches for the allowed documents. */
+          deleteOperations(): Promise<void>;
+        }) => Promise<T>,
+      ) => Promise<T>);
   transaction<T>(
     options: { mode: "readonly" | "readwrite"; docId: string },
     callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,

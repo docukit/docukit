@@ -45,8 +45,6 @@ export function receiveDeletion<
     try {
       const { provider } = await client["_localPromise"];
       const changed = await provider.transaction("readwrite", async (ctx) => {
-        if (!ctx.deletion)
-          throw new Error("Local provider does not support deletion");
         if ((await ctx.deletion.get(docId))?.status === "deleted") return false;
         await ctx.deletion.save({ docId, status: "deleted" });
         return true;

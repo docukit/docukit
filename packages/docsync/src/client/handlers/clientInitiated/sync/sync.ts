@@ -258,7 +258,7 @@ async function runSyncAttempt<
       return Promise.all([
         ctx.getOperations({ docId }),
         ctx.getSerializedDoc({ docId }),
-        ctx.deletion?.get(docId),
+        ctx.deletion.get(docId),
       ]);
     },
   );

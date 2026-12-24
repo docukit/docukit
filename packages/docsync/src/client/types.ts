@@ -146,7 +146,7 @@ export type OperationsBatch<O extends object> = { id: number; operations: O[] };
  */
 export type ClientProviderContext<S extends object, O extends object> = {
   /** All methods participate in the same transaction as snapshots and batches. */
-  deletion?: {
+  deletion: {
     get(docId: string): Promise<DeletionRecord | undefined>;
     /** Saving a deleted record atomically removes the snapshot and all local operations. */
     save(record: DeletionRecord): Promise<void>;
