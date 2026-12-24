@@ -11,7 +11,6 @@ import {
   patchOf,
   stateKeyToJson,
   stateValueToJson,
-  toPlainJson,
 } from "../../operations.js";
 import { valueAt } from "../../text/methods.js";
 import { startOf, textOf } from "../../text/runs.js";
@@ -19,7 +18,6 @@ import {
   attachRange,
   detachRange,
   freezeInDev,
-  isList,
   isObjectEmpty,
 } from "../../utils.js";
 import {
@@ -51,6 +49,8 @@ import {
   stateOf,
   textKeysOf,
   touch,
+  asWritten,
+  isPlain,
   sameJson,
 } from "./items.js";
 import {
@@ -617,7 +617,9 @@ export function giveLife(
       if (isNewer(doc, own, stamp)) {
         kept.set(key, own);
         values[key] =
-          own.held === undefined ? stateKeyToJson(old!, key) : own.held;
+          own.held === undefined
+            ? asWritten(stateKeyToJson(old!, key))
+            : own.held;
       }
   }
   // The type is of the life too. No one writes another one, but if it comes
@@ -655,9 +657,7 @@ export function restoreNodes(
     crdt.keepIn(crdt.ghosts, id, node);
     const state = patch.get(id);
     for (const key in state)
-      node["_values"]()[key] = freezeInDev(
-        parseStateKey(node, key, state[key]!),
-      );
+      node["_values"]()[key] = readWritten(node, key, state[key]!);
     const values = node["_stateJson"](false);
     if (!isObjectEmpty(values)) doc["_operations"][1].set(id, values);
     const run = runOf(doc, id);
@@ -812,41 +812,52 @@ export function setLocalValues(
     if (!inserted.has(node.id)) updated.add(node.id);
     patchOf(doc["_inverseOperations"][1], node.id)[key] = current;
     patchOf(doc["_operations"][1], node.id)[key] = value;
-    node["_values"]()[key] = freezeInDev(parseStateKey(node, key, value));
+    node["_values"]()[key] = readWritten(node, key, value);
   }
 }
 
-/** Whether the others get `json` as it is: `JSON.stringify` changes nothing. */
-function isPlain(json: Json | undefined): boolean {
-  if (typeof json === "string") return true;
-  if (typeof json === "number") return isFinite(json);
-  if (typeof json !== "object" || !json) return json !== undefined;
-  if (toPlainJson(json) !== json) return false;
-  if (isList(json)) return json.every(isPlain);
-  for (const key in json) if (!isPlain(json[key])) return false;
-  return true;
+/**
+ * Whether no one can tell `a`, which the app gave, from `b`, which was read:
+ * plain objects and lists with the same in them, in the same order.
+ */
+function isSameValue(a: unknown, b: unknown): boolean {
+  if (typeof a !== "object" || !a || typeof b !== "object" || !b)
+    return Object.is(a, b);
+  if (!isPlain(a) || !isPlain(b) || lengthOf(a) !== lengthOf(b)) return false;
+  const [keys, own, read] = [
+    Object.keys(a),
+    Object.values(a),
+    Object.values(b),
+  ];
+  let count = 0;
+  for (const key in b)
+    if (keys[count] !== key || !isSameValue(own[count], read[count++]))
+      return false;
+  return count === keys.length;
 }
 
+const lengthOf = (value: object) => Array.isArray(value) && value.length;
+
+/** The value of `json` as the others read it: once it is written. */
+export const readWritten = (node: DocNode, key: string, json: Json) =>
+  freezeInDev(parseStateKey(node, key, asWritten(json)));
+
 /**
- * `next` as the others will read it, if its type changes what it reads (the
- * order of the keys, a number out of its range) or JSON does (a member that is
- * `undefined`): else this replica would store another value than them. One that
- * cannot be written or read stays as it is: what writes it throws.
+ * `next` as the others will read it: a type can change what it reads (the order
+ * of the keys, a number out of its range), and so does JSON (a member that is
+ * `undefined`, a `Date`). It is `next` itself only if no one can tell: a value
+ * that is set again is no change. One that cannot be written or read stays as
+ * it is: what writes it throws.
  */
 function asRead(node: DocNode, key: string, next: unknown) {
   const definition = definitionOf(
     node.doc["_resolvedNodeDefs"].get(node.type)!,
     key,
   );
-  const jsonOf = (value: unknown) =>
-    stateValueToJson(node.type, key, definition, value);
   try {
-    const given = jsonOf(next);
-    const json = isPlain(given)
-      ? given
-      : toPlainJson(JSON.parse(JSON.stringify(given)));
-    const read = parseStateKey(node, key, json);
-    return json === given && sameJson(jsonOf(read), json) ? next : read;
+    const json = stateValueToJson(node.type, key, definition, next);
+    const read = readWritten(node, key, json);
+    return isSameValue(next, read) ? next : read;
   } catch {
     return next;
   }
@@ -1091,7 +1102,7 @@ export function rollback(doc: Doc) {
     // Not a ghost that an undo deleted: its values did not change.
     if (node)
       for (const key in state)
-        node["_values"]()[key] = parseStateKey(node, key, state[key]!);
+        node["_values"]()[key] = readWritten(node, key, state[key]!);
   }
   crdt.undoJournal();
   // The nodes that left the tree wait to come back in it (see `sync`), also if

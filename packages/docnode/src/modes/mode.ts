@@ -1,7 +1,7 @@
 import type { Doc, DocNode } from "../main.js";
 import type { DocDraft, Operations } from "../operations.js";
 import type { TextKit } from "../text/index.js";
-import type { JsonDoc, TextEngine, TransactionFlags } from "../types.js";
+import type { Json, JsonDoc, TextEngine, TransactionFlags } from "../types.js";
 
 /** Where nodes go: in a node, or next to it. */
 export type Position = "append" | "prepend" | "before" | "after";
@@ -81,6 +81,11 @@ export type ModeEngine = {
   ): void;
   /** Sets the value of `key`, and records it if `node` is in the document. */
   set(node: DocNode, key: string, value: unknown): void;
+  /**
+   * Whether `json` is the default `fallback` of its key, which documents and
+   * operations leave out.
+   */
+  isDefault: (json: Json, fallback: Json | undefined) => boolean;
   /** Joins what undoes an edit and what undoes the one before it, `first`. */
   mergeUndo(last: DocDraft, first: DocDraft): DocDraft;
   /**

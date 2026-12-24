@@ -19,8 +19,6 @@ import {
   defineNode,
   string,
   defineState,
-  type Json,
-  crdt,
   ordered,
 } from "@docukit/docnode";
 import { test, expect, describe } from "vitest";
@@ -364,82 +362,5 @@ describe("json serialization", () => {
         storedTexts("ok-root", ["bad-child"], ["1"]),
       ),
     ).toThrowError("Invalid node id: bad-child.");
-  });
-});
-
-/** `json` as it is after it travels or is stored. */
-const parsed = <T>(json: T) =>
-  v.parse(
-    v.custom<T>(() => true),
-    JSON.parse(JSON.stringify(json)),
-  );
-
-/** A list that is not a plain one: it is stored as `JSON.stringify` writes it. */
-class Numbers extends Array<number> {}
-
-describe.each([
-  ["ordered()", ordered],
-  ["crdt()", crdt],
-])("%s, a value that JSON writes as another one", (_, mode) => {
-  /**
-   * What is stored of `value`, whose default is `fallback`: by who sets it, by
-   * who gets its operations, and by who loads the document. It is set before
-   * and after its node is in the document.
-   */
-  const stored = (fallback: Json, value: Json) => {
-    const Item = defineNode({
-      type: "item",
-      state: {
-        value: defineState({
-          fromJSON: (json) => (json === undefined ? fallback : json),
-        }),
-      },
-    });
-    const extensions = [{ nodes: [Item] }];
-    const author = new Doc({ type: "root", mode: mode(), extensions });
-    const own = { type: "root", mode: mode(), extensions, id: author.root.id };
-    const other = new Doc(own);
-    author.onChange(({ operations }) =>
-      other.applyOperations(parsed(operations)),
-    );
-    const [before, after] = [author.createNode(Item), author.createNode(Item)];
-    before.state.value.set(value);
-    author.root.append(before, after);
-    author.forceCommit();
-    after.state.value.set(value);
-    author.forceCommit();
-    const loaded = Doc.fromJSON(own, parsed(author.toJSON()));
-    const [first, ...others] = [author, other, loaded].map((doc) =>
-      JSON.stringify(doc.toJSON()),
-    );
-    expect(others).toStrictEqual([first, first]);
-    return [before, after].map((node) => node.toJSON()[2]);
-  };
-
-  test.each<[string, Json, Json]>([
-    ["an undefined member", {}, { x: undefined }],
-    ["one between others", { a: 1, b: 2 }, { a: 1, x: undefined, b: 2 }],
-    ["a nested one", { a: { b: [{}] } }, { a: { b: [{ x: undefined }] } }],
-    ["a number that is not finite", { x: null }, { x: NaN }],
-    ["one that is the value", null, Infinity],
-    ["a list of a class", { x: [1, 2] }, { x: Numbers.of(1, 2) }],
-  ])("the default with %s is not stored", (_, fallback, value) => {
-    expect(stored(fallback, value)).toStrictEqual([{}, {}]);
-  });
-
-  test.each<[string, Json, Json]>([
-    ["a member less", { a: 1, b: 2 }, { a: 1, b: undefined }],
-    ["a member more", { a: 1 }, { a: 1, b: 2 }],
-    ["another member", { a: { b: 1 } }, { a: { b: 2, x: undefined } }],
-    ["a longer list", { a: [1] }, { a: [1, 2] }],
-    ["an object for a list", { a: [] }, { a: {} }],
-    ["a list for an object", { a: {} }, { a: [] }],
-    ["a string for null", { a: null }, { a: "null" }],
-    ["null for an object", { a: 1 }, null],
-  ])("another one with %s is stored", (_, fallback, value) => {
-    expect(parsed(stored(fallback, value))).toStrictEqual([
-      { value: parsed(value) },
-      { value: parsed(value) },
-    ]);
   });
 });

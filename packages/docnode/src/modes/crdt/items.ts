@@ -7,6 +7,8 @@ import { sizeOf } from "../../text/runs.js";
 import { Run, Seq, record, tailOf, type Name } from "./seq.js";
 import { numberToBase64 } from "../../idGenerator.js";
 import { invalid } from "../../wire.js";
+import { toPlainJson } from "../../operations.js";
+import { isList } from "../../utils.js";
 
 // Where the sequences of a document are, and who has to know when one changes.
 //
@@ -253,6 +255,58 @@ export function checkNew(doc: Doc, id: string, name: Name) {
 /** Whether two JSON values are written the same, also the order of their keys. */
 export const sameJson = (a: Json | undefined, b: Json | undefined) =>
   a === b || (typeof a === "object" && JSON.stringify(a) === JSON.stringify(b));
+
+/** Whether `JSON.stringify` asks `value` for what it writes. */
+const hasToJson = (value: { toJSON?: unknown }) =>
+  typeof value.toJSON === "function";
+
+/** Whether `JSON.stringify` writes `json`, but for what is in it, as it is. */
+export function isPlain(json: unknown) {
+  if (typeof json === "object")
+    return !json || (!hasToJson(json) && toPlainJson(json) === json);
+  if (typeof json === "number") return isFinite(json);
+  return typeof json === "string" || typeof json === "boolean";
+}
+
+/**
+ * False only if `json` is surely not written as `fallback`. It ends at the
+ * first difference: a save does not write each value to compare it.
+ */
+function canBe(json: Json | undefined, fallback: Json | undefined): boolean {
+  if (json === fallback || !isPlain(json)) return true;
+  if (typeof json !== "object" || typeof fallback !== "object") return false;
+  if (!json || !fallback) return false;
+  if (isList(json))
+    return (
+      isList(fallback) &&
+      json.length === fallback.length &&
+      fallback.every((item, i) => canBe(json[i], item))
+    );
+  if (isList(fallback)) return false;
+  let count = 0;
+  for (const key in json) {
+    if (!Object.hasOwn(fallback, key)) return !isPlain(json[key]);
+    if (!canBe(json[key], fallback[key])) return false;
+    count++;
+  }
+  for (const _ in fallback) count--;
+  return count === 0;
+}
+
+/**
+ * `ModeEngine.isDefault`: as they are written, also the order of their keys. A
+ * replica that does not get a value, or loads it, has the default as its
+ * definition gives it.
+ */
+export const isDefault = (json: Json, fallback: Json | undefined) =>
+  canBe(json, fallback) &&
+  (json === fallback || JSON.stringify([json]) === JSON.stringify([fallback]));
+
+/** `json` as the others get it: what `JSON.stringify` writes of it. */
+export const asWritten = (json: Json) =>
+  typeof json === "string"
+    ? json
+    : toPlainJson(JSON.parse(JSON.stringify(json) ?? "null"));
 
 export const notA = (id: string, isNode: boolean) =>
   invalid(`'${id}' is not a ${isNode ? "node" : "letter"}`);

@@ -14,10 +14,16 @@ import {
   defaultJsonOf,
   hasChanges,
   mergeDrafts,
-  parseStateKey,
   stateKeyToJson,
 } from "../../operations.js";
-import { type Items, putKey, sameJson, textKeysOf } from "./items.js";
+import {
+  type Items,
+  asWritten,
+  isDefault,
+  putKey,
+  sameJson,
+  textKeysOf,
+} from "./items.js";
 import { Mode, type Position } from "../mode.js";
 import { NodeIds, clockAt } from "../../idGenerator.js";
 import {
@@ -36,6 +42,7 @@ import {
   insertNodes,
   moveNodes,
   partGhosts,
+  readWritten,
   rollback,
   setOwnValue,
 } from "./tree.js";
@@ -276,8 +283,7 @@ export class CrdtDoc {
     const values = node["_values"]();
     const old = { ...values };
     const inverse = doc["_inverseOperations"][1].get(id);
-    for (const key in inverse)
-      old[key] = parseStateKey(node, key, inverse[key]!);
+    for (const key in inverse) old[key] = readWritten(node, key, inverse[key]!);
     this.recordQuietly(() => {
       for (const key in { ...old, ...values }) putKey(values, old, key);
     });
@@ -322,7 +328,7 @@ export class CrdtDoc {
       prev = this._doc["_inverseOperations"][1].get(id)?.[key];
     return prev === undefined || sameJson(prev, stateKeyToJson(node, key))
       ? undefined
-      : prev;
+      : asWritten(prev);
   }
 
   /**
@@ -909,6 +915,7 @@ const engine = {
     doc["_operations"] = [[], new Map()];
   },
   set: setOwnValue,
+  isDefault,
   mergeUndo,
   text: () => crdtTexts,
   init: (doc: Doc) => {

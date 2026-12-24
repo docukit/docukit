@@ -662,10 +662,11 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     const jsonState: Record<string, Json> = {};
     const definition = this.doc["_resolvedNodeDefs"].get(this.type)!;
     const textKeys = withText ? undefined : definition.textKeys;
+    const { isDefault } = this.doc["_mode"];
     for (const key in this._state) {
       if (textKeys?.includes(key)) continue;
       const json = ops.stateKeyToJson(this, key);
-      if (!ops.isDefault(this.doc, json, ops.defaultJsonOf(definition, key)))
+      if (!isDefault(json, ops.defaultJsonOf(definition, key)))
         jsonState[key] = json;
     }
     return jsonState;
@@ -1950,7 +1951,10 @@ function writeMask(
     const fallback = defaults[k];
     // Most values are primitives: compared without a call.
     if (json === fallback && !letters?.keeps?.(state[key])) continue;
-    if (typeof fallback === "object" && ops.isDefault(node.doc, json, fallback))
+    if (
+      (typeof json === "object" || fallback === null) &&
+      node.doc["_mode"].isDefault(json, fallback)
+    )
       continue;
     if (ints && typeof json === "number" && (json | 0) === json) {
       values.push(0);
@@ -2037,8 +2041,7 @@ function additionalStateOf(
   });
   const stores = (key: string, value: unknown) =>
     !Object.hasOwn(declared, key) &&
-    !ops.isDefault(
-      doc,
+    !doc["_mode"].isDefault(
       ops.stateValueToJson(type, key, definition, value),
       defaultJson,
     );

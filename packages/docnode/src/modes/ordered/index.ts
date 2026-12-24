@@ -558,6 +558,7 @@ const engine: ModeEngine = {
   delete: deleteRows,
   move: moveRows,
   set: setValue,
+  isDefault: equalJson,
   mergeUndo: mergeDrafts,
   text: orderedTexts,
 };
