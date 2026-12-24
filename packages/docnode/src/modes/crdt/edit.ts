@@ -367,12 +367,12 @@ export function pushDeletes(
   const joins = (a: Run, b: Run) => {
     const { s, life } = a;
     const end = a.c + a.text.length;
-    if (b.s !== s || b.life !== life) return undefined;
-    if (b.c === end) return b.c;
-    if (isNew(doc, { s, c: end - 1 }) !== isNew(doc, b)) return undefined;
+    if (b.s !== s || b.life !== life) return false;
+    if (b.c === end) return true;
+    if (isNew(doc, { s, c: end - 1 }) !== isNew(doc, b)) return false;
     for (const [run] of itemsOf(doc).within(s, end, b.c - 1))
-      if (!run.gone || run.life < life) return undefined;
-    return b.c;
+      if (!run.gone || run.life < life) return false;
+    return true;
   };
   const sorted =
     runs.length > 1
@@ -381,8 +381,7 @@ export function pushDeletes(
   for (let i = 0; i < sorted.length; ) {
     const first = sorted[i]!;
     let last = first;
-    for (i++; sorted[i] && joins(last, sorted[i]!) !== undefined; i++)
-      last = sorted[i]!;
+    for (i++; sorted[i] && joins(last, sorted[i]!); i++) last = sorted[i]!;
     const c = last.c + last.text.length - 1;
     const end = c > first.c ? idAt(doc, { s: first.s, c }) : 0;
     pushDelete(rows, [8, idAt(doc, first), end, first.life]);
@@ -592,6 +591,8 @@ export function applyMove(doc: Doc, operation: CrdtMove) {
   const { ids } = crdt;
   const isOwn = operation[2] === "";
   const rows = [...operation[1]];
+  let first: Name;
+  let ties: ItemLink[][] = [];
   if (isOwn) {
     // What is cut now stays so, also when the circle goes away, and where it is
     // among the others of its slot.
@@ -602,14 +603,14 @@ export function applyMove(doc: Doc, operation: CrdtMove) {
       if (!moved.has(idAt(doc, run)))
         kept = withTie(kept, tieOf(doc, run).filter(isKept));
     rows.push(...kept);
+    first = { s: ids["_index"], c: ids.take(rows.length) };
+    ties = tiesOf(doc, rows);
+  } else {
+    first = nameIn(doc, operation[2]);
+    takeId(doc, { s: first.s, c: first.c + rows.length - 1 });
   }
-  const first = isOwn
-    ? { s: ids["_index"], c: ids.take(rows.length) }
-    : nameIn(doc, operation[2]);
-  if (!isOwn) takeId(doc, { s: first.s, c: first.c + rows.length - 1 });
   const applied: ItemLink[] = [];
   let inverse: ItemLink[] = [];
-  const ties = isOwn ? tiesOf(doc, rows) : [];
 
   rows.forEach((row, i) => {
     const isRepair = row.real !== undefined;
