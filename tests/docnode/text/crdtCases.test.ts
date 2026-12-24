@@ -2944,6 +2944,9 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
   });
 });
 
+const isName = (json: unknown): json is { first?: string | undefined } =>
+  typeof json === "object" && json !== null && "first" in json;
+
 describe("crdt(), a value that its type changes when it reads it", () => {
   const Mark = defineNode({
     type: "mark",
@@ -2955,13 +2958,8 @@ describe("crdt(), a value that its type changes when it reads it", () => {
       size: defineState({
         fromJSON: (json) => (typeof json === "number" ? Math.min(json, 9) : 1),
       }),
-      names: defineState({
-        fromJSON: (json = []): Json =>
-          typeof json === "object" && json && !Array.isArray(json)
-            ? "first" in json
-              ? json
-              : ["nobody"]
-            : json,
+      name: defineState({
+        fromJSON: (json) => (isName(json) ? json : { first: "nobody" }),
       }),
       even: defineState({
         fromJSON: (json = 0) => {
@@ -3011,9 +3009,9 @@ describe("crdt(), a value that its type changes when it reads it", () => {
   test("is the same if its type asks for a member that is undefined", () => {
     const { mark, docs } = marked((mark, doc) => {
       doc.root.append(mark);
-      mark.state.names.set({ first: undefined });
+      mark.state.name.set({ first: undefined });
     });
-    expect(mark.state.names.get()).toStrictEqual(["nobody"]);
+    expect(mark.state.name.get()).toStrictEqual({ first: "nobody" });
     expect(saved(docs[0]!)).toBe(saved(docs[1]!));
   });
 

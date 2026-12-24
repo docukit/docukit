@@ -435,6 +435,7 @@ describe.each([
     ["an object for a list", { a: [] }, { a: {} }],
     ["a list for an object", { a: {} }, { a: [] }],
     ["a string for null", { a: null }, { a: "null" }],
+    ["null for an object", { a: 1 }, null],
   ])("another one with %s is stored", (_, fallback, value) => {
     expect(parsed(stored(fallback, value))).toStrictEqual([
       { value: parsed(value) },
