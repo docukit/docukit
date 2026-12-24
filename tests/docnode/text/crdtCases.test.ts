@@ -438,7 +438,7 @@ describe("crdt(), circles of moves", () => {
     // puts "p" at the start, with the slot that the move gave to "q".
     const moves: Operations[] = [
       ["zz.A,", 9, q!, byText(a, "xyz").id, r!],
-      ["yy.B,", 9, p!, 0, 0, 4, "zz.A", "zz.A"],
+      ["yy.B,", 9, p!, 0, 0, -5, "zz.A", "zz.A"],
     ];
     exchange([a, moves], [b, moves]);
     const later = edit(a, (doc) => {
@@ -2284,7 +2284,7 @@ describe("crdt(), a load", () => {
     exchange([
       doc,
       [
-        ["zz.A,", 9, p!, 0, box!, 32],
+        ["zz.A,", 9, p!, 0, box!, 4],
         ["yy.B,", -3, p!, 0, [r!], r!, 0, [box!, 0, "zz.A"]],
       ],
     ]);
@@ -3125,7 +3125,7 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "an edit as a node, after one in a range",
-      ({ e }) => [`'${e}' is not a node`, 9, e, 0, 0, 16],
+      ({ e }) => [`'${e}' is not a node`, 9, e, 0, 0, 2],
     ],
   ])("%s, throws and changes nothing in any order", (_, of) => {
     const { server, doc, meanwhile, ids } = setup();

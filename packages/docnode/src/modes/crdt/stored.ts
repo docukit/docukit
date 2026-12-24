@@ -35,7 +35,7 @@ import {
   type Name,
   type Stamp,
 } from "./seq.js";
-import { isInverse, tickOf } from "./wire.js";
+import { isInverse, isSameRef, tickOf } from "./wire.js";
 
 // What `crdt()` adds to a stored document (see `JsonNodeLinks`): rows of
 // numbers, written by columns (see `writeColumns`). An id or a stamp is two of
@@ -125,8 +125,6 @@ const hangsFrom = (run: Run, parent: Run | undefined) =>
   parent
     ? run.ps === parent.s && run.pc === parent.c + sizeOf(parent) - 1
     : run.ps < 0;
-
-const isSameRef = (a: SeqRef, b: SeqRef) => a[0] === b[0] && a[1] === b[1];
 
 /** The values of a ghost, by key: every replica must store the same. */
 function sortedValues(ghost: DocNode) {
