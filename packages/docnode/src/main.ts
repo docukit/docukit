@@ -58,7 +58,7 @@ import { UndoManager } from "./undoManager.js";
 import type { Run } from "./modes/ordered/text.js";
 import type { Letters } from "./text/runs.js";
 import type { Splice } from "./text/methods.js";
-import type { ModeEngine } from "./modes/mode.js";
+import type { ModeEngine, RangeEdit } from "./modes/mode.js";
 import type { CrdtDoc } from "./modes/crdt/index.js";
 
 /** Where a node keeps its document (see `DocNode.doc`). */
@@ -185,19 +185,6 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     return doc["_crdt"]
       ? doc["_nodeMap"].get(id) === this
       : doc["_nodeMap"].has(id);
-  }
-
-  /**
-   * The document's own object of this node: when an undo puts a deleted node
-   * back, the document has a new object with its id. This one if it has none.
-   */
-  private _current(): DocNode {
-    const doc = this[DOC];
-    // In `crdt()`, an object that is not the document's changes alone.
-    if (doc["_crdt"]) return this;
-    const id = this._id;
-    const own = id === undefined ? undefined : doc["_nodeMap"].get(id);
-    return own ?? this;
   }
 
   /**
@@ -396,6 +383,10 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
       return undefined;
     };
 
+    /** See `ModeEngine.redirect`. */
+    const redirect = (edit: RangeEdit, target: DocNode = this) =>
+      doc["_mode"].redirect?.(doc, [this, laterSibling, target], edit);
+
     return {
       /**
        * Deletes the range of nodes from this node to the later sibling.
@@ -404,12 +395,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
         withTransaction(doc, () => {
           if (this === this.doc.root)
             throw new Error("Root node cannot be deleted");
-          const first = doc["_live"](this);
-          const last = doc["_live"](laterSibling);
-          if (first !== this || last !== laterSibling) {
-            first.to(last).delete();
-            return;
-          }
+          if (redirect((first, last) => first.to(last).delete())) return;
           doc["_mode"].delete(doc, this, laterSibling);
           this.to(laterSibling).forEach((node) => {
             node.descendants({ includeSelf: true }).forEach((node) => {
@@ -424,12 +410,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
         // TODO: Possible micro-optimization: make delete depend on
         // replace to avoid changing siblings' prev and next twice
         doc["_crdt"]?.checkReplace(this, laterSibling, nodes);
-        const first = doc["_live"](this);
-        const last = doc["_live"](laterSibling);
-        if (first !== this || last !== laterSibling) {
-          first.to(last).replace(...nodes);
-          return;
-        }
+        if (redirect((first, last) => first.to(last).replace(...nodes))) return;
         this.to(laterSibling).delete();
         if (this.prev) this.prev.insertAfter(...nodes);
         else if (laterSibling.next) laterSibling.next.insertBefore(...nodes);
@@ -446,13 +427,13 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
         withTransaction(doc, () => {
           // PART 1: Validations
           doc["_crdt"]?.checkMove(this, laterSibling, target);
-          const first = doc["_live"](this);
-          const last = doc["_live"](laterSibling);
-          const to = doc["_live"](target);
-          if (first !== this || last !== laterSibling || to !== target) {
-            first.to(last).move(to, position);
+          if (
+            redirect(
+              (first, last, to) => first.to(last).move(to, position),
+              target,
+            )
+          )
             return;
-          }
           if (
             (position === "before" && target.prev === laterSibling) ||
             (position === "after" && target.next === this) ||
@@ -987,22 +968,6 @@ export class Doc {
     return node;
   }
 
-  /**
-   * The document's own object of `node` (see `_current`). Throws if it is not
-   * in the document: a deleted node still names the parent and siblings it
-   * had, and a change next to them would break the tree.
-   */
-  private _live(node: DocNode) {
-    // `crdt()` checks it itself: only the document's own object is in it.
-    if (this._crdt) return node;
-    const id = node["_id"];
-    // Not one of another replica, which has the same ids.
-    const live =
-      id === undefined || node.doc !== this ? undefined : this._nodeMap.get(id);
-    if (!live) throw new Error("This node is not in the document");
-    return live;
-  }
-
   /** Internal utility used for all the high level insert methods. */
   private _insertRange(
     target: DocNode,
@@ -1045,7 +1010,7 @@ export class Doc {
         target["_isAttached"]() ||
         (isBeside && target.parent?.["_isAttached"]())
       )
-        target = this._live(target);
+        target = this._mode.live?.(this, target) ?? target;
       const { parent, next } = placeAt(target, position);
       const attached = parent!["_isAttached"]();
       if (attached)
@@ -1232,9 +1197,9 @@ export class Doc {
     if (this._lifeCycleStage === "change")
       throw new Error("You can't trigger an update inside a change event");
     if (this._unrecordedLoad) {
+      this._unrecordedLoad = false;
       if (this._normalizeListeners.size > 0 || this._changeListeners.size > 0)
-        this._recordLoad();
-      else this._unrecordedLoad = false;
+        this._mode.recordLoad(this);
     }
     // End update stage before normalization
     this._lifeCycleStage = "idle";
@@ -1467,7 +1432,7 @@ export class Doc {
    * The import is a transaction that inserts the stored nodes, and it commits
    * before `fromJSON` returns: the normalize and change listeners that
    * extensions register see them. That record is made only when one of them
-   * will use it (see `_recordLoad`). Updates made right afterward are a
+   * will use it (see `ModeEngine.recordLoad`). Updates made right afterward are a
    * transaction of their own, which skips undo if it starts in the same
    * microtask, as after `new Doc`.
    *
@@ -1766,45 +1731,6 @@ export class Doc {
     if (ints && intAt !== ints.length)
       throw invalidStored("it has more integers than its values say");
     nodeIds?.forgetIndexes();
-  }
-
-  /**
-   * Records the nodes `fromJSON` loaded as inserts: what `ModeEngine.insert`
-   * records when a tree is appended to the root (an insert per list of
-   * children, in the order a walk finds them, their state, `diff.inserted`
-   * and the inverse delete). Like Yjs, which builds its update only when
-   * someone listens (`Transaction.js`), it runs only when someone may use
-   * it: when the load's transaction commits, in `fromJSON`, with normalize
-   * or change listeners (the undo manager is not one: it ignores a load,
-   * which skips undo).
-   */
-  protected _recordLoad() {
-    this._unrecordedLoad = false;
-    const root = this.root;
-    const inserts = this._operations[0];
-    // A walk along the links, as in `_writeJson`.
-    let node: DocNode | undefined = root;
-    while (node) {
-      if (node !== root) ops.copyInsertedToDiff(node);
-      if (node.first) {
-        const list: [string, string][] = [];
-        for (
-          let child: DocNode | undefined = node.first;
-          child;
-          child = child.next
-        )
-          list.push([child.id, child.type]);
-        inserts.push([0, list, node === root ? 0 : node.id, 0, 0]);
-      }
-      node = nextIn(root, node);
-    }
-    const { first, last } = root;
-    this._inverseOperations[0].push([
-      1,
-      first!.id,
-      last !== first ? last!.id : 0,
-    ]);
-    this._crdt?.recorded();
   }
 
   /**
@@ -2118,7 +2044,7 @@ function additionalStateOf(
     // (the `null` of a definition whose default is not `null`) is not.
     set: (name, value) =>
       withTransaction(node.doc, () => {
-        const current = node["_current"]();
+        const current = node.doc["_mode"].current?.(node) ?? node;
         const state = current["_values"]();
         if (
           checked(name) in state
@@ -2193,8 +2119,8 @@ function defaultMethods(key: string, defaultValue: unknown) {
      */
     set: (valueOrUpdaterFn) =>
       withTransaction(node.doc, () => {
-        // After an undo, the node the document has (see `_current`).
-        const current = node["_current"]();
+        // After an undo, the node the document has (see `ModeEngine.current`).
+        const current = node.doc["_mode"].current?.(node) ?? node;
         const state = current["_values"]();
         // In `crdt()`, `null` can be the value that was set, not only none.
         if (!node.doc["_crdt"] || !(key in state)) state[key] ??= defaultValue;

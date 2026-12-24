@@ -10,6 +10,7 @@ import { textBefore, type Splice } from "../../text/methods.js";
 import type { CrdtDraft, LongJson } from "./types.js";
 import {
   changeEvent,
+  copyInsertedToDiff,
   defaultJsonOf,
   hasChanges,
   mergeDrafts,
@@ -19,7 +20,12 @@ import {
 import { type Items, putKey, sameJson, textKeysOf } from "./items.js";
 import { Mode, type Position } from "../mode.js";
 import { NodeIds, clockAt } from "../../idGenerator.js";
-import { checkWritable, isListed, withTransaction } from "../../utils.js";
+import {
+  checkWritable,
+  isListed,
+  nextIn,
+  withTransaction,
+} from "../../utils.js";
 import { Batches, applyLocal, commit, type Waiting } from "./batch.js";
 import { merge, readRuns } from "./merge.js";
 import type { Name, Run, Seq, Stamp } from "./seq.js";
@@ -679,18 +685,6 @@ export class CrdtDoc {
     heads.set(doc["_operations"], state ?? head);
   }
 
-  /**
-   * `Doc._recordLoad` recorded the load, for the diff. What it sends is the
-   * stored document (see `commit`): the rows of what is seen in it do not say
-   * what was deleted, nor which edits it has. A load has no inverse: nothing
-   * undoes it, and the rows of a delete need more than what was recorded.
-   */
-  recorded() {
-    const doc = this._doc;
-    doc["_operations"] = [[], new Map()];
-    doc["_inverseOperations"] = [[], new Map()];
-  }
-
   /** Whether a stored document needs the long form for what this keeps. */
   stores() {
     const { covered, pending } = this.batches;
@@ -905,6 +899,15 @@ const engine = {
     }
   },
   load: (doc: Doc, json: JsonDoc) => doc["_crdt"]!.open(json),
+  // Only the diff: what a load sends is the stored document (see
+  // `CrdtDoc.commit`), as the rows of what is seen in it do not say what was
+  // deleted, nor which edits it has. And nothing undoes it.
+  recordLoad: (doc: Doc) => {
+    const { root } = doc;
+    for (let node = root.first; node; node = nextIn(root, node))
+      copyInsertedToDiff(node);
+    doc["_operations"] = [[], new Map()];
+  },
   set: setOwnValue,
   mergeUndo,
   text: () => crdtTexts,

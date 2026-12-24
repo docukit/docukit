@@ -6,6 +6,13 @@ import type { JsonDoc, TextEngine, TransactionFlags } from "../types.js";
 /** Where nodes go: in a node, or next to it. */
 export type Position = "append" | "prepend" | "before" | "after";
 
+/** An edit of the nodes from `first` to `last` (see `ModeEngine.redirect`). */
+export type RangeEdit = (
+  first: DocNode,
+  last: DocNode,
+  target: DocNode,
+) => void;
+
 /**
  * How the operations of a mode travel and are applied (see `Mode`). The rest
  * (nodes, state, the undo manager, the stored format) is the same in every
@@ -36,6 +43,14 @@ export type ModeEngine = {
   abort(doc: Doc): void;
   /** `Doc.fromJSON`: reads `json` into a new document. */
   load(doc: Doc, json: JsonDoc): void;
+  /**
+   * Records the nodes `fromJSON` loaded as inserts, for the event of the load.
+   * Like Yjs, which builds its update only when someone listens
+   * (`Transaction.js`), it runs only when someone may use it: when the load's
+   * transaction commits, in `fromJSON`, with normalize or change listeners
+   * (the undo manager is not one: it ignores a load, which skips undo).
+   */
+  recordLoad(doc: Doc): void;
   /**
    * Writes the insert of `nodes` into `parent`, before `next` or at its end
    * (`position` of `target`), before the tree has them.
@@ -68,6 +83,25 @@ export type ModeEngine = {
   set(node: DocNode, key: string, value: unknown): void;
   /** Joins what undoes an edit and what undoes the one before it, `first`. */
   mergeUndo(last: DocDraft, first: DocDraft): DocDraft;
+  /**
+   * The document's own object of `node`: when an undo puts a deleted node
+   * back, the document has a new object with its id. Throws if it has none: a
+   * deleted node still names the parent and siblings it had, and a change next
+   * to them would break the tree. Without it, only the document's own objects
+   * are in it.
+   */
+  live?(doc: Doc, node: DocNode): DocNode;
+  /** Like `live`, but `node` itself if the document has none. */
+  current?(node: DocNode): DocNode;
+  /**
+   * Makes `edit` on the document's own objects of `nodes` (see `live`) and
+   * returns true, if one of `nodes` is not its own.
+   */
+  redirect?(
+    doc: Doc,
+    nodes: readonly [first: DocNode, last: DocNode, target: DocNode],
+    edit: RangeEdit,
+  ): boolean;
   /** What the texts of a document of this mode use, made with `text()`'s kit. */
   text(kit: TextKit): TextEngine;
   /** Sets up a new document of this mode. */

@@ -20,6 +20,7 @@ import {
   equalJson,
   freezeInDev,
   isObjectEmpty,
+  nextIn,
   withTransaction,
 } from "../../utils.js";
 import { decodeOperations, encodeOperations } from "../../wire.js";
@@ -485,6 +486,48 @@ function setValue(node: DocNode, key: string, next: unknown) {
   }
 }
 
+/**
+ * What `ModeEngine.insert` records when a tree is appended to the root (see
+ * `ModeEngine.recordLoad`): an insert per list of children, in the order a
+ * walk finds them, their state, `diff.inserted` and the inverse delete.
+ */
+function recordLoad(doc: Doc) {
+  const { root } = doc;
+  const inserts = doc["_operations"][0];
+  // A walk along the links, as in `_writeJson`.
+  let node: DocNode | undefined = root;
+  while (node) {
+    if (node !== root) copyInsertedToDiff(node);
+    if (node.first) {
+      const list: [string, string][] = [];
+      for (
+        let child: DocNode | undefined = node.first;
+        child;
+        child = child.next
+      )
+        list.push([child.id, child.type]);
+      inserts.push([0, list, node === root ? 0 : node.id, 0, 0]);
+    }
+    node = nextIn(root, node);
+  }
+  const { first, last } = root;
+  doc["_inverseOperations"][0].push([
+    1,
+    first!.id,
+    last !== first ? last!.id : 0,
+  ]);
+}
+
+/** See `ModeEngine.live`. */
+function live(doc: Doc, node: DocNode) {
+  const id = node["_id"];
+  // Not one of another replica, which has the same ids.
+  const own =
+    id === undefined || node.doc !== doc ? undefined : doc.getNodeById(id);
+  if (!own) throw new Error("This node is not in the document");
+  return own;
+}
+
 /** What `ordered()` does (see `Mode`). */
 const engine: ModeEngine = {
   encode: encodeOperations,
@@ -495,6 +538,21 @@ const engine: ModeEngine = {
   commit,
   abort,
   load,
+  recordLoad,
+  live,
+  current: (node) => {
+    const id = node["_id"];
+    return (id === undefined ? undefined : node.doc.getNodeById(id)) ?? node;
+  },
+  redirect: (doc, nodes, edit) => {
+    const [first, last, target] = nodes;
+    const [ownFirst, ownLast] = [live(doc, first), live(doc, last)];
+    const ownTarget = target === first ? ownFirst : live(doc, target);
+    if (ownFirst === first && ownLast === last && ownTarget === target)
+      return false;
+    edit(ownFirst, ownLast, ownTarget);
+    return true;
+  },
   insert: (doc, nodes, parent, next) =>
     insertRows(doc, nodes, parent, next ? next.prev : parent.last, next),
   delete: deleteRows,
