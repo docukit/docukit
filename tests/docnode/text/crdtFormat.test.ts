@@ -11,8 +11,11 @@ import { readSignedColumn, reloaded, signedColumn } from "../utils.js";
 import {
   Paragraph,
   RootWithText,
+  batchesOf,
+  byText,
   config,
   exchange,
+  normalizing,
   orderedServer,
   paragraph,
   paragraphs,
@@ -67,6 +70,9 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", 9, 1, 0, 0), "0 is not a node of the head's session"],
     [batch("", 9, ["x"], "a.1"), "names 'x', not a session.clock"],
     [batch("", 9, "a.1"), "'' is not the id of an edit"],
+    // Of a head that waits for what is not an id.
+    [batch("s.0>x", 9, "a.1"), "'s.0>x' is not the id of an edit"],
+    [batch("s.0,>", 9, "a.1"), "'s.0,>' is not the id of an edit"],
     [batch("s.0", [7], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0, 0], [8, 1]), "its row 1 is not an operation"],
     // The life of a node: which one it gets, ends, or was given a value in.
@@ -560,6 +566,87 @@ describe("a crdt() move", () => {
     exchange([a, byB], [b, byA]);
     expect(texts(a).join(" ")).toBe(expected);
     expect(b.toJSON()).toStrictEqual(a.toJSON());
+  });
+});
+
+describe("a crdt() move that hangs again what others moved", () => {
+  /** Of two bold paragraphs one after the other, only the first one stays so. */
+  const noTwoBold = normalizing((doc) => {
+    for (const { prev, state } of paragraphs(doc))
+      if (prev?.is(Paragraph) && prev.state.bold.get() && state.bold.get())
+        state.bold.set(false);
+  });
+  const shown = (doc: Doc) =>
+    paragraphs(doc)
+      .map(({ state }) => state.body.get() + (state.bold.get() ? "*" : ""))
+      .join(" ");
+
+  /** "a b* c d*", where Ana moved "a" after "c", and Bob has seen it. */
+  const setup = () => {
+    const { replica, edit } = orderedServer((doc) => {
+      for (const text of ["a", "b", "c", "d"]) paragraph(doc, text);
+      for (const text of ["b", "d"]) byText(doc, text).state.bold.set(true);
+    }, true);
+    const open = () =>
+      replica({ ...noTwoBold, undoManager: { maxUndoSteps: 5 } });
+    const [ana, bob, cleo] = [open(), open(), open()];
+    const move =
+      (name: string, target: string, place: "before" | "after" = "after") =>
+      (doc: Doc) =>
+        byText(doc, name).move(byText(doc, target), place);
+    const byAna = edit(ana, move("a", "c"));
+    exchange([bob, byAna]);
+    expect(shown(bob)).toBe("b* c a d*");
+    return { ana, bob, cleo, byAna, edit, move };
+  };
+  /** The ids that the head of `batch` waits for. */
+  const waits = ([head]: Operations) => String(head).split(">").slice(1);
+
+  test.each([false, true])(
+    "waits for that move, so nobody normalizes a tree that nobody had (saved: %s)",
+    (isSaved) => {
+      const { ana, bob, cleo, byAna, edit, move } = setup();
+      // "a", which hung from "c", stays.
+      const byBob = edit(bob, move("c", "b", "before"));
+      expect(byBob.map(waits)).toStrictEqual([[expect.any(String)]]);
+      expect(batchesOf(cleo, () => exchange([cleo, byBob]))).toStrictEqual([]);
+      expect(shown(cleo)).toBe("a b* c d*");
+      const last = isSaved ? reloaded(cleo) : cleo;
+      exchange([last, byAna], [ana, byBob]);
+      for (const doc of [ana, bob, last]) expect(shown(doc)).toBe("c b* a d*");
+      expect(last.toJSON()).toStrictEqual(bob.toJSON());
+      expect(ana.toJSON()).toStrictEqual(bob.toJSON());
+    },
+  );
+
+  test("does not say it for a move of its own replica", () => {
+    const { ana, edit, move } = setup();
+    expect(edit(ana, move("c", "b", "before")).map(waits)).toStrictEqual([[]]);
+  });
+
+  test("does not say it for the ones that it moves", () => {
+    const { bob, edit, move } = setup();
+    expect(edit(bob, move("a", "d")).map(waits)).toStrictEqual([[]]);
+  });
+
+  test("does not say it if it names something newer of that replica", () => {
+    const { ana, bob, edit, move } = setup();
+    exchange([bob, edit(ana, (doc) => paragraph(doc, "new"))]);
+    expect(edit(bob, move("c", "new")).map(waits)).toStrictEqual([[]]);
+  });
+
+  test("says it for each replica that it needs, once", () => {
+    const { bob, cleo, byAna, edit, move } = setup();
+    exchange([cleo, byAna]);
+    exchange([bob, edit(cleo, move("d", "b"))]);
+    expect(shown(bob)).toBe("b* d c a");
+    const [batch] = edit(bob, (doc) => {
+      move("c", "b", "before")(doc);
+      move("b", "a")(doc);
+    });
+    const sessions = waits(batch!).map((id) => id.split(".")[0]);
+    expect(new Set(sessions).size).toBe(sessions.length);
+    expect(sessions).toHaveLength(2);
   });
 });
 

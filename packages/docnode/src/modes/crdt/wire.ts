@@ -106,6 +106,10 @@ import {
 //   it of its session: `"P9EkhUALr.5,2"` comes after the one that ends at clock
 //   2, and `"P9EkhUALr.5,"` is the first one. A batch that only deletes has no
 //   tick, and says nothing.
+// - A move also hangs again items that stay. If the last link of one was of
+//   another session, the batch waits for that too: without it, the tree would
+//   be one that nobody had. The head has it at its end, `"P9EkhUALr.5>q.3"`,
+//   if nothing that the batch names says it.
 // - A batch of one row that is not a state patch is written without the row's
 //   brackets. A delete of the head's item alone is `[head]`.
 // - The inverse of a transaction (`ChangeEvent.inverseOperations`) is no
@@ -119,18 +123,32 @@ import {
 
 /**
  * The head of a batch of tick `id`, of clock `c`, when the batch before it of
- * its session ended before the clock `from` (see the format above).
+ * its session ended before the clock `from`, which waits for the ids `after`
+ * too (see the format above).
  */
-export const joinHead = (id: string, c: number, from: number | undefined) =>
-  c === (from ?? 0)
-    ? id
-    : `${id},${from === undefined ? "" : numberToBase64(c - from)}`;
+export function joinHead(
+  id: string,
+  c: number,
+  from: number | undefined,
+  after: readonly string[],
+) {
+  let head = id;
+  if (c !== (from ?? 0))
+    head += `,${from === undefined ? "" : numberToBase64(c - from)}`;
+  for (const other of after) head += `>${other}`;
+  return head;
+}
 
 /** The id of the tick of `head`. */
 export function tickOf(head: string) {
   const comma = head.indexOf(",");
-  return comma < 0 ? head : head.slice(0, comma);
+  const end = comma < 0 ? head.indexOf(">") : comma;
+  return end < 0 ? head : head.slice(0, end);
 }
+
+/** The ids that `head` waits for. */
+export const afterIn = (head: string) =>
+  head.includes(">") ? head.split(">").slice(1) : [];
 
 /**
  * How many clocks are between the tick of `head` and the batch before it of its
@@ -140,7 +158,8 @@ export function tickOf(head: string) {
 export function gapIn(head: string) {
   const comma = head.indexOf(",");
   if (comma < 0) return 0;
-  const gap = head.slice(comma + 1);
+  const end = head.indexOf(">");
+  const gap = head.slice(comma + 1, end < 0 ? undefined : end);
   return gap === "" ? clockOf(tickOf(head)) : clockAt(`-.${gap}`, 1);
 }
 

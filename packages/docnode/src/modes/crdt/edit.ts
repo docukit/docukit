@@ -527,7 +527,8 @@ export function linksOf(
     if (next && isAfter(next, parent)) low = rankOf(next).low;
   }
   const links: ItemLink[] = [];
-  for (const run of stay.reverse())
+  for (const run of stay.reverse()) {
+    relink(doc, run);
     links.push({
       to: refOf(source),
       item: idAt(doc, run),
@@ -539,6 +540,7 @@ export function linksOf(
       low: inherits && rank.low,
       slot: inherits ? idAt(doc, rank.slot) : 0,
     });
+  }
   for (const run of tops.reverse())
     links.push({
       to: refOf(seq),
@@ -550,6 +552,14 @@ export function linksOf(
       slot: 0,
     });
   return [9, links, ""];
+}
+
+/** An edit of this replica hangs `run` again (see `CrdtDoc.relinked`). */
+function relink(doc: Doc, { link }: Run) {
+  const { ids, relinked } = doc["_crdt"]!;
+  if (!link || link.stamp.s === ids["_index"]) return;
+  const { s, c } = link.stamp;
+  relinked.set(s, Math.max(c, relinked.get(s) ?? 0));
 }
 
 /**
@@ -596,6 +606,10 @@ export function applyMove(doc: Doc, operation: CrdtMove) {
   if (!isOwn) takeId(doc, { s: first.s, c: first.c + rows.length - 1 });
   let inverse: ItemLink[] = [];
   const ties = isOwn ? tiesOf(doc, rows) : [];
+  // The ones of an undo, which has the slots of all, and what stays cut.
+  if (isOwn)
+    for (const { item, slot } of rows)
+      if (slot !== 0) relink(doc, find(doc, item)!.run);
 
   rows.forEach((row, i) => {
     // The tick of its edit, as values have it: an edit wins or loses as a

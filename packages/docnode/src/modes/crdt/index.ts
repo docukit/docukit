@@ -179,6 +179,12 @@ export class CrdtDoc {
   readonly allTouched = new Set<string>();
   /** The nodes that the edit brought back. */
   readonly revived = new Set<string>();
+  /**
+   * The newest clock, by session, of the last links of others of the items that
+   * the edit hangs again and does not move. Without those links, the tree would
+   * be one that nobody had: its batch waits for them (see `afterOf`).
+   */
+  readonly relinked = new Map<number, number>();
   /** What undoes each change of the transaction, for an abort. */
   private _journal: (() => void)[] = [];
   /** Whether the transaction changed something that nobody sees. */
@@ -211,6 +217,7 @@ export class CrdtDoc {
     this.touched,
     this.allTouched,
     this.revived,
+    this.relinked,
     this.mixed,
     this.deletes,
     this._before,
@@ -656,6 +663,7 @@ export class CrdtDoc {
       this._begin();
       this._doc["_operations"] = [[], new Map()];
       this.revived.clear();
+      this.relinked.clear();
     }
   }
 
