@@ -1383,15 +1383,13 @@ export class Doc {
     for (const key of storedNames.get(name) ?? []) names.push(key);
     const keys = Object.keys(definition.state).concat(names.sort());
     const textKeys = definition.textKeys;
-    const type: StoredType = {
+    return {
       name,
       keys,
       texts: textKeys && keys.map((key) => textKeys.includes(key)),
       definitions: keys.map((key) => ops.definitionOf(definition, key)!),
       defaults: keys.map((key) => ops.defaultJsonOf(definition, key)!),
     };
-    this._crdt?.keepOrder(type);
-    return type;
   }
 
   /**
@@ -1870,7 +1868,7 @@ class IdsWriter {
 }
 
 /** A type as `Doc.toJSON` writes it (see `Doc._storedType`). */
-export type StoredType = {
+type StoredType = {
   name: string;
   keys: string[];
   definitions: StateDefinition[];
@@ -1966,10 +1964,15 @@ function writeMask(
       state[key],
     );
     const fallback = defaults[k];
-    // Most values are primitives: compared without a call. Not with the mode,
-    // which would be slower (see `CrdtDoc.keepOrder`).
+    // Most values are primitives: compared without a call. The mode, which can
+    // be stricter, is asked only if they are equal: a call through it is slower.
     if (json === fallback && !letters?.keeps?.(state[key])) continue;
-    if (typeof json === "object" && equalJson(json, fallback)) continue;
+    if (
+      typeof json === "object" &&
+      equalJson(json, fallback) &&
+      node.doc["_mode"].isDefault(json, fallback)
+    )
+      continue;
     if (ints && typeof json === "number" && (json | 0) === json) {
       values.push(0);
       ints.list.push(json);
