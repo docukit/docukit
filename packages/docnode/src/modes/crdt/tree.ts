@@ -10,6 +10,7 @@ import {
   parseStateKey,
   patchOf,
   stateKeyToJson,
+  stateValueToJson,
 } from "../../operations.js";
 import { valueAt } from "../../text/methods.js";
 import { startOf, textOf } from "../../text/runs.js";
@@ -810,11 +811,34 @@ export function setLocalValues(
   }
 }
 
+/**
+ * `next` as the others will read it, if its type changes what it reads (the
+ * order of the keys, a number out of its range): else this replica would store
+ * another value than them. One that cannot be written or read stays as it is:
+ * what writes it throws.
+ */
+function asRead(node: DocNode, key: string, next: unknown) {
+  const definition = definitionOf(
+    node.doc["_resolvedNodeDefs"].get(node.type)!,
+    key,
+  );
+  const jsonOf = (value: unknown) =>
+    stateValueToJson(node.type, key, definition, value);
+  try {
+    const json = jsonOf(next);
+    const read = parseStateKey(node, key, json);
+    return sameJson(jsonOf(read), json) ? next : read;
+  } catch {
+    return next;
+  }
+}
+
 /** `ModeEngine.set`: this replica sets a value of `node`. */
 export function setOwnValue(node: DocNode, key: string, next: unknown) {
   const { doc } = node;
   const crdt = doc["_crdt"]!;
   const values = node["_values"]();
+  next = asRead(node, key, next);
   if (!node["_isAttached"]()) {
     crdt.beforeLoose(node);
     values[key] = freezeInDev(next);

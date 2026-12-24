@@ -2944,6 +2944,71 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
   });
 });
 
+describe("crdt(), a value that its type changes when it reads it", () => {
+  const Mark = defineNode({
+    type: "mark",
+    state: {
+      at: defineState({
+        fromJSON: (json) =>
+          isPoint(json) ? { x: json.x, y: json.y } : { x: 0, y: 0 },
+      }),
+      size: defineState({
+        fromJSON: (json) => (typeof json === "number" ? Math.min(json, 9) : 1),
+      }),
+      even: defineState({
+        fromJSON: (json = 0) => {
+          if (typeof json === "number" && json % 2 === 0) return json;
+          throw new Error("odd");
+        },
+      }),
+    },
+  });
+  const extensions = [{ nodes: [Mark] }];
+  const saved = (doc: Doc) => JSON.stringify(doc.toJSON());
+
+  /** Two replicas: the first one appends a mark that `edit` changes. */
+  const marked = (edit: (mark: DocNode<typeof Mark>, doc: Doc) => void) => {
+    const doc = new Doc({ ...config, extensions, mode: crdt() });
+    const other = new Doc({
+      ...config,
+      extensions,
+      mode: crdt(),
+      id: doc.root.id,
+    });
+    doc.onChange(({ operations }) => other.applyOperations(operations));
+    const mark = doc.createNode(Mark);
+    edit(mark, doc);
+    doc.forceCommit();
+    return { mark, docs: [doc, other] };
+  };
+
+  test.each([
+    ["before its node is in the document", true],
+    ["after it", false],
+  ])("is the same for who sets it %s", (_, isBefore) => {
+    const { mark, docs } = marked((mark, doc) => {
+      if (!isBefore) {
+        doc.root.append(mark);
+        doc.forceCommit();
+      }
+      mark.state.at.set({ y: 2, x: 1 });
+      mark.state.size.set(50);
+      if (isBefore) doc.root.append(mark);
+    });
+    expect(JSON.stringify(mark.state.at.get())).toBe('{"x":1,"y":2}');
+    expect(mark.state.size.get()).toBe(9);
+    expect(saved(docs[0]!)).toBe(saved(docs[1]!));
+  });
+
+  test("stays as it is for who sets it if its type cannot read it", () => {
+    const { mark } = marked((mark, doc) => {
+      doc.root.append(mark);
+      mark.state.even.set(3);
+    });
+    expect(mark.state.even.get()).toBe(3);
+  });
+});
+
 describe("crdt(), inverse operations", () => {
   test("do not apply: the undo manager undoes", () => {
     const doc = crdtDoc();
