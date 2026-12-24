@@ -91,7 +91,7 @@ export type CrdtOperation = InsertNodes | CrdtLetterRow;
 export type CrdtDraft = readonly [CrdtOperation[], StatePatch];
 
 /** The rows of `crdt()` as they travel (see `wire.ts`). */
-export type CrdtRow = readonly [op: 3 | 7 | 8 | 9 | 10, ...items: Json[]];
+export type CrdtRow = readonly [op: number, ...items: Json[]];
 
 /** A stored document with nodes, letters or batches. */
 export type LongJson = Exclude<JsonDoc, { length: 2 }>;

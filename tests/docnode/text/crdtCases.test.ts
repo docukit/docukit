@@ -438,7 +438,7 @@ describe("crdt(), circles of moves", () => {
     // puts "p" at the start, with the slot that the move gave to "q".
     const moves: Operations[] = [
       ["zz.A,", 9, q!, byText(a, "xyz").id, r!],
-      ["yy.B,", [9, [p!, 0, 0, -13, "zz.A", "zz.A"]]],
+      ["yy.B,", 9, p!, 0, 0, 4, "zz.A", "zz.A"],
     ];
     exchange([a, moves], [b, moves]);
     const later = edit(a, (doc) => {
@@ -2284,8 +2284,8 @@ describe("crdt(), a load", () => {
     exchange([
       doc,
       [
-        ["zz.A,", 9, p!, 0, box!, 6],
-        ["yy.B,", 9, [r!, 0, box!, -13, "zz.A"], [p!, 0, r!]],
+        ["zz.A,", 9, p!, 0, box!, 32],
+        ["yy.B,", -3, p!, 0, [r!], r!, 0, [box!, 0, "zz.A"]],
       ],
     ]);
     expect(treeOf(doc)).toStrictEqual([[[[], []]]]);
@@ -3077,7 +3077,7 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "a letter as the node of a text",
-      ({ inA, inB }) => [`'${inA}' is not a node`, 9, inB, 0, [inA, "body"]],
+      ({ inA, inB }) => [`'${inA}' is not a node`, 9, inB, 0, inA, "body"],
     ],
     [
       "a letter as the one before a node that moves",
@@ -3097,7 +3097,7 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "no stamp of a move, which each replica would give its own",
-      ({ b }) => ["'' is not an id of its batch", 9, "", [b]],
+      ({ b }) => ["'' is not an id of its batch", -20, "", b],
     ],
     [
       "a letter as the node of a value",
@@ -3113,19 +3113,19 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "a node as the one before a letter that moves",
-      ({ a, inB }) => [`'${a}' is not a letter`, 9, inB, a, [a, "body"]],
+      ({ a, inB }) => [`'${a}' is not a letter`, 9, inB, a, a, "body"],
     ],
     [
       "a value as a text",
-      ({ a, inB }) => ["'title' is not a text", 9, inB, 0, [a, "title"]],
+      ({ a, inB }) => ["'title' is not a text", 9, inB, 0, a, "title"],
     ],
     [
       "a text that the root does not have",
-      ({ inB }) => ["'body' is not a text", 9, inB, 0, [0, "body"]],
+      ({ inB }) => ["'body' is not a text", 9, inB, 0, 0, "body"],
     ],
     [
       "an edit as a node, after one in a range",
-      ({ e }) => [`'${e}' is not a node`, 9, e, 0, 0, 4],
+      ({ e }) => [`'${e}' is not a node`, 9, e, 0, 0, 16],
     ],
   ])("%s, throws and changes nothing in any order", (_, of) => {
     const { server, doc, meanwhile, ids } = setup();
@@ -3302,12 +3302,12 @@ describe("crdt(), an operation that names an item as what it is not", () => {
   test("a text of another type hides its letters, as in a deleted node, until they move", () => {
     const { server, replica, meanwhile, ids } = setup();
     // "a" is a `p`, and only a `pair` has a text `b`.
-    const bad: Operations = ["zz.9,", 9, ids.inB, 0, [ids.a, "b"]];
+    const bad: Operations = ["zz.9,", 9, ids.inB, 0, ids.a, "b"];
     expect(inEveryOrder(server, [...meanwhile, bad])).toHaveLength(1);
     const doc = replica();
     exchange([doc, [bad]]);
     expect(texts(reloaded(doc))).toStrictEqual(["a", "", ""]);
-    exchange([doc, [["zz.A", 9, ids.inB, 0, [ids.b, "body"]]]]);
+    exchange([doc, [["zz.A", 9, ids.inB, 0, ids.b, "body"]]]);
     expect(texts(doc)).toStrictEqual(["a", "b", ""]);
   });
 });
