@@ -3024,6 +3024,19 @@ describe("crdt(), inverse operations", () => {
     doc.undoManager.undo();
     expect(texts(doc)).toStrictEqual(["ab"]);
   });
+
+  test("of a load are empty: nothing undoes it", () => {
+    const doc = crdtDoc();
+    paragraph(doc, "ab");
+    doc.forceCommit();
+    const inverses: Operations[] = [];
+    const own = { ...config, mode: crdt(), id: doc.root.id };
+    Doc.fromJSON(
+      listening(own, (event) => inverses.push(event.inverseOperations)),
+      doc.toJSON(),
+    );
+    expect(inverses).toStrictEqual([["~"]]);
+  });
 });
 
 describe("crdt(), a text with the key ''", () => {

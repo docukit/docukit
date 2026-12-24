@@ -682,10 +682,13 @@ export class CrdtDoc {
   /**
    * `Doc._recordLoad` recorded the load, for the diff. What it sends is the
    * stored document (see `commit`): the rows of what is seen in it do not say
-   * what was deleted, nor which edits it has.
+   * what was deleted, nor which edits it has. A load has no inverse: nothing
+   * undoes it, and the rows of a delete need more than what was recorded.
    */
   recorded() {
-    this._doc["_operations"] = [[], new Map()];
+    const doc = this._doc;
+    doc["_operations"] = [[], new Map()];
+    doc["_inverseOperations"] = [[], new Map()];
   }
 
   /** Whether a stored document needs the long form for what this keeps. */
