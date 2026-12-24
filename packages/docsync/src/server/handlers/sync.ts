@@ -155,7 +155,18 @@ export function handleSync<
               reason: "doc-deleted",
             });
           }
-          return fail({ type: "DocDeleted", message: "Document deleted" });
+          const data = { docId, deleted: true } as const;
+          cb({ data });
+          server["_emit"](server["_syncRequestEventListeners"], {
+            userId,
+            deviceId,
+            clientId,
+            status: "success",
+            req,
+            res: data,
+            durationMs: Date.now() - startTime,
+          });
+          return;
         }
         let subscribedDocs = socketToDocsMap.get(socket.id);
         if (socket.rooms.has(room) && !subscribedDocs?.has(docId)) {

@@ -309,7 +309,8 @@ async function runSyncAttempt<
   let response: SyncResponse<S, O>;
   try {
     response = await request(client["_socket"], "sync", req);
-    if (stored && response.data?.needsSerializedDoc) {
+    const { data } = response;
+    if (stored && data && !data.deleted && data.needsSerializedDoc) {
       if (!isLive()) return stale;
       if ((await client["_checkDeletion"](docId)) || !isLive()) return stale;
       req = { ...req, serializedDoc: stored.serializedDoc };
@@ -330,12 +331,9 @@ async function runSyncAttempt<
   }
   if (!isLive()) return stale;
 
-  if ("error" in response && response.error) {
+  if (response.error) {
     const { type, message } = response.error;
-    const deleted = type === "DocDeleted";
-    if (deleted) await receiveDeletion(client, docId);
     client["_events"].emit("sync", { req, error: response.error });
-    if (deleted) return stale;
     // Only a DatabaseError is transient. Authorization and validation
     // failures would be rejected identically on every retry, so retrying
     // them is a loop that can never converge.
@@ -348,7 +346,9 @@ async function runSyncAttempt<
 
   clearSyncRetry(client, docId);
   const { data } = response;
+  if (data.deleted) await receiveDeletion(client, docId);
   client["_events"].emit("sync", { req, data });
+  if (data.deleted) return stale;
 
   // Resolve the live doc before starting the asynchronous provider work. The
   // history itself is exported only in the synchronous final section below.

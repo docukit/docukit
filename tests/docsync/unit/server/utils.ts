@@ -10,6 +10,7 @@ import {
   DocSyncClient,
   type ClientAuthConfig,
   type ClientProvider,
+  type SyncEvent,
 } from "@docukit/docsync/client";
 import { Doc, type JsonDoc, type Operations } from "@docukit/docnode";
 import { testDocConfig } from "../../int/utils.js";
@@ -196,7 +197,9 @@ export async function testWrapper(
     client: TestClient;
     waitForConnect: () => Promise<void>;
     waitForError: () => Promise<Error>;
-    sync: (payload: SyncPayloadInput) => Promise<SyncResponse>;
+    sync: (
+      payload: SyncPayloadInput,
+    ) => Promise<Pick<TestSyncEvent, "data" | "error">>;
     /** Sends `count` operations to the server, one sync per operation. */
     syncOperations: (docId: string, count: number) => Promise<void>;
     /** Stores a snapshot at clock 0, then `count` operations after it. */
@@ -232,9 +235,7 @@ export async function testWrapper(
       socket.on("connect_error", resolve);
     });
   const sync = (payload: SyncPayloadInput) =>
-    new Promise<SyncResponse>((resolve) => {
-      socket.emit("sync", s(payload), resolve);
-    });
+    socket.emitWithAck("sync", s(payload));
 
   const syncOperations = async (docId: string, count: number) => {
     for (let clock = 0; clock < count; clock++) {
@@ -277,33 +278,9 @@ export async function testWrapper(
   await server.close();
 }
 
-type SyncPayload = {
-  type: string;
-  docId: string;
-  operations: Operations[];
-  serializedDoc: JsonDoc | null;
-  clock: number;
-};
+type TestSyncEvent = SyncEvent<Operations, JsonDoc>;
+type SyncPayload = TestSyncEvent["req"];
 type SyncPayloadInput = Partial<SyncPayload>;
-type SyncResponse =
-  | {
-      data: {
-        docId: string;
-        clock: number;
-        operations: Operations[];
-        serializedDoc: JsonDoc | null;
-      };
-    }
-  | {
-      error: {
-        type:
-          | "DocDeleted"
-          | "AuthorizationError"
-          | "DatabaseError"
-          | "ValidationError";
-        message: string;
-      };
-    };
 
 export const s = (payload: SyncPayloadInput = {}): SyncPayload => ({
   type: "test",

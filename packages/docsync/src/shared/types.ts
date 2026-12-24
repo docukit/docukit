@@ -67,25 +67,26 @@ export type SyncRequest<S = unknown, O = unknown> = {
   clock: number;
 };
 
-/** Shared response for the sync event (server sends, client receives). */
+export type LiveSyncData<S, O> = {
+  docId: string;
+  deleted?: never;
+  operations: O[];
+  serializedDoc: S | null;
+  clock: number;
+  /**
+   * The server has no copy of a doc the client already synced. Nothing was
+   * saved: the client must repeat the request with its `serializedDoc`.
+   */
+  needsSerializedDoc?: true;
+};
+
+export type DeletedSyncData = { docId: string; deleted: true };
+
+/** A deleted ID is a successful lookup. No edits were accepted. */
 export type SyncResponse<S = unknown, O = unknown> = Result<
+  LiveSyncData<S, O> | DeletedSyncData,
   {
-    docId: string;
-    operations: O[];
-    serializedDoc: S | null;
-    clock: number;
-    /**
-     * The server has no copy of a doc the client already synced. Nothing was
-     * saved: the client must repeat the request with its `serializedDoc`.
-     */
-    needsSerializedDoc?: true;
-  },
-  {
-    type:
-      | "DocDeleted"
-      | "AuthorizationError"
-      | "DatabaseError"
-      | "ValidationError";
+    type: "AuthorizationError" | "DatabaseError" | "ValidationError";
     message: string;
   }
 >;

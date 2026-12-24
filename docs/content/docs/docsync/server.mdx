@@ -315,10 +315,12 @@ server.onDocUnsubscribe((event) => {
 
 ### onSyncRequest
 
-Called after each sync request completes. Follows "wide events" philosophy: one event per operation with all context.
+Called once per sync request. If the document was deleted, the server returns `status: "success"` and `res: { docId, deleted: true }`. It skips any edits in the request.
 
 ```ts
 server.onSyncRequest((event) => {
+  if (event.res?.deleted)
+    return console.log("Already deleted", event.res.docId);
   console.log(
     `Sync ${event.status} for doc ${event.req.docId} in ${event.durationMs}ms`,
   );
@@ -352,23 +354,26 @@ server.onSyncRequest((event) => {
       type: "O[]",
     },
     "req.clock": { description: "Client's clock value.", type: "number" },
+    "res.deleted": {
+      description: "Present when the document was permanently deleted.",
+      type: "true",
+    },
     "res.operations": {
-      description:
-        "Operations returned to client (if any). Present on success.",
+      description: "Operations returned to the client for a live document.",
       type: "O[]",
     },
     "res.serializedDoc": {
       description:
-        "The server's document, sent when the client has no copy of it or is behind it. Otherwise null. Present on success.",
+        "The server's copy if the client needs it, otherwise null. Omitted after deletion.",
       type: "S | null",
     },
     "res.clock": {
-      description: "New clock value. Present on success.",
+      description: "New clock value. Omitted after deletion.",
       type: "number",
     },
     "error.type": {
       description: "Error type. Present on error.",
-      type: '"AuthorizationError" | "DatabaseError" | "ValidationError" | "DocDeleted"',
+      type: '"AuthorizationError" | "DatabaseError" | "ValidationError"',
     },
     "error.message": {
       description: "Error message. Present on error.",

@@ -7,8 +7,12 @@ import {
   indexedDBProvider,
 } from "@docukit/docsync-react/client";
 import { DocNodeBinding } from "@docukit/docsync-react/docnode";
-import type { Doc } from "@docukit/docnode";
-import type { DocData, QueryResult } from "@docukit/docsync/client";
+import type { Doc, JsonDoc, Operations } from "@docukit/docnode";
+import type {
+  DocData,
+  DocSyncClient,
+  QueryResult,
+} from "@docukit/docsync/client";
 import { renderHook } from "vitest-browser-react";
 import { ChildNode, docConfig, id } from "./utils.js";
 
@@ -33,7 +37,7 @@ const reactUserId = "John";
 
 test("createDocSyncClient", async () => {
   await seedMetadata(reactUserId);
-  const { useDoc } = createDocSyncClient({
+  const { useDoc, client } = createDocSyncClient({
     server: {
       url: testServerUrl(),
       auth: { mode: "token", getToken: () => `test-token-${reactUserId}` },
@@ -41,6 +45,11 @@ test("createDocSyncClient", async () => {
     local: { provider: indexedDBProvider },
     docBinding: DocNodeBinding([docConfig]),
   });
+
+  // The binding determines the types, even with a generic storage provider.
+  expectTypeOf(client).toEqualTypeOf<
+    DocSyncClient<Doc, JsonDoc, Operations> | undefined
+  >();
 
   type DocResult = QueryResult<DocData<Doc>>;
   type MaybeDocResult = QueryResult<DocData<Doc> | undefined>;
@@ -272,7 +281,7 @@ test("useDoc rerenders with the server doc after replacing an optimistic local d
   const sourceClient = source.client;
   const sourceSyncedLocalOperation: boolean[] = [];
   sourceClient.on("sync", (event) => {
-    if (event.req.operations.length > 0 && event.data) {
+    if (event.req.operations.length > 0 && event.data && !event.data.deleted) {
       sourceSyncedLocalOperation.push(true);
     }
   });

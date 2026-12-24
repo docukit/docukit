@@ -8,6 +8,7 @@ import {
 const auth = { mode: "token" as const, getToken: () => "valid-owner" };
 const docId = "01kfpgjsabrpdcw0qgh5evhy2n";
 const removal = { docId, userId: "owner" };
+const deleted = { data: { docId, deleted: true } };
 
 test("denial preserves the snapshot and log, deletion is terminal even on an authorized socket", async () => {
   const { provider } = createHoldableProvider();
@@ -25,9 +26,7 @@ test("denial preserves the snapshot and log, deletion is terminal even on an aut
       { serializedDoc },
       { clock: 1, serializedDoc, operations: [createTestOperation()] },
     ]) {
-      expect(await T.sync({ docId, ...request })).toMatchObject({
-        error: { type: "DocDeleted" },
-      });
+      expect(await T.sync({ docId, ...request })).toStrictEqual(deleted);
     }
     expect(await T.storedState(docId)).toStrictEqual({
       snapshot: { deleted: true },
@@ -54,7 +53,7 @@ test("a late sync cannot publish presence while waiting to read the tombstone", 
         return { sync, presence };
       },
     );
-    expect(await sync).toMatchObject({ error: { type: "DocDeleted" } });
+    expect(await sync).toStrictEqual(deleted);
     expect(presence).toMatchObject({ error: { type: "AuthorizationError" } });
     expect(subscribed).not.toHaveBeenCalled();
   });
@@ -148,7 +147,7 @@ test("aborting deletion restores a log even when there was no snapshot", async (
   });
 });
 
-test("a restarted server still rejects a replay against the same provider", async () => {
+test("a restarted server still reports deletion on replay against the same provider", async () => {
   const { provider } = createHoldableProvider();
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
@@ -158,7 +157,7 @@ test("a restarted server still rejects a replay against the same provider", asyn
     await T.waitForConnect();
     expect(
       await T.sync({ docId, clock: 0, operations: [createTestOperation()] }),
-    ).toMatchObject({ error: { type: "DocDeleted" } });
+    ).toStrictEqual(deleted);
   });
 });
 
@@ -166,8 +165,13 @@ test("the in-memory provider allows deletion before the first upload without con
   await testWrapper({ auth }, async (T) => {
     await T.waitForConnect();
     expect(await T.server.deleteDoc(removal)).toBe("deleted");
-    expect(await T.sync({ docId, clock: 1 })).toMatchObject({
-      error: { type: "DocDeleted" },
+    const events: unknown[] = [];
+    T.server.onSyncRequest(({ status, res, error }) => {
+      events.push({ status, res, error });
     });
+    expect(await T.sync({ docId, clock: 1 })).toStrictEqual(deleted);
+    expect(events).toStrictEqual([
+      { status: "success", res: deleted.data, error: undefined },
+    ]);
   });
 });

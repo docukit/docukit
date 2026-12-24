@@ -156,17 +156,25 @@ test("a throwing sync listener cannot keep a deleted document or its unsent edit
     const report = vi
       .spyOn(console, "error")
       .mockImplementation(() => undefined);
-    client.on("sync", ({ error }) => {
-      if (error?.type === "DocDeleted") throw failure;
+    client.on("sync", ({ data }) => {
+      if (data?.deleted) throw failure;
     });
     const query = client.getDocObserver({ id: docId, type: "test" });
-    let observed: ReturnType<typeof query.getSnapshot> | undefined;
-    client.on("sync", ({ error }) => {
-      if (error?.type === "DocDeleted") observed = query.getSnapshot();
+    const observed: unknown[] = [];
+    client.on("sync", ({ data, error }) => {
+      observed.push({ data, error, query: query.getSnapshot() });
     });
     try {
       reference.connect();
-      await expect.poll(() => observed).toStrictEqual(deleted(docId));
+      await expect
+        .poll(() => observed)
+        .toStrictEqual([
+          {
+            data: { docId, deleted: true },
+            error: undefined,
+            query: deleted(docId),
+          },
+        ]);
       expect(await hasStoredDeletion(reference, docId)).toBe(true);
       await reference.assertIDBDoc();
       expect(report).toHaveBeenCalledWith("DocSync observer failed", failure);

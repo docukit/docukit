@@ -1,10 +1,13 @@
 import type {
   ClientToServerEvents,
+  DeletedSyncData,
   DocBinding,
   DocSyncEventName,
   MaybePromise,
   ServerToClientEvents,
   SerializedDocPayload,
+  SyncRequest,
+  SyncResponse,
 } from "../shared/types.js";
 import type { IncomingMessage } from "node:http";
 import type { Server, Socket } from "socket.io";
@@ -58,29 +61,21 @@ export type SyncRequestEvent<O = unknown, S = unknown> = {
   clientId: string;
   status: "success" | "error";
 
-  req: {
-    type: string;
-    docId: string;
-    operations: O[];
-    serializedDoc: S | null;
-    clock: number;
-  };
-
-  res?: { operations: O[]; clock: number | null; serializedDoc: S | null };
+  req: SyncRequest<S, O>;
+  res?:
+    | {
+        deleted?: never;
+        operations: O[];
+        clock: number | null;
+        serializedDoc: S | null;
+      }
+    | DeletedSyncData;
 
   durationMs?: number;
   devicesCount?: number;
   clientsCount?: number;
 
-  error?: {
-    type:
-      | "AuthorizationError"
-      | "DatabaseError"
-      | "ValidationError"
-      | "DocDeleted";
-    message: string;
-    stack: string | null;
-  };
+  error?: NonNullable<SyncResponse["error"]> & { stack: string | null };
 };
 
 export type ClientConnectEventListener<TContext = unknown> = (

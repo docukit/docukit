@@ -132,8 +132,9 @@ outcome, which is the signal such an indicator needs, and keeping it out of the
 query result costs nothing to applications that do not want one.
 
 ```ts
-client.on("sync", ({ req, data, error }) => {
-  // `req` is the outgoing sync request, `data` the server result,
-  // `error` the failure when the sync did not succeed.
+client.on("sync", ({ data, error }) => {
+  if (error) return console.warn("Sync failed", error);
+  if (data.deleted) return console.log("Document deleted", data.docId);
+  // The server synced a live document.
 });
 ```

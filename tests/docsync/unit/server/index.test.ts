@@ -2,7 +2,7 @@
 // (integration tests run server in globalSetup, excluded from coverage)
 
 /* eslint-disable @typescript-eslint/no-empty-object-type */
-import { describe, test, expect, expectTypeOf } from "vitest";
+import { assert, describe, test, expect, expectTypeOf } from "vitest";
 import {
   testWrapper,
   testPort,
@@ -602,10 +602,8 @@ describe("sync", () => {
       expect("error" in saveRes).toBe(false);
 
       const loadRes = await T.sync({ docId, clock: 0 });
-      expect("error" in loadRes).toBe(false);
-      if ("data" in loadRes) {
-        expect(loadRes.data.serializedDoc).toStrictEqual(serializedDoc);
-      }
+      assert(loadRes.data && !loadRes.data.deleted);
+      expect(loadRes.data.serializedDoc).toStrictEqual(serializedDoc);
     });
   });
 
@@ -626,24 +624,19 @@ describe("sync", () => {
       expect("error" in saveRes).toBe(false);
 
       const sameClockRes = await T.sync({ docId, serializedDoc, clock: 0 });
-      expect("error" in sameClockRes).toBe(false);
-      if ("data" in sameClockRes) {
-        expect(sameClockRes.data.serializedDoc).toBe(null);
-        expect(sameClockRes.data.operations).toStrictEqual([]);
-        expect(sameClockRes.data.clock).toBe(0);
-      }
+      expect(sameClockRes).toStrictEqual({
+        data: { docId, serializedDoc: null, operations: [], clock: 0 },
+      });
 
       const noLocalSnapshotRes = await T.sync({
         docId,
         serializedDoc: null,
         clock: 0,
       });
-      expect("error" in noLocalSnapshotRes).toBe(false);
-      if ("data" in noLocalSnapshotRes) {
-        expect(noLocalSnapshotRes.data.serializedDoc).toStrictEqual(
-          serializedDoc,
-        );
-      }
+      assert(noLocalSnapshotRes.data && !noLocalSnapshotRes.data.deleted);
+      expect(noLocalSnapshotRes.data.serializedDoc).toStrictEqual(
+        serializedDoc,
+      );
     });
   });
 
@@ -662,13 +655,10 @@ describe("sync", () => {
       // First sync from clock 0: should receive all 100 operations
       const res1 = await T.sync({ docId, serializedDoc });
 
-      expect("error" in res1).toBe(false);
-      if ("data" in res1) {
-        expect(res1.data.clock).toBe(100);
-        expect(res1.data.operations).toBeDefined();
-        expect(res1.data.operations?.length).toBe(100);
-        expect(res1.data.serializedDoc).toBe(null);
-      }
+      assert(res1.data && !res1.data.deleted);
+      expect(res1.data.clock).toBe(100);
+      expect(res1.data.operations).toHaveLength(100);
+      expect(res1.data.serializedDoc).toBe(null);
 
       // Wait for squashing to complete (it happens async after the response)
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -683,21 +673,17 @@ describe("sync", () => {
       // because previous fetch triggered squashing (>= 100 operations)
       const res2 = await T.sync({ docId, clock: 100 });
 
-      expect("error" in res2).toBe(false);
-      if ("data" in res2) {
-        expect(res2.data.clock).toBe(100);
-        expect(res2.data.serializedDoc).toBeDefined();
-        expect(res2.data.operations).toStrictEqual([]);
-      }
+      assert(res2.data && !res2.data.deleted);
+      expect(res2.data.clock).toBe(100);
+      expect(res2.data.serializedDoc).toBeDefined();
+      expect(res2.data.operations).toStrictEqual([]);
 
       const res3 = await T.sync({ docId, clock: 0 });
 
-      expect("error" in res3).toBe(false);
-      if ("data" in res3) {
-        expect(res3.data.clock).toBe(100);
-        expect(res3.data.serializedDoc).toBeDefined();
-        expect(res3.data.operations).toStrictEqual([]);
-      }
+      assert(res3.data && !res3.data.deleted);
+      expect(res3.data.clock).toBe(100);
+      expect(res3.data.serializedDoc).toBeDefined();
+      expect(res3.data.operations).toStrictEqual([]);
     });
   });
 
@@ -718,7 +704,8 @@ describe("sync", () => {
 
       const res = await T.sync({ docId });
       expect(res).toMatchObject({ data: { clock: 100, serializedDoc: null } });
-      if ("data" in res) expect(res.data.operations).toHaveLength(100);
+      assert(res.data && !res.data.deleted);
+      expect(res.data.operations).toHaveLength(100);
     });
   });
 

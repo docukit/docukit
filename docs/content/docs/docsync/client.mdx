@@ -159,7 +159,9 @@ If you offer Undo, sync the change that hides the document. When it's time to de
 
 **Each device discards its copy and any unsent edits when it learns about the deletion.** Connected subscribers get a notification. Other devices find out the next time they sync that ID. Until then they may still show a local copy.
 
-Both `useDoc` and `getDocObserver` report a successful query with `data: { docId, deleted: true }`. There is no `doc` to edit. Once the device remembers the deletion, even `createIfMissing: true` returns that result offline. The lower-level `sync` event still reports `DocDeleted` when the server rejects a sync for that ID.
+Both `useDoc` and `getDocObserver` report a successful query with `data: { docId, deleted: true }`. There is no `doc` to edit. Once the device remembers the deletion, even `createIfMissing: true` returns that result offline.
+
+If the device learns about the deletion during sync, `client.on("sync")` gets the same `data`. The server skipped the submitted edits. Check `data?.deleted` before showing “Saved”.
 
 Listen to `client.on("deletion", listener)` for local cleanup results. If cleanup fails, DocSync closes the document and retries on reconnect or reopen. Until then, restarting offline may show the old copy.
 
@@ -277,8 +279,7 @@ useEffect(() => {
   if (!client) return;
   return client.on("sync", ({ error }) => {
     setSaving(false);
-    if (error && error.type !== "DocDeleted")
-      console.warn("sync failed", error);
+    if (error) console.warn("sync failed", error);
   });
 }, []);
 ```
