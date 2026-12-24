@@ -579,7 +579,7 @@ describe("crdt(), a move of a node next to a letter, which no one writes", () =>
     const letter = byText(a, "c").state.body.idAt(0);
     for (const doc of [a, b])
       expect(() =>
-        doc.applyOperations(["z.z0,", 9, box, letter, [0, 0, 0, isBefore]]),
+        doc.applyOperations(["z.z0,", 9, box, letter, 0, isBefore]),
       ).toThrow(`'${letter}' is not a node`);
     expect(namesOf(a, server)).toBe("box(a b) c");
     const loaded = reloaded(a);
@@ -596,8 +596,8 @@ describe("crdt(), a move of a node next to a letter, which no one writes", () =>
     const [box, c] = [doc.root.first!.id, byText(doc, "c").id];
     const letter = byText(doc, "a").state.body.idAt(0);
     // "c" and the box go in each other: the cut, at "c", puts it in the root.
-    doc.applyOperations(["z.z0,", 9, box, 0, [c]]);
-    doc.applyOperations(["z.z1", 9, c, 0, [box]]);
+    doc.applyOperations(["z.z0,", 9, box, 0, c]);
+    doc.applyOperations(["z.z1", 9, c, 0, box]);
     expect(namesOf(doc, server)).toBe("c(box(a b))");
     expect(() => doc.applyOperations(["z.z2", 9, c, letter])).toThrow(
       `'${letter}' is not a node`,

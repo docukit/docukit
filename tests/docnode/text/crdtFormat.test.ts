@@ -61,18 +61,30 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", "a.1@a.2,body|x"), "its row 1 is not an operation"],
     [batch("s.0", [7, []], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0.5], [8, 1]), "its row 1 is not an operation"],
-    // A move of a length that is not whole, of a place with one part too many,
-    // of nothing, of what hung from the start, and with a stamp of no one.
-    [batch("s.0", 9, 1, 0, [1, "body", 0.5]), "its row 1 is not an operation"],
-    [batch("s.0", 9, 1, 0, [0, 0, 0, 0, 0]), "its row 1 is not an operation"],
-    [batch("s.0", 9), "its row 1 is not an operation"],
-    [batch("s.0", 9, [], 0), "its row 1 is not an operation"],
-    [batch("s.0", 9, 1, 0, 0), "0 is not a node of the head's session"],
-    [batch("", 9, ["x"], "a.1"), "names 'x', not a session.clock"],
-    [batch("", 9, "a.1"), "'' is not the id of an edit"],
+    // A move of one link: of a size that is not whole, with one part too many,
+    // of nothing, and with a stamp that is not a clock of the head.
+    [batch("s.0", 9, 1, 0, 0, 0.5), "its row 1 is not an operation"],
+    [batch("s.0", 9, 1, 0, 0, 0, 0, 1), "its row 1 is not an operation"],
+    [batch("s.0", 9), "undefined is not a node of the head's session"],
+    [batch("s.0", 9, "x", 1), "null is not a node of the head's session"],
+    [batch("", 9, "a.1"), "names '', not a session.clock"],
     // Of a head that waits for what is not an id.
     [batch("s.0>x", 9, "a.1"), "'s.0>x' is not the id of an edit"],
     [batch("s.0,>", 9, "a.1"), "'s.0,>' is not the id of an edit"],
+    // Of more links: no items, items or a parent that no one writes so, and a
+    // place that is not one or has one part too many.
+    [batch("s.0", 9, [], 0), "its row 1 is not an operation"],
+    [batch("s.0", 9, [[1], false]), "[1] is not a node of the head's session"],
+    [batch("s.0", 9, [1], 0, [[2], 3]), "its row 1 is not an operation"],
+    [batch("s.0", 9, [1, 2], 0, [[3], 4]), "its row 1 is not an operation"],
+    [batch("s.0", 9, 1, []), "its row 1 is not an operation"],
+    [batch("s.0", 9, 1, [0]), "its row 1 is not an operation"],
+    [batch("s.0", 9, 1, [2, 0]), "its row 1 is not an operation"],
+    [batch("s.0", 9, 1, [2], [0], [3]), "its row 1 is not an operation"],
+    [batch("s.0", 9, [1, 2], 0, []), "its row 1 is not an operation"],
+    [batch("s.0", 9, [1, 2], 0, [0, [3]]), "its row 1 is not an operation"],
+    [batch("s.0", 9, [1, 2], 0, [0, false]), "its row 1 is not an operation"],
+    [batch("s.0", 9, [1, 2], 0, [0, 0, 0, 1]), "its row 1 is not an operation"],
     [batch("s.0", [7], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0, 0], [8, 1]), "its row 1 is not an operation"],
     // The life of a node: which one it gets, ends, or was given a value in.
@@ -454,7 +466,7 @@ describe("a crdt() move", () => {
     [
       "of a node to the end",
       ([a, , c]) => a!.move(c!, "after"),
-      '9,"s.-","s.5","s.2"',
+      '9,["s.-"],"s.5","s.2"',
       '-9,"s.2",["s.-"]',
       '9,"s.-","s.5",[0,0,-3],"s.2"',
     ],
@@ -463,7 +475,7 @@ describe("a crdt() move", () => {
       ([, , c]) => c!.move(c!.doc.root, "prepend"),
       '9,"s.5"',
       '-9,"s.5","s.2"',
-      '9,"s.5",0,[0,0,-2]',
+      '9,"s.5",0,0,0,-2',
     ],
     [
       "of a node into another one",
@@ -475,16 +487,16 @@ describe("a crdt() move", () => {
     [
       "of a letter to another text",
       ([a, b]) => a!.state.body.moveTo(0, 1, b!.state.body, 1),
-      '9,"s.0","s.3",["s.2","body"],"s.1",0,["s.-"]',
+      '9,"s.0","s.3",["s.2","body",-1],"s.1",0,["s.-"]',
       '-9,"s.1",["s.0"],["s.-","body"]',
-      '9,"s.0","s.3",["s.2","body",0,-3],"s.1",0,["s.-"]',
+      '9,"s.0","s.3",["s.2","body",-1,-3],"s.1",0,["s.-"]',
     ],
     [
       "of a whole text to the end of another one",
       ([a, b]) => b!.state.body.moveTo(0, 2, a!.state.body, 2),
-      '9,"s.3","s.1",["s.-","body",2]',
-      '-9,"s.3",0,["s.2","body",-2]',
-      '9,"s.3","s.1",["s.-","body",2,-2]',
+      '9,"s.3","s.1",["s.-","body"],4',
+      '-9,"s.3",0,["s.2","body"],4',
+      '9,"s.3","s.1",["s.-","body"],4,-2',
     ],
   ])("%s names what moves and where it hangs", (_, move, ...expected) => {
     const { server, replica, edit } = orderedServer(setup, true);
@@ -518,9 +530,9 @@ describe("a crdt() move", () => {
       }),
       ...edit(doc, () => older.move(doc.root, "prepend")),
     ];
-    // "next" goes after "newer", as the newest there (`""`).
+    // "next" goes after "newer", as the newest there (`2`).
     expect(batches.at(-1)!.slice(1)).toStrictEqual([
-      ...[9, -6, 0, -2, -4, [0, 0, ""]],
+      ...[9, [-6], 0, -2, -4, [0, 2]],
     ]);
     const other = replica();
     exchange([other, batches]);
