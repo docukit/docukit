@@ -89,11 +89,17 @@ const nameOfNode = (node: DocNode): Name => ({
 });
 
 /** A node and what is in it. */
-function subtreeOf(node: DocNode) {
+function listOf(range: {
+  forEach: (callback: (node: DocNode) => void) => void;
+}) {
   const nodes: DocNode[] = [];
-  node.descendants({ includeSelf: true }).forEach((each) => nodes.push(each));
+  range.forEach((node) => nodes.push(node));
   return nodes;
 }
+
+/** `node` and all that is in it. */
+const subtreeOf = (node: DocNode) =>
+  listOf(node.descendants({ includeSelf: true }));
 
 /** The item of node `id`, as a run of its own. */
 function runOf(doc: Doc, id: string) {
@@ -137,7 +143,7 @@ function putNodes(
   left: string | 0,
 ) {
   const origin = originFor(doc, left === 0 ? [box] : left, false, name, true);
-  const index = origin.left ? endOf(origin.left) : 0;
+  const index = endOf(origin.left);
   const text = NODE.repeat(count);
   place(origin, index, text, name);
   for (const id of idsOf(doc, { ...name, text })) doc["_crdt"]!.touch(id);
@@ -244,13 +250,12 @@ function insertAfter(
     }
     const last = nodes[end]!;
     if (last.first) {
-      const children: DocNode[] = [];
-      last.children().forEach((child) => children.push(child));
+      const children = listOf(last.children());
       insertAfter(doc, children, last, 0, undefined, false, back);
     }
     if (wasHere) {
       // The map of nodes takes the other ones after this.
-      for (const node of subtreeOf(last)) doc["_nodeMap"].set(node.id, node);
+      last["_register"](doc["_nodeMap"]);
       back.push(last);
     }
     left = last.id;
@@ -353,8 +358,7 @@ const buried = new WeakMap<
  */
 export function deleteNodes(doc: Doc, startNode: DocNode, endNode: DocNode) {
   doc["_crdt"]!.checkPlace(startNode);
-  const tops: DocNode[] = [];
-  startNode.to(endNode).forEach((node) => tops.push(node));
+  const tops = listOf(startNode.to(endNode));
   const nodes = tops.flatMap(subtreeOf);
   const { run, offset } = find(doc, startNode.id)!;
   const { owner } = run;
@@ -530,8 +534,7 @@ export function moveNodes(
   position: Position,
   target: DocNode,
 ) {
-  const nodes: DocNode[] = [];
-  startNode.to(endNode).forEach((node) => nodes.push(node));
+  const nodes = listOf(startNode.to(endNode));
   const { run, offset } = find(doc, startNode.id)!;
   const { owner } = run;
   const index = startOf(owner, run) + offset;

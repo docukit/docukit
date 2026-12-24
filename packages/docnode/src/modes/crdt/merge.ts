@@ -92,7 +92,7 @@ function addItems(doc: Doc, run: Run, nodeOf: (id: string) => DocNode) {
       name,
       isNode,
     );
-    const index = origin.left ? endOf(origin.left) : 0;
+    const index = endOf(origin.left);
     place(origin, index, items, name, gone && to - at);
     if (!isNode) addChange(origin.seq, [index, "", items]);
     else

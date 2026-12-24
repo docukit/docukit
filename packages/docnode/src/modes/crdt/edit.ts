@@ -129,12 +129,11 @@ export function insertRow(doc: Doc, operation: CrdtInsertLetters) {
   // with some of them here puts back only the others (`insertMissing`).
   const items = itemsOf(doc);
   const here = items.from(s, c);
-  if (here && here.c < c + text.length) {
+  if (here && here.c < c + text.length)
+    // An insert is one of these letters or of new ones, not of a node.
     check(doc, start, false, text.length, true);
-    return insertMissing(doc, operation, items, here, { s, c });
-  }
-  takeId(doc, { s, c: c + text.length - 1 });
-  insertAt(doc, operation, text, { s, c });
+  else takeId(doc, { s, c: c + text.length - 1 });
+  insertMissing(doc, operation, items, here, { s, c });
 }
 
 /** An id that another replica made: new ids come after it. */
@@ -155,7 +154,7 @@ function insertAt(
   // Letters to bring back that never were here.
   if (at === 0) return;
   const origin = originFor(doc, at, before, name, false);
-  const index = origin.left ? endOf(origin.left) : 0;
+  const index = endOf(origin.left);
   insertLetters(origin, index, text, name);
 }
 
@@ -169,13 +168,13 @@ function insertMissing(
   doc: Doc,
   operation: CrdtInsertLetters,
   items: Items,
-  here: Run,
+  here: Run | undefined,
   { s, c }: Name,
 ) {
   const [, , text, life, where] = operation;
   const end = c + text.length;
   let at = c;
-  let run: Run | undefined = here;
+  let run = here;
   while (at < end) {
     const from = Math.max(at, run && run.c < end ? run.c : end);
     if (from > at) {

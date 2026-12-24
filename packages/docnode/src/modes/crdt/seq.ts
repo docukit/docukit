@@ -327,8 +327,9 @@ export const tailOf = (run: Run): Name => ({
   c: run.c + sizeOf(run) - 1,
 });
 
-/** The items before the end of `run`. */
-export const endOf = (run: Run) => startOf(run.owner, run) + run.text.length;
+/** The items before the end of `run`: none without it. */
+export const endOf = (run: Run | undefined) =>
+  run ? startOf(run.owner, run) + run.text.length : 0;
 
 /** The sequence changed in a way that its cursor does not follow. */
 export function changed(seq: Seq, splice: Splice, runs: readonly Run[]) {
@@ -647,7 +648,7 @@ function takeRuns(runs: Run[]) {
 
 /** Puts `runs` after `left`, or first in `seq` without it. */
 function putRuns(seq: Seq, left: Run | undefined, runs: Run[]) {
-  const index = left ? endOf(left) : 0;
+  const index = endOf(left);
   changed(seq, [index, "", insertRuns(seq, left, runs)], runs);
 }
 
