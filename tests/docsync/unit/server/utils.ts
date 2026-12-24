@@ -161,9 +161,8 @@ export const createHoldableProvider = (
   const provider: TestServerProvider = {
     deletionTransaction: (request, callback) => {
       register();
-      if (!inner.deletionTransaction) throw new Error("Missing test provider");
-      const docIds = request.userId === "owner" ? request.docIds : [];
-      return inner.deletionTransaction({ ...request, docIds }, (ctx) =>
+      if (request.userId !== "owner") return Promise.resolve(null);
+      return inner.deletionTransaction(request, (ctx) =>
         callback({
           ...ctx,
           async deleteOperations() {

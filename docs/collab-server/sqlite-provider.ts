@@ -89,7 +89,7 @@ export function sqliteProvider({
   }, cleanupIntervalMs);
 
   return {
-    deletionTransaction: false,
+    deletionTransaction: () => Promise.resolve(null),
     transaction<T>(
       { mode }: { mode: "readonly" | "readwrite"; docId: string },
       callback: (ctx: ServerProviderContext<JsonDoc, Operations>) => Promise<T>,

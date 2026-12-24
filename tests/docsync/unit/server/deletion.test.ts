@@ -41,6 +41,27 @@ test("denial preserves the snapshot and log, deletion is terminal even on an aut
   });
 });
 
+test("a provider can deny the entire batch without editing or unsubscribing any document", async () => {
+  const { provider } = createHoldableProvider();
+  provider.deletionTransaction = () => Promise.resolve(null);
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    const ids = [docId, other];
+    for (const id of ids) await T.seedDocument(id, 1);
+    const before = await Promise.all(ids.map(T.storedState));
+    const unsubscribed = vi.fn();
+    T.server.onDocUnsubscribe(unsubscribed);
+
+    const result = await T.server.deleteDocs({
+      userId: "owner",
+      docIds: [docId, other, docId],
+    });
+    expect(result).toStrictEqual({ deleted: [], denied: ids });
+    expect(await Promise.all(ids.map(T.storedState))).toStrictEqual(before);
+    expect(unsubscribed).not.toHaveBeenCalled();
+  });
+});
+
 test("a failed log deletion rolls back the whole batch and keeps subscribers connected", async () => {
   const afterDeleteOperations = vi.fn();
   const { provider } = createHoldableProvider(afterDeleteOperations);
@@ -186,8 +207,6 @@ test("aborting deletion restores a log even when there was no snapshot", async (
     const before = await T.storedState(docId);
     expect(before.snapshot).toBeUndefined();
     expect(before.batches).toHaveLength(1);
-    if (!provider.deletionTransaction)
-      throw new Error("Expected deletion support");
     await expect(
       provider.deletionTransaction(removal, async (ctx) => {
         expect(await ctx.deleteSerializedDocs()).toStrictEqual([docId]);
@@ -238,8 +257,7 @@ test("one transaction deletes only allowed IDs and refreshes related documents a
   const related = "01kfpgjsabrpdcw0qgh5evhy2r";
   const clear = vi.fn();
   const { provider } = createHoldableProvider(clear);
-  const transact = provider.deletionTransaction;
-  if (!transact) throw new Error("Expected deletion support");
+  const transact = provider.deletionTransaction.bind(provider);
   const requests: (readonly string[])[] = [];
   provider.deletionTransaction = (request, callback) => {
     requests.push(request.docIds);
@@ -287,8 +305,7 @@ test("one transaction deletes only allowed IDs and refreshes related documents a
 test("a missing marker aborts the batch before clearing edits or notifying subscribers", async () => {
   const clear = vi.fn();
   const { provider } = createHoldableProvider(clear);
-  const transact = provider.deletionTransaction;
-  if (!transact) throw new Error("Expected deletion support");
+  const transact = provider.deletionTransaction.bind(provider);
   provider.deletionTransaction = (request, callback) =>
     transact(request, (ctx) =>
       callback({

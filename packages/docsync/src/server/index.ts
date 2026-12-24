@@ -220,15 +220,10 @@ export class DocSyncServer<
     const ids = [...requested];
     if (ids.some((id) => typeof id !== "string" || !id))
       throw new TypeError("Invalid document IDs");
-    if (
-      !ids.length ||
-      typeof userId !== "string" ||
-      !userId ||
-      !this._provider.deletionTransaction
-    )
+    if (!ids.length || typeof userId !== "string" || !userId)
       return { deleted: [], denied: ids };
 
-    const { allowed, changed } = await this._provider.deletionTransaction(
+    const result = await this._provider.deletionTransaction(
       { docIds: ids, userId },
       async (ctx) => {
         const allowed = new Set(ctx.allowedDocIds);
@@ -247,7 +242,10 @@ export class DocSyncServer<
         return { allowed, changed: new Set(ctx.changedDocIds) };
       },
     );
+    if (result === null) return { deleted: [], denied: ids };
+
     // Nothing leaves the server before commit. Retries repair missed messages.
+    const { allowed, changed } = result;
     const deleted = ids.filter((id) => allowed.has(id));
     for (const id of deleted) this._notifyDeleted(id);
     for (const docId of changed) {

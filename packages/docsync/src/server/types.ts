@@ -177,25 +177,23 @@ export type ServerProviderContext<S extends object, O extends object> = {
  */
 export type ServerProvider<S extends object, O extends object> = {
   /**
-   * Set to false to deny all deletions. Otherwise lock the batch against sync,
-   * compaction and other deletions, check your app's rules and run the callback
-   * once inside that transaction. Roll back on error. Resolve only after commit.
+   * Return null to deny the whole batch without making changes. Otherwise
+   * check the app's rules under the same locks as sync and compaction, then
+   * run the callback once. Roll back on error and return its result after commit.
    */
-  deletionTransaction:
-    | false
-    | (<T>(
-        request: { userId: string; docIds: readonly string[] },
-        callback: (ctx: {
-          /** Include authorized retries. Both methods act only on these IDs. */
-          allowedDocIds: readonly string[];
-          /** Other docs updated in this transaction that subscribers should sync. */
-          changedDocIds?: readonly string[];
-          /** Replace snapshots with markers and return the IDs confirmed deleted by storage. */
-          deleteSerializedDocs(): Promise<readonly string[]>;
-          /** Remove all batches for the allowed documents. */
-          deleteOperations(): Promise<void>;
-        }) => Promise<T>,
-      ) => Promise<T>);
+  deletionTransaction<T>(
+    request: { userId: string; docIds: readonly string[] },
+    callback: (ctx: {
+      /** Include authorized retries. Both methods act only on these IDs. */
+      allowedDocIds: readonly string[];
+      /** Other docs updated in this transaction that subscribers should sync. */
+      changedDocIds?: readonly string[];
+      /** Replace snapshots with markers and return the IDs confirmed deleted by storage. */
+      deleteSerializedDocs(): Promise<readonly string[]>;
+      /** Remove all batches for the allowed documents. */
+      deleteOperations(): Promise<void>;
+    }) => Promise<T>,
+  ): Promise<T | null>;
   transaction<T>(
     options: { mode: "readonly" | "readwrite"; docId: string },
     callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,

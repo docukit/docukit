@@ -18,17 +18,15 @@ For a production server, you implement a `ServerProvider` against the database y
 
 ```ts
 type ServerProvider<S, O> = {
-  deletionTransaction:
-    | false
-    | (<T>(
-        request: { userId: string; docIds: readonly string[] },
-        callback: (ctx: {
-          allowedDocIds: readonly string[];
-          changedDocIds?: readonly string[];
-          deleteSerializedDocs(): Promise<readonly string[]>;
-          deleteOperations(): Promise<void>;
-        }) => Promise<T>,
-      ) => Promise<T>);
+  deletionTransaction<T>(
+    request: { userId: string; docIds: readonly string[] },
+    callback: (ctx: {
+      allowedDocIds: readonly string[];
+      changedDocIds?: readonly string[];
+      deleteSerializedDocs(): Promise<readonly string[]>;
+      deleteOperations(): Promise<void>;
+    }) => Promise<T>,
+  ): Promise<T | null>;
   transaction<T>(
     options: { mode: "readonly" | "readwrite"; docId: string },
     callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,
@@ -206,6 +204,7 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
         )
         .for("update");
       const allowedDocIds = owned.map((row) => row.docId);
+      if (!allowedDocIds.length) return null;
       return callback({
         allowedDocIds,
         async deleteSerializedDocs() {
@@ -373,11 +372,11 @@ An isolation level is not enough on its own, because a write can take a lower cl
 
 DocSync checks for a deletion marker before saving a copy or edits. The check and the write run in the same transaction, so another writer can't delete the document in between. If you write directly to a provider, you need to check the marker yourself.
 
-For [`server.deleteDocs`](./server#deletedocs), implement `deletionTransaction` or set it to `false` to deny every request.
+Every server provider implements `deletionTransaction`. If your app never allows deletion, use `deletionTransaction: () => Promise.resolve(null)`. [`server.deleteDocs`](./server#deletedocs) returns all requested IDs in `denied`.
 
-1. Lock the requested IDs and check your app's rules once for the batch. Pass the allowed IDs to the callback, including authorized retries. Keep the owner so you can check retries. An unknown ID alone is never proof of ownership.
+1. Lock the requested IDs and check your app's rules once for the batch. If none qualify, return `null` without making changes. Otherwise pass the allowed IDs to the callback, including authorized retries. Keep the owner so you can check retries. An unknown ID alone is never proof of ownership.
 2. DocSync calls `deleteSerializedDocs()` and checks that storage confirmed a marker for every allowed ID, even for documents with only edits. Then it calls `deleteOperations()` to clear their logs. Both methods act on the same allowed IDs.
-3. Commit only if the callback succeeds. If your app also updated another document, save a new revision in this transaction and pass its ID in `changedDocIds`. DocSync asks its subscribers to sync after commit.
+3. Commit only if the callback succeeds and return its result. If your app also updated another document, save a new revision in this transaction and pass its ID in `changedDocIds`. DocSync asks its subscribers to sync after commit.
 
 ### In-memory provider
 

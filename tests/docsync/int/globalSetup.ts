@@ -41,8 +41,6 @@ const createForgetfulProvider = () => {
       if (!id || request.docIds.length !== 1)
         throw new Error("Expected one test document");
       const storage = replacements.get(id) ?? base;
-      if (!storage.deletionTransaction)
-        throw new Error("Missing test provider");
       return storage.deletionTransaction(request, callback);
     },
     transaction: (options, callback) =>
