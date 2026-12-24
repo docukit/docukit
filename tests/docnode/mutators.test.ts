@@ -1116,7 +1116,7 @@ describe("replace", () => {
           const node1New = text(doc, "new1").at(0)!;
           node1.replace(node1New);
         },
-        "A node of type 'text' has no id until it is inserted into the document.",
+        "This node is not in the document",
       );
     });
   });
@@ -1519,11 +1519,14 @@ describe("to", () => {
       );
     };
     fn(() => range.copy(doc2.root, "append"));
-    fn(() => range.delete());
-    fn(() => range.replace(node2));
     fn(() => range.find(() => void 0));
     fn(() => range.forEach(() => void 0));
-    fn(() => range.move(doc2.root, "append"));
+    // `node2` is not in `doc1`.
+    const notInDoc = (f: () => void) =>
+      assertError(doc1, f, "This node is not in the document");
+    notInDoc(() => range.delete());
+    notInDoc(() => range.replace(node2));
+    notInDoc(() => range.move(doc2.root, "append"));
   });
   test("node to itself should work", () => {
     const doc = new Doc({ type: "root", extensions: [TextExtension] });
