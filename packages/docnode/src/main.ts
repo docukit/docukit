@@ -202,23 +202,6 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     return this._state;
   }
 
-  /**
-   * Links the node between `prev` and `next` under `parent`, and with
-   * `attached` (a parent in the document) puts it and its descendants in the
-   * document's map.
-   */
-  private _attachNode(
-    parent: DocNode,
-    prev: DocNode | undefined,
-    next: DocNode | undefined,
-    attached: boolean,
-  ) {
-    if (attached) this._register(this.doc["_nodeMap"]);
-    this._set("parent", parent);
-    this._set("prev", prev);
-    this._set("next", next);
-  }
-
   /** Puts the node and its descendants in `map`, without an iterator. */
   private _register(map: Map<string, DocNode>) {
     map.set(this.id, this);
@@ -369,15 +352,17 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     //     );
     // );
 
+    const notLater = () =>
+      new Error(
+        `Node '${laterSibling.id}' is not a later sibling of '${this.id}'`,
+      );
+
     const find: Find = (predicate: (node: DocNode) => unknown) => {
       let current: DocNode = this;
       while (true) {
         if (predicate(current)) return current;
         if (current === laterSibling) break;
-        if (!current.next)
-          throw new Error(
-            `Node '${laterSibling.id}' is not a later sibling of '${this.id}'`,
-          );
+        if (!current.next) throw notLater();
         current = current.next;
       }
       return undefined;
@@ -495,7 +480,9 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
             const newNode = new DocNode(doc, node.type);
             for (const key in node["_state"]) {
               // A copy, through its JSON text.
-              const copy = JSON.parse(ops.stringifyStateKey(node, key)) as Json;
+              const copy = JSON.parse(
+                JSON.stringify(ops.stateKeyToJson(node, key)),
+              ) as Json;
               const parsed = ops.parseStateKey(newNode, key, copy);
               newNode["_values"]()[key] = parsed;
             }
@@ -522,10 +509,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
         while (true) {
           callback(current);
           if (current === laterSibling) break;
-          if (!current.next)
-            throw new Error(
-              `Node '${laterSibling.id}' is not a later sibling of '${this.id}'`,
-            );
+          if (!current.next) throw notLater();
           current = current.next;
         }
       },
@@ -1017,13 +1001,11 @@ export class Doc {
         this._mode.insert(this, nodes, parent!, next, position, target);
       let prev = next ? next.prev : parent!.last;
       for (const node of nodes) {
-        node["_attachNode"](parent!, prev, next, attached);
-        if (prev) prev["_set"]("next", node);
-        else parent!["_set"]("first", node);
+        if (attached) node["_register"](this._nodeMap);
+        node["_set"]("parent", parent);
+        attachRange(node, node, parent!, prev, next);
         prev = node;
       }
-      if (next) next["_set"]("prev", prev);
-      else parent!["_set"]("last", prev);
     });
   }
 
@@ -1356,7 +1338,7 @@ export class Doc {
       writeColumn(states),
       ints.list.length > 0 ? joinPlaces(values) : values,
       writeSessions(ids.sessions),
-      ids.text(),
+      writeIdColumns(ids.runs),
     ];
     const custom = ids.custom;
     const letterRuns = letters?.runs ?? [];
@@ -1532,12 +1514,7 @@ export class Doc {
     const types = storedTypes.map(([name, ...keys]) => {
       if (name === rootType)
         throw new Error("You cannot insert nodes of type 'root'");
-      const definition = this._resolvedNodeDefs.get(name);
-      if (!definition)
-        throw new Error(
-          `Attempted to create a node of type '${name}' that was not registered.`,
-        );
-      return { name, definition, keys };
+      return { name, definition: this._definitionOf(name), keys };
     });
     // A node takes one mask per `MASK_BITS` keys of its type.
     let masksPerNode = 1;
@@ -1545,11 +1522,7 @@ export class Doc {
       masksPerNode = Math.max(masksPerNode, Math.ceil(keys.length / MASK_BITS));
     const states = readColumn(json[5], count * masksPerNode);
     const nodeIds = this._nodeIds;
-    const {
-      sessions: runSessions,
-      clocks: runClocks,
-      lengths: runLengths,
-    } = readIds(idColumns, count);
+    const [runSessions, runClocks, runLengths] = readIds(idColumns, count);
     if (!Array.isArray(custom))
       throw invalidStored("it has an id that is not valid");
     // The clock that follows the last one read of each stored session.
@@ -1589,9 +1562,9 @@ export class Doc {
       let session = -1;
       let clock = 0;
       if (runLeft === 0) {
-        if (run === runLengths.length)
+        if (run === runLengths!.length)
           throw invalidStored("it has fewer ids than nodes");
-        const length = runLengths[run]!;
+        const length = runLengths![run]!;
         if (length === 0) {
           // An id written as it is (see `IdsWriter`).
           if (customAt === custom.length)
@@ -1605,11 +1578,11 @@ export class Doc {
             clock = nodeIds.splitClock;
           }
         } else {
-          runSession += runSessions[run]!;
+          runSession += runSessions![run]!;
           if (!(runSession in sessions))
             throw invalidStored("it has an id run that is not valid");
           runPrefix = `${sessions[runSession]}.`;
-          runClock = nextClocks[runSession]! + runClocks[run]!;
+          runClock = nextClocks[runSession]! + runClocks![run]!;
           runStep = length < 0 ? -1 : 1;
           runLeft = length * runStep;
           const lastClock = runClock + runStep * (runLeft - 1);
@@ -1719,7 +1692,7 @@ export class Doc {
     if (index !== count)
       throw invalidStored("it has nodes that no parent counts");
     if (
-      run !== runLengths.length ||
+      run !== runLengths!.length ||
       runLeft !== 0 ||
       customAt !== custom.length
     )
@@ -1756,6 +1729,16 @@ export class Doc {
    * Throws if `id` is not valid for the document's generator. Only for a
    * generator with `allNodes`: `NodeIds` reads the others.
    */
+  /** The definition of a type, which must be registered. */
+  private _definitionOf(type: string) {
+    const definition = this._resolvedNodeDefs.get(type);
+    if (!definition)
+      throw new Error(
+        `Attempted to create a node of type '${type}' that was not registered.`,
+      );
+    return definition;
+  }
+
   private _validateNodeId(id: string) {
     if (!this._idGen.validate(ownId(id)))
       throw new Error(`Invalid node id: ${id}.`);
@@ -1768,10 +1751,7 @@ export class Doc {
     session: number,
     clock: number,
   ) {
-    if (!this._resolvedNodeDefs.has(type))
-      throw new Error(
-        `Attempted to create a node of type '${type}' that was not registered.`,
-      );
+    this._definitionOf(type);
     // @ts-expect-error - private constructor
     return new DocNode(this, type, id, session, clock) as DocNode;
   }
@@ -1800,7 +1780,7 @@ class IdsWriter {
   readonly sessions: string[] = [];
   readonly custom: string[] = [];
   /** The three numbers of each run, one run after the other. */
-  private readonly _runs: number[] = [];
+  readonly runs: number[] = [];
   /**
    * The index in `sessions` of each session of `NodeIds`, and the clock that
    * follows the last one written of each session.
@@ -1822,7 +1802,7 @@ class IdsWriter {
     if (session < 0) {
       this.flush();
       this.custom.push(node.id);
-      this._runs.push(0, 0, 0);
+      this.runs.push(0, 0, 0);
       return;
     }
     const clock = node["_clock"];
@@ -1860,7 +1840,7 @@ class IdsWriter {
   flush() {
     if (this._count === 0) return;
     const index = this.index(this._session);
-    this._runs.push(
+    this.runs.push(
       index - this._lastSession,
       this._start - this._nextClocks[index]!,
       this._count * this._step,
@@ -1868,12 +1848,6 @@ class IdsWriter {
     this._lastSession = index;
     this._nextClocks[index] = this._last + 1;
     this._count = 0;
-  }
-
-  /** The three columns, in one string with a comma between them. */
-  text() {
-    const runs = this._runs;
-    return writeIdColumns(runs);
   }
 }
 

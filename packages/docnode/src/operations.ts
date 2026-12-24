@@ -86,10 +86,6 @@ export function toPlainJson(json: unknown): Json {
   return json as Json;
 }
 
-export function stringifyStateKey(node: DocNode, key: string): string {
-  return JSON.stringify(stateKeyToJson(node, key));
-}
-
 /** The state value of `json`, as the key's definition reads it. */
 export function parseStateKey(node: DocNode, key: string, json: Json): unknown {
   const definition = node.doc["_resolvedNodeDefs"].get(node.type)!;

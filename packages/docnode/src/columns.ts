@@ -269,13 +269,5 @@ export const writeIdColumns = (runs: readonly number[]) =>
  * The three columns of `writeIdColumns`, at most `max` runs, or `undefined`
  * if `text` is not three columns of the same length.
  */
-export function readIdColumns(text: unknown, max: number) {
-  const columns = readColumns(text, 3, max);
-  return (
-    columns && {
-      sessions: columns[0]!,
-      clocks: columns[1]!,
-      lengths: columns[2]!,
-    }
-  );
-}
+export const readIdColumns = (text: unknown, max: number) =>
+  readColumns(text, 3, max);

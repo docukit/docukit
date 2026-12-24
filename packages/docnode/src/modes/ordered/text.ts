@@ -535,10 +535,10 @@ const engine: TextEngine = {
     // than nodes: a few characters cannot ask for more than memory holds.
     const columns =
       column === undefined
-        ? { sessions: [], clocks: [], lengths: [] }
+        ? [[], [], []]
         : readIdColumns(column, MAX_STORED_NODES);
     if (!columns) throw invalidStored("its letters are not valid");
-    const { sessions: sessionSteps, clocks, lengths } = columns;
+    const [sessionSteps = [], clocks = [], lengths = []] = columns;
     const nextClocks = sessions.map(() => 0);
     let at = 0;
     let session = 0;
