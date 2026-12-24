@@ -193,8 +193,11 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
    * back, the document has a new object with its id. This one if it has none.
    */
   private _current(): DocNode {
+    const doc = this[DOC];
+    // In `crdt()`, an object that is not the document's changes alone.
+    if (doc["_crdt"]) return this;
     const id = this._id;
-    const own = id === undefined ? undefined : this[DOC]["_nodeMap"].get(id);
+    const own = id === undefined ? undefined : doc["_nodeMap"].get(id);
     return own ?? this;
   }
 
@@ -990,6 +993,8 @@ export class Doc {
    * had, and a change next to them would break the tree.
    */
   private _live(node: DocNode) {
+    // `crdt()` checks it itself: only the document's own object is in it.
+    if (this._crdt) return node;
     const id = node["_id"];
     // Not one of another replica, which has the same ids.
     const live =
