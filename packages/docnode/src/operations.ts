@@ -6,7 +6,7 @@ import {
   type StateDefinition,
   type UnsafeDefinition,
 } from "./types.js";
-import { isObjectEmpty } from "./utils.js";
+import { equalJson, isObjectEmpty } from "./utils.js";
 import { decodeOperations, encodeOperations } from "./wire.js";
 import type { CrdtLetterRow, CrdtRow } from "./modes/crdt/types.js";
 
@@ -43,6 +43,16 @@ export function defaultJsonOf(definition: ResolvedNodeDefinition, key: string) {
     ? definition.defaultJson[key]
     : definition.additional?.defaultJson;
 }
+
+/**
+ * Whether `json` is the default `fallback`, which documents and operations
+ * leave out. In `crdt()` also in the order of its keys: a replica that does not
+ * get it, or loads it, has the default as its definition gives it.
+ */
+export const isDefault = (doc: Doc, json: Json, fallback: Json | undefined) =>
+  json === fallback ||
+  (equalJson(json, fallback) &&
+    (!doc["_crdt"] || JSON.stringify(json) === JSON.stringify(fallback)));
 
 /**
  * The plain JSON of a state `value` of `key` on a node of `type`, through

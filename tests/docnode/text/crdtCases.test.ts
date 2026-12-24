@@ -2890,6 +2890,60 @@ describe("crdt(), values of others", () => {
   });
 });
 
+type Point = { x: number; y: number };
+
+const isPoint = (json: unknown): json is Point =>
+  typeof json === "object" && json !== null && "x" in json && "y" in json;
+
+describe("crdt(), a value whose keys are not in the order of its type", () => {
+  const Pin = defineNode({
+    type: "pin",
+    state: {
+      at: defineState({
+        fromJSON: (json) => (isPoint(json) ? json : { x: 0, y: 0 }),
+      }),
+    },
+    additionalState: defineState({
+      fromJSON: (json) => (isPoint(json) ? json : { x: 0, y: 0 }),
+    }),
+  });
+  const extensions = [{ nodes: [Pin] }];
+
+  /** A document with a pin, committed, and a replica that gets its edits. */
+  const pinned = () => {
+    const doc = new Doc({ ...config, extensions, mode: crdt() });
+    const pin = doc.createNode(Pin);
+    doc.root.append(pin);
+    doc.forceCommit();
+    const { own, loaded } = loading(doc, { extensions });
+    doc.onChange(({ operations }) => loaded.applyOperations(operations));
+    return { doc, pin, own, other: loaded };
+  };
+  const pinOf = (doc: Doc) => JSON.stringify(doc.root.first!.toJSON()[2]);
+
+  test("the default otherwise, is the same in a load", () => {
+    const { doc, pin, own, other } = pinned();
+    pin.state.at.set({ y: 0, x: 0 });
+    pin.additionalState.set("to", { y: 0, x: 0 });
+    doc.forceCommit();
+    expect(pinOf(doc)).toBe('{"at":{"y":0,"x":0},"to":{"y":0,"x":0}}');
+    for (const saved of [doc, other])
+      expect(pinOf(Doc.fromJSON(own, saved.toJSON()))).toBe(pinOf(doc));
+  });
+
+  test("the default otherwise, set while its node is out, is updated in the event, and the others get it", () => {
+    const { doc, pin, other } = pinned();
+    const updated: boolean[] = [];
+    doc.onChange(({ diff }) => updated.push(diff.updated.has(pin.id)));
+    pin.delete();
+    pin.state.at.set({ y: 0, x: 0 });
+    doc.root.append(pin);
+    doc.forceCommit();
+    expect(updated).toStrictEqual([true]);
+    expect(pinOf(other)).toBe('{"at":{"y":0,"x":0}}');
+  });
+});
+
 describe("crdt(), inverse operations", () => {
   test("do not apply: the undo manager undoes", () => {
     const doc = crdtDoc();

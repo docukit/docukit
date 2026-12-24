@@ -28,7 +28,6 @@ import {
   checkWritable,
   withTransaction,
   freezeInDev,
-  equalJson,
   ULID_REGEX,
   defineNode,
   ownId,
@@ -701,7 +700,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     for (const key in this._state) {
       if (textKeys?.includes(key)) continue;
       const json = ops.stateKeyToJson(this, key);
-      if (!equalJson(json, ops.defaultJsonOf(definition, key)))
+      if (!ops.isDefault(this.doc, json, ops.defaultJsonOf(definition, key)))
         jsonState[key] = json;
     }
     return jsonState;
@@ -846,6 +845,7 @@ export class Doc {
             `Node type '${nodeDef.type}' has two definitions of additionalState.`,
           );
         resolvedNodeDef.additional = additionalStateOf(
+          this,
           nodeDef.type,
           nodeDef.additionalState,
           resolvedNodeDef.state,
@@ -2050,7 +2050,8 @@ function writeMask(
     const fallback = defaults[k];
     // Most values are primitives: compared without a call.
     if (json === fallback && !letters?.keeps?.(state[key])) continue;
-    if (typeof json === "object" && equalJson(json, fallback)) continue;
+    if (typeof json === "object" && ops.isDefault(node.doc, json, fallback))
+      continue;
     if (ints && typeof json === "number" && (json | 0) === json) {
       values.push(0);
       ints.list.push(json);
@@ -2086,6 +2087,7 @@ function defaultOf(definition: StateDefinition, type: string, key: string) {
  * of the node's state, written with the operations of a declared key.
  */
 function additionalStateOf(
+  doc: Doc,
   type: string,
   definition: StateDefinition,
   declared: Record<string, StateDefinition>,
@@ -2135,7 +2137,11 @@ function additionalStateOf(
   });
   const stores = (key: string, value: unknown) =>
     !Object.hasOwn(declared, key) &&
-    !equalJson(ops.stateValueToJson(type, key, definition, value), defaultJson);
+    !ops.isDefault(
+      doc,
+      ops.stateValueToJson(type, key, definition, value),
+      defaultJson,
+    );
   return { definition, defaultJson, stores, methods };
 }
 
