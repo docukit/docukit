@@ -1,0 +1,67 @@
+---
+title: Error Codes
+description: The messages of DocNode's errors in production
+---
+
+{/* Written by `pnpm --filter @docukit/docnode errors`. Do not edit. */}
+
+In production builds, DocNode throws errors with a code instead of their message, to keep your bundle small. In development, you see the whole message. `${…}` stands for a value that the message names.
+
+- <a id="1"></a>**1**: `A node of type '${this.type}' has no id until it is inserted into the document.`
+- <a id="2"></a>**2**: `Node type '${this.type}' has no additionalState.`
+- <a id="3"></a>**3**: `You can't trigger an update inside a change event`
+- <a id="4"></a>**4**: `Node '${laterSibling.id}' is not a later sibling of '${this.id}'`
+- <a id="5"></a>**5**: `Root node cannot be deleted`
+- <a id="6"></a>**6**: `Target is in the range`
+- <a id="7"></a>**7**: `Target is descendant of the range`
+- <a id="8"></a>**8**: `You can't move before or after the root`
+- <a id="9"></a>**9**: `A Doc needs a mode in its config: mode: ordered() or crdt().`
+- <a id="10"></a>**10**: `Collision error: attempt to register 2 node definitions of type '${nodeDef.type}' that share the state property ${key}. Remove that and any other repeated states in either of the two node definitions.`
+- <a id="11"></a>**11**: `The text key '${key}' of node type '${nodeDef.type}' cannot contain ',', '|' or '>'.`
+- <a id="12"></a>**12**: `Node type '${nodeDef.type}' has two definitions of additionalState.`
+- <a id="13"></a>**13**: `Node does not have a type property`
+- <a id="14"></a>**14**: `Invalid document id: ${config.id}.`
+- <a id="15"></a>**15**: `You attempted to create a node of type '${type}' with a node definition that was not registered.`
+- <a id="16"></a>**16**: `This node is not in the document`
+- <a id="17"></a>**17**: `Root node cannot have siblings`
+- <a id="18"></a>**18**: `A node cannot be inserted inside itself`
+- <a id="19"></a>**19**: `Node is from a different doc`
+- <a id="20"></a>**20**: `Node '${node.id}' cannot be inserted because it already exists in the doc.`
+- <a id="21"></a>**21**: `You cannot insert nodes of type 'root'`
+- <a id="22"></a>**22**: `You can't register a change event listener during the ${this._lifeCycleStage} stage`
+- <a id="23"></a>**23**: `You can't register a normalize event listener outside the register callback of an Extension`
+- <a id="24"></a>**24**: `You can't call forceCommit inside a forceCommit callback`
+- <a id="25"></a>**25**: `You can't dispose a document during the ${this._lifeCycleStage} stage`
+- <a id="26"></a>**26**: `Cannot serialize a document during an active transaction. Its state may still change or be rolled back, so the output is not reliable for persistence. Prefer calling toJSON when the document is idle or in a change stage. Alternatively, use 'toJSON({ unsafe: true })' for debugging.`
+- <a id="27"></a>**27**: `Attempted to create a node of type '${name}' that was not registered.`
+- <a id="28"></a>**28**: `Node '${nodeId}' cannot be inserted because it already exists in the doc.`
+- <a id="29"></a>**29**: `Attempted to create a node of type '${definition.type}' with a state that is not registered: ${key}`
+- <a id="30"></a>**30**: `Invalid node id: ${id}.`
+- <a id="31"></a>**31**: `Attempted to create a node of type '${type}' that was not registered.`
+- <a id="32"></a>**32**: `JSON serialization of the default value for state '${key}' of node type '${type}' is 'undefined', which is not allowed.`
+- <a id="33"></a>**33**: `The additionalState of node type '${type}' cannot be a text().`
+- <a id="34"></a>**34**: `'${name}' is a declared key of node type '${type}': it is not additional state.`
+- <a id="35"></a>**35**: `In crdt(), a normalize listener cannot commit, nor apply operations.`
+- <a id="36"></a>**36**: `In crdt(), node ids must be of the form session.clock.`
+- <a id="37"></a>**37**: `Several listeners threw: see 'errors'.`
+- <a id="38"></a>**38**: `A node of type '${node.type}' cannot be inserted twice.`
+- <a id="39"></a>**39**: `This node is not in the document: 'doc.getNodeById' gives the one of its id, if an undo put it back.`
+- <a id="40"></a>**40**: `The target is from a different doc`
+- <a id="41"></a>**41**: `A stored document of ordered() does not load in crdt().`
+- <a id="42"></a>**42**: `A stored document of crdt() does not load in ordered(): every copy of a document must use the same mode.`
+- <a id="43"></a>**43**: `The JSON serialization for state ${key} on a node of type ${type} is undefined.`
+- <a id="44"></a>**44**: `The ${what} ${index} is out of the range of a text of length ${length}.`
+- <a id="45"></a>**45**: `The ${what} ${index} splits a surrogate pair: a letter written with two code units.`
+- <a id="46"></a>**46**: `Cannot ${what} ${length} letters.`
+- <a id="47"></a>**47**: `Letters can only be moved between texts of nodes in the same document.`
+- <a id="48"></a>**48**: `Only the letters of a node in the document have ids.`
+- <a id="49"></a>**49**: `Invalid undo history`
+- <a id="50"></a>**50**: `Undo history belongs to a different document`
+- <a id="51"></a>**51**: `Invalid node id: '${id}' is a key that every object has.`
+- <a id="52"></a>**52**: `Invalid state key: '${key}' is a key that every object has.`
+- <a id="53"></a>**53**: `getPrev cannot be used on nodes that are not attached or that have been inserted in the current transaction. Usually, you will want to use getPrev with nodes from diff.updated.`
+- <a id="54"></a>**54**: `Invalid stored document: ${what}.`
+- <a id="55"></a>**55**: `You can't trigger an update inside a ${stage} stage`
+- <a id="56"></a>**56**: `Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass.`
+- <a id="57"></a>**57**: `Invalid operations: ${why}.`
+- <a id="58"></a>**58**: `These operations are in the previous format: convert them with 'upgradeOperations' from '@docukit/compat/docnode'.`
