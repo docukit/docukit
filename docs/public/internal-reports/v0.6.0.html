@@ -199,7 +199,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <li>In <code>crdt()</code>, nodes and letters share one ordering engine (#261): load about 30 % faster, save 30 %, remote batches 20 %. Stored sizes stay or shrink.</li>
     <li><code>Doc</code> + <code>crdt()</code> + <code>text()</code> is 39.6 kB, 2.5 kB above the same parts of Yjs 14 (open). The engine alone was 36.0 kB; the rest is the fixes of its review, of which the load below is about 1 kB. A size pass with the same behavior and speed took off 0.9 kB. <code>ordered()</code> + <code>text()</code> is 22.0 kB (+0.3 kB, shared code); its operations and stored documents do not change.</li>
     <li>In <code>crdt()</code>, a load (<code>fromJSON</code>) is sent as <code>["=", 10, json]</code>, and any replica merges it into what it has, as Yjs <code>applyUpdate</code>.</li>
-    <li>In <code>crdt()</code>, normalize never discards operations applied with <code>applyOperations</code>; its error is still thrown. Said in the docs.</li>
+    <li>In <code>crdt()</code>, normalize never discards operations applied with <code>applyOperations</code>; its error is still thrown. <code>fromJSON</code> opens such a document anyway, and normalize refuses the edits that do not fix it. Said in the docs.</li>
     <li>In <code>crdt()</code>, the batches of one session apply in the order it made them, as in Yjs. A batch that only deletes waits for nothing.</li>
     <li>Earlier wire and stored formats of <code>crdt()</code> throw; none was released.</li>
   </ul>
