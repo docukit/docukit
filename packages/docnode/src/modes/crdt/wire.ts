@@ -626,5 +626,9 @@ export function decodeCrdtOperations(operations: Operations): CrdtDraft {
       patch = readPatch(row, batch);
     else ordered.push(readRow(row, i, batch));
   }
+  // A life of what the batch gives no value would only make it wait.
+  for (const op of ordered)
+    if (op[0] === 3 && op[1].some(([id]) => !patch.has(id)))
+      throw invalid("they have the life of a value that they do not set");
   return [ordered, patch];
 }

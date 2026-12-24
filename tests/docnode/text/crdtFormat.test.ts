@@ -113,8 +113,14 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", [7, 1, [[1, "p"]], 0]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, -1], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [3, 1], [3, 1, "title", "x"]), "its row 1 is not an"],
-    // The lives of a state patch, without it.
+    // The lives of a state patch, without it, also before a delete, and of a
+    // node that the patch gives no value.
     [batch("s.0", 3, "a.1", 1), "its row 1 is not an operation"],
+    [batch("s.0", [3, "a.1", 1], [8, 1]), "the life of a value"],
+    [
+      batch("s.0", [3, "a.1", 1], [3, "a.2", "title", "x"]),
+      "the life of a value",
+    ],
     [
       batch("s.0", [3, "x", 1], [3, 1, "title", "x"]),
       "names 'x', not a session.clock",
