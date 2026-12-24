@@ -114,7 +114,7 @@ export function merge(doc: Doc, { crdt: theirs, nodes, runs }: State) {
   const nodeOf = (id: string) => must(nodes.get(id) ?? theirs.ghosts.get(id));
   // Nothing in it is of one edit (see `isNew`).
   crdt.edit = { s: -2, c: 0 };
-  for (const [s, end] of theirs.batches.covered) takeId(doc, { s, c: end - 1 });
+  for (const [s, end] of theirs.batches.clocks) takeId(doc, { s, c: end - 1 });
 
   // First the items, each after the one that it hangs from, which is older.
   for (const run of runs.sort((a, b) => a.c - b.c)) addItems(doc, run, nodeOf);
@@ -167,7 +167,7 @@ export function merge(doc: Doc, { crdt: theirs, nodes, runs }: State) {
     }
   }
   // Now that all of it is here, for what waits for it.
-  for (const [s, end] of theirs.batches.covered) crdt.batches.cover(s, end - 1);
+  for (const [s, end] of theirs.batches.clocks) crdt.batches.cover(s, end - 1);
   // Before the change listeners: what they save has them. Each is applied in
   // a transaction of its own (see `CrdtDoc.apply`).
   for (const { batch, draft } of theirs.batches.pending.values())

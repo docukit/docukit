@@ -984,7 +984,7 @@ export class Doc {
       this._crdt?.checkInsert(target, position);
       // One pass per node and its descendants: inserting many nodes at once
       // (pasting, importing) costs the same per node as inserting one.
-      for (const node of nodes) this._checkInsertable(node);
+      for (const node of nodes) this._checkNode(node);
       this._crdt?.checkOnce(nodes);
       // A node that is not in the document can be inside one of the nodes.
       if (!target["_isAttached"]())
@@ -1029,7 +1029,7 @@ export class Doc {
    * Throws unless `node` and its descendants can be inserted in this document,
    * without the nodes `gone`.
    */
-  private _checkInsertable(node: DocNode, gone?: ReadonlySet<string>) {
+  private _checkNode(node: DocNode, gone?: ReadonlySet<string>) {
     if (this !== node.doc) throw new Error("Node is from a different doc");
     // By its id: also if it is another object of a node that is there.
     const id = node["_id"];
@@ -1042,7 +1042,7 @@ export class Doc {
     if (node.type === this.root.type)
       throw new Error("You cannot insert nodes of type 'root'");
     for (let child = node.first; child; child = child.next)
-      this._checkInsertable(child, gone);
+      this._checkNode(child, gone);
   }
 
   /**

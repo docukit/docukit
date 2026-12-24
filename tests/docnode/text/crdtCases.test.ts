@@ -3089,15 +3089,15 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "an id of another batch as a new node",
-      ({ inA }) => [`'${inA}' is not an id of its batch`, 7, [[inA, "p"]]],
+      ({ inA }) => [`'${inA}' is not an id of the edit`, 7, [[inA, "p"]]],
     ],
     [
       "an id of another batch as a new letter",
-      ({ b }) => ["'s.9' is not an id of its batch", `s.9>@${b},body|x`],
+      ({ b }) => ["'s.9' is not an id of the edit", `s.9>@${b},body|x`],
     ],
     [
       "no stamp of a move, which each replica would give its own",
-      ({ b }) => ["'' is not an id of its batch", -20, "", b],
+      ({ b }) => ["'' is not an id of the edit", -20, "", b],
     ],
     [
       "a letter as the node of a value",

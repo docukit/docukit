@@ -691,7 +691,7 @@ function writeStamps(
   }
   const covered: number[] = [];
   // The ones that no node or letter has get their index by name.
-  const sessions = [...batches.covered]
+  const sessions = [...batches.clocks]
     .sort(([a], [b]) => (ids.session(a) < ids.session(b) ? -1 : 1))
     .map(([s, end]) => ({ at: sessionIndex(s), end }))
     .sort((a, b) => a.at - b.at);
@@ -752,7 +752,7 @@ export function readLinks(
     const at = next + numbers[i]!;
     const end = must(numbers[i + 1]);
     if (end > MAX_CLOCK) throw invalidLinks();
-    batches.covered.set(must(sessions[at]), end);
+    batches.clocks.set(must(sessions[at]), end);
     ids.saw(end);
     next = at + 1;
   }

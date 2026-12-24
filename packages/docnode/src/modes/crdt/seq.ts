@@ -293,7 +293,7 @@ export function split(run: Run, offset: number) {
   }
   owner.tree.insert(run, right);
   const crdt = owner.node.doc["_crdt"]!;
-  crdt.recordQuietly(() => {
+  crdt.onAbort(() => {
     owner.tree.remove(right);
     owner.tree.resize(run, text.length - run.text.length);
     run.text = text;

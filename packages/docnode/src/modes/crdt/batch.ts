@@ -28,7 +28,7 @@ import { decodeCrdtOperations, tickOf } from "./wire.js";
 //   pending structs of Yjs: it applies once what it names is here.
 // - So does one that comes before an older one of its session: its head says
 //   which clock that one ends at (see `headOf`). So what a replica has of a
-//   session is always all of it up to a clock, which `covered` has, like the
+//   session is always all of it up to a clock, which `clocks` has, like the
 //   state vector of Yjs. Not one that only deletes, as the delete sets of Yjs.
 
 /** A batch that waits, decoded once. */
@@ -45,7 +45,7 @@ export type Waiting = {
 export class Batches {
   private readonly _doc: Doc;
   /** The clock after the last one of the batches applied, by session. */
-  readonly covered = new Map<number, number>();
+  readonly clocks = new Map<number, number>();
   /** The batches that wait for what they name, by their JSON. */
   readonly pending = new Map<string, Waiting>();
   /** The batches that wait, by the id that they need. */
@@ -60,17 +60,17 @@ export class Batches {
 
   /** Whether the item, or the tick, at clock `c` of session `s` was applied. */
   has(s: number, c: number) {
-    return c < (this.covered.get(s) ?? 0);
+    return c < (this.clocks.get(s) ?? 0);
   }
 
   /** Records that session `s` was applied up to the clock `last`. */
   cover(s: number, last: number) {
     if (this.has(s, last)) return;
-    const from = this.covered.get(s) ?? 0;
+    const from = this.clocks.get(s) ?? 0;
     const crdt = this._doc["_crdt"]!;
-    if (crdt.isRemote) crdt.keepIn(this.covered, s, last + 1);
+    if (crdt.isRemote) crdt.keepIn(this.clocks, s, last + 1);
     // At the commit of an edit of this replica: nothing aborts it any more.
-    else this.covered.set(s, last + 1);
+    else this.clocks.set(s, last + 1);
     if (this._waits.size === 0) return;
     // In the shorter way: `ready` looks again at what each one needs.
     if (last - from < this._waits.size)
@@ -104,7 +104,7 @@ export class Batches {
     const entry = { key, batch, draft, seq: this._seq++ };
     this.pending.set(key, entry);
     // Of a state that is merged: what aborts it takes this too.
-    this._doc["_crdt"]!.recordQuietly(() => {
+    this._doc["_crdt"]!.onAbort(() => {
       this.pending.delete(key);
       this._woken.delete(entry);
     });
@@ -157,7 +157,7 @@ export class Batches {
   applyReady(entry: Waiting) {
     this.pending.delete(entry.key);
     this.receive(entry.batch, entry.draft);
-    this._doc["_crdt"]!.recordQuietly(() => this.pending.set(entry.key, entry));
+    this._doc["_crdt"]!.onAbort(() => this.pending.set(entry.key, entry));
   }
 }
 
@@ -192,9 +192,9 @@ function headOf(doc: Doc, operations: Operations, draft: CrdtDraft): Head {
   const t = ids.splitClock;
   let from = t;
   if (tick !== head) {
-    const gap = head.slice(tick.length);
     // With a comma alone, there is none before it: up to the start.
-    from = gap === "," ? 0 : t - clockAt(`-${gap}`, 1);
+    const at = tick.length;
+    from = at === head.length - 1 ? 0 : t - clockAt(head, at);
   }
   if (s < 0 || from < 0 || from > t)
     throw invalid(`'${head}' is not the id of an edit`);
@@ -433,7 +433,7 @@ export function commit(doc: Doc) {
     if (births.has(id)) lives.push([id, find(doc, id)!.run.life]);
   }
   if (lives.length > 0) operations[0].push([3, lives]);
-  const from = batches.covered.get(s);
+  const from = batches.clocks.get(s);
   let head = idAt(doc, edit);
   if (c !== (from ?? 0)) head += `,${from ? numberToBase64(c - from) : ""}`;
   // What the others will cover when they apply the batch.

@@ -57,7 +57,7 @@ export class Items {
   }
 
   /** The place in `chunks` of the list for clock `c`: none is empty but one alone. */
-  private _chunkOf(chunks: Run[][], c: number) {
+  private _find(chunks: Run[][], c: number) {
     let from = 0;
     for (let to = chunks.length - 1; from < to; ) {
       const middle = (from + to + 1) >> 1;
@@ -71,7 +71,7 @@ export class Items {
   add(run: Run) {
     let chunks = this._sessions.get(run.s);
     if (!chunks) this._sessions.set(run.s, (chunks = [[]]));
-    const at = this._chunkOf(chunks, run.c);
+    const at = this._find(chunks, run.c);
     const chunk = chunks[at]!;
     chunk.splice(lowerBound(chunk, run.c), 0, run);
     if (chunk.length > 2 * CHUNK) chunks.splice(at + 1, 0, chunk.splice(CHUNK));
@@ -79,7 +79,7 @@ export class Items {
 
   remove(run: Run) {
     const chunks = this._sessions.get(run.s)!;
-    const at = this._chunkOf(chunks, run.c);
+    const at = this._find(chunks, run.c);
     const chunk = chunks[at]!;
     chunk.splice(lowerBound(chunk, run.c), 1);
     if (chunk.length === 0 && chunks.length > 1) chunks.splice(at, 1);
@@ -97,7 +97,7 @@ export class Items {
     if (hasItem(this._last, s, c)) return this._last;
     const chunks = this._sessions.get(s);
     if (!chunks) return undefined;
-    const chunk = this._chunkOf(chunks, c);
+    const chunk = this._find(chunks, c);
     const runs = chunks[chunk]!;
     const at = lowerBound(runs, c + 1);
     const run = hasItem(runs[at - 1], s, c)
@@ -247,7 +247,7 @@ export function seqOf(doc: Doc, ref: SeqRef) {
 
 /** Throws unless the batch being applied made the item `name`, of id `id`. */
 export function checkNew(doc: Doc, id: string, name: Name) {
-  if (!isNew(doc, name)) throw invalid(`'${id}' is not an id of its batch`);
+  if (!isNew(doc, name)) throw invalid(`'${id}' is not an id of the edit`);
 }
 
 /** Whether two JSON values are written the same, also the order of their keys. */
@@ -330,7 +330,7 @@ export function touch(run: Run) {
 export function addUpdated(seq: Seq) {
   const { doc, id } = seq.node;
   // Nobody sees it here, but the others need its operations.
-  if (isHidden(seq)) doc["_crdt"]!.hasHiddenChanges = true;
+  if (isHidden(seq)) doc["_crdt"]!.isDirty = true;
   else if (seq.key !== undefined && !doc["_diff"].inserted.has(id))
     doc["_diff"].updated.add(id);
 }

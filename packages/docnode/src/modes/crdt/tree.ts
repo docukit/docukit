@@ -323,7 +323,7 @@ function bear(doc: Doc, id: string, run: Run, life: number, stamp: Stamp) {
   crdt.batches.wake(id);
   // Sent even if no one sees it (its box can be deleted), unless the edit
   // made it.
-  if (!isNew(doc, run)) crdt.hasHiddenChanges = true;
+  if (!isNew(doc, run)) crdt.isDirty = true;
 }
 
 /**
@@ -438,7 +438,7 @@ export function attachTexts(
       takeOut(node, key, hidden);
       // Sent even if the node leaves again: later changes can name what was
       // typed in it meanwhile.
-      crdt.hasHiddenChanges = true;
+      crdt.isDirty = true;
       for (const operation of before?.inserts ?? []) insertRow(doc, operation);
       // With what the app wrote in it while it was out, or with the letters
       // that others deleted with it.
@@ -518,7 +518,7 @@ export function dropNodes(doc: Doc, runs: readonly Run[]) {
           keepValues(each);
         }
         doc["_inverseOperations"][0].push([0, back, 0, 0, 0]);
-        crdt.hasHiddenChanges = true;
+        crdt.isDirty = true;
       }
       drop(doc, id);
     }
@@ -1053,7 +1053,7 @@ export function rollback(doc: Doc) {
       for (const key in state)
         node["_values"]()[key] = parseStateKey(node, key, state[key]!);
   }
-  crdt.undoJournal();
+  crdt.abort();
   // The nodes that left the tree wait to come back in it (see `sync`), also if
   // another one of the same id took their place since.
   const map = doc["_nodeMap"];

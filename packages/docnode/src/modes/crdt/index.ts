@@ -126,9 +126,7 @@ function attempt<T>(errors: unknown[], act: (value: T) => void, value: T) {
 }
 
 const notInNormalize = () =>
-  new Error(
-    "In crdt(), a normalize listener cannot commit, nor apply operations.",
-  );
+  new Error("In crdt(), a normalize listener cannot commit nor apply.");
 
 const needsClocks = () =>
   new Error("In crdt(), node ids must be of the form session.clock.");
@@ -137,7 +135,7 @@ const needsClocks = () =>
 function raise(errors: unknown[]) {
   // Its message has none of them: what is thrown can have no text.
   if (errors.length > 1)
-    throw new AggregateError(errors, "Several listeners threw: see `errors`.");
+    throw new AggregateError(errors, "Several listeners threw");
   if (errors.length > 0) throw errors[0];
 }
 
@@ -178,7 +176,7 @@ export class CrdtDoc {
   /** What undoes each change of the transaction, for an abort. */
   private _journal: (() => void)[] = [];
   /** Whether the transaction changed something that nobody sees. */
-  hasHiddenChanges = false;
+  isDirty = false;
   /**
    * The values that batches of others changed in the transaction, as they
    * were before it: their undo is not recorded, and `getPrev` needs them (see
@@ -203,7 +201,8 @@ export class CrdtDoc {
   isAborting = false;
   /** The sequences of new nodes that the transaction moved old items to. */
   readonly mixed = new Set<Seq>();
-  private readonly _ofTransaction = [
+  /** What is of one transaction, cleared after it. */
+  private readonly _sets = [
     this.touched,
     this.allTouched,
     this.revived,
@@ -236,14 +235,14 @@ export class CrdtDoc {
    */
   record(undo: () => void) {
     this._journal.push(undo);
-    if (this.isRemoteTx) this.hasHiddenChanges = true;
+    if (this.isRemoteTx) this.isDirty = true;
   }
 
   /**
    * The same for what fires no event: a batch that starts or stops waiting, and
    * a run cut in two, which is stored as before.
    */
-  recordQuietly(undo: () => void) {
+  onAbort(undo: () => void) {
     this._journal.push(undo);
   }
 
@@ -280,7 +279,7 @@ export class CrdtDoc {
     const inverse = doc["_inverseOperations"][1].get(id);
     for (const key in inverse)
       old[key] = parseStateKey(node, key, inverse[key]!);
-    this.recordQuietly(() => {
+    this.onAbort(() => {
       for (const key in { ...old, ...values }) putKey(values, old, key);
     });
     const texts: Record<string, string> = {};
@@ -358,7 +357,7 @@ export class CrdtDoc {
   };
 
   /** Undoes what the transaction changed. */
-  undoJournal() {
+  abort() {
     const changes = this._journal;
     if (changes.length === 0) return;
     this._journal = [];
@@ -418,9 +417,7 @@ export class CrdtDoc {
       const { size } = seen;
       const name = node["_id"] ?? node;
       if (seen.add(name).size === size)
-        throw new Error(
-          `A node of type '${node.type}' cannot be inserted twice.`,
-        );
+        throw new Error(`Node '${node.type}' is inserted twice`);
     };
     for (const node of nodes)
       node.descendants({ includeSelf: true }).forEach(check);
@@ -437,7 +434,7 @@ export class CrdtDoc {
     while (at && at["_id"] === undefined) at = at.parent;
     if (at || !parent)
       throw new Error(
-        "This node is not in the document: `doc.getNodeById` gives the one of its id, if an undo put it back.",
+        "The node is not in the document: get it again by its id",
       );
   }
 
@@ -451,7 +448,7 @@ export class CrdtDoc {
   /** Throws if `target`, where nodes go, is of another document. */
   private _checkDoc(target: DocNode) {
     if (target.doc !== this._doc)
-      throw new Error("The target is from a different doc");
+      throw new Error("Node is from a different doc");
   }
 
   /** Throws unless the nodes from `start` to `end` can move to `target`. */
@@ -477,7 +474,7 @@ export class CrdtDoc {
           gone.add(node.id);
         });
       });
-      for (const node of nodes) doc["_checkInsertable"](node, gone);
+      for (const node of nodes) doc["_checkNode"](node, gone);
       this.checkOnce(nodes);
     });
   }
@@ -597,7 +594,7 @@ export class CrdtDoc {
     withTransaction(doc, () => {
       doc["_unrecordedLoad"] = doc.root.first !== undefined;
       this._loaded = loaded;
-      this.hasHiddenChanges = true;
+      this.isDirty = true;
     });
   }
 
@@ -658,8 +655,8 @@ export class CrdtDoc {
   reset() {
     this._journal = [];
     // Not the empty ones, as while someone types: a `clear` makes a new table.
-    for (const set of this._ofTransaction) if (set.size > 0) set.clear();
-    this.hasHiddenChanges = false;
+    for (const set of this._sets) if (set.size > 0) set.clear();
+    this.isDirty = false;
     this.prevValues = undefined;
     this._loaded = undefined;
     this.isRemoteTx = false;
@@ -688,8 +685,8 @@ export class CrdtDoc {
 
   /** Whether a stored document needs the long form for what this keeps. */
   stores() {
-    const { covered, pending } = this.batches;
-    return covered.size > 0 || pending.size > 0;
+    const { clocks, pending } = this.batches;
+    return clocks.size > 0 || pending.size > 0;
   }
 
   /**
@@ -708,8 +705,7 @@ export class CrdtDoc {
       // document with nodes or letters and no links is of another mode (see
       // `read`).
       const empty: ("" | [])[] = ["", [], ""];
-      json.push(...empty.slice(json.length - 9));
-      json.push(links);
+      json.push(...empty.slice(json.length - 9), links);
     };
   }
 
@@ -751,7 +747,7 @@ export class CrdtDoc {
     this._begin();
     this._loaded = json;
     // Sent also if nothing is seen in it, as only deleted items.
-    this.hasHiddenChanges = json !== undefined;
+    this.isDirty = json !== undefined;
   }
 }
 
@@ -761,10 +757,9 @@ export class CrdtDoc {
  * redone goes back to its stack.
  */
 function refuseUndo({ undoManager }: Doc) {
-  // Not yet, while the document is made.
-  const type = undoManager?.["_txType"] ?? "update";
+  // There is none yet while the document is made.
   const popped = undoManager?.["_popped"];
-  if (type === "update" || !popped) return;
+  if (!popped || undoManager["_txType"] === "update") return;
   popped.stack.push(popped.item);
   popped.isRefused = true;
   // What a listener changes after its abort is an edit.
@@ -788,8 +783,8 @@ function mergeUndo([ordered, patch]: DocDraft, first: DocDraft) {
  * what it made is forgotten (nodes made and deleted in it).
  */
 function isEmpty(doc: Doc, crdt: CrdtDoc) {
-  if (hasChanges(doc) || crdt.hasHiddenChanges) return false;
-  if (!crdt.isRemoteTx) crdt.undoJournal();
+  if (hasChanges(doc) || crdt.isDirty) return false;
+  if (!crdt.isRemoteTx) crdt.abort();
   return true;
 }
 
@@ -836,10 +831,8 @@ function finish(doc: Doc, isForced: boolean) {
   const undoListener = doc["_undoListener"];
   if (undoListener) attempt(errors, undoListener, doc["_transactionFlags"]);
   const listeners = doc["_changeListeners"];
-  if (listeners.size > 0) {
-    const event = changeEvent(doc);
-    for (const listener of listeners) attempt(errors, listener, event);
-  }
+  const event = listeners.size > 0 && changeEvent(doc);
+  if (event) for (const listener of listeners) attempt(errors, listener, event);
   raise(errors);
 }
 
