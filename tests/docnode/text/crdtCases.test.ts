@@ -2931,6 +2931,18 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
       expect(pinOf(Doc.fromJSON(own, saved.toJSON()))).toBe(pinOf(doc));
   });
 
+  test("the default, set again, is not saved", () => {
+    const { doc, pin } = pinned();
+    const before = doc.toJSON();
+    pin.state.at.set({ y: 1, x: 1 });
+    doc.forceCommit();
+    pin.state.at.set({ x: 0, y: 0 });
+    doc.forceCommit();
+    const [, root, types] = doc.toJSON();
+    expect([root, types]).toStrictEqual([before[1], before[2]]);
+    expect(JSON.stringify(doc.toJSON())).not.toContain('"x"');
+  });
+
   test("the default otherwise, set while its node is out, is updated in the event, and the others get it", () => {
     const { doc, pin, other } = pinned();
     const updated: boolean[] = [];
