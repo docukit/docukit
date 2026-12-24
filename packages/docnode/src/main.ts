@@ -59,7 +59,7 @@ import { UndoManager } from "./undoManager.js";
 import type { Run } from "./modes/ordered/text.js";
 import type { Letters } from "./text/runs.js";
 import type { Splice } from "./text/methods.js";
-import type { ModeEngine, RangeEdit } from "./modes/mode.js";
+import type { ModeEngine } from "./modes/mode.js";
 import type { CrdtDoc } from "./modes/crdt/index.js";
 
 /** Where a node keeps its document (see `DocNode.doc`). */
@@ -383,10 +383,6 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
       return undefined;
     };
 
-    /** See `ModeEngine.redirect`. */
-    const redirect = (edit: RangeEdit, target: DocNode = this) =>
-      doc["_mode"].redirect?.(doc, [this, laterSibling, target], edit);
-
     return {
       /**
        * Deletes the range of nodes from this node to the later sibling.
@@ -395,7 +391,12 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
         withTransaction(doc, () => {
           if (this === this.doc.root)
             throw new Error("Root node cannot be deleted");
-          if (redirect((first, last) => first.to(last).delete())) return;
+          const first = doc["_live"](this);
+          const last = doc["_live"](laterSibling);
+          if (first !== this || last !== laterSibling) {
+            first.to(last).delete();
+            return;
+          }
           doc["_mode"].delete(doc, this, laterSibling);
           this.to(laterSibling).forEach((node) => {
             node.descendants({ includeSelf: true }).forEach((node) => {
@@ -410,7 +411,12 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
         // TODO: Possible micro-optimization: make delete depend on
         // replace to avoid changing siblings' prev and next twice
         doc["_crdt"]?.checkReplace(this, laterSibling, nodes);
-        if (redirect((first, last) => first.to(last).replace(...nodes))) return;
+        const first = doc["_live"](this);
+        const last = doc["_live"](laterSibling);
+        if (first !== this || last !== laterSibling) {
+          first.to(last).replace(...nodes);
+          return;
+        }
         this.to(laterSibling).delete();
         if (this.prev) this.prev.insertAfter(...nodes);
         else if (laterSibling.next) laterSibling.next.insertBefore(...nodes);
@@ -427,13 +433,13 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
         withTransaction(doc, () => {
           // PART 1: Validations
           doc["_crdt"]?.checkMove(this, laterSibling, target);
-          if (
-            redirect(
-              (first, last, to) => first.to(last).move(to, position),
-              target,
-            )
-          )
+          const first = doc["_live"](this);
+          const last = doc["_live"](laterSibling);
+          const to = doc["_live"](target);
+          if (first !== this || last !== laterSibling || to !== target) {
+            first.to(last).move(to, position);
             return;
+          }
           if (
             (position === "before" && target.prev === laterSibling) ||
             (position === "after" && target.next === this) ||
@@ -968,6 +974,15 @@ export class Doc {
     return node;
   }
 
+  /**
+   * The document's own object of `node` (see `_current`). Throws if it is not
+   * in the document: a deleted node still names the parent and siblings it
+   * had, and a change next to them would break the tree.
+   */
+  private _live(node: DocNode) {
+    return this._mode.live?.(this, node) ?? node;
+  }
+
   /** Internal utility used for all the high level insert methods. */
   private _insertRange(
     target: DocNode,
@@ -1010,7 +1025,7 @@ export class Doc {
         target["_isAttached"]() ||
         (isBeside && target.parent?.["_isAttached"]())
       )
-        target = this._mode.live?.(this, target) ?? target;
+        target = this._live(target);
       const { parent, next } = placeAt(target, position);
       const attached = parent!["_isAttached"]();
       if (attached)

@@ -6,13 +6,6 @@ import type { Json, JsonDoc, TextEngine, TransactionFlags } from "../types.js";
 /** Where nodes go: in a node, or next to it. */
 export type Position = "append" | "prepend" | "before" | "after";
 
-/** An edit of the nodes from `first` to `last` (see `ModeEngine.redirect`). */
-export type RangeEdit = (
-  first: DocNode,
-  last: DocNode,
-  target: DocNode,
-) => void;
-
 /**
  * How the operations of a mode travel and are applied (see `Mode`). The rest
  * (nodes, state, the undo manager, the stored format) is the same in every
@@ -96,15 +89,6 @@ export type ModeEngine = {
    * are in it.
    */
   live?(doc: Doc, node: DocNode): DocNode;
-  /**
-   * Makes `edit` on the document's own objects of `nodes` (see `live`) and
-   * returns true, if one of `nodes` is not its own.
-   */
-  redirect?(
-    doc: Doc,
-    nodes: readonly [first: DocNode, last: DocNode, target: DocNode],
-    edit: RangeEdit,
-  ): boolean;
   /** What the texts of a document of this mode use, made with `text()`'s kit. */
   text(kit: TextKit): TextEngine;
   /** Sets up a new document of this mode. */

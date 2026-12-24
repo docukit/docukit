@@ -540,15 +540,6 @@ const engine: ModeEngine = {
   load,
   recordLoad,
   live,
-  redirect: (doc, nodes, edit) => {
-    const [first, last, target] = nodes;
-    const [ownFirst, ownLast] = [live(doc, first), live(doc, last)];
-    const ownTarget = target === first ? ownFirst : live(doc, target);
-    if (ownFirst === first && ownLast === last && ownTarget === target)
-      return false;
-    edit(ownFirst, ownLast, ownTarget);
-    return true;
-  },
   insert: (doc, nodes, parent, next) =>
     insertRows(doc, nodes, parent, next ? next.prev : parent.last, next),
   delete: deleteRows,
