@@ -540,10 +540,6 @@ const engine: ModeEngine = {
   load,
   recordLoad,
   live,
-  current: (node) => {
-    const id = node["_id"];
-    return (id === undefined ? undefined : node.doc.getNodeById(id)) ?? node;
-  },
   redirect: (doc, nodes, edit) => {
     const [first, last, target] = nodes;
     const [ownFirst, ownLast] = [live(doc, first), live(doc, last)];

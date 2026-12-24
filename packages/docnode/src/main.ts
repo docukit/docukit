@@ -188,6 +188,20 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
   }
 
   /**
+   * The document's own object of this node: when an undo puts a deleted node
+   * back, the document has a new object with its id. This one if it has none.
+   * Not in `ModeEngine`: every `set` calls it, and a call through that is slower.
+   */
+  private _current(): DocNode {
+    const doc = this[DOC];
+    // In `crdt()`, an object that is not the document's changes alone.
+    if (doc["_crdt"]) return this;
+    const id = this._id;
+    const own = id === undefined ? undefined : doc["_nodeMap"].get(id);
+    return own ?? this;
+  }
+
+  /**
    * The node's state to write to. Its first value gives it an object of the
    * class of its type (`stateClass`): V8 then fits that object to the keys
    * its type uses (slack tracking), where an object literal always reserves
@@ -1726,10 +1740,6 @@ export class Doc {
     return additional.definition;
   }
 
-  /**
-   * Throws if `id` is not valid for the document's generator. Only for a
-   * generator with `allNodes`: `NodeIds` reads the others.
-   */
   /** The definition of a type, which must be registered. */
   private _definitionOf(type: string) {
     const definition = this._resolvedNodeDefs.get(type);
@@ -1740,6 +1750,10 @@ export class Doc {
     return definition;
   }
 
+  /**
+   * Throws if `id` is not valid for the document's generator. Only for a
+   * generator with `allNodes`: `NodeIds` reads the others.
+   */
   private _validateNodeId(id: string) {
     if (!this._idGen.validate(ownId(id)))
       throw new Error(`Invalid node id: ${id}.`);
@@ -2019,7 +2033,7 @@ function additionalStateOf(
     // (the `null` of a definition whose default is not `null`) is not.
     set: (name, value) =>
       withTransaction(node.doc, () => {
-        const current = node.doc["_mode"].current?.(node) ?? node;
+        const current = node["_current"]();
         const state = current["_values"]();
         if (
           checked(name) in state
@@ -2093,8 +2107,8 @@ function defaultMethods(key: string, defaultValue: unknown) {
      */
     set: (valueOrUpdaterFn) =>
       withTransaction(node.doc, () => {
-        // After an undo, the node the document has (see `ModeEngine.current`).
-        const current = node.doc["_mode"].current?.(node) ?? node;
+        // After an undo, the node the document has (see `_current`).
+        const current = node["_current"]();
         const state = current["_values"]();
         // In `crdt()`, `null` can be the value that was set, not only none.
         if (!node.doc["_crdt"] || !(key in state)) state[key] ??= defaultValue;

@@ -96,8 +96,6 @@ export type ModeEngine = {
    * are in it.
    */
   live?(doc: Doc, node: DocNode): DocNode;
-  /** Like `live`, but `node` itself if the document has none. */
-  current?(node: DocNode): DocNode;
   /**
    * Makes `edit` on the document's own objects of `nodes` (see `live`) and
    * returns true, if one of `nodes` is not its own.
