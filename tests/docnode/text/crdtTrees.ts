@@ -26,7 +26,7 @@ import {
   withSession,
 } from "./utils.js";
 
-// The runs of `crdtTrees.test.ts` and `crdtTreesLoads.test.ts`.
+// The runs of the `crdtTrees*.test.ts` files.
 //
 // Three people edit the same tree at once, without a server: they move
 // nodes into each other's boxes, insert, delete and join them, move, type
@@ -499,6 +499,10 @@ export function heldNodes(seed: number) {
 /** Tests of 50 seeds each, short enough for a full run with coverage. */
 export const seedStarts = (ci: number) =>
   Array.from({ length: Math.ceil(seedCount(ci) / 50) }, (_, i) => i * 50);
+
+/** Every second one of `seedStarts`: two files run them at the same time. */
+export const halfOf = (starts: number[], half: "even" | "odd") =>
+  starts.filter((_, i) => i % 2 === (half === "even" ? 0 : 1));
 
 export const ofSeeds = (run: (seed: number) => void) => (from: number) => {
   for (let seed = from; seed < from + 50; seed++) run(seed);

@@ -11,14 +11,6 @@ describe("three people edit a tree at once, without a server", () => {
   );
 });
 
-describe("three people set values too, with a normalize listener", () => {
-  test.each(seedStarts(500))(
-    "they save the same document, 50 seeds from %i",
-    { timeout: seedTimeout(6000) },
-    ofSeeds((seed) => edits(seed, true)),
-  );
-});
-
 // Seeds past the CI range that once ended apart, each by a cause of its own:
 // hidden letters dropped for a node that was out only because its box was
 // deleted (21505, 43071), an undo that moved a deleted node and the nodes
