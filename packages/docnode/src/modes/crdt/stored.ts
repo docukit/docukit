@@ -55,7 +55,7 @@ import { isInverse, tickOf } from "./wire.js";
 // "Which run" is always a number that counts them all.
 
 /** The rows of `links`: see `linkRow`. */
-const LINK_COLUMNS = 11;
+const LINK_COLUMNS = 9;
 
 export const invalidLinks = () => invalidStored("its links are not valid");
 
@@ -182,7 +182,7 @@ export function seqWriter(sessionIndex: (session: number) => number) {
     if (!isOwnRef) refs.push(link.to);
     const slot = link?.slot;
     // Its own place, its clock (see `movePart`): written as a flag.
-    const isOwnSlot = slot && link?.real && isSame(slot, link.real);
+    const isOwnSlot = slot && isSame(slot, link.stamp);
     links.push(
       at - lastLink,
       (run.before ? 1 : 0) +
@@ -195,12 +195,7 @@ export function seqWriter(sessionIndex: (session: number) => number) {
       link?.length ?? 0,
     );
     const from = { s: run.ps, c: run.pc };
-    for (const name of [
-      from,
-      link?.real,
-      link?.pin,
-      isOwnSlot ? undefined : slot,
-    ])
+    for (const name of [from, link?.stamp, isOwnSlot ? undefined : slot])
       writeName(links, name, run.c);
     lastLink = at;
   };
@@ -448,17 +443,14 @@ export function seqReader(
     if (run.before) befores.push(run);
     if (run.before && !parent && (flags & 2) === 0) beforeNext.push(run);
     if ((flags & 2) > 0) {
-      const real = name(5);
-      const pin = name(7);
+      const stamp = must(name(5));
       const to = (flags & 8) > 0 ? refs?.[ref++] : refOf(run.owner);
       const cut = (flags >> 4) & 3;
-      must(real ?? pin);
       if (!isRef(to) || cut === 3) throw invalidLinks();
       if (cut > 0) cuts.push(run);
       run.link = {
-        slot: (flags & 64) > 0 ? real : name(9),
-        real,
-        pin,
+        slot: (flags & 64) > 0 ? stamp : name(7),
+        stamp,
         seq: Math.floor(flags / 128),
         low: (flags & 4) > 0,
         cut: cut === 0 ? 0 : cut === 1 ? 1 : 2,

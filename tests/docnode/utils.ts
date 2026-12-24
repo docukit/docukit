@@ -845,13 +845,7 @@ export function checkUndoManager(
           const [, links, stamp] = op;
           if (stamp !== "") expect(stamp).toMatch(DOCNODE_ID());
           for (const link of links)
-            for (const id of [
-              link.to[0],
-              link.item,
-              link.parent,
-              link.slot,
-              link.real ?? 0,
-            ])
+            for (const id of [link.to[0], link.item, link.parent, link.slot])
               if (id !== 0) expect(id).toMatch(DOCNODE_ID());
           break;
         }

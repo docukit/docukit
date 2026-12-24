@@ -242,11 +242,11 @@ function missingOf(doc: Doc, [ordered, patch]: CrdtDraft, { s, from }: Head) {
         name(op[2]);
         break;
       case 9:
-        for (const { to, item, length, parent, slot, real } of op[1]) {
+        for (const { to, item, length, parent, slot } of op[1]) {
           // Every item that it moves: one that came later would not know that
           // this move took it, and an older one could win there.
           name(item, length);
-          for (const id of [to[0], parent, slot, real]) name(id);
+          for (const id of [to[0], parent, slot]) name(id);
         }
     }
   for (const id of patch.keys()) name(id);

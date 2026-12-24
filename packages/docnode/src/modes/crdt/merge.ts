@@ -59,7 +59,7 @@ export function readRuns(doc: Doc) {
   for (const run of runs) {
     const { ps, pc, link, c } = run;
     checkCovered(run, sizeOf(run));
-    for (const name of [link?.slot, link?.real, link?.pin]) checkCovered(name);
+    for (const name of [link?.slot, link?.stamp]) checkCovered(name);
     if (link) check(doc, idAt(doc, run), isNodes(run), link.length);
     // What nobody moved hangs from an older item.
     else if (pc >= c) throw invalidLinks();
@@ -133,16 +133,15 @@ export function merge(doc: Doc, { crdt: theirs, nodes, runs }: State) {
     .sort((a, b) => (isNewer(doc, stampOf(a.link), stampOf(b.link)) ? 1 : -1));
   for (const run of moved) {
     const { ps, pc, before } = run;
-    const { slot, real, pin, seq, ...link } = run.link;
+    const { slot, stamp, seq, ...link } = run.link;
     const row = {
       ...link,
       item: idAt(doc, run),
       parent: ps < 0 ? 0 : idAt(doc, { s: ps, c: pc }),
       before,
       slot: slot ? idAt(doc, slot) : 0,
-      real: undefined,
     } as const;
-    applyLink(doc, row, { real, pin, seq }, !slot);
+    applyLink(doc, row, { stamp, seq }, !slot);
   }
 
   // Then which ones are there, in which life.

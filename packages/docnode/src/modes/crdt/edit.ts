@@ -527,8 +527,7 @@ export function linksOf(
     if (next && isAfter(next, parent)) low = rankOf(next).low;
   }
   const links: ItemLink[] = [];
-  for (const run of stay.reverse()) {
-    const real = run.link?.real;
+  for (const run of stay.reverse())
     links.push({
       to: refOf(source),
       item: idAt(doc, run),
@@ -539,9 +538,7 @@ export function linksOf(
       before: false,
       low: inherits && rank.low,
       slot: inherits ? idAt(doc, rank.slot) : 0,
-      real: real ? idAt(doc, real) : 0,
     });
-  }
   for (const run of tops.reverse())
     links.push({
       to: refOf(seq),
@@ -551,7 +548,6 @@ export function linksOf(
       before: false,
       low,
       slot: 0,
-      real: undefined,
     });
   return [9, links, ""];
 }
@@ -560,12 +556,7 @@ export function linksOf(
  * The link of `run` as it is, for a move that puts back or keeps its first
  * `length` items.
  */
-function linkOf(
-  doc: Doc,
-  run: Run,
-  isRepair: boolean,
-  length: number,
-): ItemLink {
+function linkOf(doc: Doc, run: Run, length: number): ItemLink {
   const { link, ps, pc } = run;
   return {
     // Where it is, also cut.
@@ -576,12 +567,11 @@ function linkOf(
     before: isBefore(run),
     low: link?.low ?? false,
     slot: idAt(doc, link?.slot ?? run),
-    real: isRepair ? (link?.real ? idAt(doc, link.real) : 0) : undefined,
   };
 }
 
 /** What says how new a link is (see `stampOf`). */
-type LinkStamp = Pick<Link, "real" | "pin" | "seq">;
+type LinkStamp = Pick<Link, "stamp" | "seq">;
 
 /** Applies a move (see `CrdtMove`). */
 export function applyMove(doc: Doc, operation: CrdtMove) {
@@ -604,28 +594,17 @@ export function applyMove(doc: Doc, operation: CrdtMove) {
     ? { s: ids["_index"], c: ids.take(rows.length) }
     : nameIn(doc, operation[2]);
   if (!isOwn) takeId(doc, { s: first.s, c: first.c + rows.length - 1 });
-  const applied: ItemLink[] = [];
   let inverse: ItemLink[] = [];
   const ties = isOwn ? tiesOf(doc, rows) : [];
 
   rows.forEach((row, i) => {
-    const isRepair = row.real !== undefined;
     // The tick of its edit, as values have it: an edit wins or loses as a
     // whole. `seq` is its clock in the edit.
-    const own = { s: first.s, c: first.c + i };
-    const seq = own.c - crdt.edit.c;
-    const real = !isRepair
-      ? own
-      : isOwn
-        ? headOrTail(find(doc, row.item)!, true).link?.real
-        : row.real
-          ? nameIn(doc, row.real)
-          : undefined;
-    applied.push(isRepair ? { ...row, real: real ? idAt(doc, real) : 0 } : row);
-    const move = { real, pin: isRepair ? own : undefined, seq };
+    const stamp = { s: first.s, c: first.c + i };
+    const move = { stamp, seq: stamp.c - crdt.edit.c };
     for (const back of applyLink(doc, row, move)) inverse.push(back);
   });
-  doc["_operations"][0].push([9, applied, idAt(doc, first)]);
+  doc["_operations"][0].push([9, rows, idAt(doc, first)]);
   if (inverse.length === 0) return;
   // The last one first: what stayed goes back after what moved is there.
   inverse.reverse();
@@ -712,13 +691,13 @@ function siblingBefore(doc: Doc, run: Run) {
  */
 function tieOf(doc: Doc, run: Run) {
   const { slot, low } = rankOf(run);
-  const tie = [linkOf(doc, run, true, 1)];
+  const tie = [linkOf(doc, run, 1)];
   for (
     let at = siblingBefore(doc, run);
     at && rankOf(at).low === low && isSame(rankOf(at).slot, slot);
     at = siblingBefore(doc, at)
   )
-    tie.unshift(linkOf(doc, at, true, 1));
+    tie.unshift(linkOf(doc, at, 1));
   return tie;
 }
 
@@ -773,7 +752,7 @@ function movePart(
   if (row.parent !== 0) headOrTail(find(doc, row.parent)!, row.before);
   const wasInNew = isInNew(from);
   const size = Math.min(sizeOf(run), row.length);
-  const back = linkOf(doc, run, move.pin !== undefined, size);
+  const back = linkOf(doc, run, size);
   const link: Link = {
     // Its own place: by its own clock (not the tick of its edit), so it goes
     // before what was put there earlier in its edit. A part that is not the
@@ -783,7 +762,7 @@ function movePart(
       ? undefined
       : row.slot !== 0
         ? nameIn(doc, row.slot)
-        : (move.pin ?? move.real),
+        : move.stamp,
     low: row.low,
     ...move,
     to: row.to,

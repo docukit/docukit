@@ -65,13 +65,11 @@ export type Link = {
   slot: Name | undefined;
   /** Or after all the others, those newer than it too: at the end. */
   low: boolean;
-  /** The last real move of the item, if any. */
-  real: Name | undefined;
-  /** The last repair after it: its item stayed when the one before left. */
-  pin: Name | undefined;
+  /** The id that it took, as an item does: how new it is (see `stampOf`). */
+  stamp: Name;
   /**
-   * The index of its row in its edit: its stamp (`pin`, or else `real`) minus
-   * it is the clock of the edit, which all its rows share.
+   * The index of its row in its edit: its stamp minus it is the clock of the
+   * edit, which all its rows share.
    */
   seq: number;
   /** The sequence that it goes to the start of if it is cut. */
@@ -372,15 +370,11 @@ export function isNewer(
   return ids.session(a.s) > ids.session(b.s);
 }
 
-/** The stamp of a link: of its repair if it has one, as that came later. */
-export function stampOf({
-  real,
-  pin,
+/** How new a link is. */
+export const stampOf = ({
+  stamp: { s, c },
   seq,
-}: Pick<Link, "real" | "pin" | "seq">): Stamp {
-  const { s, c } = (pin ?? real)!;
-  return { s, c: c - seq, q: seq };
-}
+}: Pick<Link, "stamp" | "seq">): Stamp => ({ s, c: c - seq, q: seq });
 
 /** The rank of `run`: its link's, or else its item's, as typed. */
 export function rankOf({ link, s, c }: Run): Rank {

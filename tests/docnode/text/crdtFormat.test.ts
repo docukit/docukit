@@ -1,8 +1,15 @@
-import { Doc, type JsonDoc, type Operations, crdt } from "@docukit/docnode";
+import {
+  Doc,
+  type DocNode,
+  type JsonDoc,
+  type Operations,
+  crdt,
+} from "@docukit/docnode";
 import { _INTERNAL_decodeCrdtOperations as decode } from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import { readSignedColumn, reloaded, signedColumn } from "../utils.js";
 import {
+  Paragraph,
   RootWithText,
   config,
   exchange,
@@ -51,22 +58,15 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", "a.1@a.2,body|x"), "its row 1 is not an operation"],
     [batch("s.0", [7, []], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0.5], [8, 1]), "its row 1 is not an operation"],
-    [
-      batch("s.0", [9, [1, 0, [1, "body"]], 5, 5]),
-      "its row 1 is not an operation",
-    ],
-    [
-      batch("s.0", [9, [1, 0, [1, "body"], 0.5]]),
-      "its row 1 is not an operation",
-    ],
-    // A link with one part too many, and one with the place among the others of
-    // a first one that is not there.
-    [batch("s.0", [9, 1, 0, 0, 0, 0, 0, 0]), "its row 1 is not an operation"],
-    [batch("s.0", [9, 1, 0, 0, -5]), "its row 1 is not an operation"],
-    [
-      batch("", [9, ["a.1", 0, ["n.1", "body"]], "x"]),
-      "names 'x', not a session.clock",
-    ],
+    // A move of a length that is not whole, of a place with one part too many,
+    // of nothing, of what hung from the start, and with a stamp of no one.
+    [batch("s.0", 9, 1, 0, [1, "body", 0.5]), "its row 1 is not an operation"],
+    [batch("s.0", 9, 1, 0, [0, 0, 0, 0, 0]), "its row 1 is not an operation"],
+    [batch("s.0", 9), "its row 1 is not an operation"],
+    [batch("s.0", 9, [], 0), "its row 1 is not an operation"],
+    [batch("s.0", 9, 1, 0, 0), "0 is not a node of the head's session"],
+    [batch("", 9, ["x"], "a.1"), "names 'x', not a session.clock"],
+    [batch("", 9, "a.1"), "'' is not the id of an edit"],
     [batch("s.0", [7], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0, 0], [8, 1]), "its row 1 is not an operation"],
     // The life of a node: which one it gets, ends, or was given a value in.
@@ -420,6 +420,149 @@ describe("a crdt() insert from a replica that no one knows", () => {
   });
 });
 
+describe("a crdt() move", () => {
+  type Nodes = DocNode<typeof Paragraph>[];
+  const setup = (doc: Doc) => {
+    for (const text of ["ab", "cd", "ef"]) paragraph(doc, text);
+  };
+
+  const withX = ({ doc }: DocNode) => {
+    const node = doc.createNode(Paragraph);
+    node.state.body.insert(0, "x");
+    return node;
+  };
+
+  // Each paragraph hangs from the one before, and each letter too. The setup
+  // made "s.-" (the first paragraph), "s.0" ("a"), "s.1" ("b"), "s.2" (the
+  // second paragraph), and so on up to "s.7" ("f").
+  test.each<
+    [string, (nodes: Nodes) => void, move: string, undo: string, redo: string]
+  >([
+    [
+      "of a node after the next one, which stays",
+      ([a, b]) => a!.move(b!, "after"),
+      '9,"s.-",["s.2"]',
+      '-9,"s.2",["s.-"]',
+      '9,"s.-",["s.2"],[0,0,-3]',
+    ],
+    [
+      "of a node to the end",
+      ([a, , c]) => a!.move(c!, "after"),
+      '9,"s.-","s.5","s.2"',
+      '-9,"s.2",["s.-"]',
+      '9,"s.-","s.5",[0,0,-3],"s.2"',
+    ],
+    [
+      "of a node to the start",
+      ([, , c]) => c!.move(c!.doc.root, "prepend"),
+      '9,"s.5"',
+      '-9,"s.5","s.2"',
+      '9,"s.5",0,[0,0,-2]',
+    ],
+    [
+      "of a node into another one",
+      ([, b, c]) => b!.move(c!, "append"),
+      '9,"s.2",0,["s.5"],"s.5","s.-",[0]',
+      '-9,"s.5",["s.2"],"s.-"',
+      '9,"s.2",0,["s.5",0,-3],"s.5","s.-",[0]',
+    ],
+    [
+      "of a letter to another text",
+      ([a, b]) => a!.state.body.moveTo(0, 1, b!.state.body, 1),
+      '9,"s.0","s.3",["s.2","body"],"s.1",0,["s.-"]',
+      '-9,"s.1",["s.0"],["s.-","body"]',
+      '9,"s.0","s.3",["s.2","body",0,-3],"s.1",0,["s.-"]',
+    ],
+    [
+      "of a whole text to the end of another one",
+      ([a, b]) => b!.state.body.moveTo(0, 2, a!.state.body, 2),
+      '9,"s.3","s.1",["s.-","body",2]',
+      '-9,"s.3",0,["s.2","body",-2]',
+      '9,"s.3","s.1",["s.-","body",2,-2]',
+    ],
+  ])("%s names what moves and where it hangs", (_, move, ...expected) => {
+    const { server, replica, edit } = orderedServer(setup, true);
+    const doc = replica({ undoManager: { maxUndoSteps: 1, mergeInterval: 0 } });
+    const batches = [
+      ...edit(doc, (doc) => move(paragraphs(doc))),
+      ...edit(doc, (doc) => doc.undoManager.undo()),
+      ...edit(doc, (doc) => doc.undoManager.redo()),
+    ];
+    const session = `"${server.root.first!.id.split(".")[0]}.`;
+    const rows = batches.map(([, ...row]) =>
+      JSON.stringify(row).slice(1, -1).replaceAll(session, '"s.'),
+    );
+    expect(rows).toStrictEqual(expected);
+    const other = replica();
+    exchange([other, batches]);
+    expect(other.toJSON()).toStrictEqual(doc.toJSON());
+  });
+
+  test("of a node that is not right after the one it hangs from says it for what stays", () => {
+    const { replica, edit } = orderedServer(setup, true);
+    const doc = replica();
+    // "older" and "newer" hang from "ab", and "next" from "older".
+    const [a] = paragraphs(doc);
+    const [older, newer, next] = [withX(a!), withX(a!), withX(a!)];
+    const batches = [
+      ...edit(doc, () => {
+        a!.insertAfter(older);
+        a!.insertAfter(newer);
+        older.insertAfter(next);
+      }),
+      ...edit(doc, () => older.move(doc.root, "prepend")),
+    ];
+    // "next" goes after "newer", as the newest there (`""`).
+    expect(batches.at(-1)!.slice(1)).toStrictEqual([
+      ...[9, -6, 0, -2, -4, [0, 0, ""]],
+    ]);
+    const other = replica();
+    exchange([other, batches]);
+    expect(other.toJSON()).toStrictEqual(doc.toJSON());
+  });
+
+  test.each<[string, (nodes: Nodes) => void, (nodes: Nodes) => void, string]>([
+    [
+      "of a node to the end takes nothing put after it",
+      ([a, , c]) => a!.move(c!, "after"),
+      ([a]) => a!.insertAfter(withX(a!)),
+      "cd ef ab x",
+    ],
+    [
+      "of a node to the end leaves what is put before the next one",
+      ([a, , c]) => a!.move(c!, "after"),
+      ([, b]) => b!.insertBefore(withX(b!)),
+      "cd ef ab x",
+    ],
+    [
+      "of a range takes what is put in it",
+      ([a, b, c]) => a!.to(b!).move(c!, "after"),
+      ([a]) => a!.insertAfter(withX(a!)),
+      "ef ab x cd",
+    ],
+    [
+      "of a node to the start takes what is put after it",
+      ([a, b]) => b!.move(a!, "before"),
+      ([, b]) => b!.insertAfter(withX(b!)),
+      "cd x ab ef",
+    ],
+    [
+      "that crosses another one ends in one order",
+      ([a, , c]) => a!.move(c!, "after"),
+      ([a, , c]) => c!.move(a!, "before"),
+      "ef ab cd",
+    ],
+  ])("%s", (_, move, meanwhile, expected) => {
+    const { replica, edit } = orderedServer(setup, true);
+    const [a, b] = [replica(), replica()];
+    const byA = edit(a, (doc) => move(paragraphs(doc)));
+    const byB = edit(b, (doc) => meanwhile(paragraphs(doc)));
+    exchange([a, byB], [b, byA]);
+    expect(texts(a).join(" ")).toBe(expected);
+    expect(b.toJSON()).toStrictEqual(a.toJSON());
+  });
+});
+
 describe("a crdt() move of letters from a replica that no one knows", () => {
   // The ones that are not valid are in `crdtCases.test.ts`.
   test("to the start of a text does it", () => {
@@ -430,7 +573,7 @@ describe("a crdt() move of letters from a replica that no one knows", () => {
     const doc = replica();
     const [from, to] = paragraphs(doc);
     const letter = from!.state.body.idAt(0);
-    doc.applyOperations(["zz.9,", 9, letter, 0, [to!.id, "body"], 2]);
+    doc.applyOperations(["zz.9,", 9, letter, 0, [to!.id, "body"]]);
     // "b" and "c" hang from "a": with no link that keeps them, they go too.
     expect(texts(doc)).toStrictEqual(["", "abcxy"]);
   });

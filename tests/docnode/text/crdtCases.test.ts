@@ -369,8 +369,8 @@ describe("crdt(), circles of moves", () => {
     // "q" goes in "p", which is in "q": one of boxes, cut at "q".
     const moves: Operations[] = [
       ["zz.A,", 9, r!, p!],
-      ["zz.B", 9, p!, r!, q!],
-      ["zz.C", 9, q!, 0, p!],
+      ["zz.B", 9, p!, r!, [q!]],
+      ["zz.C", 9, q!, 0, [p!]],
     ];
     exchange([doc, moves]);
     const later = edit(doc, (doc) =>
@@ -437,8 +437,8 @@ describe("crdt(), circles of moves", () => {
     // "q" goes in "r", which hangs from it: a circle, cut at "q". Then an undo
     // puts "p" at the start, with the slot that the move gave to "q".
     const moves: Operations[] = [
-      ["zz.A,", 9, q!, byText(a, "xyz").id, r!],
-      ["yy.B,", [9, [p!, 0, 0, -13, "zz.A", "zz.A"]]],
+      ["zz.A,", 9, q!, byText(a, "xyz").id, [r!]],
+      ["yy.B,", 9, p!, 0, [0, 0, "zz.A"]],
     ];
     exchange([a, moves], [b, moves]);
     const later = edit(a, (doc) => {
@@ -2284,8 +2284,8 @@ describe("crdt(), a load", () => {
     exchange([
       doc,
       [
-        ["zz.A,", 9, p!, 0, box!, 6],
-        ["yy.B,", 9, [r!, 0, box!, -13, "zz.A"], [p!, 0, r!]],
+        ["zz.A,", 9, p!, 0, [box!, -3]],
+        ["yy.B,", 9, p!, 0, [r!], r!, 0, [box!, 0, "zz.A"]],
       ],
     ]);
     expect(treeOf(doc)).toStrictEqual([[[[], []]]]);
@@ -3149,7 +3149,7 @@ describe("crdt(), an operation that names an item as what it is not", () => {
   test.each<[string, (ids: Ids) => [error: string, ...row: Json[]]]>([
     [
       "a letter as the box of a node that moves",
-      ({ b, inA }) => [`'${inA}' is not a node`, 9, b, 0, inA],
+      ({ b, inA }) => [`'${inA}' is not a node`, 9, b, 0, [inA]],
     ],
     [
       "a letter as the box of a new node",
@@ -3177,7 +3177,7 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "no stamp of a move, which each replica would give its own",
-      ({ b }) => ["'' is not an id of its batch", 9, [b], ""],
+      ({ b }) => ["'' is not an id of its batch", 9, [""], b],
     ],
     [
       "a letter as the node of a value",
@@ -3205,7 +3205,7 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "an edit as a node, after one in a range",
-      ({ e }) => [`'${e}' is not a node`, 9, e, 0, 0, 4],
+      ({ e }) => [`'${e}' is not a node`, 9, e, 0, [0, -2]],
     ],
   ])("%s, throws and changes nothing in any order", (_, of) => {
     const { server, doc, meanwhile, ids } = setup();
