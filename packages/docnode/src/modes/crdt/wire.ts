@@ -2,7 +2,6 @@ import type { Operations, StatePatch } from "../../operations.js";
 import type {
   CrdtDraft,
   CrdtInsertLetters,
-  CrdtMove,
   CrdtOperation,
   CrdtRow,
   ItemLink,
@@ -10,6 +9,7 @@ import type {
   SeqRef,
 } from "./types.js";
 import type { Json } from "../../types.js";
+import { clockAt, numberToBase64 } from "../../idGenerator.js";
 import {
   type Batch,
   PATCH,
@@ -42,7 +42,7 @@ import {
 // rows of its own (see `types.ts`). For example, a bold letter typed in the
 // middle of a text node:
 //
-//   ["P9EkhUALr.5",[7,["2l","2l"],-6],"@1,t|j",[9,-3,0,[2,6]],[3,"format",1]]
+//   ["P9EkhUALr.5",[7,["2l","2l"],-6],"@1,t|j",[9,-3,0,[2],6],[3,"format",1]]
 //    head           two new nodes      "j" in   3 letters from   node 1 is
 //                   after node -6      the text -3 go to the     bold
 //                                      t of     start of the
@@ -74,51 +74,28 @@ import {
 // - A delete names its first and last item, and the life that they end, if it
 //   is not 0. So does the state patch, for its nodes that were there before the
 //   batch: a row before it, `[3, node, life, ...]`.
-// - A move of one link (see `ItemLink`) is `[9, item, parent, to, size, slot]`,
-//   the zeros at its end left out: the first of its items, the item they hang
-//   from (`0` for the start), where it goes, a node for its children (`0` for
-//   the root) or `[node, key]` for a text (`[node]` for the key that the batch
-//   named last), how many items, and where among the ones there.
-//   - `size` is `before + 2 × length`, with `0` for a length of one item. It is
-//     `-1 - size` if `low` is not the usual one: a letter that goes after
-//     another one is `low`.
-//   - `slot` is `0` for the usual one, the newest.
-// - A move of more links has the last one that is applied first, each one as
-//   `item, parent, place`. Links that are the same but for their items are one:
-//   `[[item, item, ...]]`, or `[item, item, ...]` for the first ones of the row,
-//   where one item is `[item]` if the row would read as one link.
-//   - `parent` is a list if it is one of the items of the next link: all of
-//     them, with a `0` after it if it is not the last one. That link does not
-//     write them, and its own `parent` is no list, which would read as a
-//     `place`. So `[9, -9, [-5]]` moves -9 after -5, and -5, which hung from
-//     -9, stays, now at the start.
-//   - `place` is a list, `[to, key, size, slot]`, left out if it goes where the
-//     link before it does (the first one to the root), as usual. The key is
-//     left out if it is the last one that the batch named, and is `[]` for
-//     the children of the node. A link of nodes after one of nodes leaves out
-//     that, and one of letters after one of nodes does not leave out its key.
-//   - One item after the first link takes the place of the item of the link
-//     before, if it has no `slot`, and is not `low` there. As the newest one,
-//     its `size` has its length: `2`.
-//   - The key that the row names last, for the ones after it, is the one of its
-//     first link.
-// - The tag `-9` is of a move that puts back what another one took: the usual
-//   slot of all its links is as typed, the item itself, and none is `low`.
+// - A move has a link for each piece that it moves (see `ItemLink`): `[item,
+//   parent, to, flags, slot, real]`: the first of its items, the item they hang
+//   from (`0` for the start), where it goes, a node for its children or
+//   `[node, key]` for a text (`0` for the root, `[node]` for the key the batch
+//   named last), and where among the ones there. `flags` is `before + 2 ×
+//   length`, where `length` is `0` for one item, `1` for the ones up to the
+//   item of the link before it in the row (see `gapOf`), or else how many. A
+//   repair (it has `real`) or a `low` that is not the usual one writes
+//   `-1 - (before + 2 × low + 4 × repair + 8 × own + 16 × length)`, a negative
+//   number. A repair mostly takes the slot of the first item that moves, the
+//   one that it hung from: it writes its own `slot` only if `own`. A move of
+//   one link leaves out its brackets: `[9, item, parent, to, ...]`.
 // - A move takes an id too, its stamp: the next one of the count, unless the
-//   row starts with it, as a string without a dot, `"5"`. An undo that is
-//   stored has `""` there: it takes its stamp when it is applied. Its links take
-//   the ids after it, one each: all of them are of the same edit (see "Links" in
-//   `seq.ts`).
+//   row has it at its end. An undo that is stored has `""` there: it takes its
+//   stamp when it is applied. Its links take the ids after it, one each: all of
+//   them are of the same edit (see "Links" in `seq.ts`).
 // - The clocks of a session are one after the other, but for the ones that its
 //   replica left out: a new id is newer than all that it has (see `CrdtIds`).
 //   A head after some says how many, for the batch to wait for the one before
 //   it of its session: `"P9EkhUALr.5,2"` comes after the one that ends at clock
 //   2, and `"P9EkhUALr.5,"` is the first one. A batch that only deletes has no
 //   tick, and says nothing.
-// - A move also hangs again items that stay. If the last link of one was of
-//   another session, the batch waits for that too: without it, the tree would
-//   be one that nobody had. The head has it at its end, `"P9EkhUALr.5>q.3"`,
-//   if nothing that the batch names says it.
 // - A batch of one row that is not a state patch is written without the row's
 //   brackets. A delete of the head's item alone is `[head]`.
 // - The inverse of a transaction (`ChangeEvent.inverseOperations`) is no
@@ -131,13 +108,30 @@ import {
 //   `merge.ts`).
 
 /**
- * The id of the tick of `head`. What goes after it, if anything, says what its
- * batch waits for (see `headOf` in `batch.ts`).
+ * The head of a batch of tick `id`, of clock `c`, when the batch before it of
+ * its session ended before the clock `from` (see the format above).
  */
+export const joinHead = (id: string, c: number, from: number | undefined) =>
+  c === (from ?? 0)
+    ? id
+    : `${id},${from === undefined ? "" : numberToBase64(c - from)}`;
+
+/** The id of the tick of `head`. */
 export function tickOf(head: string) {
   const comma = head.indexOf(",");
-  const end = comma < 0 ? head.indexOf(">") : comma;
-  return end < 0 ? head : head.slice(0, end);
+  return comma < 0 ? head : head.slice(0, comma);
+}
+
+/**
+ * How many clocks are between the tick of `head` and the batch before it of its
+ * session: up to its start without one, and less than 0 if it does not say it
+ * well.
+ */
+export function gapIn(head: string) {
+  const comma = head.indexOf(",");
+  if (comma < 0) return 0;
+  const gap = head.slice(comma + 1);
+  return gap === "" ? clockOf(tickOf(head)) : clockAt(`-.${gap}`, 1);
 }
 
 /** What the head of an inverse starts with (see the format above). */
@@ -207,108 +201,17 @@ function letterRowOf(op: CrdtInsertLetters, batch: Batch) {
   return `${row}|${text}`;
 }
 
-/**
- * The slot that a link has if it does not say it, and whether it is `low` if
- * its size does not say it (see the format above).
- */
-function usualOf(
-  item: string,
-  size: number,
-  key: string | undefined,
-  parent: string | 0,
-  last: ItemLink | undefined,
-  isBack: boolean,
-) {
-  const slot: string | 0 = isBack ? item : last && size < 2 ? last.item : 0;
-  const isAfter = key !== undefined && parent !== 0 && size % 2 === 0;
-  return { slot, low: slot === 0 && isAfter };
-}
+/** A sequence as a row names it (see the format above). */
+const seqRefOf = ([node, key]: SeqRef, batch: Batch) =>
+  key === undefined ? refOf(node, batch) : textRefOf([node, key], batch);
 
-/**
- * Whether the links of a move, as written, are only one: its place is an id or
- * the list of a text, and a number goes after it, if anything.
- */
-const isOneLink = ([item, parent, to, size = 0]: readonly (
-  | Json
-  | undefined
-)[]) =>
-  ![item, parent].some(isList) &&
-  !(isList(to) && (isList(to[0]) || typeof size !== "number"));
-
-/** A move as a row of a batch (see the format above). */
-function moveRowOf([, ops, stamp]: CrdtMove, batch: Batch): CrdtRow {
-  const links = [...ops].reverse();
-  const [first] = links;
-  // Not a move that also keeps a cut item where it is (see `applyMove`).
-  const isBack =
-    first!.slot === first!.item && links.every(({ slot }) => slot !== 0);
-  const row: [CrdtRow[0], ...Json[]] = [isBack ? -9 : 9];
-  if (stamp !== nextId(batch)) row.push(String(refOf(stamp, batch)));
-  const start = row.length;
-  if (stamp !== "") batch.next = idAfter(stamp, links.length);
-  let last: ItemLink | undefined;
-  /** Where the parent of the link before is in the row. */
-  let above = -1;
-  /** Whether that link has its items in the parent of the one before it. */
-  let isStay = false;
-  /** What `link` says but its item and where it goes, as written. */
-  const restOf = ({ to, item, length, parent, before, ...link }: ItemLink) => {
-    const isOne = length === 1 && (!last || link.slot !== 0);
-    const size = (before ? 1 : 0) + (isOne ? 0 : 2 * length);
-    const usual = usualOf(item, size, to[1], parent, last, isBack);
-    return [
-      refOf(parent, batch),
-      link.low === usual.low ? size : -1 - size,
-      link.slot === usual.slot ? 0 : refOf(link.slot, batch),
-    ];
-  };
-  for (let i = 0; i < links.length; ) {
-    const { to } = links[i]!;
-    const [node, key] = to;
-    const rest = restOf(links[i]!);
-    const items: Json[] = [];
-    do {
-      items.push(refOf(links[i++]!.item, batch));
-    } while (
-      links[i] &&
-      [restOf(links[i]!), links[i]!.to].join() === [rest, to].join()
-    );
-    const [parent, ...more] = rest;
-    while (more.at(-1) === 0) more.pop();
-    const at: number = isStay ? -1 : items.indexOf(row[above]!);
-    isStay = at >= 0;
-    if (at < 0)
-      row.push(items.length === 1 ? items[0]! : last ? [items] : items);
-    else {
-      if (at < items.length - 1) items.splice(at + 1, 0, 0);
-      row[above] = items;
-    }
-    above = row.push(parent!) - 1;
-    if (links.length === 1)
-      row.push(
-        key === undefined ? refOf(node, batch) : textRefOf([node, key], batch),
-        ...more,
-      );
-    else if (more.length > 0 || to.join() !== (last?.to ?? [0]).join()) {
-      // What the link before it goes to, for the ones after the first one.
-      const wasText = (last ? last.to[1] : batch.key) !== undefined;
-      const place: Json[] = [refOf(node, batch)];
-      if (key === undefined) {
-        if (wasText) place.push([]);
-      } else if (key !== batch.key || !wasText) place.push((batch.key = key));
-      row.push([...place, ...more]);
-    }
-    last = links[i - 1];
-  }
-  batch.key = first!.to[1] ?? batch.key;
-  if (links.length > 1 && isOneLink(row.slice(start)))
-    row[start] = [row[start]!];
-  return trimmed(row);
-}
+/** Whether a link goes to the end, if its flags do not say it: letters do. */
+const isLowByDefault = ([, key]: SeqRef, parent: string | 0, before: boolean) =>
+  key !== undefined && parent !== 0 && !before;
 
 /** Another operation as a row of a batch (see the format above). */
 function rowOf(
-  op: Exclude<CrdtOperation, CrdtInsertLetters | CrdtMove>,
+  op: Exclude<CrdtOperation, CrdtInsertLetters>,
   batch: Batch,
 ): [CrdtRow[0], ...Json[]] {
   const refs = (...ids: (string | 0)[]) => ids.map((id) => refOf(id, batch));
@@ -324,6 +227,37 @@ function rowOf(
     case 8:
       // The inverse of what is typed: without `refs`, for its speed.
       return [8, refOf(op[1], batch), refOf(op[2], batch), op[3]];
+    case 9: {
+      const top = op[1].find(({ real }) => real === undefined)?.item;
+      const links = op[1].map((link, i): Json[] => {
+        const { to, item, before, low, real } = link;
+        const isOwn = real === undefined || link.slot !== top;
+        const size =
+          link.length === 1
+            ? 0
+            : gapOf(item, op[1][i - 1]?.item) === link.length
+              ? 1
+              : link.length;
+        const flags =
+          (before ? 1 : 0) +
+          (low === isLowByDefault(to, link.parent, before) ? 0 : 2) +
+          (real === undefined ? 0 : isOwn ? 12 : 4);
+        return trimmed([
+          ...refs(item, link.parent),
+          seqRefOf(to, batch),
+          flags > 1 ? -1 - flags - size * 16 : flags + size * 2,
+          ...refs(isOwn ? link.slot : 0, real ?? 0),
+        ]);
+      });
+      const stamp = op[2];
+      // The stamp, if it is not the next id of the count.
+      const written =
+        stamp === nextId(batch) ? 0 : stamp && refOf(stamp, batch);
+      if (stamp !== "") batch.next = idAfter(stamp, links.length);
+      return links.length === 1 && written === 0
+        ? [9, ...links[0]!]
+        : [9, ...links, written];
+    }
     default:
       return [3, ...op[1].flatMap(([id, life]) => [refOf(id, batch), life])];
   }
@@ -341,11 +275,7 @@ export function encodeCrdtOperations(
   const batch = batchOf(tickOf(head));
   const patch = patchRowOf(draft[1], batch);
   const rows = draft[0].map((op) =>
-    op[0] === 7
-      ? letterRowOf(op, batch)
-      : op[0] === 9
-        ? moveRowOf(op, batch)
-        : trimmed(rowOf(op, batch)),
+    op[0] === 7 ? letterRowOf(op, batch) : trimmed(rowOf(op, batch)),
   );
   const [row] = rows;
   if (patch) return [head, ...rows, patch];
@@ -412,13 +342,17 @@ function readRow(
   const isArray: boolean = Array.isArray(row);
   if (!isArray) throw bad();
   const idIn = (ref: Json | undefined) => idOf(ref, batch);
+  /** Throws if the row has more than `length` items. */
+  const upTo = (length: number) => {
+    if (row.length > length) throw bad();
+  };
   const [tag, second, a, b] = row;
   switch (tag) {
     case 7: {
       const isBack = typeof second === "number";
       const list = isBack ? a : second;
       if (isList(list) ? list.length === 0 : isBack) throw bad();
-      if (row.length > (isBack || b === undefined ? 3 : 4)) throw bad();
+      upTo(isBack ? 3 : b === undefined ? 3 : 4);
       const isIds = isList(list) && typeof list[0] !== "string";
       const nodes = isIds
         ? readNodes(list, index, batch)
@@ -431,7 +365,7 @@ function readRow(
       return [0, nodes, idIn(b), idIn(a), 0];
     }
     case 8:
-      if (row.length > 4) throw bad();
+      upTo(4);
       return [8, own(nodeOf(second, batch)), idIn(a), count(b)];
     case 3: {
       // The lives of the values of the state patch.
@@ -440,92 +374,68 @@ function readRow(
         lives.push([own(nodeOf(row[i], batch)), count(row[i + 1], 1)]);
       return [3, lives];
     }
-    case 9:
-    case -9: {
-      const isBack = tag === -9;
-      // Its stamp: an item is a number, or an id with a dot.
-      const isStamp = typeof second === "string" && !second.includes(".");
-      let parts = row.slice(isStamp ? 2 : 1);
-      if (isOneLink(parts)) {
-        // As the one of a move of more, which says its key.
-        const [item, above, to = 0, ...rest] = parts;
-        const place = isList(to) ? textIn(to, batch, index) : [to, []];
-        parts = [
-          item && [item],
-          above,
-          [...place, ...rest.map((part = 0) => part)],
-        ];
-      }
+    case 9: {
+      // One link is written without its brackets: no list starts it.
+      const isOne = !isList(second);
+      const last = isOne ? 0 : row.at(-1);
+      const listIn = (link: Json | undefined) => {
+        if (!isList(link)) throw bad();
+        return link;
+      };
+      const lists = isOne
+        ? [row.slice(1)]
+        : row.slice(1, isList(last) ? row.length : -1).map(listIn);
       const links: ItemLink[] = [];
-      /** The items of the next link, if they were in the parent of the last. */
-      let next: Json[] | undefined;
-      for (let i = 0; next || i < parts.length; ) {
-        let items = next ?? parts[i++];
-        // Several, but for the first ones of the row, are in one more list.
-        if (!next && links.length > 0 && isList(items)) {
-          if (items.length !== 1) throw bad();
-          items = items[0];
-        }
-        const above = parts[i++];
-        const isStay = isList(above);
-        const zero = isStay ? above.indexOf(0) : -1;
-        if (isStay && (next || zero === 0 || zero === above.length - 1))
-          throw bad();
-        next = isStay ? above.filter((_, at) => at !== zero) : undefined;
-        const place = parts[i];
-        let to: SeqRef = links.at(-1)?.to ?? [0];
-        let rest: readonly Json[] = [];
-        // Else the items of the next link.
-        if (isList(place) && !isList(place[0])) {
-          i++;
-          const [node, key] = place;
-          const isNodes = isList(key);
-          if (place.length === 0 || (isNodes && key.length > 0)) throw bad();
-          const isNamed = typeof key === "string";
-          // As the link before it, or the last key named, for the first one.
-          const last = links.length > 0 ? to[1] : batch.key;
-          const isText = isNamed || (!isNodes && last !== undefined);
-          to = isText
-            ? [idIn(node), keyIn(isNamed ? key : undefined, batch, index)]
-            : [idIn(node)];
-          rest = place.slice(isNamed || isNodes ? 2 : 1);
-        }
-        const list = isList(items) ? items : [items];
-        if (rest.length > 2 || list.length === 0) throw bad();
-        const parent = idIn(
-          isStay ? above.at(zero - (zero < 0 ? 0 : 1)) : above,
-        );
-        const sized = count(rest[0], -Infinity);
-        const size = sized < 0 ? -1 - sized : sized;
-        const slot = idIn(rest[1]);
-        const last = links.at(-1);
-        for (const ref of list) {
-          const item = own(nodeOf(ref, batch));
-          const usual = usualOf(item, size, to[1], parent, last, isBack);
-          links.push({
-            to,
-            item,
-            length: Math.floor(size / 2) || 1,
-            parent,
-            before: size % 2 > 0,
-            low: usual.low !== sized < 0,
-            slot: slot || usual.slot,
-          });
-        }
+      for (const link of lists) {
+        if (link.length > 6) throw bad();
+        const to: SeqRef = isList(link[2])
+          ? textIn(link[2], batch, index)
+          : [idIn(link[2])];
+        const code = count(link[3], -Infinity);
+        // As the rare form writes them (see the format above).
+        const flags = code < 0 ? -1 - code : code * 8 - (code % 2) * 7;
+        const size = Math.floor(flags / 16);
+        const item = own(nodeOf(link[0], batch));
+        const parent = idIn(link[1]);
+        const before = (flags & 1) > 0;
+        links.push({
+          to,
+          item,
+          length: (size === 1 ? gapOf(item, links.at(-1)?.item) : size) || 1,
+          parent,
+          before,
+          low: (flags & 2) > 0 !== isLowByDefault(to, parent, before),
+          slot: (flags & 12) === 4 ? "" : idIn(link[4]),
+          real: (flags & 4) > 0 ? idIn(link[5]) : undefined,
+        });
       }
-      batch.key = links[0]!.to[1] ?? batch.key;
-      links.reverse();
-      // Of an inverse: in a batch, it throws (see `checkRow`).
-      if (second === "") return [9, links, ""];
-      const stamp = own(
-        isStamp ? nodeOf(Number(second), batch) : nextId(batch),
-      );
+      const top = links.find(({ real }) => real === undefined);
+      for (const link of links)
+        if (link.slot === "") {
+          if (!top) throw bad();
+          link.slot = top.item;
+        }
+      if (last === "") return [9, links, ""];
+      const stamp = own((!isList(last) && idIn(last)) || nextId(batch));
       batch.next = idAfter(stamp, links.length);
       batch.counted = undefined;
       return [9, links, stamp];
     }
   }
   throw bad();
+}
+
+/**
+ * The items from `item` to the one right before `next`, if both are of a
+ * session and `next` comes after it there; else 0. The items of a link can go
+ * right up to the item of the link before it (the bold letters of a split of a
+ * text node, before the rest of it).
+ */
+function gapOf(item: string, next = "") {
+  const dot = item.lastIndexOf(".");
+  return next.startsWith(item.slice(0, dot + 1))
+    ? Math.max(0, clockAt(next, dot) - clockAt(item, dot))
+    : 0;
 }
 
 /**

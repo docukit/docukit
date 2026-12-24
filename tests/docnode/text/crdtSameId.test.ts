@@ -572,14 +572,14 @@ describe("crdt(), a move of a node next to a letter, which no one writes", () =>
   test.each([
     ["after", 0],
     ["before", 1],
-  ])("%s it throws, and the node can still move", (_, isBefore) => {
+  ])("%s it throws, and the node can still move", (_, flags) => {
     const { server, replica } = orderedServer(boxAndC, true);
     const [a, b] = [replica(), replica()];
     const box = a.root.first!.id;
     const letter = byText(a, "c").state.body.idAt(0);
     for (const doc of [a, b])
       expect(() =>
-        doc.applyOperations(["z.z0,", 9, box, letter, 0, isBefore]),
+        doc.applyOperations(["z.z0,", 9, box, letter, 0, flags]),
       ).toThrow(`'${letter}' is not a node`);
     expect(namesOf(a, server)).toBe("box(a b) c");
     const loaded = reloaded(a);

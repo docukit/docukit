@@ -438,7 +438,7 @@ describe("crdt(), circles of moves", () => {
     // puts "p" at the start, with the slot that the move gave to "q".
     const moves: Operations[] = [
       ["zz.A,", 9, q!, byText(a, "xyz").id, r!],
-      ["yy.B,", 9, p!, 0, 0, 0, "zz.A"],
+      ["yy.B,", [9, [p!, 0, 0, -13, "zz.A", "zz.A"]]],
     ];
     exchange([a, moves], [b, moves]);
     const later = edit(a, (doc) => {
@@ -2285,7 +2285,7 @@ describe("crdt(), a load", () => {
       doc,
       [
         ["zz.A,", 9, p!, 0, box!, 6],
-        ["yy.B,", 9, p!, 0, [r!], r!, 0, [box!, 0, "zz.A"]],
+        ["yy.B,", 9, [r!, 0, box!, -13, "zz.A"], [p!, 0, r!]],
       ],
     ]);
     expect(treeOf(doc)).toStrictEqual([[[[], []]]]);
@@ -3097,7 +3097,7 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "no stamp of a move, which each replica would give its own",
-      ({ b }) => ["'' is not an id of its batch", 9, "", b],
+      ({ b }) => ["'' is not an id of its batch", 9, [b], ""],
     ],
     [
       "a letter as the node of a value",

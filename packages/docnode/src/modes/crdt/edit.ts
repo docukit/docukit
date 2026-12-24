@@ -144,6 +144,20 @@ export function takeId(doc: Doc, name: Name) {
   ids.saw(name.c + 1);
 }
 
+/** Puts new letters where the operation says. */
+function insertAt(
+  doc: Doc,
+  [, , , , at, before]: CrdtInsertLetters,
+  text: string,
+  name: Name,
+) {
+  // Letters to bring back that never were here.
+  if (at === 0) return;
+  const origin = originFor(doc, at, before, name, false);
+  const index = endOf(origin.left);
+  insertLetters(origin, index, text, name);
+}
+
 /**
  * Applies an insert of letters from `name` on of which some are here already,
  * from `here` on: the ones that have a mark come back in its place, and the
@@ -157,20 +171,20 @@ function insertMissing(
   here: Run | undefined,
   { s, c }: Name,
 ) {
-  const [, , text, life, where, before] = operation;
+  const [, , text, life, where] = operation;
   const end = c + text.length;
   let at = c;
   let run = here;
   while (at < end) {
     const from = Math.max(at, run && run.c < end ? run.c : end);
-    // Not letters to bring back that never were here.
-    if (from > at && where !== 0) {
-      const name = { s, c: at };
-      const isRest = at > c && life === 0;
-      const left = isRest ? idAt(doc, { s, c: at - 1 }) : where;
-      const origin = originFor(doc, left, !isRest && before, name, false);
-      const index = endOf(origin.left);
-      insertLetters(origin, index, text.slice(at - c, from - c), name);
+    if (from > at) {
+      const left = at > c && life === 0 && idAt(doc, { s, c: at - 1 });
+      insertAt(
+        doc,
+        left ? [7, "", "", 0, left, false] : operation,
+        text.slice(at - c, from - c),
+        { s, c: at },
+      );
     }
     if (!run || from === end) return;
     const to = Math.min(end, run.c + sizeOf(run));
@@ -350,12 +364,12 @@ export function pushDeletes(
   const joins = (a: Run, b: Run) => {
     const { s, life } = a;
     const end = a.c + a.text.length;
-    if (b.s !== s || b.life !== life) return false;
-    if (b.c === end) return true;
-    if (isNew(doc, { s, c: end - 1 }) !== isNew(doc, b)) return false;
+    if (b.s !== s || b.life !== life) return undefined;
+    if (b.c === end) return b.c;
+    if (isNew(doc, { s, c: end - 1 }) !== isNew(doc, b)) return undefined;
     for (const [run] of itemsOf(doc).within(s, end, b.c - 1))
-      if (!run.gone || run.life < life) return false;
-    return true;
+      if (!run.gone || run.life < life) return undefined;
+    return b.c;
   };
   const sorted =
     runs.length > 1
@@ -364,7 +378,8 @@ export function pushDeletes(
   for (let i = 0; i < sorted.length; ) {
     const first = sorted[i]!;
     let last = first;
-    for (i++; sorted[i] && joins(last, sorted[i]!); i++) last = sorted[i]!;
+    for (i++; sorted[i] && joins(last, sorted[i]!) !== undefined; i++)
+      last = sorted[i]!;
     const c = last.c + last.text.length - 1;
     const end = c > first.c ? idAt(doc, { s: first.s, c }) : 0;
     pushDelete(rows, [8, idAt(doc, first), end, first.life]);
@@ -513,7 +528,7 @@ export function linksOf(
   }
   const links: ItemLink[] = [];
   for (const run of stay.reverse()) {
-    relink(doc, run);
+    const real = run.link?.real;
     links.push({
       to: refOf(source),
       item: idAt(doc, run),
@@ -524,6 +539,7 @@ export function linksOf(
       before: false,
       low: inherits && rank.low,
       slot: inherits ? idAt(doc, rank.slot) : 0,
+      real: real ? idAt(doc, real) : 0,
     });
   }
   for (const run of tops.reverse())
@@ -535,23 +551,21 @@ export function linksOf(
       before: false,
       low,
       slot: 0,
+      real: undefined,
     });
   return [9, links, ""];
-}
-
-/** An edit of this replica hangs `run` again (see `CrdtDoc.relinked`). */
-function relink(doc: Doc, { link }: Run) {
-  const { ids, relinked } = doc["_crdt"]!;
-  if (!link || link.stamp.s === ids["_index"]) return;
-  const { s, c } = link.stamp;
-  relinked.set(s, Math.max(c, relinked.get(s) ?? 0));
 }
 
 /**
  * The link of `run` as it is, for a move that puts back or keeps its first
  * `length` items.
  */
-function linkOf(doc: Doc, run: Run, length: number): ItemLink {
+function linkOf(
+  doc: Doc,
+  run: Run,
+  isRepair: boolean,
+  length: number,
+): ItemLink {
   const { link, ps, pc } = run;
   return {
     // Where it is, also cut.
@@ -562,11 +576,12 @@ function linkOf(doc: Doc, run: Run, length: number): ItemLink {
     before: isBefore(run),
     low: link?.low ?? false,
     slot: idAt(doc, link?.slot ?? run),
+    real: isRepair ? (link?.real ? idAt(doc, link.real) : 0) : undefined,
   };
 }
 
 /** What says how new a link is (see `stampOf`). */
-type LinkStamp = Pick<Link, "stamp" | "seq">;
+type LinkStamp = Pick<Link, "real" | "pin" | "seq">;
 
 /** Applies a move (see `CrdtMove`). */
 export function applyMove(doc: Doc, operation: CrdtMove) {
@@ -574,8 +589,6 @@ export function applyMove(doc: Doc, operation: CrdtMove) {
   const { ids } = crdt;
   const isOwn = operation[2] === "";
   const rows = [...operation[1]];
-  let first: Name;
-  let ties: ItemLink[][] = [];
   if (isOwn) {
     // What is cut now stays so, also when the circle goes away, and where it is
     // among the others of its slot.
@@ -586,25 +599,33 @@ export function applyMove(doc: Doc, operation: CrdtMove) {
       if (!moved.has(idAt(doc, run)))
         kept = withTie(kept, tieOf(doc, run).filter(isKept));
     rows.push(...kept);
-    first = { s: ids["_index"], c: ids.take(rows.length) };
-    ties = tiesOf(doc, rows);
-    // The ones of an undo, which has the slots of all, and what stays cut.
-    for (const { item, slot } of rows)
-      if (slot !== 0) relink(doc, find(doc, item)!.run);
-  } else {
-    first = nameIn(doc, operation[2]);
-    takeId(doc, { s: first.s, c: first.c + rows.length - 1 });
   }
+  const first = isOwn
+    ? { s: ids["_index"], c: ids.take(rows.length) }
+    : nameIn(doc, operation[2]);
+  if (!isOwn) takeId(doc, { s: first.s, c: first.c + rows.length - 1 });
+  const applied: ItemLink[] = [];
   let inverse: ItemLink[] = [];
+  const ties = isOwn ? tiesOf(doc, rows) : [];
 
   rows.forEach((row, i) => {
+    const isRepair = row.real !== undefined;
     // The tick of its edit, as values have it: an edit wins or loses as a
     // whole. `seq` is its clock in the edit.
-    const stamp = { s: first.s, c: first.c + i };
-    const move = { stamp, seq: stamp.c - crdt.edit.c };
+    const own = { s: first.s, c: first.c + i };
+    const seq = own.c - crdt.edit.c;
+    const real = !isRepair
+      ? own
+      : isOwn
+        ? headOrTail(find(doc, row.item)!, true).link?.real
+        : row.real
+          ? nameIn(doc, row.real)
+          : undefined;
+    applied.push(isRepair ? { ...row, real: real ? idAt(doc, real) : 0 } : row);
+    const move = { real, pin: isRepair ? own : undefined, seq };
     for (const back of applyLink(doc, row, move)) inverse.push(back);
   });
-  doc["_operations"][0].push([9, rows, idAt(doc, first)]);
+  doc["_operations"][0].push([9, applied, idAt(doc, first)]);
   if (inverse.length === 0) return;
   // The last one first: what stayed goes back after what moved is there.
   inverse.reverse();
@@ -691,13 +712,13 @@ function siblingBefore(doc: Doc, run: Run) {
  */
 function tieOf(doc: Doc, run: Run) {
   const { slot, low } = rankOf(run);
-  const tie = [linkOf(doc, run, 1)];
+  const tie = [linkOf(doc, run, true, 1)];
   for (
     let at = siblingBefore(doc, run);
     at && rankOf(at).low === low && isSame(rankOf(at).slot, slot);
     at = siblingBefore(doc, at)
   )
-    tie.unshift(linkOf(doc, at, 1));
+    tie.unshift(linkOf(doc, at, true, 1));
   return tie;
 }
 
@@ -752,7 +773,7 @@ function movePart(
   if (row.parent !== 0) headOrTail(find(doc, row.parent)!, row.before);
   const wasInNew = isInNew(from);
   const size = Math.min(sizeOf(run), row.length);
-  const back = linkOf(doc, run, size);
+  const back = linkOf(doc, run, move.pin !== undefined, size);
   const link: Link = {
     // Its own place: by its own clock (not the tick of its edit), so it goes
     // before what was put there earlier in its edit. A part that is not the
@@ -762,7 +783,7 @@ function movePart(
       ? undefined
       : row.slot !== 0
         ? nameIn(doc, row.slot)
-        : move.stamp,
+        : (move.pin ?? move.real),
     low: row.low,
     ...move,
     to: row.to,

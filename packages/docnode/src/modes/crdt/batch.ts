@@ -1,9 +1,8 @@
 import type { Doc } from "../../main.js";
 import type { DocDraft, Operations } from "../../operations.js";
 import type { CrdtDraft, SeqRef } from "./types.js";
-import { clockAt, numberToBase64 } from "../../idGenerator.js";
 import { addMovedInto } from "../../operations.js";
-import { clockOf, invalid } from "../../wire.js";
+import { invalid } from "../../wire.js";
 import { applyMove, deleteRow, insertRow } from "./edit.js";
 import { check, checkNew, idAt, textKeysOf } from "./items.js";
 import { find } from "./seq.js";
@@ -17,7 +16,7 @@ import {
   setValues,
   sync,
 } from "./tree.js";
-import { decodeCrdtOperations, tickOf } from "./wire.js";
+import { decodeCrdtOperations, gapIn, joinHead, tickOf } from "./wire.js";
 
 // The batches of others and of this replica.
 //
@@ -27,7 +26,7 @@ import { decodeCrdtOperations, tickOf } from "./wire.js";
 // - A batch that names something this replica does not have yet waits, as the
 //   pending structs of Yjs: it applies once what it names is here.
 // - So does one that comes before an older one of its session: its head says
-//   which clock that one ends at (see `headOf`). So what a replica has of a
+//   which clock that one ends at (see `gapIn`). So what a replica has of a
 //   session is always all of it up to a clock, which `covered` has, like the
 //   state vector of Yjs. Not one that only deletes, as the delete sets of Yjs.
 
@@ -131,11 +130,10 @@ export class Batches {
   }
 
   /**
-   * The batches that waited and have now what they name, in the order they came
-   * in, with what applying one of them wakes. None is given again, unless
-   * something wakes it.
+   * The first batch that waited and has now what it names, if any. It is not
+   * given again, unless something wakes it.
    */
-  *ready() {
+  ready() {
     const doc = this._doc;
     while (this._woken.size > 0) {
       let first: Waiting | undefined;
@@ -144,9 +142,10 @@ export class Batches {
       const { batch, draft } = first!;
       this._woken.delete(first!);
       const missing = missingOf(doc, draft, headOf(doc, batch, draft));
-      if (missing) this._wait(first!, missing);
-      else yield first!;
+      if (!missing) return first;
+      this._wait(first!, missing);
     }
+    return undefined;
   }
 
   /**
@@ -168,7 +167,7 @@ export class Batches {
  * most common batch after typing.
  */
 const isTickless = ([ordered, patch]: DocDraft) =>
-  patch.size === 0 && ordered.every((op) => op[0] === 8);
+  patch.size === 0 && ordered.length > 0 && ordered.every((op) => op[0] === 8);
 
 /** What the head of a batch says (see `headOf`). */
 type Head = {
@@ -176,8 +175,6 @@ type Head = {
   t: number;
   /** The clock after the last one of the batch before it of its session. */
   from: number;
-  /** What it waits for besides what its batch names. */
-  after: readonly string[];
 };
 
 /**
@@ -186,45 +183,54 @@ type Head = {
  * event of a replica that applies batches of others.
  */
 function headOf(doc: Doc, operations: Operations, draft: CrdtDraft): Head {
-  if (isTickless(draft)) return { s: -1, t: 0, from: 0, after: [] };
+  if (isTickless(draft) || (draft[0].length === 0 && draft[1].size === 0))
+    return { s: -1, t: 0, from: 0 };
   const { ids } = doc["_crdt"]!;
-  const [head] = operations;
-  const tick = tickOf(head);
-  const s = ids.split(tick);
+  const s = ids.split(tickOf(operations[0]));
   const t = ids.splitClock;
-  let from = t;
-  let after: string[] = [];
-  // Most heads say nothing else.
-  if (tick !== head) {
-    const [gap = "", ...others] = head.slice(tick.length).split(">");
-    after = others;
-    // With a comma alone, there is none before it: up to the start.
-    if (gap === ",") from = 0;
-    else if (gap) from -= clockAt(`-${gap}`, 1);
-  }
-  if (s < 0 || from < 0 || from > t || after.some((id) => clockOf(id) < 0))
-    throw invalid(`'${head}' is not the id of an edit`);
-  return { s, t, from, after };
+  const gap = gapIn(operations[0]);
+  if (s < 0 || gap < 0 || gap > t)
+    throw invalid(`'${operations[0]}' is not the id of an edit`);
+  return { s, t, from: t - gap };
 }
 
 /**
- * Calls `name` with the items that a batch names, each with its `length`: the
- * ones before the last one are here if that is.
+ * What a batch needs that this replica does not have, if anything: the one of
+ * its session before it, and what it names of other sessions.
  */
-function eachName(
-  [ordered, patch]: DocDraft,
-  name: (id: string | 0 | undefined, length?: number) => void,
-) {
+function missingOf(doc: Doc, [ordered, patch]: CrdtDraft, { s, from }: Head) {
+  const { batches, ids } = doc["_crdt"]!;
+  const root = doc.root.id;
+  let missing: string | undefined;
+  const need = (session: number, c: number) => {
+    if (c >= 0 && !batches.has(session, c))
+      missing ??= idAt(doc, { s: session, c });
+  };
+  if (s >= 0) need(s, from - 1);
+  /** The last one of a range: the ones before it are here if it is. */
+  const name = (id: string | 0 | undefined, length = 1) => {
+    if (missing || !id || id === root) return;
+    const session = ids.split(id);
+    // The ones of its own session are here, or its own.
+    if (session !== s) need(session, ids.splitClock + length - 1);
+  };
   for (const op of ordered)
     switch (op[0]) {
       case 0:
         if (op[5]) for (const [id] of op[1]) name(id);
-        name(op[2]);
-        name(op[3]);
+        else for (const id of [op[2], op[3]]) name(id);
         break;
-      case 3:
-        for (const [id] of op[1]) name(id);
+      case 3: {
+        // The lives of its values: they wait for what gives them.
+        for (const [id, life] of op[1]) {
+          name(id);
+          const run = find(doc, id)?.run;
+          // Not one of a letter, which never comes (see `checkRow`).
+          if (run && run.owner.key === undefined && run.life < life)
+            missing ??= id;
+        }
         break;
+      }
       case 7: {
         const [, start, text, life, place] = op;
         if (life > 0) name(start, text.length);
@@ -236,64 +242,15 @@ function eachName(
         name(op[2]);
         break;
       case 9:
-        for (const { to, item, length, parent, slot } of op[1]) {
+        for (const { to, item, length, parent, slot, real } of op[1]) {
           // Every item that it moves: one that came later would not know that
           // this move took it, and an older one could win there.
           name(item, length);
-          name(to[0]);
-          name(parent);
-          name(slot);
+          for (const id of [to[0], parent, slot, real]) name(id);
         }
     }
   for (const id of patch.keys()) name(id);
-}
-
-/**
- * What a batch needs that this replica does not have, if anything: the one of
- * its session before it, and what it names of other sessions.
- */
-function missingOf(doc: Doc, draft: CrdtDraft, { s, from, after }: Head) {
-  const { batches, ids } = doc["_crdt"]!;
-  const root = doc.root.id;
-  let missing: string | undefined;
-  const need = (session: number, c: number) => {
-    if (!batches.has(session, c)) missing ??= idAt(doc, { s: session, c });
-  };
-  if (s >= 0) need(s, from - 1);
-  const name = (id: string | 0 | undefined, length = 1) => {
-    if (missing || !id || id === root) return;
-    const session = ids.split(id);
-    // The ones of its own session are here, or its own.
-    if (session !== s) need(session, ids.splitClock + length - 1);
-  };
-  for (const id of after) name(id);
-  eachName(draft, name);
-  // The lives of its values: they wait for what gives them.
-  for (const op of draft[0])
-    if (op[0] === 3)
-      for (const [id, life] of op[1]) {
-        const run = find(doc, id)?.run;
-        // Not one of a letter, which never comes (see `checkRow`).
-        if (run && run.owner.key === undefined && run.life < life)
-          missing ??= id;
-      }
   return missing;
-}
-
-/**
- * The ids that a batch of this replica waits for and does not name: of the last
- * links of the items that its moves hang again (see `CrdtDoc.relinked`).
- */
-function afterOf(doc: Doc, draft: DocDraft) {
-  const { ids, relinked } = doc["_crdt"]!;
-  if (relinked.size === 0) return [];
-  eachName(draft, (id, length = 1) => {
-    if (!id) return;
-    const s = ids.split(id);
-    if (ids.splitClock + length > (relinked.get(s) ?? Infinity))
-      relinked.delete(s);
-  });
-  return [...relinked].map(([s, c]) => idAt(doc, { s, c }));
 }
 
 /** The last clock of session `s` that a batch takes, from `t` on. */
@@ -469,10 +426,7 @@ export function commit(doc: Doc) {
     if (births.has(id)) lives.push([id, find(doc, id)!.run.life]);
   }
   if (lives.length > 0) operations[0].push([3, lives]);
-  const from = batches.covered.get(s);
-  let head = idAt(doc, edit);
-  if (c !== (from ?? 0)) head += `,${from ? numberToBase64(c - from) : ""}`;
-  for (const id of afterOf(doc, operations)) head += `>${id}`;
+  const head = joinHead(idAt(doc, edit), c, batches.covered.get(s));
   // What the others will cover when they apply the batch.
   batches.cover(s, lastClock(doc, operations, s, c));
   return head;

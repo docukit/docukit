@@ -181,12 +181,6 @@ export class CrdtDoc {
   readonly allTouched = new Set<string>();
   /** The nodes that the edit brought back. */
   readonly revived = new Set<string>();
-  /**
-   * The newest clock, by session, of the last links of others of the items that
-   * the edit hangs again and does not move. Without those links, the tree would
-   * be one that nobody had: its batch waits for them (see `afterOf`).
-   */
-  readonly relinked = new Map<number, number>();
   /** What undoes each change of the transaction, for an abort. */
   private _journal: (() => void)[] = [];
   /** Whether the transaction changed something that nobody sees. */
@@ -219,7 +213,6 @@ export class CrdtDoc {
     this.touched,
     this.allTouched,
     this.revived,
-    this.relinked,
     this.mixed,
     this.deletes,
     this._before,
@@ -532,8 +525,10 @@ export class CrdtDoc {
       else batches.receive(operations);
     });
     // Then the batches that waited for it, each in a transaction of its own.
-    for (const ready of batches.ready())
+    for (let entry = batches.ready(); entry; entry = batches.ready()) {
+      const ready = entry;
       receive(() => batches.applyReady(ready));
+    }
     raise(errors);
   }
 
@@ -594,7 +589,8 @@ export class CrdtDoc {
     if (batches.pending.size === 0) return;
     const loaded = this._loaded;
     const failed: Waiting[] = [];
-    for (const ready of batches.ready()) {
+    for (let entry = batches.ready(); entry; entry = batches.ready()) {
+      const ready = entry;
       // Not in the transaction of the load, which an error would undo.
       doc["_reset"]();
       try {
@@ -643,10 +639,8 @@ export class CrdtDoc {
     this.items = undefined;
     this._later = undefined;
     this.batches = new Batches(this._doc);
-    this.seqs.clear();
-    this.ghosts.clear();
-    this.stamps.clear();
-    this.births.clear();
+    for (const own of [this.seqs, this.ghosts, this.stamps, this.births])
+      own.clear();
     this.cuts.clear();
   }
 
@@ -664,7 +658,6 @@ export class CrdtDoc {
       this._begin();
       this._doc["_operations"] = [[], new Map()];
       this.revived.clear();
-      this.relinked.clear();
     }
   }
 
@@ -864,10 +857,11 @@ function finish(doc: Doc, isForced: boolean) {
 const engine = {
   // A draft of this mode has only its own rows (see `types.ts`).
   encode: (draft: CrdtDraft) => {
+    if (!heads.has(draft)) return markInverse(encodeCrdtOperations(draft));
     const head = heads.get(draft);
-    if (typeof head === "object") return encodeLoad(head);
-    const operations = encodeCrdtOperations(draft, head);
-    return heads.has(draft) ? operations : markInverse(operations);
+    return typeof head === "object"
+      ? encodeLoad(head)
+      : encodeCrdtOperations(draft, head);
   },
   decode: decodeCrdtOperations,
   insert: insertNodes,

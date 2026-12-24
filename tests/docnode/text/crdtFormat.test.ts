@@ -1,21 +1,11 @@
-import {
-  Doc,
-  type DocNode,
-  type JsonDoc,
-  type Operations,
-  crdt,
-} from "@docukit/docnode";
+import { Doc, type JsonDoc, type Operations, crdt } from "@docukit/docnode";
 import { _INTERNAL_decodeCrdtOperations as decode } from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import { readSignedColumn, reloaded, signedColumn } from "../utils.js";
 import {
-  Paragraph,
   RootWithText,
-  batchesOf,
-  byText,
   config,
   exchange,
-  normalizing,
   orderedServer,
   paragraph,
   paragraphs,
@@ -61,30 +51,22 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", "a.1@a.2,body|x"), "its row 1 is not an operation"],
     [batch("s.0", [7, []], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0.5], [8, 1]), "its row 1 is not an operation"],
-    // A move of one link: of a size that is not whole, with one part too many,
-    // of nothing, and with a stamp that is not a clock of the head.
-    [batch("s.0", 9, 1, 0, 0, 0.5), "its row 1 is not an operation"],
-    [batch("s.0", 9, 1, 0, 0, 0, 0, 1), "its row 1 is not an operation"],
-    [batch("s.0", 9), "undefined is not a node of the head's session"],
-    [batch("s.0", 9, "x", 1), "null is not a node of the head's session"],
-    [batch("", 9, "a.1"), "names '', not a session.clock"],
-    // Of a head that waits for what is not an id.
-    [batch("s.0>x", 9, "a.1"), "'s.0>x' is not the id of an edit"],
-    [batch("s.0,>", 9, "a.1"), "'s.0,>' is not the id of an edit"],
-    // Of more links: no items, items or a parent that no one writes so, and a
-    // place that is not one or has one part too many.
-    [batch("s.0", 9, [], 0), "its row 1 is not an operation"],
-    [batch("s.0", 9, [[1], false]), "[1] is not a node of the head's session"],
-    [batch("s.0", 9, [1], 0, [[2], 3]), "its row 1 is not an operation"],
-    [batch("s.0", 9, [1, 2], 0, [[3], 4]), "its row 1 is not an operation"],
-    [batch("s.0", 9, 1, []), "its row 1 is not an operation"],
-    [batch("s.0", 9, 1, [0]), "its row 1 is not an operation"],
-    [batch("s.0", 9, 1, [2, 0]), "its row 1 is not an operation"],
-    [batch("s.0", 9, 1, [2], [0], [3]), "its row 1 is not an operation"],
-    [batch("s.0", 9, [1, 2], 0, []), "its row 1 is not an operation"],
-    [batch("s.0", 9, [1, 2], 0, [0, [3]]), "its row 1 is not an operation"],
-    [batch("s.0", 9, [1, 2], 0, [0, false]), "its row 1 is not an operation"],
-    [batch("s.0", 9, [1, 2], 0, [0, 0, 0, 1]), "its row 1 is not an operation"],
+    [
+      batch("s.0", [9, [1, 0, [1, "body"]], 5, 5]),
+      "its row 1 is not an operation",
+    ],
+    [
+      batch("s.0", [9, [1, 0, [1, "body"], 0.5]]),
+      "its row 1 is not an operation",
+    ],
+    // A link with one part too many, and one with the place among the others of
+    // a first one that is not there.
+    [batch("s.0", [9, 1, 0, 0, 0, 0, 0, 0]), "its row 1 is not an operation"],
+    [batch("s.0", [9, 1, 0, 0, -5]), "its row 1 is not an operation"],
+    [
+      batch("", [9, ["a.1", 0, ["n.1", "body"]], "x"]),
+      "names 'x', not a session.clock",
+    ],
     [batch("s.0", [7], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0, 0], [8, 1]), "its row 1 is not an operation"],
     // The life of a node: which one it gets, ends, or was given a value in.
@@ -438,230 +420,6 @@ describe("a crdt() insert from a replica that no one knows", () => {
   });
 });
 
-describe("a crdt() move", () => {
-  type Nodes = DocNode<typeof Paragraph>[];
-  const setup = (doc: Doc) => {
-    for (const text of ["ab", "cd", "ef"]) paragraph(doc, text);
-  };
-
-  const withX = ({ doc }: DocNode) => {
-    const node = doc.createNode(Paragraph);
-    node.state.body.insert(0, "x");
-    return node;
-  };
-
-  // Each paragraph hangs from the one before, and each letter too. The setup
-  // made "s.-" (the first paragraph), "s.0" ("a"), "s.1" ("b"), "s.2" (the
-  // second paragraph), and so on up to "s.7" ("f").
-  test.each<
-    [string, (nodes: Nodes) => void, move: string, undo: string, redo: string]
-  >([
-    [
-      "of a node after the next one, which stays",
-      ([a, b]) => a!.move(b!, "after"),
-      '9,"s.-",["s.2"]',
-      '-9,"s.2",["s.-"]',
-      '9,"s.-",["s.2"],[0,0,-3]',
-    ],
-    [
-      "of a node to the end",
-      ([a, , c]) => a!.move(c!, "after"),
-      '9,["s.-"],"s.5","s.2"',
-      '-9,"s.2",["s.-"]',
-      '9,"s.-","s.5",[0,0,-3],"s.2"',
-    ],
-    [
-      "of a node to the start",
-      ([, , c]) => c!.move(c!.doc.root, "prepend"),
-      '9,"s.5"',
-      '-9,"s.5","s.2"',
-      '9,"s.5",0,0,0,-2',
-    ],
-    [
-      "of a node into another one",
-      ([, b, c]) => b!.move(c!, "append"),
-      '9,"s.2",0,["s.5"],"s.5","s.-",[0]',
-      '-9,"s.5",["s.2"],"s.-"',
-      '9,"s.2",0,["s.5",0,-3],"s.5","s.-",[0]',
-    ],
-    [
-      "of a letter to another text",
-      ([a, b]) => a!.state.body.moveTo(0, 1, b!.state.body, 1),
-      '9,"s.0","s.3",["s.2","body",-1],"s.1",0,["s.-"]',
-      '-9,"s.1",["s.0"],["s.-","body"]',
-      '9,"s.0","s.3",["s.2","body",-1,-3],"s.1",0,["s.-"]',
-    ],
-    [
-      "of a whole text to the end of another one",
-      ([a, b]) => b!.state.body.moveTo(0, 2, a!.state.body, 2),
-      '9,"s.3","s.1",["s.-","body"],4',
-      '-9,"s.3",0,["s.2","body"],4',
-      '9,"s.3","s.1",["s.-","body"],4,-2',
-    ],
-  ])("%s names what moves and where it hangs", (_, move, ...expected) => {
-    const { server, replica, edit } = orderedServer(setup, true);
-    const doc = replica({ undoManager: { maxUndoSteps: 1, mergeInterval: 0 } });
-    const batches = [
-      ...edit(doc, (doc) => move(paragraphs(doc))),
-      ...edit(doc, (doc) => doc.undoManager.undo()),
-      ...edit(doc, (doc) => doc.undoManager.redo()),
-    ];
-    const session = `"${server.root.first!.id.split(".")[0]}.`;
-    const rows = batches.map(([, ...row]) =>
-      JSON.stringify(row).slice(1, -1).replaceAll(session, '"s.'),
-    );
-    expect(rows).toStrictEqual(expected);
-    const other = replica();
-    exchange([other, batches]);
-    expect(other.toJSON()).toStrictEqual(doc.toJSON());
-  });
-
-  test("of a node that is not right after the one it hangs from says it for what stays", () => {
-    const { replica, edit } = orderedServer(setup, true);
-    const doc = replica();
-    // "older" and "newer" hang from "ab", and "next" from "older".
-    const [a] = paragraphs(doc);
-    const [older, newer, next] = [withX(a!), withX(a!), withX(a!)];
-    const batches = [
-      ...edit(doc, () => {
-        a!.insertAfter(older);
-        a!.insertAfter(newer);
-        older.insertAfter(next);
-      }),
-      ...edit(doc, () => older.move(doc.root, "prepend")),
-    ];
-    // "next" goes after "newer", as the newest there (`2`).
-    expect(batches.at(-1)!.slice(1)).toStrictEqual([
-      ...[9, [-6], 0, -2, -4, [0, 2]],
-    ]);
-    const other = replica();
-    exchange([other, batches]);
-    expect(other.toJSON()).toStrictEqual(doc.toJSON());
-  });
-
-  test.each<[string, (nodes: Nodes) => void, (nodes: Nodes) => void, string]>([
-    [
-      "of a node to the end takes nothing put after it",
-      ([a, , c]) => a!.move(c!, "after"),
-      ([a]) => a!.insertAfter(withX(a!)),
-      "cd ef ab x",
-    ],
-    [
-      "of a node to the end leaves what is put before the next one",
-      ([a, , c]) => a!.move(c!, "after"),
-      ([, b]) => b!.insertBefore(withX(b!)),
-      "cd ef ab x",
-    ],
-    [
-      "of a range takes what is put in it",
-      ([a, b, c]) => a!.to(b!).move(c!, "after"),
-      ([a]) => a!.insertAfter(withX(a!)),
-      "ef ab x cd",
-    ],
-    [
-      "of a node to the start takes what is put after it",
-      ([a, b]) => b!.move(a!, "before"),
-      ([, b]) => b!.insertAfter(withX(b!)),
-      "cd x ab ef",
-    ],
-    [
-      "that crosses another one ends in one order",
-      ([a, , c]) => a!.move(c!, "after"),
-      ([a, , c]) => c!.move(a!, "before"),
-      "ef ab cd",
-    ],
-  ])("%s", (_, move, meanwhile, expected) => {
-    const { replica, edit } = orderedServer(setup, true);
-    const [a, b] = [replica(), replica()];
-    const byA = edit(a, (doc) => move(paragraphs(doc)));
-    const byB = edit(b, (doc) => meanwhile(paragraphs(doc)));
-    exchange([a, byB], [b, byA]);
-    expect(texts(a).join(" ")).toBe(expected);
-    expect(b.toJSON()).toStrictEqual(a.toJSON());
-  });
-});
-
-describe("a crdt() move that hangs again what others moved", () => {
-  /** Of two bold paragraphs one after the other, only the first one stays so. */
-  const noTwoBold = normalizing((doc) => {
-    for (const { prev, state } of paragraphs(doc))
-      if (prev?.is(Paragraph) && prev.state.bold.get() && state.bold.get())
-        state.bold.set(false);
-  });
-  const shown = (doc: Doc) =>
-    paragraphs(doc)
-      .map(({ state }) => state.body.get() + (state.bold.get() ? "*" : ""))
-      .join(" ");
-
-  /** "a b* c d*", where Ana moved "a" after "c", and Bob has seen it. */
-  const setup = () => {
-    const { replica, edit } = orderedServer((doc) => {
-      for (const text of ["a", "b", "c", "d"]) paragraph(doc, text);
-      for (const text of ["b", "d"]) byText(doc, text).state.bold.set(true);
-    }, true);
-    const open = () =>
-      replica({ ...noTwoBold, undoManager: { maxUndoSteps: 5 } });
-    const [ana, bob, cleo] = [open(), open(), open()];
-    const move =
-      (name: string, target: string, place: "before" | "after" = "after") =>
-      (doc: Doc) =>
-        byText(doc, name).move(byText(doc, target), place);
-    const byAna = edit(ana, move("a", "c"));
-    exchange([bob, byAna]);
-    expect(shown(bob)).toBe("b* c a d*");
-    return { ana, bob, cleo, byAna, edit, move };
-  };
-  /** The ids that the head of `batch` waits for. */
-  const waits = ([head]: Operations) => String(head).split(">").slice(1);
-
-  test.each([false, true])(
-    "waits for that move, so nobody normalizes a tree that nobody had (saved: %s)",
-    (isSaved) => {
-      const { ana, bob, cleo, byAna, edit, move } = setup();
-      // "a", which hung from "c", stays.
-      const byBob = edit(bob, move("c", "b", "before"));
-      expect(byBob.map(waits)).toStrictEqual([[expect.any(String)]]);
-      expect(batchesOf(cleo, () => exchange([cleo, byBob]))).toStrictEqual([]);
-      expect(shown(cleo)).toBe("a b* c d*");
-      const last = isSaved ? reloaded(cleo) : cleo;
-      exchange([last, byAna], [ana, byBob]);
-      for (const doc of [ana, bob, last]) expect(shown(doc)).toBe("c b* a d*");
-      expect(last.toJSON()).toStrictEqual(bob.toJSON());
-      expect(ana.toJSON()).toStrictEqual(bob.toJSON());
-    },
-  );
-
-  test("does not say it for a move of its own replica", () => {
-    const { ana, edit, move } = setup();
-    expect(edit(ana, move("c", "b", "before")).map(waits)).toStrictEqual([[]]);
-  });
-
-  test("does not say it for the ones that it moves", () => {
-    const { bob, edit, move } = setup();
-    expect(edit(bob, move("a", "d")).map(waits)).toStrictEqual([[]]);
-  });
-
-  test("does not say it if it names something newer of that replica", () => {
-    const { ana, bob, edit, move } = setup();
-    exchange([bob, edit(ana, (doc) => paragraph(doc, "new"))]);
-    expect(edit(bob, move("c", "new")).map(waits)).toStrictEqual([[]]);
-  });
-
-  test("says it for each replica that it needs, once", () => {
-    const { bob, cleo, byAna, edit, move } = setup();
-    exchange([cleo, byAna]);
-    exchange([bob, edit(cleo, move("d", "b"))]);
-    expect(shown(bob)).toBe("b* d c a");
-    const [batch] = edit(bob, (doc) => {
-      move("c", "b", "before")(doc);
-      move("b", "a")(doc);
-    });
-    const sessions = waits(batch!).map((id) => id.split(".")[0]);
-    expect(new Set(sessions).size).toBe(sessions.length);
-    expect(sessions).toHaveLength(2);
-  });
-});
-
 describe("a crdt() move of letters from a replica that no one knows", () => {
   // The ones that are not valid are in `crdtCases.test.ts`.
   test("to the start of a text does it", () => {
@@ -672,7 +430,7 @@ describe("a crdt() move of letters from a replica that no one knows", () => {
     const doc = replica();
     const [from, to] = paragraphs(doc);
     const letter = from!.state.body.idAt(0);
-    doc.applyOperations(["zz.9,", 9, letter, 0, [to!.id, "body"]]);
+    doc.applyOperations(["zz.9,", 9, letter, 0, [to!.id, "body"], 2]);
     // "b" and "c" hang from "a": with no link that keeps them, they go too.
     expect(texts(doc)).toStrictEqual(["", "abcxy"]);
   });
