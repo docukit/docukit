@@ -60,6 +60,25 @@ test("a node that was never inserted is not a target of a move", () => {
   });
 });
 
+test("a node of another replica, with the same ids, is not a target", () => {
+  const doc = new Doc({ type: "root", extensions: [TextExtension] });
+  const [a, b] = text(doc, "a", "b");
+  doc.root.append(a!, b!);
+  doc.forceCommit();
+  const replica = Doc.fromJSON(
+    { type: "root", id: doc.root.id, extensions: [TextExtension] },
+    doc.toJSON(),
+  );
+  const theirs = replica.getNodeById(b!.id)!;
+  const fails = (change: () => void) => assertError(doc, change, notInDoc);
+  fails(() => a!.copy(theirs, "after"));
+  fails(() => a!.move(theirs, "after"));
+  fails(() => a!.move(replica.root, "append"));
+  fails(() => a!.to(theirs).delete());
+  assertDoc(doc, ["a", "b"]);
+  assertDoc(replica, ["a", "b"]);
+});
+
 describe("a node that an undo put back", () => {
   /**
    * `a` and `b` in a document and its peer. `a` is deleted and put back by

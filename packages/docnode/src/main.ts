@@ -981,7 +981,9 @@ export class Doc {
    */
   private _live(node: DocNode) {
     const id = node["_id"];
-    const live = id === undefined ? undefined : this._nodeMap.get(id);
+    // Not one of another replica, which has the same ids.
+    const live =
+      id === undefined || node.doc !== this ? undefined : this._nodeMap.get(id);
     if (!live) throw new Error("This node is not in the document");
     return live;
   }
