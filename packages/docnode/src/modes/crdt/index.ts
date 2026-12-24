@@ -530,10 +530,8 @@ export class CrdtDoc {
       else batches.receive(operations);
     });
     // Then the batches that waited for it, each in a transaction of its own.
-    for (let entry = batches.ready(); entry; entry = batches.ready()) {
-      const ready = entry;
+    for (const ready of batches.ready())
       receive(() => batches.applyReady(ready));
-    }
     raise(errors);
   }
 
@@ -594,8 +592,7 @@ export class CrdtDoc {
     if (batches.pending.size === 0) return;
     const loaded = this._loaded;
     const failed: Waiting[] = [];
-    for (let entry = batches.ready(); entry; entry = batches.ready()) {
-      const ready = entry;
+    for (const ready of batches.ready()) {
       // Not in the transaction of the load, which an error would undo.
       doc["_reset"]();
       try {
@@ -644,8 +641,10 @@ export class CrdtDoc {
     this.items = undefined;
     this._later = undefined;
     this.batches = new Batches(this._doc);
-    for (const own of [this.seqs, this.ghosts, this.stamps, this.births])
-      own.clear();
+    this.seqs.clear();
+    this.ghosts.clear();
+    this.stamps.clear();
+    this.births.clear();
     this.cuts.clear();
   }
 
@@ -863,11 +862,10 @@ function finish(doc: Doc, isForced: boolean) {
 const engine = {
   // A draft of this mode has only its own rows (see `types.ts`).
   encode: (draft: CrdtDraft) => {
-    if (!heads.has(draft)) return markInverse(encodeCrdtOperations(draft));
     const head = heads.get(draft);
-    return typeof head === "object"
-      ? encodeLoad(head)
-      : encodeCrdtOperations(draft, head);
+    if (typeof head === "object") return encodeLoad(head);
+    const operations = encodeCrdtOperations(draft, head);
+    return heads.has(draft) ? operations : markInverse(operations);
   },
   decode: decodeCrdtOperations,
   insert: insertNodes,

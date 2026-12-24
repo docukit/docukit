@@ -176,26 +176,23 @@ export function seqWriter(sessionIndex: (session: number) => number) {
           links[before.row + 3] = links[before.row + 4] = 0;
         return false;
       });
-    if (!link && !run.before && hangsFrom(run, inferred)) return;
-    if (!link && run.before) befores.push({ row: links.length, run });
-    const isOwnRef = !link || isSameRef(link.to, refOf(run.owner));
-    if (!isOwnRef) refs.push(link.to);
-    const slot = link?.slot;
-    // Its own place, its clock (see `movePart`): written as a flag.
-    const isOwnSlot = slot && isSame(slot, link.stamp);
-    links.push(
-      at - lastLink,
-      (run.before ? 1 : 0) +
-        (link ? 2 : 0) +
-        (link?.low ? 4 : 0) +
-        (isOwnRef ? 0 : 8) +
-        (link ? link.cut * 16 : 0) +
-        (isOwnSlot ? 64 : 0) +
-        (link ? link.seq * 128 : 0),
-      link?.length ?? 0,
-    );
-    const from = { s: run.ps, c: run.pc };
-    for (const name of [from, link?.stamp, isOwnSlot ? undefined : slot])
+    let flags = run.before ? 1 : 0;
+    let slot = link?.slot;
+    if (link) {
+      flags += 2 + (link.low ? 4 : 0) + link.cut * 16 + link.seq * 128;
+      if (!isSameRef(link.to, refOf(run.owner))) {
+        flags += 8;
+        refs.push(link.to);
+      }
+      // Its own place, its clock (see `movePart`): written as a flag.
+      if (slot && isSame(slot, link.stamp)) {
+        flags += 64;
+        slot = undefined;
+      }
+    } else if (run.before) befores.push({ row: links.length, run });
+    else if (hangsFrom(run, inferred)) return;
+    links.push(at - lastLink, flags, link?.length ?? 0);
+    for (const name of [{ s: run.ps, c: run.pc }, link?.stamp, slot])
       writeName(links, name, run.c);
     lastLink = at;
   };
@@ -262,7 +259,6 @@ export function seqWriter(sessionIndex: (session: number) => number) {
       const seq = seqs.get(node.id);
       let last: Run | undefined;
       const open: Run[] = [];
-      let size = 0;
       for (const run of seq?.tree.runs() ?? []) {
         const { s, c, gone, life, text } = run;
         const isRest = last && !last.gone === !gone && isRestOf(run, last);
@@ -283,13 +279,11 @@ export function seqWriter(sessionIndex: (session: number) => number) {
           continue;
         }
         const session = sessionIndex(s);
-        if (isRest) {
-          marks[marks.length - 1] = size += gone;
-        } else {
+        if (isRest) marks.push(marks.pop()! + gone);
+        else {
           if (life > 0) lifeRow(life);
-          size = gone;
           const next = nextClocks[session] ?? 0;
-          marks.push(at - lastMark, session - lastSession, c - next, size);
+          marks.push(at - lastMark, session - lastSession, c - next, gone);
           lastMark = at++;
           lastSession = session;
         }
@@ -489,14 +483,15 @@ export function seqReader(
       const left = text.length - start;
       // A mark: a negative length, or a positive one after all the letters,
       // in the mark that ends its text.
-      const isEnd = count < 0 && length > 0 && left === 0;
+      const isText = count < 0;
+      const isEnd = isText && length > 0 && left === 0;
       const isMark = length < 0 || isEnd;
-      isLast = count < 0 ? length === 0 || isEnd : index + 1 === count;
+      isLast = isText ? length === 0 || isEnd : index + 1 === count;
       const size = Math.abs(length) || left;
       const end = c + size;
       if (
         size === 0 ||
-        (count < 0 && !isMark && size > left) ||
+        (isText && !isMark && size > left) ||
         c < 0 ||
         end - 1 > MAX_CLOCK
       )
@@ -504,7 +499,7 @@ export function seqReader(
       nextClocks[session] = end;
       const items = isMark
         ? ""
-        : count < 0
+        : isText
           ? text.slice(start, (start += size))
           : NODE.repeat(size);
       const run = new Run(s, c, items, seq);
@@ -536,14 +531,15 @@ export function seqReader(
       const id = idAt(doc, own);
       const code = hidden[2]![i]!;
       const node = doc["_storedNode"](id, doc.root.type, -1, 0);
-      const key = code < 0 ? undefined : listOf(keys)[code >> 1];
-      const text = code > 0 && code & 1 ? listOf(more)[textAt++] : "";
-      if ((code >= 0 && typeof key !== "string") || typeof text !== "string")
-        throw invalidLinks();
-      const seq =
-        code < 0
-          ? read(node, undefined, "", -code)
-          : read(node, String(key), text);
+      let seq: Seq;
+      if (code < 0) seq = read(node, undefined, "", -code);
+      else {
+        const key = listOf(keys)[code >> 1];
+        const text = code & 1 ? listOf(more)[textAt++] : "";
+        if (typeof key !== "string" || typeof text !== "string")
+          throw invalidLinks();
+        seq = read(node, key, text);
+      }
       crdt.seqs.set(nameOf([id, seq.key]), seq);
       if (code < 0)
         for (const run of seq.tree.runs())
@@ -628,7 +624,7 @@ export function seqReader(
     const isPlain = !marks && Number.isNaN(rowRun) && Number.isNaN(lifeRun);
     if (isPlain) crdt.later(readTree);
     else readTree();
-    return column !== undefined && column !== "";
+    return !!column;
   };
   return {
     read,
@@ -731,17 +727,20 @@ export function readLinks(
     const own = readName(doc, sessions, rows, row, 0, last);
     last = own?.c ?? 0;
     const id = own ? idAt(doc, own) : doc.root.id;
-    const index = rows[2]![row]!;
+    let index = rows[2]![row]!;
     const stamp: Stamp = {
       ...must(readName(doc, sessions, rows, row, 3, last)),
       q: 0,
     };
     if (index === -1) births.set(id, stamp);
     else {
-      if (index < 0) stamp.held = must(held[heldAt++]);
+      if (index < 0) {
+        stamp.held = must(held[heldAt++]);
+        index = -2 - index;
+      }
       let of = stamps.get(id);
       if (!of) stamps.set(id, (of = new Map<string, Stamp>()));
-      of.set(must(keys[index < 0 ? -2 - index : index]), stamp);
+      of.set(must(keys[index]), stamp);
     }
   }
   const numbers = readColumn(covered, MAX_STORED_NODES);

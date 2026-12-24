@@ -144,20 +144,6 @@ export function takeId(doc: Doc, name: Name) {
   ids.saw(name.c + 1);
 }
 
-/** Puts new letters where the operation says. */
-function insertAt(
-  doc: Doc,
-  [, , , , at, before]: CrdtInsertLetters,
-  text: string,
-  name: Name,
-) {
-  // Letters to bring back that never were here.
-  if (at === 0) return;
-  const origin = originFor(doc, at, before, name, false);
-  const index = endOf(origin.left);
-  insertLetters(origin, index, text, name);
-}
-
 /**
  * Applies an insert of letters from `name` on of which some are here already,
  * from `here` on: the ones that have a mark come back in its place, and the
@@ -171,20 +157,20 @@ function insertMissing(
   here: Run | undefined,
   { s, c }: Name,
 ) {
-  const [, , text, life, where] = operation;
+  const [, , text, life, where, before] = operation;
   const end = c + text.length;
   let at = c;
   let run = here;
   while (at < end) {
     const from = Math.max(at, run && run.c < end ? run.c : end);
-    if (from > at) {
-      const left = at > c && life === 0 && idAt(doc, { s, c: at - 1 });
-      insertAt(
-        doc,
-        left ? [7, "", "", 0, left, false] : operation,
-        text.slice(at - c, from - c),
-        { s, c: at },
-      );
+    // Not letters to bring back that never were here.
+    if (from > at && where !== 0) {
+      const name = { s, c: at };
+      const isRest = at > c && life === 0;
+      const left = isRest ? idAt(doc, { s, c: at - 1 }) : where;
+      const origin = originFor(doc, left, !isRest && before, name, false);
+      const index = endOf(origin.left);
+      insertLetters(origin, index, text.slice(at - c, from - c), name);
     }
     if (!run || from === end) return;
     const to = Math.min(end, run.c + sizeOf(run));
@@ -364,12 +350,12 @@ export function pushDeletes(
   const joins = (a: Run, b: Run) => {
     const { s, life } = a;
     const end = a.c + a.text.length;
-    if (b.s !== s || b.life !== life) return undefined;
-    if (b.c === end) return b.c;
-    if (isNew(doc, { s, c: end - 1 }) !== isNew(doc, b)) return undefined;
+    if (b.s !== s || b.life !== life) return false;
+    if (b.c === end) return true;
+    if (isNew(doc, { s, c: end - 1 }) !== isNew(doc, b)) return false;
     for (const [run] of itemsOf(doc).within(s, end, b.c - 1))
-      if (!run.gone || run.life < life) return undefined;
-    return b.c;
+      if (!run.gone || run.life < life) return false;
+    return true;
   };
   const sorted =
     runs.length > 1
@@ -378,8 +364,7 @@ export function pushDeletes(
   for (let i = 0; i < sorted.length; ) {
     const first = sorted[i]!;
     let last = first;
-    for (i++; sorted[i] && joins(last, sorted[i]!) !== undefined; i++)
-      last = sorted[i]!;
+    for (i++; sorted[i] && joins(last, sorted[i]!); i++) last = sorted[i]!;
     const c = last.c + last.text.length - 1;
     const end = c > first.c ? idAt(doc, { s: first.s, c }) : 0;
     pushDelete(rows, [8, idAt(doc, first), end, first.life]);
@@ -589,6 +574,8 @@ export function applyMove(doc: Doc, operation: CrdtMove) {
   const { ids } = crdt;
   const isOwn = operation[2] === "";
   const rows = [...operation[1]];
+  let first: Name;
+  let ties: ItemLink[][] = [];
   if (isOwn) {
     // What is cut now stays so, also when the circle goes away, and where it is
     // among the others of its slot.
@@ -599,17 +586,16 @@ export function applyMove(doc: Doc, operation: CrdtMove) {
       if (!moved.has(idAt(doc, run)))
         kept = withTie(kept, tieOf(doc, run).filter(isKept));
     rows.push(...kept);
-  }
-  const first = isOwn
-    ? { s: ids["_index"], c: ids.take(rows.length) }
-    : nameIn(doc, operation[2]);
-  if (!isOwn) takeId(doc, { s: first.s, c: first.c + rows.length - 1 });
-  let inverse: ItemLink[] = [];
-  const ties = isOwn ? tiesOf(doc, rows) : [];
-  // The ones of an undo, which has the slots of all, and what stays cut.
-  if (isOwn)
+    first = { s: ids["_index"], c: ids.take(rows.length) };
+    ties = tiesOf(doc, rows);
+    // The ones of an undo, which has the slots of all, and what stays cut.
     for (const { item, slot } of rows)
       if (slot !== 0) relink(doc, find(doc, item)!.run);
+  } else {
+    first = nameIn(doc, operation[2]);
+    takeId(doc, { s: first.s, c: first.c + rows.length - 1 });
+  }
+  let inverse: ItemLink[] = [];
 
   rows.forEach((row, i) => {
     // The tick of its edit, as values have it: an edit wins or loses as a
