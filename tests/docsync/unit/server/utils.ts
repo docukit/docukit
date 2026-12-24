@@ -1,11 +1,16 @@
 import { expect, vi } from "vitest";
 
 import { DocNodeBinding } from "@docukit/docsync/docnode";
-import { DocSyncServer, inMemoryServerProvider } from "@docukit/docsync/server";
+import {
+  DocSyncServer,
+  inMemoryServerProvider,
+  type ServerProvider,
+} from "@docukit/docsync/server";
 import {
   DocSyncClient,
   type ClientAuthConfig,
   type ClientProvider,
+  type SyncEvent,
 } from "@docukit/docsync/client";
 import { Doc, type JsonDoc, type Operations } from "@docukit/docnode";
 import { testDocConfig } from "../../int/utils.js";
@@ -96,6 +101,10 @@ export const createTestClientProvider = (): ClientProvider<
 > => ({
   transaction: (_mode, callback) =>
     callback({
+      deletion: {
+        get: () => Promise.resolve(undefined),
+        save: () => Promise.reject(new Error("Unexpected deletion")),
+      },
       getSerializedDoc: () => Promise.resolve(undefined),
       getOperations: () => Promise.resolve([]),
       deleteOperations: () => Promise.resolve(undefined),
@@ -104,7 +113,7 @@ export const createTestClientProvider = (): ClientProvider<
     }),
 });
 
-type TestServerProvider = ReturnType<typeof inMemoryServerProvider>;
+type TestServerProvider = ServerProvider<JsonDoc, Operations>;
 
 const createServer = (port: number, provider: TestServerProvider) => {
   return new DocSyncServer({
@@ -124,8 +133,10 @@ const createServer = (port: number, provider: TestServerProvider) => {
  * they read the log. This forces interleavings a socket cannot produce on
  * demand, without replacing any storage behaviour.
  */
-export const createHoldableProvider = () => {
-  const inner = inMemoryServerProvider();
+export const createHoldableProvider = (
+  afterDeleteOperations?: (count: number | "all") => void,
+) => {
+  const inner: TestServerProvider = inMemoryServerProvider();
   const holds = new Map<number, number>();
   const pendingChecks = new Set<() => void>();
   let requested = 0;
@@ -141,16 +152,35 @@ export const createHoldableProvider = () => {
       check();
     });
 
+  const register = () => {
+    const number = ++requested;
+    for (const check of pendingChecks) check();
+    return holds.get(number);
+  };
+
   const provider: TestServerProvider = {
+    deletionTransaction: (request, callback) => {
+      register();
+      if (request.userId !== "owner") return Promise.resolve(null);
+      return inner.deletionTransaction(request, (ctx) =>
+        callback({
+          ...ctx,
+          async deleteOperations() {
+            await ctx.deleteOperations();
+            afterDeleteOperations?.("all");
+          },
+        }),
+      );
+    },
     transaction: (options, callback) => {
-      const number = ++requested;
-      pendingChecks.forEach((check) => {
-        check();
-      });
-      const until = holds.get(number);
+      const until = register();
       return inner.transaction(options, (ctx) =>
         callback({
           ...ctx,
+          async deleteOperations(args) {
+            await ctx.deleteOperations(args);
+            afterDeleteOperations?.(args.count);
+          },
           getOperations: async (args) => {
             const batches = await ctx.getOperations(args);
             if (until !== undefined) await requestedAtLeast(until);
@@ -188,7 +218,9 @@ export async function testWrapper(
     client: TestClient;
     waitForConnect: () => Promise<void>;
     waitForError: () => Promise<Error>;
-    sync: (payload: SyncPayloadInput) => Promise<SyncResponse>;
+    sync: (
+      payload: SyncPayloadInput,
+    ) => Promise<Pick<TestSyncEvent, "data" | "error">>;
     /** Sends `count` operations to the server, one sync per operation. */
     syncOperations: (docId: string, count: number) => Promise<void>;
     /** Stores a snapshot at clock 0, then `count` operations after it. */
@@ -197,7 +229,10 @@ export async function testWrapper(
     storedState: (
       docId: string,
     ) => Promise<{
-      snapshot: { serializedDoc: JsonDoc; clock: number } | undefined;
+      snapshot:
+        | { serializedDoc: JsonDoc; clock: number }
+        | { deleted: true }
+        | undefined;
       batches: Operations[][];
     }>;
     socket: TestClient["_socket"];
@@ -221,9 +256,7 @@ export async function testWrapper(
       socket.on("connect_error", resolve);
     });
   const sync = (payload: SyncPayloadInput) =>
-    new Promise<SyncResponse>((resolve) => {
-      socket.emit("sync", s(payload), resolve);
-    });
+    socket.emitWithAck("sync", s(payload));
 
   const syncOperations = async (docId: string, count: number) => {
     for (let clock = 0; clock < count; clock++) {
@@ -266,29 +299,9 @@ export async function testWrapper(
   await server.close();
 }
 
-type SyncPayload = {
-  type: string;
-  docId: string;
-  operations: Operations[];
-  serializedDoc: JsonDoc | null;
-  clock: number;
-};
+type TestSyncEvent = SyncEvent<Operations, JsonDoc>;
+type SyncPayload = TestSyncEvent["req"];
 type SyncPayloadInput = Partial<SyncPayload>;
-type SyncResponse =
-  | {
-      data: {
-        docId: string;
-        clock: number;
-        operations: Operations[];
-        serializedDoc: JsonDoc | null;
-      };
-    }
-  | {
-      error: {
-        type: "AuthorizationError" | "DatabaseError" | "ValidationError";
-        message: string;
-      };
-    };
 
 export const s = (payload: SyncPayloadInput = {}): SyncPayload => ({
   type: "test",

@@ -16,7 +16,6 @@ import type {
   ServerSocket,
   SyncRequestEventListener,
 } from "./types.js";
-import { handleDeleteDoc } from "./handlers/deleteDoc.js";
 import { handleDisconnect } from "./handlers/disconnect.js";
 import { handlePresence } from "./handlers/presence.js";
 import { handleSync } from "./handlers/sync.js";
@@ -204,8 +203,80 @@ export class DocSyncServer<
       handleSync({ server, socket, userId, deviceId, clientId, context });
       handleUnsubscribeDoc({ server, socket, userId, deviceId, clientId });
       handlePresence({ server, socket, userId, clientId, context });
-      handleDeleteDoc({ server, socket, userId, context });
     });
+  }
+
+  /** Delete one batch under the application's policy, then notify subscribers. */
+  async deleteDocs({
+    docIds,
+    userId,
+  }: {
+    docIds: readonly string[];
+    userId: string;
+  }) {
+    if (!Array.isArray(docIds))
+      throw new TypeError("Expected an array of document IDs");
+    const requested = new Set<string>(docIds);
+    const ids = [...requested];
+    if (ids.some((id) => typeof id !== "string" || !id))
+      throw new TypeError("Invalid document IDs");
+    if (!ids.length || typeof userId !== "string" || !userId)
+      return { deleted: [], denied: ids };
+
+    const result = await this._provider.deletionTransaction(
+      { docIds: ids, userId },
+      async (ctx) => {
+        const allowed = new Set(ctx.allowedDocIds);
+        for (const id of allowed) {
+          if (!requested.has(id)) throw new Error("Unexpected document ID");
+        }
+        if (allowed.size) {
+          const marked = new Set(await ctx.deleteSerializedDocs());
+          if (
+            marked.size !== allowed.size ||
+            [...allowed].some((id) => !marked.has(id))
+          )
+            throw new Error("Deletion was not recorded");
+          await ctx.deleteOperations();
+        }
+        return { allowed, changed: new Set(ctx.changedDocIds) };
+      },
+    );
+    if (result === null) return { deleted: [], denied: ids };
+
+    // Nothing leaves the server before commit. Retries repair missed messages.
+    const { allowed, changed } = result;
+    const deleted = ids.filter((id) => allowed.has(id));
+    for (const id of deleted) this._notifyDeleted(id);
+    for (const docId of changed) {
+      if (!allowed.has(docId))
+        this._io.to(`doc:${docId}`).emit("dirty", { docId });
+    }
+    return { deleted, denied: ids.filter((id) => !allowed.has(id)) };
+  }
+
+  private _notifyDeleted(docId: string) {
+    const room = `doc:${docId}`;
+    this._io.to(room).emit("doc-deleted", { docId });
+    const subscribers = [];
+    for (const id of this._io.sockets.adapter.rooms.get(room) ?? []) {
+      const data = this._io.sockets.sockets.get(id)?.data;
+      const docs = this._socketToDocsMap.get(id);
+      if (docs?.delete(docId) && data) subscribers.push(data);
+      if (!docs?.size) this._socketToDocsMap.delete(id);
+    }
+    this._io.in(room).socketsLeave(room);
+    this._presenceByDoc.delete(docId);
+    this._LRUCache.delete(docId);
+    for (const { userId, deviceId, clientId } of subscribers) {
+      this._emit(this._docUnsubscribeEventListeners, {
+        userId,
+        deviceId,
+        clientId,
+        docId,
+        reason: "doc-deleted",
+      });
+    }
   }
 
   /**
@@ -286,7 +357,12 @@ export class DocSyncServer<
 
   protected _emit<T>(listeners: Set<(event: T) => void>, event: T) {
     for (const listener of listeners) {
-      listener(event);
+      // Observers must not turn a committed write into a retryable error.
+      try {
+        listener(event);
+      } catch (error) {
+        console.error("DocSync observer failed", error);
+      }
     }
   }
 }

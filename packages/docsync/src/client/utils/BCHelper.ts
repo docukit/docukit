@@ -14,6 +14,7 @@ type BroadcastMessage<O> =
       presence: Record<string, unknown>;
     }
   | { type: "PRESENCE"; docId: string; presence: Record<string, unknown> }
+  | { type: "DELETION_CHANGED"; docId: string }
   | { type: "PRESENCE_REQUEST"; docId: string };
 
 export class BCHelper<
@@ -32,6 +33,15 @@ export class BCHelper<
     this._channel = new BroadcastChannel(channelName);
     this._channel.onmessage = (ev: MessageEvent<BroadcastMessage<O>>) => {
       const msg = ev.data;
+      if (client["_docsCache"].get(msg.docId)?.deleted) return;
+      if (msg.type === "DELETION_CHANGED") {
+        // A broadcast is only a hint. Verify the marker in this account's store.
+        const docId = msg.docId;
+        void client["_checkDeletion"](docId).catch((error: Error) =>
+          client["_events"].emit("deletion", { docId, status: "error", error }),
+        );
+        return;
+      }
       if (msg.type === "OPERATIONS") {
         const { docId, flags, operations, presence, source } = msg;
         // Operations from another tab landed while a sync was in flight; that
@@ -72,7 +82,7 @@ export class BCHelper<
     const cacheEntry = client["_docsCache"].get(docId);
     if (!cacheEntry) return;
     const doc = await cacheEntry.promisedDoc;
-    if (!doc) return;
+    if (!doc || cacheEntry.deleted) return;
     client["_applyOperationsFrom"](
       source,
       doc,

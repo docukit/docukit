@@ -1,10 +1,13 @@
 import type {
   ClientToServerEvents,
+  DeletedSyncData,
   DocBinding,
   DocSyncEventName,
   MaybePromise,
   ServerToClientEvents,
   SerializedDocPayload,
+  SyncRequest,
+  SyncResponse,
 } from "../shared/types.js";
 import type { IncomingMessage } from "node:http";
 import type { Server, Socket } from "socket.io";
@@ -58,25 +61,21 @@ export type SyncRequestEvent<O = unknown, S = unknown> = {
   clientId: string;
   status: "success" | "error";
 
-  req: {
-    type: string;
-    docId: string;
-    operations: O[];
-    serializedDoc: S | null;
-    clock: number;
-  };
-
-  res?: { operations: O[]; clock: number | null; serializedDoc: S | null };
+  req: SyncRequest<S, O>;
+  res?:
+    | {
+        deleted?: never;
+        operations: O[];
+        clock: number | null;
+        serializedDoc: S | null;
+      }
+    | DeletedSyncData;
 
   durationMs?: number;
   devicesCount?: number;
   clientsCount?: number;
 
-  error?: {
-    type: "AuthorizationError" | "DatabaseError" | "ValidationError";
-    message: string;
-    stack: string | null;
-  };
+  error?: NonNullable<SyncResponse["error"]> & { stack: string | null };
 };
 
 export type ClientConnectEventListener<TContext = unknown> = (
@@ -152,8 +151,14 @@ export type ServerConfig<
  */
 // prettier-ignore
 export type ServerProviderContext<S extends object, O extends object> = {
-  getSerializedDoc(arg: { docId: string }): Promise<{ serializedDoc: S; clock: number } | undefined>;
+  /** No snapshot may still mean a live log. Only a tombstone is terminal. */
+  getSerializedDoc(arg: { docId: string }): Promise<
+    | { serializedDoc: S; clock: number; deleted?: false }
+    | { deleted: true }
+    | undefined
+  >;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
+  /** Remove the oldest batches after compaction. */
   deleteOperations(arg: { docId: string; count: number }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
   saveSerializedDoc(arg: SerializedDocPayload<S>): Promise<void>;
@@ -163,7 +168,7 @@ export type ServerProviderContext<S extends object, O extends object> = {
  * Storage provider for the server.
  * All operations must be performed within a transaction.
  *
- * Each transaction works on one document, `docId`. `readwrite` transactions
+ * Sync and compaction each work on one document. `readwrite` transactions
  * on the same document must run one at a time, from their start until they
  * commit. DocSync reads the snapshot and the log and then rewrites both, so an
  * interleaved write could be lost without an error. An isolation level alone
@@ -171,6 +176,24 @@ export type ServerProviderContext<S extends object, O extends object> = {
  * after a higher one was already read.
  */
 export type ServerProvider<S extends object, O extends object> = {
+  /**
+   * Return null to deny the whole batch without making changes. Otherwise
+   * check the app's rules under the same locks as sync and compaction, then
+   * run the callback once. Roll back on error and return its result after commit.
+   */
+  deletionTransaction<T>(
+    request: { userId: string; docIds: readonly string[] },
+    callback: (ctx: {
+      /** Include authorized retries. Both methods act only on these IDs. */
+      allowedDocIds: readonly string[];
+      /** Other docs updated in this transaction that subscribers should sync. */
+      changedDocIds?: readonly string[];
+      /** Replace snapshots with markers and return the IDs confirmed deleted by storage. */
+      deleteSerializedDocs(): Promise<readonly string[]>;
+      /** Remove all batches for the allowed documents. */
+      deleteOperations(): Promise<void>;
+    }) => Promise<T>,
+  ): Promise<T | null>;
   transaction<T>(
     options: { mode: "readonly" | "readwrite"; docId: string },
     callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,

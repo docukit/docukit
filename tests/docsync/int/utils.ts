@@ -178,7 +178,7 @@ type ClientUtils = {
    * normally (the pending batch is already read) but is not put on the wire
    * until `release()` is called.
    */
-  holdNextSyncRequest: () => {
+  holdNextSyncRequest: (stage?: "request" | "response") => {
     captured: Promise<void>;
     release: () => void;
     restore: () => void;
@@ -633,7 +633,7 @@ const createClientUtils = async (
       });
       return syncs;
     },
-    holdNextSyncRequest: () => {
+    holdNextSyncRequest: (stage = "request") => {
       let markCaptured!: () => void;
       const captured = new Promise<void>((resolve) => {
         markCaptured = resolve;
@@ -651,8 +651,15 @@ const createClientUtils = async (
           return;
         }
         alreadyHeld = true;
-        held = () => sendToServer(event, payload, ack);
-        markCaptured();
+        if (stage === "response") {
+          sendToServer(event, payload, (response) => {
+            held = () => ack?.(response);
+            markCaptured();
+          });
+        } else {
+          held = () => sendToServer(event, payload, ack);
+          markCaptured();
+        }
       });
       return {
         captured,
@@ -666,6 +673,17 @@ const createClientUtils = async (
       };
     },
   };
+};
+
+export const hasStoredDeletion = async (
+  { client }: ClientUtils,
+  docId: string,
+) => {
+  const { provider } = await client["_localPromise"];
+  return provider.transaction(
+    "readonly",
+    async (ctx) => (await ctx.deletion.get(docId))?.status === "deleted",
+  );
 };
 
 export const emptyIDB = { doc: [], ops: [] };

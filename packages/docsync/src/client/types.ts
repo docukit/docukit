@@ -31,7 +31,10 @@ export type GetDocArgs = {
   createIfMissing?: boolean;
 };
 
-export type DocData<D> = { doc: D; docId: string };
+/** A confirmed deletion replaces the local document, including any unsent edits. */
+export type DocData<D> =
+  | { docId: string; doc: D; deleted?: never }
+  | { docId: string; deleted: true; doc?: never };
 
 /**
  * Observable document query state. Read the current value with `getSnapshot`
@@ -132,6 +135,8 @@ export type ClientConfig<
 // Client Provider
 // ============================================================================
 
+export type DeletionRecord = { docId: string; status: "deleted" };
+
 /** A batch of operations as stored, identified by the id the store assigned. */
 export type OperationsBatch<O extends object> = { id: number; operations: O[] };
 
@@ -140,6 +145,12 @@ export type OperationsBatch<O extends object> = { id: number; operations: O[] };
  * All operations share the same underlying transaction.
  */
 export type ClientProviderContext<S extends object, O extends object> = {
+  /** All methods participate in the same transaction as snapshots and batches. */
+  deletion: {
+    get(docId: string): Promise<DeletionRecord | undefined>;
+    /** Saving a deleted record atomically removes the snapshot and all local operations. */
+    save(record: DeletionRecord): Promise<void>;
+  };
   getSerializedDoc(arg: {
     docId: string;
   }): Promise<{ serializedDoc: S; clock: number } | undefined>;
@@ -172,7 +183,8 @@ export type ClientProviderContext<S extends object, O extends object> = {
 
 /**
  * Storage provider for the client.
- * All operations must be performed within a transaction.
+ * Serialize readwrite transactions for the same document across tabs and
+ * workers. DocSync checks for deletion and writes in the same transaction.
  */
 export type ClientProvider<S extends object, O extends object> = {
   transaction<T>(

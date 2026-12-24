@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { indexedDBProvider } from "@docukit/docsync/client";
-import { openPreviousDatabase, transactionDone } from "./indexeddb/utils.js";
+import { openTestDatabase, transactionDone } from "./indexeddb/utils.js";
 
 test("lists stored clocks, including ties and zero, and filters document IDs", async () => {
   const local = indexedDBProvider({ userId: crypto.randomUUID() });
@@ -114,9 +114,9 @@ test("keeps users with schema-like suffixes isolated", async () => {
   });
 });
 
-test("starts empty while a previous database with unsent work remains open", async () => {
+test.each(["docsync-", "docsync:v4:"])("isolates open %s", async (prefix) => {
   const userId = crypto.randomUUID();
-  const previous = await openPreviousDatabase(userId);
+  const previous = await openTestDatabase(prefix + userId);
   const write = previous.transaction(["docs", "operations"], "readwrite");
   write
     .objectStore("docs")
@@ -150,4 +150,63 @@ test("starts empty while a previous database with unsent work remains open", asy
     serializedDoc: { text: "local only" },
   });
   expect(pending.result).toBe(1);
+});
+
+test("confirmed deletion leaves only the ID and status in docs", async () => {
+  const userId = crypto.randomUUID();
+  const provider = indexedDBProvider({ userId });
+  const docId = "note";
+  await provider.transaction("readwrite", async (ctx) => {
+    await ctx.saveSerializedDoc({
+      docId,
+      clock: 1,
+      serializedDoc: { text: "saved" },
+    });
+    await ctx.saveOperations({ docId, operations: [{ insert: "offline" }] });
+    await ctx.deletion.save({ docId, status: "deleted" });
+    expect(await ctx.listClocks!()).toStrictEqual([]);
+  });
+  await provider.transaction("readonly", async (ctx) => {
+    expect(await ctx.deletion.get(docId)).toStrictEqual({
+      docId,
+      status: "deleted",
+    });
+    expect(await ctx.getSerializedDoc({ docId })).toBeUndefined();
+  });
+  const db = await openTestDatabase(`docsync:v5:${userId}`);
+  expect(db.version).toBe(1);
+  expect([...db.objectStoreNames]).toStrictEqual(["docs", "operations"]);
+  const read = db.transaction(["docs", "operations"]);
+  expect([...read.objectStore("docs").indexNames]).toStrictEqual([
+    "clock_idx",
+    "deletion_idx",
+  ]);
+  const rows = read.objectStore("docs").getAll();
+  const operations = read.objectStore("operations").count();
+  await transactionDone(read);
+  expect(rows.result).toStrictEqual([{ docId, status: "deleted" }]);
+  expect(operations.result).toBe(0);
+});
+
+test("a failed local purge rolls back the marker and restores the snapshot and unsent edits", async () => {
+  const provider = indexedDBProvider({ userId: crypto.randomUUID() });
+  const docId = "note";
+  const stored = { docId, clock: 1, serializedDoc: { text: "base" } };
+  await provider.transaction("readwrite", async (ctx) => {
+    await ctx.saveSerializedDoc(stored);
+    await ctx.saveOperations({ docId, operations: [{ text: "draft" }] });
+  });
+  await expect(
+    provider.transaction("readwrite", async (ctx) => {
+      await ctx.deletion.save({ docId, status: "deleted" });
+      expect(await ctx.getSerializedDoc({ docId })).toBeUndefined();
+      expect(await ctx.getOperations({ docId })).toStrictEqual([]);
+      throw new Error("abort");
+    }),
+  ).rejects.toThrow("abort");
+  await provider.transaction("readonly", async (ctx) => {
+    expect(await ctx.getSerializedDoc({ docId })).toStrictEqual(stored);
+    expect(await ctx.getOperations({ docId })).toHaveLength(1);
+    expect(await ctx.deletion.get(docId)).toBeUndefined();
+  });
 });

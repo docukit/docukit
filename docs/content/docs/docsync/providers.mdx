@@ -18,6 +18,15 @@ For a production server, you implement a `ServerProvider` against the database y
 
 ```ts
 type ServerProvider<S, O> = {
+  deletionTransaction<T>(
+    request: { userId: string; docIds: readonly string[] },
+    callback: (ctx: {
+      allowedDocIds: readonly string[];
+      changedDocIds?: readonly string[];
+      deleteSerializedDocs(): Promise<readonly string[]>;
+      deleteOperations(): Promise<void>;
+    }) => Promise<T>,
+  ): Promise<T | null>;
   transaction<T>(
     options: { mode: "readonly" | "readwrite"; docId: string },
     callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,
@@ -27,7 +36,11 @@ type ServerProvider<S, O> = {
 type ServerProviderContext<S, O> = {
   getSerializedDoc(arg: {
     docId: string;
-  }): Promise<{ serializedDoc: S; clock: number } | undefined>;
+  }): Promise<
+    | { serializedDoc: S; clock: number; deleted?: false }
+    | { deleted: true }
+    | undefined
+  >;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
   deleteOperations(arg: { docId: string; count: number }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
@@ -43,7 +56,7 @@ type ServerProviderContext<S, O> = {
 
 ### Reference: Postgres provider
 
-A working Postgres provider using [Drizzle ORM](https://orm.drizzle.team) and [postgres.js](https://github.com/porsager/postgres). You can copy it, adapt it, or use it as inspiration to make your own provider.
+This example uses [Drizzle ORM](https://orm.drizzle.team) and [postgres.js](https://github.com/porsager/postgres). Each document belongs to one user. Only that user can sync or delete it.
 
 #### Schema
 
@@ -51,7 +64,7 @@ A working Postgres provider using [Drizzle ORM](https://orm.drizzle.team) and [p
 // postgres-schema.ts
 import {
   bigint,
-  bigserial,
+  boolean,
   pgTable,
   primaryKey,
   text,
@@ -61,11 +74,10 @@ import {
 
 export const documents = pgTable("documents", {
   docId: varchar("docId", { length: 26 }).notNull().primaryKey(),
-  doc: text("doc").notNull(),
-  // matches the highest operations.clock incorporated into this snapshot
-  clock: bigint("clock", { mode: "number" }).notNull(),
-  // optional: add application-specific fields like userId or updatedAt
   userId: varchar("userId", { length: 26 }).notNull(),
+  doc: text("doc"),
+  deleted: boolean("deleted").notNull().default(false),
+  clock: bigint("clock", { mode: "number" }).notNull().default(0),
   updatedAt: timestamp("updatedAt", { precision: 3, withTimezone: true })
     .notNull()
     .defaultNow()
@@ -76,7 +88,7 @@ export const operations = pgTable(
   "operations",
   {
     docId: varchar("docId", { length: 26 }).notNull(),
-    clock: bigserial("clock", { mode: "number" }).notNull(),
+    clock: bigint("clock", { mode: "number" }).notNull(),
     operations: text("operations").notNull(),
     // optional: add application-specific fields like createdAt
     createdAt: timestamp("createdAt", { precision: 3, withTimezone: true })
@@ -87,34 +99,25 @@ export const operations = pgTable(
 );
 ```
 
-Apply this with `drizzle-kit push` (or your migration workflow of choice) before starting the server. `text` columns hold the JSON-serialized payloads — the provider parses and stringifies on read/write. You can use `jsonb` instead if you want to query inside the document; just drop the `JSON.parse` / `JSON.stringify` calls.
+Apply the schema with your usual migration tool. If you used the previous example, fill in the real owners before enabling deletion.
 
 #### Schema recommendations
 
 For background on why the schema looks the way it does (snapshot + operation log, the role of `clock`), read [How It Works](./how-it-works) first.
 
-DocSync doesn't dictate any particular schema. As long as your provider can satisfy the five context methods (`getSerializedDoc`, `saveSerializedDoc`, `getOperations`, `saveOperations`, `deleteOperations`), the storage shape is up to you. You can collapse tables, denormalize, use a key-value store, store snapshots in object storage and operations in a queue — whatever fits your stack.
+The `documents` row stores a saved copy and its `clock`. The `operations` table holds later edits. When the copy is empty, check `deleted` to see why.
 
-That said, the reference schema above bakes in a few choices worth understanding before you adapt it.
+- `doc: null, deleted: false` means the first copy can still arrive.
+- `doc: null, deleted: true` means the document is gone. An offline device can't bring it back.
 
-##### Required (semantically)
+##### How the clock works
 
-Two pieces of state per `docId` need to live somewhere:
-
-- A **latest snapshot** of the document, plus the `clock` it was taken at.
-- An **append-only log of operation batches** since that snapshot, each tagged with its own `clock`.
-
-The `clock` is a monotonically increasing number per doc. The snapshot's clock equals the highest operation clock that has been incorporated into it (set by `saveSerializedDoc`). The log keeps growing until the server squashes it into the snapshot.
-
-##### Why `bigserial` for the operations clock
-
-Use `bigserial` (a sequence-backed counter), not `timestamp`. The sequence hands out atomically-unique values, so the composite PK `(docId, clock)` cannot collide under concurrency.
+Suppose the saved copy includes edits through 7 and the log contains edits 8 and 9. The next batch gets 10. If the server saves a new copy at 9 and clears the log, the next batch still gets 10.
 
 ##### Optional fields
 
 Anything DocSync doesn't read is yours to add. Common additions:
 
-- **`userId` on `documents`** — for ownership and per-user queries (`WHERE userId = $1`).
 - **`updatedAt` / `createdAt`** — for audit and queries like "documents modified in the last hour". Cheap (`defaultNow()`) and zero application code.
 - **A separate sharing table** — e.g. `(docId, sharedWithUserId, permissions)` if you want collaborative access control.
 - **Document metadata columns** — title, tags, parent folder, etc. if you want to query without parsing the JSON.
@@ -123,20 +126,20 @@ Note that DocSync provides authentication and authorization hooks (`authenticate
 
 ##### Computing "when was this doc last modified"
 
-`documents.updatedAt` only gets bumped when `saveSerializedDoc` runs, which is during squash. Between squashes, the real "last touched" time is the `createdAt` of the most recent operation. To compute it accurately:
+Saving a copy or deleting a document updates `documents.updatedAt`. To include edits since the last save, check the log too.
 
 ```sql
 SELECT
-  d.docId,
+  d."docId",
   GREATEST(
-    d.updatedAt,
+    d."updatedAt",
     COALESCE(
-      (SELECT MAX(createdAt) FROM operations WHERE docId = d.docId),
+      (SELECT MAX("createdAt") FROM operations WHERE "docId" = d."docId"),
       '-infinity'::timestamptz
     )
   ) AS lastModifiedAt
 FROM documents d
-WHERE d.docId = $1
+WHERE d."docId" = $1
 ```
 
 If you query this often, consider maintaining `documents.updatedAt` eagerly via a trigger or via a small extension to `saveOperations` — at the cost of an extra UPDATE per write.
@@ -153,6 +156,17 @@ const queryClient = postgres(process.env.DATABASE_URL!);
 export const db = drizzle(queryClient, { schema });
 ```
 
+#### Set the owner
+
+When your app creates a document on the server, give it a fresh ID and take the owner from the signed-in session. Do this once, before the first sync. Edits and retries never change the owner.
+
+```ts
+import { db } from "./db.ts";
+import { documents } from "./postgres-schema.ts";
+
+await db.insert(documents).values({ docId, userId: session.user.id });
+```
+
 #### Provider
 
 ```ts
@@ -161,9 +175,59 @@ import { eq, gt, and, inArray, sql } from "drizzle-orm";
 import type { JsonDoc, Operations } from "@docukit/docnode";
 import type { ServerProvider } from "@docukit/docsync-react/server";
 import { db } from "./db.ts";
-import * as schema from "./postgres-schema.ts";
+import { documents, operations as edits } from "./postgres-schema.ts";
 
 export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
+  deletionTransaction({ userId, docIds }, callback) {
+    return db.transaction(async (tx) => {
+      // Take the same locks as sync, in a stable order for overlapping batches.
+      const ids = sql.join(
+        docIds.map((id) => sql`${id}`),
+        sql`, `,
+      );
+      await tx.execute(sql`
+        select pg_advisory_xact_lock(key) from (
+          select distinct hashtext(id) as key
+          from unnest(array[${ids}]::text[]) as requested(id)
+          order by key
+        ) as locks
+      `);
+      // Only owners may delete. Keep deleted rows eligible for retries.
+      const owned = await tx
+        .select({ docId: documents.docId })
+        .from(documents)
+        .where(
+          and(
+            eq(documents.userId, userId),
+            inArray(documents.docId, [...docIds]),
+          ),
+        )
+        .for("update");
+      const allowedDocIds = owned.map((row) => row.docId);
+      if (!allowedDocIds.length) return null;
+      return callback({
+        allowedDocIds,
+        async deleteSerializedDocs() {
+          const marked = await tx
+            .update(documents)
+            .set({ doc: null, deleted: true })
+            .where(inArray(documents.docId, allowedDocIds))
+            .returning({
+              docId: documents.docId,
+              deleted: documents.deleted,
+              doc: documents.doc,
+            });
+          return marked
+            .filter((row) => row.deleted && row.doc === null)
+            .map((row) => row.docId);
+        },
+        async deleteOperations() {
+          await tx.delete(edits).where(inArray(edits.docId, allowedDocIds));
+        },
+      });
+    });
+  },
+
   async transaction({ mode, docId }, callback) {
     const accessMode = mode === "readonly" ? "read only" : "read write";
     return await db.transaction(
@@ -174,82 +238,73 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
             sql`select pg_advisory_xact_lock(hashtext(${docId}))`,
           );
         }
+        const thisDoc = eq(documents.docId, docId);
+        const itsEdits = eq(edits.docId, docId);
+        const metadata = () =>
+          tx.query.documents.findFirst({
+            where: thisDoc,
+            columns: { clock: true },
+          });
+        const latestClock = async (snapshotClock: number) => {
+          const last = await tx.query.operations.findFirst({
+            where: itsEdits,
+            columns: { clock: true },
+            orderBy: (ops, { desc }) => [desc(ops.clock)],
+          });
+          return Math.max(snapshotClock, last?.clock ?? 0);
+        };
+
         return callback({
-          getSerializedDoc: async ({ docId }) => {
-            const doc = await tx.query.documents.findFirst({
-              where: eq(schema.documents.docId, docId),
-            });
-            return doc
-              ? {
-                  serializedDoc: JSON.parse(doc.doc) as JsonDoc,
-                  clock: doc.clock,
-                }
-              : undefined;
+          getSerializedDoc: async () => {
+            const row = await tx.query.documents.findFirst({ where: thisDoc });
+            if (row?.deleted) return { deleted: true };
+            if (!row || row.doc === null) return undefined;
+            return {
+              serializedDoc: JSON.parse(row.doc) as JsonDoc,
+              clock: row.clock,
+            };
           },
 
-          getOperations: async ({ docId, clock }) => {
+          getOperations: async ({ clock }) => {
             const rows = await tx
-              .select({ operations: schema.operations.operations })
-              .from(schema.operations)
-              .where(
-                and(
-                  eq(schema.operations.docId, docId),
-                  gt(schema.operations.clock, clock),
-                ),
-              )
-              .orderBy(schema.operations.clock);
+              .select({ operations: edits.operations })
+              .from(edits)
+              .where(and(itsEdits, gt(edits.clock, clock)))
+              .orderBy(edits.clock);
             return rows.map((r) => JSON.parse(r.operations) as Operations[]);
           },
 
-          saveOperations: async ({ docId, operations }) => {
-            const doc = await tx.query.documents.findFirst({
-              where: eq(schema.documents.docId, docId),
-            });
-            if (operations.length === 0) {
-              const latest = await tx.query.operations.findFirst({
-                where: eq(schema.operations.docId, docId),
-                orderBy: (ops, { desc }) => [desc(ops.clock)],
-              });
-              return Math.max(latest?.clock ?? 0, doc?.clock ?? 0);
-            }
-            const inserted = await tx
-              .insert(schema.operations)
-              .values({ docId, operations: JSON.stringify(operations) })
-              .returning({ clock: schema.operations.clock });
-            return inserted[0]!.clock;
+          saveOperations: async ({ operations }) => {
+            const row = await metadata();
+            if (!row) throw new Error("Document unavailable");
+            const current = await latestClock(row.clock);
+            if (!operations.length) return current;
+            const clock = current + 1;
+            await tx
+              .insert(edits)
+              .values({ docId, clock, operations: JSON.stringify(operations) });
+            return clock;
           },
 
-          deleteOperations: async ({ docId, count }) => {
+          deleteOperations: async ({ count }) => {
             const oldest = tx
-              .select({ clock: schema.operations.clock })
-              .from(schema.operations)
-              .where(eq(schema.operations.docId, docId))
-              .orderBy(schema.operations.clock)
+              .select({ clock: edits.clock })
+              .from(edits)
+              .where(itsEdits)
+              .orderBy(edits.clock)
               .limit(count);
             await tx
-              .delete(schema.operations)
-              .where(
-                and(
-                  eq(schema.operations.docId, docId),
-                  inArray(schema.operations.clock, oldest),
-                ),
-              );
+              .delete(edits)
+              .where(and(itsEdits, inArray(edits.clock, oldest)));
           },
 
-          saveSerializedDoc: async ({ docId, serializedDoc, clock }) => {
-            await tx
-              .insert(schema.documents)
-              .values({
-                docId,
-                doc: JSON.stringify(serializedDoc),
-                clock,
-                // placeholder — in your app, set from request/auth context
-                userId: "",
-              })
-              .onConflictDoUpdate({
-                target: schema.documents.docId,
-                set: { doc: JSON.stringify(serializedDoc), clock },
-              });
+          saveSerializedDoc: async ({ serializedDoc, clock }) => {
+            const saved = await tx
+              .update(documents)
+              .set({ doc: JSON.stringify(serializedDoc), clock })
+              .where(thisDoc)
+              .returning({ docId: documents.docId });
+            if (!saved.length) throw new Error("Document unavailable");
           },
         });
       },
@@ -259,18 +314,30 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
 };
 ```
 
-The CRUD methods are inlined directly into `callback({...})`. This way TypeScript flows the contextual type from `transaction`'s callback signature into each method, so parameters like `docId`, `clock`, and `operations` are inferred — no `ctx: ServerProviderContext<S, O>` annotation needed.
+#### Connect the provider
 
-The two `as JsonDoc` / `as Operations[]` casts on the read path exist because Drizzle returns the `text` column as `string`, you can type your columns with `.$type<JsonDoc>()` or validate as well.
-
-Then plug it directly into the server:
+Use your app's [authenticate](./server#authenticate) function and document binding. Let the owner sync even after deletion so a device that was offline can learn what happened.
 
 ```ts
+import { eq } from "drizzle-orm";
+import { DocSyncServer } from "@docukit/docsync-react/server";
+import { db } from "./db.ts";
+import { documents } from "./postgres-schema.ts";
 import { postgresProvider } from "./postgres-provider.ts";
 
 new DocSyncServer({
-  /* ... */
+  authenticate,
+  docBinding,
   provider: postgresProvider,
+  async authorize({ req, userId }) {
+    if (!req || typeof req !== "object" || !("docId" in req)) return false;
+    if (typeof req.docId !== "string") return false;
+    const row = await db.query.documents.findFirst({
+      where: eq(documents.docId, req.docId),
+      columns: { userId: true },
+    });
+    return row?.userId === userId;
+  },
 });
 ```
 
@@ -278,7 +345,7 @@ The public examples use a separate [SQLite provider](https://github.com/docukit/
 
 ### Isolation
 
-Each transaction works on one document, the `docId` it receives. `readwrite` transactions on the same document must run one at a time, from their start until they commit. When DocSync squashes, it rewrites the snapshot and the log from what it read, so a write that slips in between can be lost without an error.
+Sync and compaction work on one document at a time. Deletion locks all requested IDs together. `readwrite` transactions on the same document must run one at a time, from their start until they commit. When DocSync squashes, it rewrites the snapshot and the log from what it read, so a write that slips in between can be lost without an error.
 
 An isolation level is not enough on its own, because a write can take a lower clock and commit after a higher one was already read: a client that already received the higher clock never asks for the lower one. The Postgres provider above takes a per-document advisory lock at the start of each `readwrite` transaction and stays at the default `read committed`, so reads after the lock see what the previous writer committed. Writes to different documents do not wait for each other.
 
@@ -286,7 +353,7 @@ An isolation level is not enough on its own, because a write can take a lower cl
 
 <dl>
   <dt>`getSerializedDoc({ docId })`</dt>
-  <dd>Return the latest snapshot for the doc, or `undefined` if none has been saved yet. The `clock` is the snapshot's logical timestamp.</dd>
+  <dd>Return the latest snapshot and its `clock`, or `undefined` if there is no snapshot. A document can still have operations without a snapshot. Return `{ deleted: true }` for a permanently deleted ID.</dd>
 
   <dt>`getOperations({ docId, clock })`</dt>
   <dd>Return all operation batches for `docId` whose clock is strictly greater than the given `clock`, in clock order. Each entry in the returned array is one batch (one `saveOperations` call's worth).</dd>
@@ -295,11 +362,21 @@ An isolation level is not enough on its own, because a write can take a lower cl
   <dd>Append a new batch and return its assigned clock, which must be greater than both the snapshot clock and the latest operation clock. If `operations` is empty, return `max(snapshotClock, latestOperationClock)`, or `0` if the doc has neither. Squashing trims the log, so the snapshot clock must count or clients would be sent a clock that went backwards.</dd>
 
   <dt>`deleteOperations({ docId, count })`</dt>
-  <dd>Delete the oldest `count` operation batches for the doc. Used during squashing.</dd>
+  <dd>Remove the oldest `count` batches after compaction.</dd>
 
   <dt>`saveSerializedDoc({ docId, serializedDoc, clock })`</dt>
-  <dd>Replace the snapshot for the doc. Called during squashing.</dd>
+  <dd>Save a copy of the document at this clock. This leaves the operation log alone.</dd>
 </dl>
+
+### Permanent deletion
+
+DocSync checks for a deletion marker before saving a copy or edits. The check and the write run in the same transaction, so another writer can't delete the document in between. If you write directly to a provider, you need to check the marker yourself.
+
+Every server provider implements `deletionTransaction`. If your app never allows deletion, use `deletionTransaction: () => Promise.resolve(null)`. [`server.deleteDocs`](./server#deletedocs) returns all requested IDs in `denied`.
+
+1. Lock the requested IDs and check your app's rules once for the batch. If none qualify, return `null` without making changes. Otherwise pass the allowed IDs to the callback, including authorized retries. Keep the owner so you can check retries. An unknown ID alone is never proof of ownership.
+2. DocSync calls `deleteSerializedDocs()` and checks that storage confirmed a marker for every allowed ID, even for documents with only edits. Then it calls `deleteOperations()` to clear their logs. Both methods act on the same allowed IDs.
+3. Commit only if the callback succeeds and return its result. If your app also updated another document, save a new revision in this transaction and pass its ID in `changedDocIds`. DocSync asks its subscribers to sync after commit.
 
 ### In-memory provider
 
@@ -312,7 +389,7 @@ new DocSyncServer({
 });
 ```
 
-Stores everything in process memory — data is lost when the process exits. Use it in tests and local exploration, never in production.
+Use this provider for tests. It allows `server.deleteDocs` for any user and forgets everything when the process exits, including which IDs were deleted. In production, [check permissions inside your provider's transaction](#permanent-deletion).
 
 ## Client Provider
 
@@ -327,11 +404,19 @@ type ClientProvider<S, O> = {
 };
 
 type ClientProviderContext<S, O> = {
+  deletion: {
+    get(
+      docId: string,
+    ): Promise<{ docId: string; status: "deleted" } | undefined>;
+    save(record: { docId: string; status: "deleted" }): Promise<void>;
+  };
   getSerializedDoc(arg: {
     docId: string;
   }): Promise<{ serializedDoc: S; clock: number } | undefined>;
-  getOperations(arg: { docId: string }): Promise<O[][]>;
-  deleteOperations(arg: { docId: string; count: number }): Promise<void>;
+  getOperations(arg: {
+    docId: string;
+  }): Promise<{ id: number; operations: O[] }[]>;
+  deleteOperations(arg: { docId: string; ids: number[] }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<void>;
   saveSerializedDoc(arg: {
     docId: string;
@@ -344,7 +429,9 @@ type ClientProviderContext<S, O> = {
 };
 ```
 
-The shape mirrors `ServerProviderContext` with two differences: `getOperations` does not take a `clock` (the client always loads everything it has locally), and `saveOperations` returns `void` (the client doesn't assign clocks — those come from the server).
+When the server confirms a batch of edits, the client removes it by ID. This keeps edits from other tabs safe.
+
+Every client provider must include `ctx.deletion`. If you wrap a provider, pass it through. DocSync calls `get(docId)` before writing a copy or edits. Keep that check and the write in one transaction, even across tabs and workers. When DocSync calls `save(record)`, store the marker and remove the snapshot and all local edits together. Keep each account's data separate.
 
 In the client config, `provider` is a **factory** that receives an `Identity` and returns the provider instance:
 
@@ -370,7 +457,10 @@ new DocSyncClient({
 });
 ```
 
-Each user gets an isolated IndexedDB database named `docsync:v${version}:${userId}`.
+Upgrade the client and server to v5 together. Each DocSync version opens a fresh database, so older tabs can stay open. Documents come back from the server when they sync. **Unsent edits stay in the old database and won't appear in the new version.**
+
+After deletion, `docs` keeps only `{ docId, status: "deleted" }` so the device remembers it offline.
+
 The built-in provider stores plaintext local docs and operations. Its `listClocks`
 method reads an index without loading document contents. Omit `docIds` to list
 all stored documents, or provide IDs to filter the result. Missing documents are
@@ -392,6 +482,14 @@ export const myProvider = (
 ): ClientProvider<JsonDoc, Operations> => ({
   async transaction(mode, callback) {
     return callback({
+      deletion: {
+        get: async (docId) => {
+          /* ... */
+        },
+        save: async (record) => {
+          /* ... */
+        },
+      },
       getSerializedDoc: async ({ docId }) => {
         /* ... */
       },
@@ -404,7 +502,7 @@ export const myProvider = (
       saveOperations: async ({ docId, operations }) => {
         /* ... */
       },
-      deleteOperations: async ({ docId, count }) => {
+      deleteOperations: async ({ docId, ids }) => {
         /* ... */
       },
     });

@@ -8,6 +8,7 @@ export function handleCollaboration<
   O extends object = object,
 >({ client }: { client: DocSyncClient<D, S, O> }): void {
   client["_socket"].on("collaboration", ({ docId, hasCollaborators }) => {
+    if (client["_docsCache"].get(docId)?.deleted) return;
     if (hasCollaborators) {
       client["_collabDocIds"].add(docId);
       emitCurrentServerPresence(client, docId);

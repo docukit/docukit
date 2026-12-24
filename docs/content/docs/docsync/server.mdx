@@ -164,7 +164,7 @@ async authorize({ type, req, userId, context }) {
   type={{
     type: {
       description: "The operation type being authorized.",
-      type: '"sync" | "delete-doc" | "presence" | "unsubscribe-doc"',
+      type: '"sync" | "presence" | "unsubscribe-doc"',
       required: true,
     },
     payload: {
@@ -190,6 +190,23 @@ async authorize({ type, req, userId, context }) {
 Return `true` to allow the operation, `false` to deny.
 
 ---
+
+## deleteDocs
+
+Call this from your server with the authenticated user's ID. For one document, pass `docIds: [docId]`.
+
+```ts
+const { deleted, denied } = await server.deleteDocs({
+  userId,
+  docIds: ["a", "b", "c"],
+});
+// If the user owns a and c, the example provider returns
+// { deleted: ["a", "c"], denied: ["b"] }
+```
+
+Your app decides which documents the user can delete. Check rules that can change inside the [provider's deletion transaction](./providers#permanent-deletion). For example, if someone restored a document since you scheduled the deletion, leave it out.
+
+DocSync processes each ID once and returns both lists in request order. Denied documents stay untouched. If a write fails, the whole batch rolls back and the call throws. After commit, DocSync tells subscribers which documents were [permanently deleted](./client#permanent-deletion). You can retry the same IDs if you lose the reply.
 
 ## Events
 
@@ -309,10 +326,12 @@ server.onDocUnsubscribe((event) => {
 
 ### onSyncRequest
 
-Called after each sync request completes. Follows "wide events" philosophy: one event per operation with all context.
+Called once per sync request. If the document was deleted, the server returns `status: "success"` and `res: { docId, deleted: true }`. It skips any edits in the request.
 
 ```ts
 server.onSyncRequest((event) => {
+  if (event.res?.deleted)
+    return console.log("Already deleted", event.res.docId);
   console.log(
     `Sync ${event.status} for doc ${event.req.docId} in ${event.durationMs}ms`,
   );
@@ -346,18 +365,21 @@ server.onSyncRequest((event) => {
       type: "O[]",
     },
     "req.clock": { description: "Client's clock value.", type: "number" },
+    "res.deleted": {
+      description: "Present when the document was permanently deleted.",
+      type: "true",
+    },
     "res.operations": {
-      description:
-        "Operations returned to client (if any). Present on success.",
+      description: "Operations returned to the client for a live document.",
       type: "O[]",
     },
     "res.serializedDoc": {
       description:
-        "The server's document, sent when the client has no copy of it or is behind it. Otherwise null. Present on success.",
+        "The server's copy if the client needs it, otherwise null. Omitted after deletion.",
       type: "S | null",
     },
     "res.clock": {
-      description: "New clock value. Present on success.",
+      description: "New clock value. Omitted after deletion.",
       type: "number",
     },
     "error.type": {

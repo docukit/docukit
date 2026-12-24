@@ -1,6 +1,5 @@
 // TODO: review this line! Importing socket.io and socket.io-client
 // as dynamic imports produces environment pollution errors.
-import type { DeleteDocHandler } from "../server/handlers/deleteDoc.js";
 import type { PresenceHandler } from "../server/handlers/presence.js";
 import type { SyncHandler } from "../server/handlers/sync.js";
 import type { UnsubscribeDocHandler } from "../server/handlers/unsubscribe.js";
@@ -68,19 +67,24 @@ export type SyncRequest<S = unknown, O = unknown> = {
   clock: number;
 };
 
-/** Shared response for the sync event (server sends, client receives). */
+export type LiveSyncData<S, O> = {
+  docId: string;
+  deleted?: never;
+  operations: O[];
+  serializedDoc: S | null;
+  clock: number;
+  /**
+   * The server has no copy of a doc the client already synced. Nothing was
+   * saved: the client must repeat the request with its `serializedDoc`.
+   */
+  needsSerializedDoc?: true;
+};
+
+export type DeletedSyncData = { docId: string; deleted: true };
+
+/** A deleted ID is a successful lookup. No edits were accepted. */
 export type SyncResponse<S = unknown, O = unknown> = Result<
-  {
-    docId: string;
-    operations: O[];
-    serializedDoc: S | null;
-    clock: number;
-    /**
-     * The server has no copy of a doc the client already synced. Nothing was
-     * saved: the client must repeat the request with its `serializedDoc`.
-     */
-    needsSerializedDoc?: true;
-  },
+  LiveSyncData<S, O> | DeletedSyncData,
   {
     type: "AuthorizationError" | "DatabaseError" | "ValidationError";
     message: string;
@@ -94,19 +98,11 @@ export type PresenceResponse = Result<
   { type: "AuthorizationError"; message: string }
 >;
 
-/** Shared request/response for the delete-doc event. */
-export type DeleteDocRequest = { docId: string };
-export type DeleteDocResponse = { success: boolean };
-
 /** Shared request/response for the unsubscribe-doc event. */
 export type UnsubscribeDocRequest = { docId: string };
 export type UnsubscribeDocResponse = { success: boolean };
 
-export type DocSyncEventName =
-  | "sync"
-  | "presence"
-  | "delete-doc"
-  | "unsubscribe-doc";
+export type DocSyncEventName = "sync" | "presence" | "unsubscribe-doc";
 
 // ============================================================================
 // Presence (shared)
@@ -141,7 +137,6 @@ export type IdentityPayload = { userId: string };
 export type ClientToServerEvents<S, O> = {
   sync: SyncHandler<S, O>;
   presence: PresenceHandler;
-  "delete-doc": DeleteDocHandler;
   "unsubscribe-doc": UnsubscribeDocHandler;
 };
 
@@ -149,6 +144,7 @@ export type ServerToClientEvents = {
   // Server sends the verified identity for local persistence.
   identity: (payload: IdentityPayload) => void;
   // Server notifies clients that a document has been modified
+  "doc-deleted": (payload: { docId: string }) => void;
   dirty: (payload: { docId: string }) => void;
   // Server notifies clients whether another user is online in the same document
   collaboration: (payload: {

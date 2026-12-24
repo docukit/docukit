@@ -185,6 +185,10 @@ describe("DocSyncClient", () => {
     > = {
       transaction: (_mode, callback) =>
         callback({
+          deletion: {
+            get: () => Promise.resolve(undefined),
+            save: () => Promise.reject(new Error("Unexpected deletion")),
+          },
           getSerializedDoc: ({ docId }) =>
             Promise.resolve({ serializedDoc: { docId }, clock: 0 }),
           getOperations: () => Promise.resolve([]),
@@ -676,7 +680,7 @@ describe("DocSyncClient", () => {
         // BroadcastChannel name has the version and the user: "docsync/v{VERSION}:{userId}"
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         const channelName = constructorSpy.mock.calls[0]?.[0];
-        expect(channelName).toBe("docsync/v4:mock-user");
+        expect(channelName).toBe("docsync/v5:mock-user");
         expect(client).toBeInstanceOf(DocSyncClient);
       } finally {
         globalThis.BroadcastChannel = originalBroadcastChannel;
@@ -943,7 +947,7 @@ describe("DocSyncClient", () => {
       );
       await expect.poll(() => latestResult?.status).toBe("success");
       await expect.poll(() => changeListeners.size).toBe(1);
-      if (latestResult?.status !== "success") {
+      if (latestResult?.status !== "success" || !latestResult.data.doc) {
         throw new Error("Expected fake document to load successfully");
       }
       const doc = latestResult.data.doc;
@@ -2076,8 +2080,8 @@ describe("DocSyncClient", () => {
         await expect
           .poll(() => {
             const latest = callback.mock.calls.at(-1)?.[0];
-            return latest?.status === "success" && latest.data
-              ? latest.data.doc.toJSON()
+            return latest?.status === "success"
+              ? latest.data?.doc?.toJSON()
               : undefined;
           })
           .toStrictEqual(serverDoc.doc.toJSON());
@@ -2275,8 +2279,8 @@ describe("DocSyncClient", () => {
         await expect
           .poll(() => {
             const latest = callback.mock.calls.at(-1)?.[0];
-            return latest?.status === "success" && latest.data
-              ? latest.data.doc.toJSON()
+            return latest?.status === "success"
+              ? latest.data?.doc?.toJSON()
               : undefined;
           })
           .toStrictEqual(serverDoc.doc.toJSON());
@@ -2327,7 +2331,7 @@ describe("DocSyncClient", () => {
         )?.[0];
         if (
           optimisticResult?.status !== "success" ||
-          optimisticResult.data === undefined
+          !optimisticResult.data?.doc
         ) {
           throw new Error("Expected optimistic doc result");
         }

@@ -22,6 +22,9 @@ declare module "vitest" {
 declare global {
   var __TEST_SERVER_PORT__: number | undefined;
   /** Used by the `forgetServerDoc` browser command in vitest.config.ts. */
+  var __DOCSYNC_DELETE_SERVER_DOC__:
+    | ((docId: string) => Promise<void>)
+    | undefined;
   var __DOCSYNC_FORGET_SERVER_DOC__: ((docId: string) => void) | undefined;
 }
 
@@ -33,6 +36,13 @@ const createForgetfulProvider = () => {
   const base = inMemoryServerProvider();
   const replacements = new Map<string, typeof base>();
   const provider: typeof base = {
+    deletionTransaction: (request, callback) => {
+      const [id] = request.docIds;
+      if (!id || request.docIds.length !== 1)
+        throw new Error("Expected one test document");
+      const storage = replacements.get(id) ?? base;
+      return storage.deletionTransaction(request, callback);
+    },
     transaction: (options, callback) =>
       (replacements.get(options.docId) ?? base).transaction(options, callback),
   };
@@ -95,6 +105,14 @@ export async function setup(project: TestProject) {
     },
   });
 
+  globalThis.__DOCSYNC_DELETE_SERVER_DOC__ = async (docId) => {
+    const result = await server?.deleteDocs({
+      docIds: [docId],
+      userId: "test-job",
+    });
+    if (!result?.deleted.includes(docId))
+      throw new Error("Test deletion failed");
+  };
   // Give the server a short moment to finish binding before browser workers connect.
   await new Promise((resolve) => setTimeout(resolve, 10));
   console.log(`✅ Test server ready on port ${serverPort}\n`);
@@ -105,6 +123,7 @@ export async function setup(project: TestProject) {
 }
 
 export async function teardown() {
+  globalThis.__DOCSYNC_DELETE_SERVER_DOC__ = undefined;
   globalThis.__DOCSYNC_FORGET_SERVER_DOC__ = undefined;
   if (server) await server.close();
   console.log("✅ Test server stopped\n");

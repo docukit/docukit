@@ -1,13 +1,13 @@
 import { openDB, type DBSchema } from "idb";
 import type { SerializedDocPayload } from "../../shared/types.js";
 import { VERSION } from "../../shared/version.js";
-import type { ClientProvider, Identity } from "../types.js";
+import type { ClientProvider, Identity, DeletionRecord } from "../types.js";
 
 interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
   docs: {
-    key: string; // docId
-    value: SerializedDocPayload<S>;
-    indexes: { clock_idx: number };
+    key: string;
+    value: SerializedDocPayload<S> | DeletionRecord;
+    indexes: { clock_idx: number; deletion_idx: [string, string] };
   };
   operations: {
     key: number;
@@ -22,12 +22,13 @@ interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
 export function indexedDBProvider<S extends object, O extends object>(
   identity: Identity,
 ): ClientProvider<S, O> {
-  // Each user gets their own database for isolation and performance.
+  // A new database lets older tabs keep their connections open.
   const dbName = `docsync:v${VERSION}:${identity.userId}`;
   const dbPromise = openDB<DocNodeIDB<S, O>>(dbName, 1, {
     upgrade(db) {
       const docs = db.createObjectStore("docs", { keyPath: "docId" });
       docs.createIndex("clock_idx", "clock");
+      docs.createIndex("deletion_idx", ["docId", "status"]);
       const operationsStore = db.createObjectStore("operations", {
         autoIncrement: true,
       });
@@ -44,6 +45,19 @@ export function indexedDBProvider<S extends object, O extends object>(
 
       try {
         const result = await callback({
+          deletion: {
+            async get(docId) {
+              const index = tx.objectStore("docs").index("deletion_idx");
+              const key = await index.getKey([docId, "deleted"]);
+              if (key !== undefined) return { docId, status: "deleted" };
+            },
+            async save({ docId }) {
+              await tx.objectStore("docs").put({ docId, status: "deleted" });
+              const operations = tx.objectStore("operations");
+              const ids = await operations.index("docId_idx").getAllKeys(docId);
+              await Promise.all(ids.map((id) => operations.delete(id)));
+            },
+          },
           async listClocks(arg) {
             const wanted = arg?.docIds && new Set(arg.docIds);
             const clocks: Array<{ docId: string; clock: number }> = [];
@@ -60,8 +74,8 @@ export function indexedDBProvider<S extends object, O extends object>(
           },
 
           async getSerializedDoc({ docId }) {
-            const store = tx.objectStore("docs");
-            return await store.get(docId);
+            const row = await tx.objectStore("docs").get(docId);
+            if (row && "serializedDoc" in row) return row;
           },
 
           async saveSerializedDoc(payload) {
@@ -102,7 +116,12 @@ export function indexedDBProvider<S extends object, O extends object>(
         await tx.done;
         return result;
       } catch (error) {
-        // Transaction auto-aborts on error; swallow tx.done rejection
+        // A thrown callback does not abort IDB.
+        try {
+          tx.abort();
+        } catch {
+          /* Already finished or aborted by IDB. */
+        }
         tx.done.catch(() => void 0);
         throw error;
       }

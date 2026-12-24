@@ -122,13 +122,14 @@ only one underlying document subscription.
 ```ts
 const observer = client.getDocObserver({
   type: "notes",
-  id: "doc-123",
+  id: "01kfpgjsabrpdcw0qgh5evhy2n",
   createIfMissing: true,
 });
 
 const render = () => {
   const result = observer.getSnapshot();
-  if (result.status === "success") console.log(result.data.doc);
+  if (result.data?.deleted) return console.log("Document deleted");
+  if (result.data?.doc) console.log(result.data.doc);
 };
 
 const unsubscribe = observer.subscribe(render);
@@ -142,27 +143,43 @@ unsubscribe();
 the contract expected by external-store integrations such as React's
 `useSyncExternalStore`; `useDoc` uses this observer internally.
 
-`getSnapshot()` reports the state of the document itself, not of this observer.
-A document is shared by every consumer in the client, so an observer that has
-not subscribed yet already reports whatever another consumer has loaded for the
-same `id` — which is what lets a second component render a loaded document on
-its very first render instead of flashing `pending`. The same rule applies
-after `unsubscribe()`: the snapshot keeps reporting the document while another
-consumer holds it, and reports the last value it saw once nobody does. Only
-while at least one subscriber is active is the snapshot guaranteed to track a
-document that is still loaded, so read it outside a subscription for display
-only, and subscribe before using `data.doc`.
+Observers of the same ID share a document. A new observer can display a loaded
+document on its first render. If another observer found nothing, a caller with
+`createIfMissing: true` sees `pending` while waiting for its new document.
+After the last subscriber leaves, the observer keeps its last snapshot for
+display. Subscribe before using `data.doc`.
 
 ---
+
+## Permanent deletion
+
+When someone clicks Delete, your app can hide the document immediately, even offline. Another device may still have a copy. [`server.deleteDocs`](./server#deletedocs) marks the ID as deleted so that copy can't bring it back.
+
+If you offer Undo, sync the change that hides the document. When it's time to delete it permanently, have your provider check for a restore in the same transaction that deletes it. If you want immediate deletion, your app can send the request right away or save it offline and send it on reconnect.
+
+**Each device discards its copy and any unsent edits when it learns about the deletion.** Connected subscribers get a notification. Other devices find out the next time they sync that ID. Until then they may still show a local copy.
+
+Both `useDoc` and `getDocObserver` report a successful query with `data: { docId, deleted: true }`. There is no `doc` to edit. Once the device remembers the deletion, even `createIfMissing: true` returns that result offline.
+
+If the device learns about the deletion during sync, `client.on("sync")` gets the same `data`. The server skipped the submitted edits. Check `data?.deleted` before showing “Saved”.
+
+Listen to `client.on("deletion", listener)` for local cleanup results. If cleanup fails, DocSync closes the document and retries on reconnect or reopen. Until then, restarting offline may show the old copy.
 
 ## useDoc
 
 React hook that subscribes to a document with reactive state updates.
 
 ```tsx
-const result = useDoc({ type: "notes", id: "doc-123" });
+const { data, status } = useDoc({
+  type: "notes",
+  id: "01kfpgjsabrpdcw0qgh5evhy2n",
+});
 
-const result = useDoc({ type: "notes", id: "doc-123", createIfMissing: true });
+if (data?.deleted) return <p>Document deleted</p>;
+if (data?.doc) return <Editor doc={data.doc} />;
+if (status === "pending") return <p>Loading…</p>;
+if (status === "error") return <p>Couldn't load the document</p>;
+return <p>Document not found</p>;
 ```
 
 ### Props
@@ -181,7 +198,8 @@ const result = useDoc({ type: "notes", id: "doc-123", createIfMissing: true });
       required: true,
     },
     createIfMissing: {
-      description: "If true, creates the document if it doesn't exist.",
+      description:
+        "Creates a local document if the device has no copy and no record of deletion. Use this when you intend to create a document.",
       type: "boolean",
       default: "false",
     },
@@ -199,8 +217,8 @@ const result = useDoc({ type: "notes", id: "doc-123", createIfMissing: true });
     },
     data: {
       description:
-        "The document data: doc (the DocNode instance) and docId (document ID). Undefined when the document was not found, and still present when a later sync fails, so stale content stays renderable alongside an error.",
-      type: "{ doc: D; docId: string } | undefined",
+        "A document or a confirmed deletion. A successful lookup can also return undefined if nothing was found and creation was disabled.",
+      type: "{ docId: string; doc: D } | { docId: string; deleted: true } | undefined",
     },
     error: {
       description:
@@ -306,7 +324,9 @@ document, DocSync also sends presence through the server, even for the same
 account. Each editor has its own client ID, so each cursor stays separate.
 
 ```tsx
-const [presence, setPresence] = usePresence({ docId: "doc-123" });
+const [presence, setPresence] = usePresence({
+  docId: "01kfpgjsabrpdcw0qgh5evhy2n",
+});
 
 setPresence({ cursor: { x: 100, y: 200 }, color: "#ff0000" });
 ```
@@ -373,3 +393,5 @@ client.on("versionMismatch", () => {
 
 Do not reload on your own: until the new client is deployed, the page loads
 the same version again, and the server rejects it again.
+
+With the [IndexedDB provider](./providers#indexeddb-provider), each DocSync version starts with a fresh database. Warn users before reloading if they have unsent edits. Those edits stay in the old database.

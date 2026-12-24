@@ -40,30 +40,35 @@ export function handleSync<
       const { docId, operations, serializedDoc, clock } = req;
       const startTime = Date.now();
 
-      // TODO: we should validate req with Valibot here
-
-      const authorized = server["_authorize"]
-        ? await server["_authorize"]({ type: "sync", req, userId, context })
-        : true;
-      if (!authorized) {
-        const errorEvent = {
-          type: "AuthorizationError" as const,
-          message: "Access denied",
-        };
-
+      const fail = (
+        error: NonNullable<SyncResponse["error"]>,
+        cause?: unknown,
+      ) => {
         server["_emit"](server["_syncRequestEventListeners"], {
           userId,
           deviceId,
           clientId,
           status: "error",
           req,
-          error: { ...errorEvent, stack: null },
+          error: {
+            ...error,
+            stack: cause instanceof Error ? (cause.stack ?? null) : null,
+          },
           durationMs: Date.now() - startTime,
         });
+        cb({ error });
+      };
+      if (typeof docId !== "string" || !docId)
+        return fail({
+          type: "ValidationError",
+          message: "Invalid document ID",
+        });
 
-        cb({ error: errorEvent });
-        return;
-      }
+      const authorized = server["_authorize"]
+        ? await server["_authorize"]({ type: "sync", req, userId, context })
+        : true;
+      if (!authorized)
+        return fail({ type: "AuthorizationError", message: "Access denied" });
 
       const io = server["_io"];
       const provider = server["_provider"];
@@ -71,34 +76,17 @@ export function handleSync<
       const socketToDocsMap = server["_socketToDocsMap"];
       const presenceByDoc = server["_presenceByDoc"];
 
-      const room = io.sockets.adapter.rooms.get(`doc:${docId}`);
-      if (!room?.has(socket.id)) {
-        await socket.join(`doc:${docId}`);
-
-        let subscribedDocs = socketToDocsMap.get(socket.id);
-        if (!subscribedDocs) {
-          subscribedDocs = new Set();
-          socketToDocsMap.set(socket.id, subscribedDocs);
-        }
-        subscribedDocs.add(docId);
-
-        server["_emit"](server["_docSubscribeEventListeners"], {
-          userId,
-          deviceId,
-          clientId,
-          docId,
-        });
-
-        const presence = presenceOnJoin(io, socket, presenceByDoc.get(docId));
-        if (presence) socket.emit("presence", { docId, presence });
-        broadcastCollaborationState(server, docId);
-      }
+      // Join before the read so a concurrent deletion reaches this socket.
+      // Admit presence only after sync has verified the document is live.
+      const room = `doc:${docId}`;
+      if (!socket.rooms.has(room)) await socket.join(room);
 
       try {
         const result = await provider.transaction(
           { mode: "readwrite", docId },
           async (ctx) => {
             const serverDoc = await ctx.getSerializedDoc({ docId });
+            if (serverDoc?.deleted) return null;
 
             // The client already synced this doc (clock > 0), but the server
             // has nothing for it, for example because it expired. Ask for the
@@ -152,6 +140,53 @@ export function handleSync<
             };
           },
         );
+
+        if (result === null) {
+          await socket.leave(room);
+          presenceByDoc.delete(docId);
+          const docs = socketToDocsMap.get(socket.id);
+          if (docs?.delete(docId)) {
+            if (!docs.size) socketToDocsMap.delete(socket.id);
+            server["_emit"](server["_docUnsubscribeEventListeners"], {
+              userId,
+              deviceId,
+              clientId,
+              docId,
+              reason: "doc-deleted",
+            });
+          }
+          const data = { docId, deleted: true } as const;
+          cb({ data });
+          server["_emit"](server["_syncRequestEventListeners"], {
+            userId,
+            deviceId,
+            clientId,
+            status: "success",
+            req,
+            res: data,
+            durationMs: Date.now() - startTime,
+          });
+          return;
+        }
+        let subscribedDocs = socketToDocsMap.get(socket.id);
+        if (socket.rooms.has(room) && !subscribedDocs?.has(docId)) {
+          if (!subscribedDocs) {
+            subscribedDocs = new Set();
+            socketToDocsMap.set(socket.id, subscribedDocs);
+          }
+          subscribedDocs.add(docId);
+
+          server["_emit"](server["_docSubscribeEventListeners"], {
+            userId,
+            deviceId,
+            clientId,
+            docId,
+          });
+
+          const presence = presenceOnJoin(io, socket, presenceByDoc.get(docId));
+          if (presence) socket.emit("presence", { docId, presence });
+          broadcastCollaborationState(server, docId);
+        }
 
         cb({
           data: {
@@ -210,7 +245,7 @@ export function handleSync<
             async (ctx) => {
               const current = await ctx.getSerializedDoc({ docId });
               // Without a snapshot the log is the only copy of these edits.
-              if (current === undefined) return;
+              if (!current || current.deleted) return;
               const batches = await ctx.getOperations({
                 docId,
                 clock: current.clock,
@@ -233,28 +268,13 @@ export function handleSync<
           );
         }
       } catch (error) {
-        const errorMessage =
-          error instanceof Error ? error.message : String(error);
-
-        const errorEvent = {
-          type: "DatabaseError" as const,
-          message: errorMessage,
-        };
-
-        server["_emit"](server["_syncRequestEventListeners"], {
-          userId,
-          deviceId,
-          clientId,
-          status: "error",
-          req,
-          error: {
-            ...errorEvent,
-            stack: error instanceof Error ? (error.stack ?? null) : null,
+        fail(
+          {
+            type: "DatabaseError",
+            message: error instanceof Error ? error.message : String(error),
           },
-          durationMs: Date.now() - startTime,
-        });
-
-        cb({ error: errorEvent });
+          error,
+        );
       }
     },
   );

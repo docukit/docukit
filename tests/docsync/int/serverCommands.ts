@@ -4,6 +4,7 @@ import { commands } from "vitest/browser";
 declare module "vitest/browser" {
   interface BrowserCommands {
     /** Defined in vitest.config.ts. */
+    deleteServerDoc: (docId: string) => Promise<void>;
     forgetServerDoc: (docId: string) => Promise<void>;
   }
 }
