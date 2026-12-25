@@ -1975,15 +1975,11 @@ function writeMask(
   for (let k = from; k < to; k++, bit <<= 1) {
     const key = keys[k]!;
     if (!(key in state)) continue;
-    const json = ops.stateValueToJson(
-      type.name,
-      key,
-      definitions[k],
-      state[key],
-    );
+    const value = state[key];
+    const json = ops.stateValueToJson(type.name, key, definitions[k], value);
     const fallback = defaults[k];
     // Most values are primitives: compared without a call.
-    if (json === fallback && !letters?.keeps?.(state[key])) continue;
+    if (json === fallback && !letters?.keeps?.(value)) continue;
     if (typeof json === "object" && isDefault(json, fallback)) continue;
     if (ints && typeof json === "number" && (json | 0) === json) {
       values.push(0);
