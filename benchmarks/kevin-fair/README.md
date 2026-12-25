@@ -82,7 +82,7 @@ cd benchmarks/kevin-fair
 ```
 
 Three tiers (rule 17), one command each. Give each two git refs or two DocuKit checkouts; rows are picked from the
-changed files (`rowsFor` in `quick.ts`: a file it does not list moves every tree row; `text.ts` moves the text rows),
+changed files (`rowsFor` in `quick.ts`: a file it does not list moves every tree row; `text/` and the `text.ts` and `letters.ts` of each mode move the text rows),
 or given with `--rows`.
 
 | Tier       | Command                                                                   | Time                       | What it may say                                                                |

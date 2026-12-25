@@ -127,7 +127,8 @@ const TEXT_ROWS = [
  * run only where the adapter finds the tree's text (otherwise the child reports "not supported" and they are skipped).
  */
 const ROW_MAP: [RegExp, string[]][] = [
-  [/\/text\.ts$/, TEXT_ROWS],
+  // The text API (text/) and the letters of each mode (modes/<mode>/text.ts, letters.ts).
+  [/\/(text\/[^/]+|modes\/[^/]+\/(text|letters))\.ts$/, TEXT_ROWS],
   [/\/exports\/compat\.ts$/, []],
   [/\/types\.ts$/, []],
 ];
