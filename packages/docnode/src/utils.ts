@@ -238,12 +238,15 @@ const texts = new WeakMap<object, string>();
  * of the value itself is told a key that is not known here: it is not equal.
  */
 export const equalInOrder = (a: Json | undefined, b: Json | undefined) =>
-  walk(a, b) ??
-  (typeof b === "object" &&
-    !!b &&
-    !hasToJson(a!) &&
-    JSON.stringify(a) ===
-      (texts.get(b) ?? texts.set(b, JSON.stringify(b)).get(b)));
+  walk(a, b) ?? sameText(a!, b!);
+
+/** The rest of it. Apart, as it is rare: V8 is slower with it there. */
+const sameText = (a: Json, b: Json) =>
+  typeof b === "object" &&
+  !!b &&
+  !hasToJson(a!) &&
+  JSON.stringify(a) ===
+    (texts.get(b) ?? texts.set(b, JSON.stringify(b)).get(b));
 
 /** Whether they are equal, or `undefined` if only the JSON text says it. */
 function walk(a: Json | undefined, b: Json | undefined): boolean | undefined {
