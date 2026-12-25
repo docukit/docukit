@@ -367,17 +367,12 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     //     );
     // );
 
-    const notLater = () =>
-      new Error(
-        `Node '${laterSibling.id}' is not a later sibling of '${this.id}'`,
-      );
-
     const find: Find = (predicate: (node: DocNode) => unknown) => {
       let current: DocNode = this;
       while (true) {
         if (predicate(current)) return current;
         if (current === laterSibling) break;
-        if (!current.next) throw notLater();
+        if (!current.next) throw notLater(this, laterSibling);
         current = current.next;
       }
       return undefined;
@@ -530,7 +525,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
         while (true) {
           callback(current);
           if (current === laterSibling) break;
-          if (!current.next) throw notLater();
+          if (!current.next) throw notLater(this, laterSibling);
           current = current.next;
         }
       },
@@ -693,6 +688,9 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     return jsonState;
   }
 }
+
+const notLater = (first: DocNode, last: DocNode) =>
+  new Error(`Node '${last.id}' is not a later sibling of '${first.id}'`);
 
 /** Whether `fromJSON` makes the next document (see its constructor). */
 let isLoading = false;
