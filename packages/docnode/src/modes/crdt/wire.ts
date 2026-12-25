@@ -478,6 +478,7 @@ function readRow(
       const lives: [string, number][] = [];
       for (let i = 1; i < row.length; i += 2)
         lives.push([own(idIn(row[i])), count(row[i + 1], 1)]);
+      if (!lives[0]) throw bad();
       return [3, lives];
     }
   }
