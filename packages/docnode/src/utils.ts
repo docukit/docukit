@@ -224,3 +224,28 @@ export function equalJson(a: Json | undefined, b: Json | undefined): boolean {
   for (const _ in b) count--;
   return count === 0;
 }
+
+/**
+ * `equalJson`, also in the order of the keys. One walk, without the JSON text:
+ * a save of `crdt()` compares each object with its default.
+ */
+export function equalInOrder(
+  a: Json | undefined,
+  b: Json | undefined,
+): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || !a) return false;
+  if (typeof b !== "object" || !b) return false;
+  if (isList(a)) {
+    if (!isList(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++)
+      if (!equalInOrder(a[i], b[i])) return false;
+    return true;
+  }
+  if (isList(b)) return false;
+  const keys = Object.keys(b);
+  let at = 0;
+  for (const key in a)
+    if (key !== keys[at++] || !equalInOrder(a[key], b[key])) return false;
+  return at === keys.length;
+}

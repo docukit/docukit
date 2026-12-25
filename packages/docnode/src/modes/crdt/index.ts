@@ -45,7 +45,7 @@ import { Mode, type Position } from "../mode.js";
 import { NodeIds, clockAt } from "../../idGenerator.js";
 import {
   checkWritable,
-  equalJson,
+  equalInOrder,
   isListed,
   nextIn,
   withTransaction,
@@ -905,8 +905,7 @@ const engine = {
   set: setOwnValue,
   // Also in the order of its keys. A replica that does not get a value, or loads
   // it, has the default as its definition gives it.
-  isDefault: (json: Json, fallback: Json | undefined) =>
-    equalJson(json, fallback) && sameJson(json, fallback),
+  isDefault: equalInOrder,
   mergeUndo,
   text: () => crdtTexts,
   init: (doc: Doc) => {

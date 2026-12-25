@@ -2943,6 +2943,39 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
     expect(JSON.stringify(doc.toJSON())).not.toContain('"x"');
   });
 
+  test.each([
+    ["the same", { a: [{ x: 0, y: 0 }], b: null }, false],
+    ["with a key less", { a: [{ x: 0, y: 0 }] }, true],
+    ["with a key more", { a: [{ x: 0, y: 0 }], b: null, c: 0 }, true],
+    ["in another order", { b: null, a: [{ x: 0, y: 0 }] }, true],
+    ["in another order inside", { a: [{ y: 0, x: 0 }], b: null }, true],
+    ["with a longer list", { a: [{ x: 0, y: 0 }, 1], b: null }, true],
+    ["with an object, not a list", { a: { 0: 1 }, b: null }, true],
+    ["with a list, not null", { a: [{ x: 0, y: 0 }], b: [] }, true],
+    ["a list, not an object", [], true],
+  ])("a value %s is saved only if it is not the default", (_, value, saved) => {
+    const Page = defineNode({
+      type: "page",
+      state: {
+        at: defineState({
+          fromJSON: (json) => json ?? { a: [{ x: 0, y: 0 }], b: null },
+        }),
+      },
+    });
+    const doc = new Doc({
+      ...config,
+      extensions: [{ nodes: [Page] }],
+      mode: crdt(),
+    });
+    const page = doc.createNode(Page);
+    page.state.at.set(value);
+    doc.root.append(page);
+    doc.forceCommit();
+    expect(JSON.stringify(doc.toJSON()).includes(JSON.stringify(value))).toBe(
+      saved,
+    );
+  });
+
   test("a long default that no node changed takes no time in a save", () => {
     const words = Array.from({ length: 20_000 }, (_, i) => `word${i}`);
     const Page = defineNode({
