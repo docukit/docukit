@@ -1295,25 +1295,17 @@ export class Doc {
    */
   private _writeJson(): JsonDoc {
     const root = this.root;
-    const values: Json[] = [];
     const storedNames = this._storedNames();
     const rootType = this._storedType(root.type, storedNames);
-    const rootMasks: number[] = [];
     const ids = new IdsWriter(this._nodeIds);
     const letters = this._textEngine?.lettersWriter((session) =>
       ids.index(session),
     );
-    writeValues(root, rootType, values, rootMasks, letters);
-    const rootState: Record<string, Json> = {};
-    let at = 0;
-    // Not `forEach`: a closure that reads `values` slows the loop below.
-    for (let k = 0; k < rootType.keys.length; k++)
-      if ((rootMasks[Math.floor(k / MASK_BITS)]! >> (k % MASK_BITS)) & 1)
-        rootState[rootType.keys[k]!] = values[at++]!;
+    const rootState = writeRootState(root, rootType, letters);
     // The letters of a text of the root are in a column of the long form.
     if (!root.first && !letters?.runs.length && !this._crdt?.stores())
       return [root.type, rootState];
-    values.length = 0;
+    const values: Json[] = [];
     const ints: Ints = { list: [], bits: 0 };
     const types: StoredType[] = [];
     const typeIndexes = new Map<string, number>();
@@ -1360,24 +1352,18 @@ export class Doc {
     }
     ids.flush();
     const end = this._crdt?.write(letters, ids);
-    const json: JsonDoc = [
+    const json = writeLongForm(
       root.type,
       rootState,
-      types.map((type) => [type.name, ...type.keys]),
-      writeColumn(typeColumn),
-      writeColumn(children),
-      writeColumn(states),
-      ints.list.length > 0 ? joinPlaces(values) : values,
-      writeSessions(ids.sessions),
-      writeIdColumns(ids.runs),
-    ];
-    const custom = ids.custom;
-    const letterRuns = letters?.runs ?? [];
-    // Empty integer and custom id columns before `letters`, if it is there.
-    if (ints.list.length > 0) json.push(writeInts(ints.list, ints.bits));
-    else if (custom.length > 0 || letterRuns.length > 0) json.push("");
-    if (custom.length > 0 || letterRuns.length > 0) json.push(custom);
-    if (letterRuns.length > 0) json.push(writeIdColumns(letterRuns));
+      types,
+      typeColumn,
+      children,
+      states,
+      values,
+      ints,
+      ids,
+      letters,
+    );
     end?.(json);
     return json;
   }
@@ -1931,6 +1917,67 @@ function storedValue(
   )
     return letters.read(node, key, value);
   return freezeInDev(value);
+}
+
+/**
+ * The long form of a stored document, from the columns `Doc._writeJson`
+ * filled. Apart from the walk over the nodes, so that V8 can inline what each
+ * node calls (`writeValues`, `writeMask`, `stateValueToJson`) into the walk:
+ * with these calls in it too, `_writeJson` ran out of V8's inlining budget and
+ * saved 9 % slower in `ordered()`.
+ */
+function writeLongForm(
+  rootType: string,
+  rootState: Record<string, Json>,
+  types: StoredType[],
+  typeColumn: number[],
+  children: number[],
+  states: number[],
+  values: Json[],
+  ints: Ints,
+  ids: IdsWriter,
+  letters: LettersWriter | undefined,
+) {
+  const json: JsonDoc = [
+    rootType,
+    rootState,
+    types.map((type) => [type.name, ...type.keys]),
+    writeColumn(typeColumn),
+    writeColumn(children),
+    writeColumn(states),
+    ints.list.length > 0 ? joinPlaces(values) : values,
+    writeSessions(ids.sessions),
+    writeIdColumns(ids.runs),
+  ];
+  const custom = ids.custom;
+  const letterRuns = letters?.runs ?? [];
+  // Empty integer and custom id columns before `letters`, if it is there.
+  if (ints.list.length > 0) json.push(writeInts(ints.list, ints.bits));
+  else if (custom.length > 0 || letterRuns.length > 0) json.push("");
+  if (custom.length > 0 || letterRuns.length > 0) json.push(custom);
+  if (letterRuns.length > 0) json.push(writeIdColumns(letterRuns));
+  return json;
+}
+
+/**
+ * The state of the root, as a stored document writes it. Apart from
+ * `Doc._writeJson` for the same reason as `writeLongForm`.
+ */
+function writeRootState(
+  root: DocNode,
+  type: StoredType,
+  letters: LettersWriter | undefined,
+) {
+  const values: Json[] = [];
+  const masks: number[] = [];
+  writeValues(root, type, values, masks, letters);
+  const state: Record<string, Json> = {};
+  let at = 0;
+  // Not `forEach`: a closure that reads `values` is slower.
+  for (let k = 0; k < type.keys.length; k++)
+    if ((masks[Math.floor(k / MASK_BITS)]! >> (k % MASK_BITS)) & 1)
+      state[type.keys[k]!] = values[at++]!;
+  return state;
 }
 
 /**
