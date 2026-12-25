@@ -2908,6 +2908,38 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
       return ["total"];
     }
   }
+  /** Written by the key that it is in. */
+  class Amount {
+    toJSON(key: string) {
+      return key === "amount" ? 7 : {};
+    }
+  }
+  class Amounts extends Array<number> {
+    toJSON(key: string) {
+      return key === "0" ? [7] : [];
+    }
+  }
+  class Turned {
+    x = 0;
+    y = 0;
+    toJSON(key: string) {
+      return key ? { y: 0, x: 0 } : { x: 0, y: 0 };
+    }
+  }
+  /** It has a `toJSON` only when it is read. */
+  const proxy = new Proxy(
+    {},
+    {
+      get: (target, key): unknown =>
+        key === "toJSON" ? () => 7 : Reflect.get(target, key),
+    },
+  );
+  const boxed = Object.defineProperty(new Number(7), "constructor", {
+    value: Object,
+  });
+  class Link {
+    constructor(readonly next: unknown) {}
+  }
   /** Its key is not its own, so it is not written. */
   class Origin {}
   Object.assign(Origin.prototype, { x: 0, constructor: Object });
@@ -3004,6 +3036,12 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
     ["an object with toJSON", { x: 0 }, new Money(0)],
     ["a list with toJSON", { all: [] }, { all: new Total() }],
     ["what inherits its keys", { at: { x: 0 } }, { at: new Origin() }],
+    ["a toJSON by its key", { amount: {} }, { amount: new Amount() }],
+    ["a toJSON by its place", { all: [[]] }, { all: [new Amounts()] }],
+    ["a toJSON in order", { at: { x: 0, y: 0 } }, { at: new Turned() }],
+    ["a toJSON of a proxy", { amount: {} }, { amount: proxy }],
+    ["a toJSON of a proxy, as a whole", {}, proxy],
+    ["a boxed number", { amount: {} }, { amount: boxed }],
   ])("%s, with the keys of the default, is saved and sent", (_, no, value) => {
     const Page = defineNode({
       type: "page",
@@ -3021,6 +3059,39 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
     for (const each of [doc, loaded, reloaded])
       expect(pinOf(each)).toBe(JSON.stringify({ at: value }));
   });
+
+  test.each([
+    ["toJSON", (next: unknown) => ({ toJSON: 0, next })],
+    ["constructor", (next: unknown) => ({ constructor: next })],
+    ["valueOf", (next: unknown) => ({ valueOf: next })],
+    ["a class", (next: unknown) => new Link(next)],
+  ])(
+    "a deep value with %s is written as text once, or not at all",
+    (_, link) => {
+      const deep = () => {
+        let value: unknown = null;
+        for (let i = 0; i < 1_000; i++) value = link(value);
+        return { value };
+      };
+      const no = deep();
+      const Page = defineNode({
+        type: "page",
+        state: { at: defineState({ fromJSON: (json): unknown => json ?? no }) },
+      });
+      const extensions = [{ nodes: [Page] }];
+      const doc = new Doc({ ...config, extensions, mode: crdt() });
+      const page = doc.createNode(Page);
+      page.state.at.set(deep());
+      doc.root.append(page);
+      doc.forceCommit();
+      const stringify = vi.spyOn(JSON, "stringify");
+      const saved = doc.toJSON();
+      const { length } = stringify.mock.calls;
+      stringify.mockRestore();
+      expect(length).toBeLessThanOrEqual(2);
+      expect(JSON.stringify(saved)).not.toContain('"value"');
+    },
+  );
 
   test("a save does not walk a default with many keys for each value", () => {
     const count = 8_000;

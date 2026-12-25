@@ -227,36 +227,48 @@ export function equalJson(a: Json | undefined, b: Json | undefined): boolean {
   return count === 0;
 }
 
-/** Whether two JSON values are written the same, also the order of their keys. */
-export const sameJson = (a: Json | undefined, b: Json | undefined) =>
-  a === b || (typeof a === "object" && JSON.stringify(a) === JSON.stringify(b));
+/** The JSON text of each default that `equalInOrder` compared by it. */
+const texts = new WeakMap<object, string>();
 
 /**
  * Whether `a` is written as the default `b`, which is plain JSON: `equalJson`,
  * also in the order of the keys. A save of `crdt()` compares each object, so
- * the JSON text is only for what is not plain.
+ * the JSON text is only for a value that `walk` cannot decide. It is the one of
+ * the whole value, as `JSON.stringify` tells each `toJSON` its key. A `toJSON`
+ * of the value itself is told a key that is not known here: it is not equal.
  */
-export function equalInOrder(
-  a: Json | undefined,
-  b: Json | undefined,
-): boolean {
+export const equalInOrder = (a: Json | undefined, b: Json | undefined) =>
+  walk(a, b) ??
+  (typeof b === "object" &&
+    !!b &&
+    !hasToJson(a!) &&
+    JSON.stringify(a) ===
+      (texts.get(b) ?? texts.set(b, JSON.stringify(b)).get(b)));
+
+/** Whether they are equal, or `undefined` if only the JSON text says it. */
+function walk(a: Json | undefined, b: Json | undefined): boolean | undefined {
   if (a === b) return true;
   if (typeof a !== "object" || !a) return false;
   if (typeof b !== "object" || !b) return false;
   if (isList(a)) {
     if (!isList(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++)
-      if (!equalInOrder(a[i], b[i])) return false;
-    return !("toJSON" in a) || sameJson(a, b);
+    for (let i = 0; i < a.length; i++) {
+      const isEqual = walk(a[i], b[i]);
+      if (!isEqual) return isEqual;
+    }
+    return !hasToJson(a) || undefined;
   }
   if (isList(b)) return false;
-  for (const key in a) if (!equalInOrder(a[key], b[key])) return false;
+  for (const key in a) {
+    const isEqual = walk(a[key], b[key]);
+    if (!isEqual) return isEqual;
+  }
   return sameKeys(a, b);
 }
 
 /**
- * The rest of `equalInOrder`, for an object without a value that differs. Apart,
- * as most values differ: V8 is slower with it there, and `b` can have many keys.
+ * The rest of `walk`, for an object without a value that differs. Apart, as most
+ * values differ: V8 is slower with it there, and `b` can have many keys.
  */
 function sameKeys(a: JsonObject, b: JsonObject) {
   // Only its own ones: what it inherits is not written.
@@ -264,9 +276,13 @@ function sameKeys(a: JsonObject, b: JsonObject) {
   let count = 0;
   for (const key in b) if (key !== keys[count++]) return false;
   if (count !== keys.length) return false;
-  // What is not plain says nothing by its keys: a Date has none, as `{}`. By
-  // `constructor`, as `Object.getPrototypeOf` is slower than all the rest.
-  return (
-    (a.constructor === b.constructor && !("toJSON" in a)) || sameJson(a, b)
-  );
+  // A `Number` is not written by its keys, and has its own `valueOf`:
+  // `Object.getPrototypeOf` is slower than all the rest.
+  return (a.valueOf === b.valueOf && !hasToJson(a)) || undefined;
 }
+
+/** Read, not `in`: a proxy can have it and not say so. */
+const hasToJson = (a: {
+  readonly valueOf: unknown;
+  readonly toJSON?: unknown;
+}) => typeof a.toJSON === "function";
