@@ -12,6 +12,7 @@ import {
   paragraph,
   textDoc,
 } from "./utils.js";
+import { listening } from "../utils.js";
 
 /** "👍" is one letter of two UTF-16 code units. */
 const THUMB = "👍";
@@ -181,13 +182,15 @@ describe("text()", () => {
   test("loading a document records its texts as the batch that made them", () => {
     const doc = textDoc();
     const [made] = batchesOf(doc, () => paragraph(doc, "Hola"));
-    const loaded = Doc.fromJSON(
-      { ...config, id: doc.root.id, undoManager: { maxUndoSteps: 10 } },
+    const batches: Operations[] = [];
+    Doc.fromJSON(
+      {
+        ...listening(config, ({ operations }) => batches.push(operations)),
+        id: doc.root.id,
+        undoManager: { maxUndoSteps: 10 },
+      },
       doc.toJSON(),
     );
-    const batches: Operations[] = [];
-    loaded.onChange(({ operations }) => batches.push(operations));
-    loaded.forceCommit();
     expect(batches).toStrictEqual([made]);
   });
 

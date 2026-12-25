@@ -37,6 +37,7 @@ import {
   textDocConfig as config,
   TextExtension,
   assertDoc,
+  listening,
 } from "./utils.js";
 import {
   batchesOf,
@@ -1244,28 +1245,21 @@ describe("loading a stored document is a transaction that inserts it", () => {
     return doc.toJSON();
   };
 
-  test("normalize and change see the loaded nodes on the first commit", () => {
+  test("normalize and change see the loaded nodes when fromJSON commits", () => {
     const normalized: string[][] = [];
     const Normalize: Extension = {
       register: (doc) =>
         doc.onNormalize(({ diff }) => normalized.push([...diff.inserted])),
     };
-    const doc = Doc.fromJSON(
-      {
-        ...config,
-        id: ROOT_ID,
-        strictMode: false,
-        extensions: [TextExtension, Normalize],
-      },
-      storedTree(),
-    );
-    // The document's creation, before the load.
-    expect(normalized).toStrictEqual([[]]);
     const events: ChangeEvent[] = [];
-    doc.onChange((event) => events.push(event));
-    doc.forceCommit();
+    const docConfig = listening(
+      { ...config, strictMode: false, extensions: [TextExtension, Normalize] },
+      (event) => events.push(event),
+    );
+    const doc = Doc.fromJSON(withId(docConfig), storedTree());
     const ids: string[] = [];
     doc.root.descendants().forEach((node) => ids.push(node.id));
+    // The document's creation, and then the load.
     expect(normalized).toStrictEqual([[], ids]);
     expect(events).toHaveLength(1);
     expect(humanReadableOperations(doc, events[0]!)).toStrictEqual({
@@ -1286,14 +1280,44 @@ describe("loading a stored document is a transaction that inserts it", () => {
 
   test("its operations build the same document from an empty one", () => {
     const json = storedTree();
-    const doc = Doc.fromJSON(withId(config), json);
     const events: ChangeEvent[] = [];
-    doc.onChange((event) => events.push(event));
-    doc.forceCommit();
+    Doc.fromJSON(
+      withId(listening(config, (event) => events.push(event))),
+      json,
+    );
     const replica = new Doc({ ...config, id: ROOT_ID });
     replica.applyOperations(events[0]!.operations);
     replica.forceCommit();
     expect(replica.toJSON()).toStrictEqual(json);
+  });
+
+  test("an edit right after fromJSON is a batch of its own, without the load", () => {
+    const doc = Doc.fromJSON(withId(config), storedTree());
+    const events: ChangeEvent[] = [];
+    doc.onChange((event) => events.push(event));
+    doc.root.append(...text(doc, "4"));
+    doc.forceCommit();
+    expect(
+      events.map((event) => humanReadableOperations(doc, event).operations),
+    ).toStrictEqual([
+      [
+        "INSERT: 3 --> 4 <-- undefined | PARENT: ROOT",
+        'UPDATE: {"4":{"value":"4"}}',
+      ],
+    ]);
+  });
+
+  test("a delete right after fromJSON reaches the other replicas", () => {
+    const json = storedTree();
+    const doc = Doc.fromJSON(withId(config), json);
+    const replica = Doc.fromJSON(withId(config), json);
+    const events: ChangeEvent[] = [];
+    doc.onChange((event) => events.push(event));
+    doc.root.deleteChildren();
+    doc.forceCommit();
+    for (const event of events) replica.applyOperations(event.operations);
+    replica.forceCommit();
+    assertDoc(replica, []);
   });
 });
 
@@ -1309,13 +1333,20 @@ describe("the load is recorded only if someone will use it", () => {
 
   /** `Doc.fromJSON`, counting how many times it records the load. */
   const load = (docConfig: DocConfig = config) => {
-    const doc = Doc.fromJSON(withId(docConfig), stored());
     let records = 0;
-    const record = doc["_recordLoad"].bind(doc);
-    doc["_recordLoad"] = () => {
-      records++;
-      record();
+    const Counter: Extension = {
+      register: (doc) => {
+        const record = doc["_recordLoad"].bind(doc);
+        doc["_recordLoad"] = () => {
+          records++;
+          record();
+        };
+      },
     };
+    const doc = Doc.fromJSON(
+      withId({ ...docConfig, extensions: [Counter, ...docConfig.extensions] }),
+      stored(),
+    );
     return { doc, records: () => records };
   };
 
@@ -1332,10 +1363,9 @@ describe("the load is recorded only if someone will use it", () => {
 
   test("nobody listening: nothing is recorded", () => {
     const { doc, records } = load();
+    expect(records()).toBe(0);
     expect(doc["_operations"]).toStrictEqual([[], new Map()]);
     expect(doc["_diff"].inserted.size).toBe(0);
-    doc.forceCommit();
-    expect(records()).toBe(0);
     // Nothing of the load leaks into the next transaction.
     const events: ChangeEvent[] = [];
     doc.onChange((event) => events.push(event));
@@ -1357,18 +1387,17 @@ describe("the load is recorded only if someone will use it", () => {
       strictMode: false,
       extensions: [TextExtension, Normalize],
     });
-    doc.forceCommit();
     expect(records()).toBe(1);
     const ids: string[] = [];
     doc.root.descendants().forEach((node) => ids.push(node.id));
     expect(normalized.at(-1)).toStrictEqual(ids);
   });
 
-  test("a change listener added after fromJSON, before the commit, sees them", () => {
-    const { doc, records } = load();
+  test("a change listener of an extension sees them", () => {
     const events: ChangeEvent[] = [];
-    doc.onChange((event) => events.push(event));
-    doc.forceCommit();
+    const { doc, records } = load(
+      listening(config, (event) => events.push(event)),
+    );
     expect(records()).toBe(1);
     expect(events.map((event) => inserts(doc, event))).toStrictEqual([
       loadedInserts,
@@ -1377,24 +1406,32 @@ describe("the load is recorded only if someone will use it", () => {
   });
 
   test("a change listener that reads nothing still records it", () => {
-    const { doc, records } = load();
-    doc.onChange(() => undefined);
-    doc.forceCommit();
+    const { records } = load(listening(config, () => undefined));
     expect(records()).toBe(1);
   });
 
-  test("an undo manager alone does not record it: the load skips undo", () => {
+  test("a change listener added after fromJSON does not see the load", () => {
+    const { doc, records } = load();
+    const events: ChangeEvent[] = [];
+    doc.onChange((event) => events.push(event));
+    doc.forceCommit();
+    expect(records()).toBe(0);
+    expect(events).toHaveLength(0);
+  });
+
+  test("an undo manager alone does not record it: the load skips undo", async () => {
     const { doc, records } = load({
       ...config,
       undoManager: { maxUndoSteps: 10 },
     });
     expect(doc["_undoListener"]).toBeDefined();
     expect(doc["_changeListeners"].size).toBe(0);
-    doc.forceCommit();
     expect(records()).toBe(0);
     expect(doc["_unrecordedLoad"]).toBe(false);
     expect(doc.undoManager.canUndo()).toBe(false);
-    // The next change is undoable, and its undo leaves the load.
+    // After the microtask of the load, a change is undoable, and its undo
+    // leaves the load.
+    await Promise.resolve();
     const loaded = idsOf(doc);
     doc.root.append(...text(doc, "3"));
     doc.forceCommit();
@@ -1403,37 +1440,30 @@ describe("the load is recorded only if someone will use it", () => {
     expect(records()).toBe(0);
   });
 
-  test("with an undo manager alone, a change in the load's transaction records it", () => {
-    const { doc, records } = load({
-      ...config,
-      undoManager: { maxUndoSteps: 10 },
-    });
-    doc.root.append(...text(doc, "3"));
-    doc.forceCommit();
-    expect(records()).toBe(1);
-    // That transaction skips undo, as the load.
-    expect(doc.undoManager.canUndo()).toBe(false);
-  });
-
   test("reading the load's event does not load the document again", () => {
     let registers = 0;
     const Counted: Extension = { register: () => void registers++ };
-    const { doc } = load({ ...config, extensions: [TextExtension, Counted] });
     const sizes: number[] = [];
-    doc.onChange((event) => sizes.push(event.diff.inserted.size));
     const events: ChangeEvent[] = [];
-    doc.onChange((event) => events.push(event));
-    doc.forceCommit();
+    const { doc } = load(
+      listening(
+        listening(
+          { ...config, extensions: [TextExtension, Counted] },
+          (event) => sizes.push(event.diff.inserted.size),
+        ),
+        (event) => events.push(event),
+      ),
+    );
     expect(inserts(doc, events[0]!)).toStrictEqual(loadedInserts);
     expect(sizes).toStrictEqual([3]);
     expect(registers).toBe(1);
   });
 
   test("an event read after the document changed shows the load as it was", () => {
-    const { doc, records } = load();
     const events: ChangeEvent[] = [];
-    doc.onChange((event) => events.push(event));
-    doc.forceCommit();
+    const { doc, records } = load(
+      listening(config, (event) => events.push(event)),
+    );
     doc.root.append(...text(doc, "3"));
     doc.forceCommit();
     expect(records()).toBe(1);
@@ -1453,7 +1483,6 @@ describe("the load is recorded only if someone will use it", () => {
         { register: (doc) => doc.onNormalize((event) => events.push(event)) },
       ],
     });
-    doc.forceCommit();
     doc.root.append(...text(doc, "3"));
     doc.forceCommit();
     // Empty at the document's first commit, then the load, then "3".
@@ -1462,22 +1491,10 @@ describe("the load is recorded only if someone will use it", () => {
     ]);
   });
 
-  test("a change in the load's transaction comes after the recorded load", () => {
-    const { doc, records } = load();
-    doc.root.append(...text(doc, "3"));
-    expect(records()).toBe(1);
-    const events: ChangeEvent[] = [];
-    doc.onChange((event) => events.push(event));
-    doc.forceCommit();
-    expect(records()).toBe(1);
-    expect(events.map((event) => inserts(doc, event))).toStrictEqual([
-      [...loadedInserts, "INSERT: 2 --> 3 <-- undefined | PARENT: ROOT"],
-    ]);
-  });
-
   test("a stored value equal to the default is not in the recorded patch", () => {
+    const events: ChangeEvent[] = [];
     const doc = Doc.fromJSON(
-      withId(config),
+      withId(listening(config, (event) => events.push(event))),
       packed([
         "root",
         {},
@@ -1490,43 +1507,27 @@ describe("the load is recorded only if someone will use it", () => {
         ["a.0", "a.1"],
       ]),
     );
-    const events: ChangeEvent[] = [];
-    doc.onChange((event) => events.push(event));
-    doc.forceCommit();
     expect(humanReadableOperations(doc, events[0]!).operations).toStrictEqual([
       "INSERT: undefined -->  - x <-- undefined | PARENT: ROOT",
       'UPDATE: {"x":{"value":"x"}}',
     ]);
   });
 
-  test("abort in the load's transaction rolls the load back, as before", () => {
-    const { doc } = load();
-    doc.abort();
-    doc.forceCommit();
-    assertDoc(doc, []);
-  });
-
-  test("a normalize listener that rejects the load does not empty the document", () => {
-    const { doc } = load({
-      ...config,
-      extensions: [
-        ...config.extensions,
-        {
-          register: (doc) =>
-            doc.onNormalize(() => {
-              if (doc.root.first) throw new Error("not valid");
-            }),
-        },
-      ],
-    });
-    const saved = doc.toJSON({ unsafe: true });
-    expect(() => doc.forceCommit()).toThrowError("not valid");
-    expect(doc.toJSON({ unsafe: true })).toStrictEqual(saved);
-    // It cannot be saved by mistake until it is valid.
-    expect(() => doc.toJSON()).toThrowError("active transaction");
-    doc.root.deleteChildren();
-    doc.forceCommit();
-    assertDoc(doc, []);
+  test("fromJSON throws the error of a normalize listener that rejects the load", () => {
+    expect(() =>
+      load({
+        ...config,
+        extensions: [
+          ...config.extensions,
+          {
+            register: (doc) =>
+              doc.onNormalize(() => {
+                if (doc.root.first) throw new Error("not valid");
+              }),
+          },
+        ],
+      }),
+    ).toThrowError("not valid");
   });
 });
 
