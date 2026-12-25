@@ -1028,7 +1028,9 @@ export function rollback(doc: Doc) {
       const seq = values[key];
       if (!(seq instanceof Seq)) continue;
       let text = "";
-      for (const run of seq.tree.runs()) if (isNew(doc, run)) text += run.text;
+      for (const run of seq.tree.runs()) {
+        if (isNew(doc, run)) text += run.text;
+      }
       typed.push([values, key, text]);
     }
   }
