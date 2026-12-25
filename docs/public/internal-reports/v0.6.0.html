@@ -148,7 +148,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <div class="wrap">
 <header>
-  <div class="eyebrow">DocNode · stack #264: #257 → #261 → #263 · Dec 22, 2026</div>
+  <div class="eyebrow">DocNode · stack #285: #284 → #257 → #261 → #263 → #282 · Dec 22, 2026</div>
   <h1>v0.6.0 (crdt, longer ids)</h1>
   <nav class="tabs" role="tablist" aria-label="Tabs">
     <button role="tab" id="ti" aria-controls="pi">Intro</button>
@@ -173,7 +173,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <section>
   <h2>The PRs</h2>
-  <p class="note">Stack #264, bottom to top. <a href="https://github.com/docukit/docukit/pull/258">#258</a>, <a href="https://github.com/docukit/docukit/pull/259">#259</a> and <a href="https://github.com/docukit/docukit/pull/260">#260</a> are already in <code>main</code>. ⏳: not merged yet. #240 is outside the stack. It replaces the old stack #243 (11 PRs, closed: each one links where it went).</p>
+  <p class="note">Stack #285, bottom to top. <a href="https://github.com/docukit/docukit/pull/258">#258</a>, <a href="https://github.com/docukit/docukit/pull/259">#259</a> and <a href="https://github.com/docukit/docukit/pull/260">#260</a> are already in <code>main</code>. ⏳: not merged yet. #240 is outside the stack. It replaces the old stack #243 (11 PRs, closed: each one links where it went).</p>
   <div class="scroll"><table class="prs">
     <thead><tr><th>#</th><th>PR</th><th>What it does</th><th>Kind</th><th class="ck"><code>crdt()</code></th><th class="ck">Longer ids</th><th class="ck">Others</th></tr></thead>
     <tbody>
@@ -182,11 +182,12 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>1</td><td><a href="https://github.com/docukit/docukit/pull/258">#258</a></td><td>A session is 9 random characters, without milliseconds. <span class="note">In main. Was #245.</span></td><td>new</td><td class="ck"></td><td class="ck">✅</td><td class="ck"></td></tr>
 <tr><td>2</td><td><a href="https://github.com/docukit/docukit/pull/259">#259</a></td><td><ul class="what"><li><b>Longer ids:</b> <code>allNodes: true</code> replaces <code>extractTime</code>: a custom <code>nodeIdGenerator</code> makes only the root's id unless <code>allNodes</code>.</li><li><b>Others:</b> <code>mergeOperations</code> is private.</li></ul><span class="note">In main. Was #249 and #250. *</span></td><td>API</td><td class="ck"></td><td class="ck">✅</td><td class="ck">✅</td></tr>
 <tr><td>3</td><td><a href="https://github.com/docukit/docukit/pull/260">#260</a></td><td>A stored document writes each session whole, with one <code>put</code>. DocSync <code>VERSION</code> 4. 0.5 documents convert with <code>fromV05Json</code>. <span class="note">In main. Was #246 and #251.</span></td><td>format</td><td class="ck"></td><td class="ck">✅</td><td class="ck"></td></tr>
-<tr><td>4</td><td><a href="https://github.com/docukit/docukit/pull/257">#257</a></td><td><code>mode: ordered()</code> is required. One <code>TextMethods</code> for both modes; what differs per mode lives in <code>modes/</code>. <span class="note">Was #241 and #247.</span></td><td>new</td><td class="ck">⏳</td><td class="ck"></td><td class="ck"></td></tr>
-<tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/261">#261</a></td><td><ul class="what"><li><b><code>crdt()</code>:</b> the mode. A moved letter comes back in its place after undo and redo, undo and redo give back every earlier state, a deleted node comes back with its <code>id</code>, faster batches that wait, the fixes of its review (Dec 22), and one ordering engine for nodes and letters (Dec 23).</li><li><b>Others:</b> <code>fromJSON</code> commits its load before it returns, in both modes.</li></ul><span class="note">Was #242, #248, #255 and #256.</span></td><td>new</td><td class="ck">⏳</td><td class="ck"></td><td class="ck">⏳</td></tr>
-<tr><td>6</td><td><a href="https://github.com/docukit/docukit/pull/263">#263</a></td><td>Sizes of <code>ordered()</code> and <code>crdt()</code> next to Yjs, in the tests and in the docs.</td><td>docs</td><td class="ck">⏳</td><td class="ck"></td><td class="ck"></td></tr>
-<tr><td>7</td><td><a href="https://github.com/docukit/docukit/pull/282">#282</a></td><td>Production builds throw an error code instead of the message (<code>/docnode/errors</code> lists them), as React does: 1.6 kB less in both modes.</td><td>new</td><td class="ck">⏳</td><td class="ck"></td><td class="ck">⏳</td></tr>
-<tr><td>8</td><td>—</td><td>Release 0.6.0 (<code>/release</code>).</td><td>last</td><td class="ck"></td><td class="ck"></td><td class="ck"></td></tr>
+<tr><td>4</td><td><a href="https://github.com/docukit/docukit/pull/284">#284</a></td><td><code>fromJSON</code> commits its load before it returns: a delete right after a load reaches the other copies (it was lost, also in v0.5.1). An <code>onChange</code> added after <code>fromJSON</code> no longer sees the load. <span class="note">Split out of #261.</span></td><td>fix</td><td class="ck"></td><td class="ck"></td><td class="ck">⏳</td></tr>
+<tr><td>5</td><td><a href="https://github.com/docukit/docukit/pull/257">#257</a></td><td><code>mode: ordered()</code> is required. One <code>TextMethods</code> for both modes; what differs per mode lives in <code>modes/</code>. <span class="note">Was #241 and #247.</span></td><td>new</td><td class="ck">⏳</td><td class="ck"></td><td class="ck"></td></tr>
+<tr><td>6</td><td><a href="https://github.com/docukit/docukit/pull/261">#261</a></td><td><code>crdt()</code>: the mode. A moved letter comes back in its place after undo and redo, undo and redo give back every earlier state, a deleted node comes back with its <code>id</code>, faster batches that wait, the fixes of its review (Dec 22), and one ordering engine for nodes and letters (Dec 23). <span class="note">Was #242, #248, #255 and #256.</span></td><td>new</td><td class="ck">⏳</td><td class="ck"></td><td class="ck"></td></tr>
+<tr><td>7</td><td><a href="https://github.com/docukit/docukit/pull/263">#263</a></td><td>Sizes of <code>ordered()</code> and <code>crdt()</code> next to Yjs, in the tests and in the docs.</td><td>docs</td><td class="ck">⏳</td><td class="ck"></td><td class="ck"></td></tr>
+<tr><td>8</td><td><a href="https://github.com/docukit/docukit/pull/282">#282</a></td><td>Production builds throw an error code instead of the message (<code>/docnode/errors</code> lists them), as React does: 1.6 kB less in both modes.</td><td>new</td><td class="ck">⏳</td><td class="ck"></td><td class="ck">⏳</td></tr>
+<tr><td>9</td><td>—</td><td>Release 0.6.0 (<code>/release</code>).</td><td>last</td><td class="ck"></td><td class="ck"></td><td class="ck"></td></tr>
     </tbody>
   </table></div>
   <div class="note">
@@ -269,7 +270,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <li>Only the 7 operations of v0.5, made to give the same result in any order.</li>
     <li>Ahead of Yjs 13 and 14 in the important rows. Convergence is not negotiable.</li>
   </ul>
-  <p class="note">PRs: <a href="https://github.com/docukit/docukit/pull/257">#257</a> (<code>ordered()</code>), <a href="https://github.com/docukit/docukit/pull/261">#261</a> (<code>crdt()</code>), <a href="https://github.com/docukit/docukit/pull/258">#258</a> (sessions of 9 random characters, in <code>main</code>). Stack #264, drafts. The rest: see Intro.</p>
+  <p class="note">PRs: <a href="https://github.com/docukit/docukit/pull/257">#257</a> (<code>ordered()</code>), <a href="https://github.com/docukit/docukit/pull/261">#261</a> (<code>crdt()</code>), <a href="https://github.com/docukit/docukit/pull/258">#258</a> (sessions of 9 random characters, in <code>main</code>). Stack #285, drafts. The rest: see Intro.</p>
   <p class="note">Sizes and bundle: Dec 23, #263 (<code>e99d9ede</code>) on #261 with the shared engine (<code>7f175d9f</code>). Speed: Dec 21, the engine before it. Yjs columns from Dec 20.</p>
 </section>
 
