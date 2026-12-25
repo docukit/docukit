@@ -354,7 +354,9 @@ describe("new Doc", () => {
     expect(
       // @ts-expect-error `mode` is what `ordered()` returns.
       () => new Doc({ type: "root", extensions: [], mode: ordered }),
-    ).toThrowError("A Doc needs a mode in its config: mode: ordered().");
+    ).toThrowError(
+      "A Doc needs a mode in its config: mode: ordered() or crdt().",
+    );
   });
 
   test("nodes with same type and colliding states - should throw", () => {
