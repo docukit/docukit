@@ -2963,6 +2963,11 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
     ["the same", { a: [{ x: 0, y: 0 }], b: null }, false],
     ["with a key less", { a: [{ x: 0, y: 0 }] }, true],
     ["with a key more", { a: [{ x: 0, y: 0 }], b: null, c: 0 }, true],
+    [
+      "with a key more, undefined",
+      { a: [{ x: 0, y: 0 }], b: null, c: undefined },
+      true,
+    ],
     ["in another order", { b: null, a: [{ x: 0, y: 0 }] }, true],
     ["in another order inside", { a: [{ y: 0, x: 0 }], b: null }, true],
     ["with a longer list", { a: [{ x: 0, y: 0 }, 1], b: null }, true],
