@@ -195,6 +195,14 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 </section>
 
 <section>
+  <h2>Decided on Dec 25</h2>
+  <ul>
+    <li>The fixes of the review of the shared engine of <code>crdt()</code> are in #261. A move is 21–33 % smaller (a paragraph after the next: 40 → 26 B) and waits for the same batches; the Lexical session sends 1 % less. <code>ordered()</code> does not change: same operations, stored documents and speed. Bundles change by less than 0.1 kB.</li>
+    <li>In <code>crdt()</code>, <code>set</code> keeps the value it gets, without turning it into JSON and back. A value equal to its default is still left out. State values that are not plain JSON (a <code>toJSON</code> that depends on its key, hand-made proxies) are for a later release (#283).</li>
+  </ul>
+</section>
+
+<section>
   <h2>Decided on Dec 23</h2>
   <ul>
     <li>In <code>crdt()</code>, nodes and letters share one ordering engine (#261): load about 30 % faster, save 30 %, remote batches 20 %. Stored sizes stay or shrink.</li>
@@ -283,9 +291,9 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <thead><tr><th>Row</th><th>Unit, raw / gzip</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>Yjs 14</th><th>Yjs 13</th></tr></thead>
     <tbody>
       <tr><td>Sent per key, 2,000 letters</td><td>B</td><td>28 / 8.95</td><td class="pc good">28 / 8.8</td><td>37 / 12.85</td><td>30 / 12.35</td></tr>
-      <tr><td>Move a paragraph, sent</td><td>B</td><td>35 / 14.1</td><td class="pc good">52 / 20.1</td><td>317 / 111.8</td><td>559 / 156</td></tr>
+      <tr><td>Move a paragraph, sent</td><td>B</td><td>35 / 14.1</td><td class="pc good">44 / 19.1</td><td>317 / 111.8</td><td>559 / 156</td></tr>
       <tr><td>Stored, 10,000 paragraphs</td><td>KB</td><td>2,558 / 589.5</td><td class="pc good">2,558 / 589.6</td><td>2,643 / 685.4</td><td>5,404 / 1,277</td></tr>
-      <tr><td>Session of 10,000 edits, sent</td><td>KB</td><td>358.8 / 93.1</td><td class="pc good">354.0 / 91.7</td><td>365.7 / 102.1</td><td>839.0 / 264.4</td></tr>
+      <tr><td>Session of 10,000 edits, sent</td><td>KB</td><td>358.8 / 93.1</td><td class="pc good">350.3 / 91.2</td><td>365.7 / 102.1</td><td>839.0 / 264.4</td></tr>
       <tr><td>Stored after the session</td><td>KB</td><td>360.0 / 136.1</td><td class="pc good">399.5 / 155.5</td><td>674.3 / 224.9</td><td>1,058 / 332.4</td></tr>
       <tr><td>March document, stored</td><td>KB</td><td>11.64 / 4.23</td><td class="pc good">11.64 / 4.24</td><td>13.89 / 5.19</td><td>34.94 / 9.33</td></tr>
       <tr><td>March after 25 pastes</td><td>KB</td><td>11.64 / 4.24</td><td class="pc good">27.4 / 4.79</td><td>74.0 / 18.2</td><td>60.3 / 18.6</td></tr>
@@ -357,8 +365,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   <div class="scroll"><table>
     <thead><tr><th>min + gzip</th><th>v0.5.1</th><th><code>ordered()</code></th><th><code>crdt()</code></th></tr></thead>
     <tbody>
-      <tr><td><code>Doc</code> + mode + <code>text()</code></td><td>23.3 kB</td><td>22.3 kB</td><td>39.8 kB</td></tr>
-      <tr><td><code>Doc</code> + mode</td><td>18.3 kB</td><td>19.7 kB</td><td>39.5 kB</td></tr>
+      <tr><td><code>Doc</code> + mode + <code>text()</code></td><td>23.3 kB</td><td>22.2 kB</td><td>39.8 kB</td></tr>
+      <tr><td><code>Doc</code> + mode</td><td>18.3 kB</td><td>19.6 kB</td><td>39.5 kB</td></tr>
     </tbody>
   </table></div>
   <p class="note">esbuild, gzip level 9, <code>ulid</code> included: <code>export { Doc, ordered, text }</code>, with <code>crdt</code> in its column and without a mode in v0.5.1. Dec 23, with the shared engine of <code>crdt()</code> (#261). The same parts of Yjs: Yjs 14 37.1 kB, Yjs 13 25.5 kB. Each mode bundles its own text engine since Dec 22, so <code>ordered()</code> without <code>text()</code> grew 1.8 kB and <code>crdt()</code> no longer carries the letters of <code>ordered()</code>. Since Dec 24, <code>crdt()</code> is 2.7 kB above Yjs 14 (the fixes of the review of the shared engine; open) and <code>ordered()</code> 0.5 kB bigger (shared code, and the checks of deleted and replica nodes of #270 and #271).</p>
@@ -587,7 +595,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <section>
   <h2>The same edits in both modes</h2>
-  <p class="note">Real batches, made by #261 on Dec 23. <code>S</code> is the session (9 characters in the real ones). A number names a node or letter by its distance from the head, as in <code>wire.ts</code>.</p>
+  <p class="note">Real batches, made by #261 on Dec 23; the move of a paragraph on Dec 25. <code>S</code> is the session (9 characters in the real ones). A number names a node or letter by its distance from the head, as in <code>wire.ts</code>.</p>
   <div class="scroll"><table>
     <thead><tr><th>Edit</th><th><code>ordered()</code></th><th></th><th><code>crdt()</code></th><th></th><th>Why it differs</th></tr></thead>
     <tbody>
@@ -596,7 +604,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>Type a letter in the middle</td><td><code>[&quot;S.A&quot;,&quot;-8|X&quot;]</code></td><td>22 B</td><td><code>[&quot;S.A&quot;,&quot;-8|X&quot;]</code></td><td>22 B</td><td>Same.</td></tr>
 <tr><td>Delete 2 letters, typed at different times</td><td><code>[&quot;S.2&quot;,5,1,9]</code></td><td>21 B</td><td><code>[&quot;S.2&quot;,[8,1],[8,9]]</code></td><td>27 B</td><td><code>ordered()</code> names a range: from the first to the last. <code>crdt()</code> names each run of letters it deletes, so a letter that someone else types in between at the same time is not taken.</td></tr>
 <tr><td>Set a value (bold)</td><td><code>[&quot;S.-&quot;,[3,&quot;bold&quot;,1]]</code></td><td>28 B</td><td><code>[&quot;S.B&quot;,[3,-12,&quot;bold&quot;,1]]</code></td><td>32 B</td><td>The head of a <code>crdt()</code> batch is a new id: its stamp. Of two values set at the same time, the newest stamp wins. In <code>ordered()</code>, the server's order decides.</td></tr>
-<tr><td>Move paragraph A after B</td><td><code>[&quot;S.-&quot;,2,1,0,0,2]</code></td><td>25 B</td><td><code>[&quot;S.C&quot;,9,[-12,0,0,-5],[-13,-12]]</code></td><td>40 B</td><td>In <code>crdt()</code> each node hangs from a neighbour. A moves after B, and B, which hung after A, now hangs from the start: two links. Nodes and letters share this row, which names where each link goes.</td></tr>
+<tr><td>Move paragraph A after B</td><td><code>[&quot;S.-&quot;,2,1,0,0,2]</code></td><td>25 B</td><td><code>[&quot;S.C&quot;,-7,-13,-12]</code></td><td>26 B</td><td>In <code>crdt()</code> each node hangs from a neighbour. A moves after B, and B, which hung after A, now hangs from the start: the batch names A, where it goes and B.</td></tr>
 <tr><td>Move 2 letters to another text</td><td><code>[&quot;S.-&quot;,6,[1,&quot;body&quot;],5,6,[2],0,7]</code></td><td>40 B</td><td><code>[&quot;S.E&quot;,9,[-5,-4,[-15,&quot;body&quot;],-15],[-11,0,[-14],4]]</code></td><td>58 B</td><td><code>crdt()</code> names each run and where it hangs (a "link"), so that two moves of the same letters end the same in any order.</td></tr>
 <tr><td>Delete a paragraph</td><td><code>[&quot;S.-&quot;,1]</code></td><td>17 B</td><td><code>[&quot;S.-&quot;,[8,1],[8,3],[8,11]]</code></td><td>34 B</td><td><code>crdt()</code> also deletes the letters it saw in it. A letter that someone else moves out of it at the same time stays where it went. A delete takes no stamp.</td></tr>
 <tr><td>Undo that delete</td><td><code>[&quot;S.-&quot;,[0,&quot;p&quot;,0,2],&quot;3&gt;@1,body|h&quot;,&quot;11&gt;3,0|!&quot;,[3,&quot;bold&quot;,1]]</code></td><td>65 B</td><td><code>[&quot;S.G&quot;,[7,1,[[-17,&quot;p&quot;]]],&quot;-15+1&gt;|h&quot;,&quot;-7+1&gt;|!&quot;,[3,-17,&quot;bold&quot;,1]]</code></td><td>71 B</td><td>Both bring back the same ids. <code>crdt()</code> adds the life (<code>1</code>): a delete that someone else made of the life before does not delete it again. Its letters need no place: they come back where their marks are.</td></tr>
@@ -613,7 +621,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>The 9 changes above, sent</td><td>291 B</td><td>355 B</td></tr>
 <tr><td>The stored document after them</td><td>119 B</td><td>231 B</td></tr>
 <tr><td>B4, stored (Kevin)</td><td>132.5 KB</td><td>154.8 KB</td></tr>
-<tr><td>Bundle, Doc + mode + text()</td><td>22.3 kB</td><td>39.8 kB</td></tr>
+<tr><td>Bundle, Doc + mode + text()</td><td>22.2 kB</td><td>39.8 kB</td></tr>
     </tbody>
   </table></div>
   <p class="note">An app downloads only its mode. The stored overhead of <code>crdt()</code> is what lets a replica take a change from anyone, at any time.</p>
