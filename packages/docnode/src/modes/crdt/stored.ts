@@ -113,12 +113,12 @@ const readRows = (text: unknown, width: number) =>
  * `open` loses them.
  */
 function parentIn(doc: Doc, open: Run[], run: Run) {
-  for (;;) {
-    const last = open.at(-1);
-    if (!last) return undefined;
-    if (isNewer(doc, run, tailOf(last))) return last;
+  let last = open.at(-1);
+  while (last && !isNewer(doc, run, tailOf(last))) {
     open.pop();
+    last = open.at(-1);
   }
+  return last;
 }
 
 /** Whether `run` hangs from the last item of `parent`, or from the start. */
@@ -262,17 +262,15 @@ export function seqWriter(sessionIndex: (session: number) => number) {
       for (const run of seq?.tree.runs() ?? []) {
         const { s, c, gone, life, text } = run;
         const isRest = last && !last.gone === !gone && isRestOf(run, last);
-        if (isRest) open[open.length - 1] = run;
-        else {
-          linkRow(doc, run, parentIn(doc, open, run));
-          open.push(run);
-        }
+        if (isRest) open.pop();
+        else linkRow(doc, run, parentIn(doc, open, run));
+        open.push(run);
         last = run;
         if (!gone) {
           if (life === 0) at += text.length;
           // A life for each: the next one of its session can have another.
           else
-            for (let left = text.length; left > 0; left--) {
+            for (const _ of text) {
               lifeRow(life);
               at++;
             }

@@ -639,9 +639,9 @@ function takeRuns(runs: Run[]) {
   let text = "";
   // From the last one: the one before it, which `removeRun` looks for, is
   // then right there, and not past the leaves that this empties.
-  for (let i = runs.length - 1; i >= 0; i--) {
-    removeRun(runs[i]!);
-    text = runs[i]!.text + text;
+  for (const run of [...runs].reverse()) {
+    removeRun(run);
+    text = run.text + text;
   }
   changed(seq, [index, text, ""], runs);
 }

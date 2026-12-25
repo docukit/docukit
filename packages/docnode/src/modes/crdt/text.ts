@@ -79,22 +79,21 @@ function diffOf(removed: string, inserted: string) {
   const a = Array.from(removed);
   const b = Array.from(inserted);
   const n = a.length;
-  const m = b.length;
   if (
     n === 0 ||
-    n !== m ||
-    n * m > MAX_DIFF ||
+    n !== b.length ||
+    n * n > MAX_DIFF ||
     sortedLetters(removed) !== sortedLetters(inserted)
   )
     return undefined;
   const parts: (number | { insert: string } | { delete: number })[] = [];
   // The longest common subsequence of the letters from `i` of `a` and from
-  // `j` of `b`, at `i * (m + 1) + j`.
-  const lcs = new Uint16Array((n + 1) * (m + 1));
-  const at = (i: number, j: number) => lcs[i * (m + 1) + j]!;
+  // `j` of `b`, at `i * (n + 1) + j`.
+  const lcs = new Uint16Array((n + 1) * (n + 1));
+  const at = (i: number, j: number) => lcs[i * (n + 1) + j]!;
   for (let i = n - 1; i >= 0; i--)
-    for (let j = m - 1; j >= 0; j--)
-      lcs[i * (m + 1) + j] =
+    for (let j = n - 1; j >= 0; j--)
+      lcs[i * (n + 1) + j] =
         a[i] === b[j]
           ? at(i + 1, j + 1) + 1
           : Math.max(at(i + 1, j), at(i, j + 1));
@@ -108,13 +107,13 @@ function diffOf(removed: string, inserted: string) {
     insert = "";
     deleted = 0;
   };
-  while (i < n || j < m) {
-    if (i < n && j < m && a[i] === b[j]) {
+  while (i < n || j < n) {
+    if (i < n && j < n && a[i] === b[j]) {
       change();
       parts.push(a[i]!.length);
       i++;
       j++;
-    } else if (i < n && (j === m || at(i + 1, j) >= at(i, j + 1)))
+    } else if (i < n && (j === n || at(i + 1, j) >= at(i, j + 1)))
       deleted += a[i++]!.length;
     else insert += b[j++];
   }

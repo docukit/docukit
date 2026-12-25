@@ -393,7 +393,7 @@ export function deleteNodes(doc: Doc, startNode: DocNode, endNode: DocNode) {
   pushDeletes(doc, taken, doc["_operations"][0]);
   // From the last one: the undo reverses them.
   const inverse = doc["_inverseOperations"][0];
-  for (let i = restores.length - 1; i >= 0; i--) inverse.push(restores[i]!);
+  for (const insert of restores.reverse()) inverse.push(insert);
   if (back.length > 0) inverse.push([0, back, 0, 0, 0]);
   doc["_crdt"]!.touched.clear();
 }
@@ -1027,8 +1027,9 @@ export function rollback(doc: Doc) {
     for (const key of textKeysOf(node)) {
       const seq = values[key];
       if (!(seq instanceof Seq)) continue;
-      const own = seq.tree.runs().filter((run) => isNew(doc, run));
-      typed.push([values, key, own.map((run) => run.text).join("")]);
+      let text = "";
+      for (const run of seq.tree.runs()) if (isNew(doc, run)) text += run.text;
+      typed.push([values, key, text]);
     }
   }
   // Set after the values of the batches of others, which the journal puts

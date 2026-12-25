@@ -325,7 +325,7 @@ export class CrdtDoc {
     const { id } = node;
     let prev = this.valueBefore(node, key);
     // One that a batch of others changed has no inverse.
-    prev = prev === undefined ? this.prevValues?.get(id)?.[key] : prev;
+    if (prev === undefined) prev = this.prevValues?.get(id)?.[key];
     if (prev === undefined)
       prev = this._doc["_inverseOperations"][1].get(id)?.[key];
     return prev === undefined || sameJson(prev, stateKeyToJson(node, key))
@@ -369,7 +369,7 @@ export class CrdtDoc {
     if (changes.length === 0) return;
     this._journal = [];
     this.items = undefined;
-    for (let i = changes.length - 1; i >= 0; i--) changes[i]!();
+    for (const change of changes.reverse()) change();
     for (const id of this.allTouched) this.touched.add(id);
   }
 
