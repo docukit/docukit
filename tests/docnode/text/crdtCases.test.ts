@@ -2896,6 +2896,22 @@ const isPoint = (json: unknown): json is Point =>
   typeof json === "object" && json !== null && "x" in json && "y" in json;
 
 describe("crdt(), a value whose keys are not in the order of its type", () => {
+  /** Written as what it says, not by its key. */
+  class Money {
+    constructor(readonly x: number) {}
+    toJSON() {
+      return { amount: this.x };
+    }
+  }
+  class Total extends Array<number> {
+    toJSON() {
+      return ["total"];
+    }
+  }
+  /** Its key is not its own, so it is not written. */
+  class Origin {}
+  Object.assign(Origin.prototype, { x: 0, constructor: Object });
+
   const Pin = defineNode({
     type: "pin",
     state: {
@@ -2974,6 +2990,52 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
     expect(JSON.stringify(doc.toJSON()).includes(JSON.stringify(value))).toBe(
       saved,
     );
+  });
+
+  test.each([
+    ["a Date in an object", { when: {} }, { when: new Date(0) }],
+    ["a Date in a list", [{}], [new Date(0)]],
+    ["a Date", {}, new Date(0)],
+    ["an object with toJSON", { x: 0 }, new Money(0)],
+    ["a list with toJSON", { all: [] }, { all: new Total() }],
+    ["what inherits its keys", { at: { x: 0 } }, { at: new Origin() }],
+  ])("%s, with the keys of the default, is saved and sent", (_, no, value) => {
+    const Page = defineNode({
+      type: "page",
+      state: { at: defineState({ fromJSON: (json): unknown => json ?? no }) },
+    });
+    const extensions = [{ nodes: [Page] }];
+    const doc = new Doc({ ...config, extensions, mode: crdt() });
+    const { own, loaded } = loading(doc, { extensions });
+    doc.onChange(({ operations }) => loaded.applyOperations(operations));
+    const page = doc.createNode(Page);
+    page.state.at.set(value);
+    doc.root.append(page);
+    doc.forceCommit();
+    const reloaded = Doc.fromJSON(own, doc.toJSON());
+    for (const each of [doc, loaded, reloaded])
+      expect(pinOf(each)).toBe(JSON.stringify({ at: value }));
+  });
+
+  test("a save does not walk a default with many keys for each value", () => {
+    const count = 8_000;
+    const wide = Object.fromEntries(
+      Array.from({ length: count }, (__, i) => [`key${i}`, i]),
+    );
+    const Page = defineNode({
+      type: "page",
+      state: { at: defineState({ fromJSON: (json) => json ?? wide }) },
+    });
+    const extensions = [{ nodes: [Page] }];
+    const doc = new Doc({ ...config, extensions, mode: crdt() });
+    const pages = Array.from({ length: count }, () => doc.createNode(Page));
+    for (const page of pages) page.state.at.set({ x: 1 });
+    doc.root.append(...pages);
+    doc.forceCommit();
+    const start = performance.now();
+    doc.toJSON();
+    // About 2 ms, and 800 ms when it read the keys of the default for each.
+    expect(performance.now() - start).toBeLessThan(300);
   });
 
   test("a long default that no node changed takes no time in a save", () => {

@@ -34,13 +34,7 @@ import {
   mergeDrafts,
   stateKeyToJson,
 } from "../../operations.js";
-import {
-  type Items,
-  putKey,
-  readValues,
-  sameJson,
-  textKeysOf,
-} from "./items.js";
+import { type Items, putKey, readValues, textKeysOf } from "./items.js";
 import { Mode, type Position } from "../mode.js";
 import { NodeIds, clockAt } from "../../idGenerator.js";
 import {
@@ -49,6 +43,7 @@ import {
   isListed,
   nextIn,
   withTransaction,
+  sameJson,
 } from "../../utils.js";
 import { Batches, applyLocal, commit, type Waiting } from "./batch.js";
 import { merge, readRuns } from "./merge.js";

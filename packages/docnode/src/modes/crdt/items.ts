@@ -262,10 +262,6 @@ export function checkNew(doc: Doc, id: string, name: Name) {
   if (!isNew(doc, name)) throw invalid(`'${id}' is not an id of its batch`);
 }
 
-/** Whether two JSON values are written the same, also the order of their keys. */
-export const sameJson = (a: Json | undefined, b: Json | undefined) =>
-  a === b || (typeof a === "object" && JSON.stringify(a) === JSON.stringify(b));
-
 export const notA = (id: string, isNode: boolean) =>
   invalid(`'${id}' is not a ${isNode ? "node" : "letter"}`);
 

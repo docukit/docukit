@@ -168,6 +168,8 @@ export function withTransaction(
   }
 }
 
+type JsonObject = { readonly [key: string]: Json | undefined };
+
 const isList = (json: Json): json is readonly Json[] => Array.isArray(json);
 
 /**
@@ -225,9 +227,14 @@ export function equalJson(a: Json | undefined, b: Json | undefined): boolean {
   return count === 0;
 }
 
+/** Whether two JSON values are written the same, also the order of their keys. */
+export const sameJson = (a: Json | undefined, b: Json | undefined) =>
+  a === b || (typeof a === "object" && JSON.stringify(a) === JSON.stringify(b));
+
 /**
- * `equalJson`, also in the order of the keys. One walk, without the JSON text:
- * a save of `crdt()` compares each object with its default.
+ * Whether `a` is written as the default `b`, which is plain JSON: `equalJson`,
+ * also in the order of the keys. A save of `crdt()` compares each object, so
+ * the JSON text is only for what is not plain.
  */
 export function equalInOrder(
   a: Json | undefined,
@@ -240,12 +247,26 @@ export function equalInOrder(
     if (!isList(b) || a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++)
       if (!equalInOrder(a[i], b[i])) return false;
-    return true;
+    return !("toJSON" in a) || sameJson(a, b);
   }
   if (isList(b)) return false;
-  const keys = Object.keys(b);
-  let at = 0;
-  for (const key in a)
-    if (key !== keys[at++] || !equalInOrder(a[key], b[key])) return false;
-  return at === keys.length;
+  for (const key in a) if (!equalInOrder(a[key], b[key])) return false;
+  return sameKeys(a, b);
+}
+
+/**
+ * The rest of `equalInOrder`, for an object without a value that differs. Apart,
+ * as most values differ: V8 is slower with it there, and `b` can have many keys.
+ */
+function sameKeys(a: JsonObject, b: JsonObject) {
+  // Only its own ones: what it inherits is not written.
+  const keys = Object.keys(a);
+  let count = 0;
+  for (const key in b) if (key !== keys[count++]) return false;
+  if (count !== keys.length) return false;
+  // What is not plain says nothing by its keys: a Date has none, as `{}`. By
+  // `constructor`, as `Object.getPrototypeOf` is slower than all the rest.
+  return (
+    (a.constructor === b.constructor && !("toJSON" in a)) || sameJson(a, b)
+  );
 }

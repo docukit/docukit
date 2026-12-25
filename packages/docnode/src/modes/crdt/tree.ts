@@ -18,6 +18,7 @@ import {
   detachRange,
   freezeInDev,
   isObjectEmpty,
+  sameJson,
 } from "../../utils.js";
 import {
   applyMove,
@@ -51,7 +52,6 @@ import {
   stateOf,
   textKeysOf,
   touch,
-  sameJson,
 } from "./items.js";
 import {
   NODE,
