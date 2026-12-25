@@ -20,7 +20,6 @@ import {
   invalid,
   isCounted,
   isFlat,
-  isList,
   isRow,
   keyIn,
   nextId,
@@ -35,6 +34,7 @@ import {
   trimmed,
   typesOf,
 } from "../../wire.js";
+import { isList } from "../../utils.js";
 
 // How the operations of `crdt()` travel: the format of `../../wire.ts`, with
 // rows of its own (see `types.ts`). For example, a bold letter typed in the

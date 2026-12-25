@@ -170,7 +170,9 @@ export function withTransaction(
 
 type JsonObject = { readonly [key: string]: Json | undefined };
 
-const isList = (json: Json): json is readonly Json[] => Array.isArray(json);
+/** Whether it is a list: a value, or a part of a batch. */
+export const isList = (json: Json | undefined): json is readonly Json[] =>
+  Array.isArray(json);
 
 /**
  * Whether state values are frozen, as Yjs does in development
@@ -232,9 +234,8 @@ export function equalJson(a: Json | undefined, b: Json | undefined): boolean {
   return count === 0;
 }
 
-/** The last default that `sameText` compared, and its JSON text. */
-let lastDefault: Json | undefined;
-let lastText: string | undefined;
+/** The JSON text of each default that `sameText` compared. */
+const texts = new WeakMap<object, string>();
 
 /**
  * Whether `a` is written as the default `b`, which is plain JSON: the same JSON
@@ -246,13 +247,18 @@ export const equalInOrder = (a: Json | undefined, b: Json | undefined) =>
   walk(a, b, true) ?? sameText(a, b);
 
 function sameText(a: Json | undefined, b: Json | undefined) {
-  if (b !== lastDefault) lastText = JSON.stringify((lastDefault = b));
+  // Read before `a` is written: a `toJSON` can compare other values.
+  let text = typeof b === "object" && b && texts.get(b);
+  if (!text) {
+    text = JSON.stringify(b);
+    if (typeof b === "object" && b) texts.set(b, text);
+  }
   try {
-    return JSON.stringify(a) === lastText;
+    return JSON.stringify(a) === text;
   } catch {
     // Not here: it throws where the value is written.
-    return false;
   }
+  return false;
 }
 
 /**
@@ -272,12 +278,12 @@ function walk(
     Number.isFinite(a)
   )
     return a === b;
-  if (typeof a !== "object" || "toJSON" in a || (!isWhole && !isPlain(a)))
+  if (typeof a !== "object" || (!isWhole && !isPlain(a)) || "toJSON" in a)
     return undefined;
   if (typeof b !== "object" || !b) return false;
   let isEqual: boolean | undefined;
   if (isList(a)) {
-    if (!isList(b) || a.length !== b.length) return false;
+    if (!isList(b) || b.length !== a.length) return false;
     for (let i = 0; i < a.length; i++) {
       isEqual = walk(a[i], b[i]);
       if (!isEqual) return isEqual;
@@ -303,6 +309,5 @@ function sameKeys(a: JsonObject, b: JsonObject) {
   const keys = Object.keys(a);
   let count = 0;
   for (const key in b) if (key !== keys[count++]) return false;
-  if (a.toJSON) return undefined;
-  return count === keys.length;
+  return a.toJSON ? undefined : count === keys.length;
 }

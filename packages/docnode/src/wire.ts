@@ -15,7 +15,7 @@ import type {
 import type { Json } from "./types.js";
 import { MAX_CLOCK, clockAt, numberToBase64 } from "./idGenerator.js";
 import { patchOf } from "./operations.js";
-import { ownId, ownKey } from "./utils.js";
+import { isList, ownId, ownKey } from "./utils.js";
 
 // `Operations`, a batch as it travels and is stored, is `[head, ...rows]`,
 // plain JSON read on its own. For example, a bold letter typed in the middle
@@ -503,10 +503,6 @@ export function encodeOperations(draft: DraftOperations): Operations {
   if (patch) rows.push(patch);
   return rows;
 }
-
-/** Whether a part of a batch is a list. */
-export const isList = (part: Json | undefined): part is readonly Json[] =>
-  Array.isArray(part);
 
 /** Whether a row of a batch is a list, as a row is. */
 export const isRow = (

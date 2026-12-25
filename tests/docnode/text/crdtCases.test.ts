@@ -3100,6 +3100,62 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
     },
   );
 
+  test("a toJSON that saves another document does not change what it is compared with", () => {
+    /** A page whose key "k" has `no` by default, and is written by `write`. */
+    const pageWith = (no: Json, write: (value: unknown) => object) => {
+      const extra = defineState({
+        fromJSON: (json): unknown => json ?? no,
+        toJSON: write,
+      });
+      const Page = defineNode({ type: "page", additionalState: extra });
+      const extensions = [{ nodes: [Page] }];
+      const doc = new Doc({ ...config, extensions, mode: crdt() });
+      const page = doc.createNode(Page);
+      return { doc, page, extensions };
+    };
+    const inner = pageWith([1], (value) => writtenAs([], value));
+    inner.page.additionalState.set("k", [2]);
+    const saving = (value: unknown) =>
+      Object.defineProperty([value].flat(), "toJSON", {
+        value: () => {
+          expect(inner.page.additionalState.keys()).toStrictEqual(["k"]);
+          return value;
+        },
+      });
+    const { doc, page, extensions } = pageWith([0], saving);
+    const { own, loaded } = loading(doc, { extensions });
+    doc.onChange(({ operations }) => loaded.applyOperations(operations));
+    page.additionalState.set("same", [0]);
+    page.additionalState.set("other", [1]);
+    doc.root.append(page);
+    doc.forceCommit();
+    for (const each of [doc, loaded, Doc.fromJSON(own, doc.toJSON())])
+      expect(pinOf(each)).toBe('{"other":[1]}');
+  });
+
+  test("each default is written as text once, whatever the order of the nodes", () => {
+    const pageOf = (type: string) => {
+      const no = { when: {}, type };
+      const at = defineState({ fromJSON: (json): unknown => json ?? no });
+      return defineNode({ type, state: { at } });
+    };
+    const types = [pageOf("one"), pageOf("two")];
+    const extensions = [{ nodes: types }];
+    const doc = new Doc({ ...config, extensions, mode: crdt() });
+    for (let i = 0; i < 20; i++) {
+      const page = doc.createNode(types[i % 2]!);
+      page.state.at.set({ when: new Date(i) });
+      doc.root.append(page);
+    }
+    doc.forceCommit();
+    const stringify = vi.spyOn(JSON, "stringify");
+    doc.toJSON();
+    const { length } = stringify.mock.calls;
+    stringify.mockRestore();
+    // 20 values and 2 defaults.
+    expect(length).toBeLessThanOrEqual(22);
+  });
+
   test("a getter that is not written does not run", () => {
     const meta = Object.defineProperties(
       {},
