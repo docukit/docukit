@@ -63,6 +63,14 @@ describe("docnode to lexical", () => {
     );
   });
 
+  test("a call of 0.5, without a config, says that a mode is needed", () => {
+    // @ts-expect-error the config, with its `mode`, is required.
+    const config = createLexicalDocNodeConfig();
+    expect(() => new Doc(config)).toThrowError(
+      "A Doc needs a mode in its config: mode: ordered().",
+    );
+  });
+
   test.todo("no doc provided", () => {
     const editor = createEditor({
       namespace: "MyEditor",

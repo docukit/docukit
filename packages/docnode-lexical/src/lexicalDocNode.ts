@@ -269,7 +269,7 @@ const lexicalDocs = new WeakSet<Doc>();
 export function assertLexicalConfig(doc: Doc) {
   if (!lexicalDocs.has(doc))
     throw new Error(
-      "Missing Lexical root configuration. Use createLexicalDocNodeConfig() and pass the document type to it.",
+      "Missing Lexical root configuration. Use createLexicalDocNodeConfig({ type, mode: ordered() }).",
     );
 }
 
@@ -283,7 +283,9 @@ export function createLexicalDocNodeConfig(
 ): DocConfig {
   // DocNode reserves the document type for the root. Lexical already knows
   // its type and it cannot hold text, so only its props need storage.
-  const type = config.type ?? "docnode-lexical";
+  // A call written for 0.5, or in JavaScript, may give no config: `Doc` then
+  // says that it needs a mode.
+  const type = config?.type ?? "docnode-lexical";
   const root = defineNode({
     type,
     additionalState: LexicalDocNode.additionalState,

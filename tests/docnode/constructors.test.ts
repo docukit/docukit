@@ -350,6 +350,13 @@ describe("new Doc", () => {
     );
   });
 
+  test("a config with ordered, not ordered(), throws", () => {
+    expect(
+      // @ts-expect-error `mode` is what `ordered()` returns.
+      () => new Doc({ type: "root", extensions: [], mode: ordered }),
+    ).toThrowError("A Doc needs a mode in its config: mode: ordered().");
+  });
+
   test("nodes with same type and colliding states - should throw", () => {
     const TextColliding = defineNode({
       type: "text",
