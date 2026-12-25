@@ -45,6 +45,7 @@ import { Mode, type Position } from "../mode.js";
 import { NodeIds, clockAt } from "../../idGenerator.js";
 import {
   checkWritable,
+  equalJson,
   isListed,
   nextIn,
   withTransaction,
@@ -265,7 +266,7 @@ export class CrdtDoc {
    * The app writes in `node`, which is not in the document: the transaction can
    * have taken it out.
    */
-  beforeLoose(node: DocNode) {
+  keep(node: DocNode) {
     const doc = this._doc;
     const id = node["_id"];
     if (id === undefined) return;
@@ -443,20 +444,20 @@ export class CrdtDoc {
 
   /** Throws unless the app can insert nodes at `position` of `target`. */
   checkInsert(target: DocNode, position: Position) {
-    this._checkDoc(target);
+    this._check(target);
     if (position === "before" || position === "after")
       this.checkPlace(target, target.parent);
   }
 
   /** Throws if `target`, where nodes go, is of another document. */
-  private _checkDoc(target: DocNode) {
+  private _check(target: DocNode) {
     if (target.doc !== this._doc)
       throw new Error("The target is from a different doc");
   }
 
   /** Throws unless the nodes from `start` to `end` can move to `target`. */
   checkMove(start: DocNode, end: DocNode, target: DocNode) {
-    this._checkDoc(target);
+    this._check(target);
     this.checkPlace(start);
     this.checkPlace(target);
     // Also if they would not move: `end` can be out of the document.
@@ -672,6 +673,12 @@ export class CrdtDoc {
     const isChanged = loaded && isEdit && doc["_changeListeners"].size > 0;
     const state = isChanged ? doc.toJSON({ unsafe: true }) : loaded;
     heads.set(doc["_operations"], state ?? head);
+  }
+
+  /** Whether an object in `defaults` has several keys, in some order. */
+  hasOrder(defaults: readonly Json[]) {
+    // What it finds without one, as in a string with quotes, does no harm.
+    return /,".*":/s.test(JSON.stringify(defaults));
   }
 
   /** Whether a stored document needs the long form for what this keeps. */
@@ -904,7 +911,8 @@ const engine = {
   set: setOwnValue,
   // Also in the order of its keys. A replica that does not get a value, or loads
   // it, has the default as its definition gives it.
-  isDefault: sameJson,
+  isDefault: (json: Json, fallback: Json | undefined) =>
+    equalJson(json, fallback) && sameJson(json, fallback),
   mergeUndo,
   text: () => crdtTexts,
   init: (doc: Doc) => {

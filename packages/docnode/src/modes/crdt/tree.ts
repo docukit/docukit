@@ -810,7 +810,7 @@ export function setOwnValue(node: DocNode, key: string, next: unknown) {
   const crdt = doc["_crdt"]!;
   const values = node["_values"]();
   if (!node["_isAttached"]()) {
-    crdt.beforeLoose(node);
+    crdt.keep(node);
     values[key] = freezeInDev(next);
     return;
   }

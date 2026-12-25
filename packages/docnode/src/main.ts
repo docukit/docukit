@@ -1396,12 +1396,16 @@ export class Doc {
     for (const key of storedNames.get(name) ?? []) names.push(key);
     const keys = Object.keys(definition.state).concat(names.sort());
     const textKeys = definition.textKeys;
+    const defaults = keys.map((key) => ops.defaultJsonOf(definition, key)!);
     return {
       name,
       keys,
       texts: textKeys && keys.map((key) => textKeys.includes(key)),
       definitions: keys.map((key) => ops.definitionOf(definition, key)!),
-      defaults: keys.map((key) => ops.defaultJsonOf(definition, key)!),
+      defaults,
+      isDefault: this._crdt?.hasOrder(defaults)
+        ? this._mode.isDefault
+        : equalJson,
     };
   }
 
@@ -1886,6 +1890,11 @@ type StoredType = {
   keys: string[];
   definitions: StateDefinition[];
   defaults: Json[];
+  /**
+   * Whether a value is the default of its key. Not the one of the mode for each
+   * type: every value is compared, and that of `crdt()` is slower.
+   */
+  isDefault: ModeEngine["isDefault"];
   /** Whether each key is a text, if the type has texts. */
   texts: boolean[] | undefined;
 };
@@ -1977,15 +1986,9 @@ function writeMask(
       state[key],
     );
     const fallback = defaults[k];
-    // Most values are primitives: compared without a call. The mode, which can
-    // be stricter, is asked only if they are equal: a call through it is slower.
+    // Most values are primitives: compared without a call.
     if (json === fallback && !letters?.keeps?.(state[key])) continue;
-    if (
-      typeof json === "object" &&
-      equalJson(json, fallback) &&
-      node.doc["_mode"].isDefault(json, fallback)
-    )
-      continue;
+    if (typeof json === "object" && type.isDefault(json, fallback)) continue;
     if (ints && typeof json === "number" && (json | 0) === json) {
       values.push(0);
       ints.list.push(json);

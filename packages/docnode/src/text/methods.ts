@@ -268,7 +268,7 @@ export function valueOf(parts: Parts, node: DocNode, key: string) {
 
 /** Sets the string of a text of a node that is not in the document. */
 function writeLoose(node: DocNode, key: string, value: string) {
-  node.doc["_crdt"]?.beforeLoose(node);
+  node.doc["_crdt"]?.keep(node);
   node["_values"]()[key] = value;
 }
 
