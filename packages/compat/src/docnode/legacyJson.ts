@@ -36,6 +36,8 @@ export type LegacyJsonDoc = [
  * throws: convert it with `string()`, then change it in the app. The `register`
  * of each extension does not run: the document is the legacy one, without
  * the nodes or changes that the app's extensions make when it loads.
+ * Its `mode` is not used: the result is a document of `ordered()`, the
+ * only mode older versions had.
  *
  * @throws if the document has a node type or a state key that `config`
  * does not define, a value that its definition does not read, or a key
@@ -48,7 +50,7 @@ export type LegacyJsonDoc = [
  * ```
  */
 export function fromLegacyJson(
-  config: DocConfig,
+  config: Omit<DocConfig, "mode">,
   legacy: LegacyJsonDoc,
 ): JsonDoc {
   const [id, type] = legacy;
@@ -165,7 +167,7 @@ const parseJson: (text: string) => unknown = JSON.parse;
  * The state definitions of each node type of `config` by key, and its
  * `additionalState`, which takes any other key.
  */
-function typesOf(config: DocConfig) {
+function typesOf(config: Omit<DocConfig, "mode">) {
   type Type = {
     states: Map<string, StateDefinition>;
     additional: StateDefinition | undefined;
