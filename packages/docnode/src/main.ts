@@ -28,7 +28,6 @@ import {
   checkWritable,
   withTransaction,
   freezeInDev,
-  equalJson,
   ULID_REGEX,
   defineNode,
   ownId,
@@ -1399,16 +1398,13 @@ export class Doc {
     for (const key of storedNames.get(name) ?? []) names.push(key);
     const keys = Object.keys(definition.state).concat(names.sort());
     const textKeys = definition.textKeys;
-    const defaults = keys.map((key) => ops.defaultJsonOf(definition, key)!);
     return {
       name,
       keys,
       texts: textKeys && keys.map((key) => textKeys.includes(key)),
       definitions: keys.map((key) => ops.definitionOf(definition, key)!),
-      defaults,
-      isDefault: this._crdt?.hasOrder(defaults)
-        ? this._mode.isDefault
-        : equalJson,
+      defaults: keys.map((key) => ops.defaultJsonOf(definition, key)!),
+      isDefault: this._mode.isDefault,
     };
   }
 
@@ -1893,10 +1889,7 @@ type StoredType = {
   keys: string[];
   definitions: StateDefinition[];
   defaults: Json[];
-  /**
-   * Whether a value is the default of its key. Not the one of the mode for each
-   * type: every value is compared, and that of `crdt()` is slower.
-   */
+  /** The one of the mode, here so that `writeMask` finds it at once. */
   isDefault: ModeEngine["isDefault"];
   /** Whether each key is a text, if the type has texts. */
   texts: boolean[] | undefined;
@@ -1978,7 +1971,7 @@ function writeMask(
   if (state === NO_STATE) return 0;
   let mask = 0;
   let bit = 1;
-  const { keys, definitions, defaults } = type;
+  const { keys, definitions, defaults, isDefault } = type;
   for (let k = from; k < to; k++, bit <<= 1) {
     const key = keys[k]!;
     if (!(key in state)) continue;
@@ -1991,7 +1984,7 @@ function writeMask(
     const fallback = defaults[k];
     // Most values are primitives: compared without a call.
     if (json === fallback && !letters?.keeps?.(state[key])) continue;
-    if (typeof json === "object" && type.isDefault(json, fallback)) continue;
+    if (typeof json === "object" && isDefault(json, fallback)) continue;
     if (ints && typeof json === "number" && (json | 0) === json) {
       values.push(0);
       ints.list.push(json);

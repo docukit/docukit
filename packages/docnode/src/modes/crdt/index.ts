@@ -675,12 +675,6 @@ export class CrdtDoc {
     heads.set(doc["_operations"], state ?? head);
   }
 
-  /** Whether an object in `defaults` has several keys, in some order. */
-  hasOrder(defaults: readonly Json[]) {
-    // What it finds without one, as in a string with quotes, does no harm.
-    return /,".*":/s.test(JSON.stringify(defaults));
-  }
-
   /** Whether a stored document needs the long form for what this keeps. */
   stores() {
     const { clocks, pending } = this.batches;

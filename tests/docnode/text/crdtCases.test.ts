@@ -2943,6 +2943,25 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
     expect(JSON.stringify(doc.toJSON())).not.toContain('"x"');
   });
 
+  test("a long default that no node changed takes no time in a save", () => {
+    const words = Array.from({ length: 20_000 }, (_, i) => `word${i}`);
+    const Page = defineNode({
+      type: "page",
+      state: { words: defineState({ fromJSON: () => words }) },
+    });
+    const doc = new Doc({
+      ...config,
+      extensions: [{ nodes: [Page] }],
+      mode: crdt(),
+    });
+    doc.root.append(doc.createNode(Page));
+    doc.forceCommit();
+    const start = performance.now();
+    doc.toJSON();
+    // Less than 1 ms, and 1,800 ms when it was read once for each word.
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   test("the default otherwise, set while its node is out, is updated in the event, and the others get it", () => {
     const { doc, pin, other } = pinned();
     const updated: boolean[] = [];
