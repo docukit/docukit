@@ -33,6 +33,7 @@ import {
   linkedTo,
   refOf,
   tailOf,
+  type Link,
   type Name,
   type Stamp,
 } from "./seq.js";
@@ -57,6 +58,8 @@ import { isInverse, isSameRef, tickOf } from "./wire.js";
 
 /** The rows of `links`: see `linkRow`. */
 const LINK_COLUMNS = 11;
+/** Each `cut` of a link, by its bits in the flags. */
+const CUTS: readonly Link["cut"][] = [0, 1, 2];
 
 export const invalidLinks = () => invalidStored("its links are not valid");
 
@@ -438,7 +441,7 @@ export function seqReader(
       const real = name(5);
       const pin = name(7);
       const to = (flags & 8) > 0 ? refs?.[ref++] : refOf(run.owner);
-      const cut = ([0, 1, 2] as const)[(flags >> 4) & 3];
+      const cut = CUTS[(flags >> 4) & 3];
       must(real ?? pin);
       if (!isRef(to) || cut === undefined) throw invalidLinks();
       if (cut > 0) cuts.push(run);
