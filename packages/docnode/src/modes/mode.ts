@@ -101,7 +101,7 @@ export type ModeEngine = {
  * the same mode.
  */
 export class Mode {
-  private readonly _engine: ModeEngine;
+  protected readonly _engine: ModeEngine;
 
   /** @internal Made by `ordered()`. */
   constructor(engine: ModeEngine) {
