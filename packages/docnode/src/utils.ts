@@ -196,10 +196,15 @@ export function freezeInDev<V>(value: V): V {
   return value;
 }
 
+/** Whether it is a plain object or list, not a class, a Date or a `Number`. */
+export function isPlain(value: object) {
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === Array.prototype;
+}
+
 function deepFreeze(value: unknown) {
   if (typeof value !== "object" || !value || Object.isFrozen(value)) return;
-  const proto: unknown = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== Array.prototype) return;
+  if (!isPlain(value)) return;
   Object.freeze(value);
   for (const key in value) {
     const item: unknown = Reflect.get(value, key);
@@ -227,43 +232,64 @@ export function equalJson(a: Json | undefined, b: Json | undefined): boolean {
   return count === 0;
 }
 
-/** The JSON text of each default that `equalInOrder` compared by it. */
-const texts = new WeakMap<object, string>();
+/** The last default that `sameText` compared, and its JSON text. */
+let lastDefault: Json | undefined;
+let lastText: string | undefined;
 
 /**
- * Whether `a` is written as the default `b`, which is plain JSON: `equalJson`,
- * also in the order of the keys. A save of `crdt()` compares each object, so
- * the JSON text is only for a value that `walk` cannot decide. It is the one of
- * the whole value, as `JSON.stringify` tells each `toJSON` its key. A `toJSON`
- * of the value itself is told a key that is not known here: it is not equal.
+ * Whether `a` is written as the default `b`, which is plain JSON: the same JSON
+ * text, also in the order of the keys. A save of `crdt()` compares each object,
+ * so the text is only for a value that `walk` cannot decide. It is the one of
+ * the whole value, as what a `toJSON` writes can depend on where it is.
  */
 export const equalInOrder = (a: Json | undefined, b: Json | undefined) =>
-  walk(a, b) ?? sameText(a!, b!);
+  walk(a, b, true) ?? sameText(a, b);
 
-/** The rest of it. Apart, as it is rare: V8 is slower with it there. */
-const sameText = (a: Json, b: Json) =>
-  typeof b === "object" &&
-  !!b &&
-  !hasToJson(a!) &&
-  JSON.stringify(a) ===
-    (texts.get(b) ?? texts.set(b, JSON.stringify(b)).get(b));
+function sameText(a: Json | undefined, b: Json | undefined) {
+  if (b !== lastDefault) lastText = JSON.stringify((lastDefault = b));
+  try {
+    return JSON.stringify(a) === lastText;
+  } catch {
+    // Not here: it throws where the value is written.
+    return false;
+  }
+}
 
-/** Whether they are equal, or `undefined` if only the JSON text says it. */
-function walk(a: Json | undefined, b: Json | undefined): boolean | undefined {
-  if (a === b) return true;
-  if (typeof a !== "object" || !a) return false;
+/**
+ * Whether they are equal, or `undefined` if only the JSON text says it: `a` has
+ * something that is not plain JSON, or a `toJSON`, which `in` finds without
+ * running a getter. The prototype of the whole value is plain (`toPlainJson`).
+ */
+function walk(
+  a: Json | undefined,
+  b: Json | undefined,
+  isWhole?: boolean,
+): boolean | undefined {
+  if (
+    typeof a === "string" ||
+    typeof a === "boolean" ||
+    a === null ||
+    Number.isFinite(a)
+  )
+    return a === b;
+  if (typeof a !== "object" || "toJSON" in a || (!isWhole && !isPlain(a)))
+    return undefined;
   if (typeof b !== "object" || !b) return false;
+  let isEqual: boolean | undefined;
   if (isList(a)) {
     if (!isList(b) || a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
-      const isEqual = walk(a[i], b[i]);
+      isEqual = walk(a[i], b[i]);
       if (!isEqual) return isEqual;
     }
-    return !hasToJson(a) || undefined;
+    // `in` runs no getter, but a proxy can have it and not say so.
+    const list: { readonly toJSON?: unknown; readonly length: number } = a;
+    if (list.toJSON) return undefined;
+    return true;
   }
   if (isList(b)) return false;
   for (const key in a) {
-    const isEqual = walk(a[key], b[key]);
+    isEqual = walk(a[key], b[key]);
     if (!isEqual) return isEqual;
   }
   return sameKeys(a, b);
@@ -274,18 +300,9 @@ function walk(a: Json | undefined, b: Json | undefined): boolean | undefined {
  * values differ: V8 is slower with it there, and `b` can have many keys.
  */
 function sameKeys(a: JsonObject, b: JsonObject) {
-  // Only its own ones: what it inherits is not written.
   const keys = Object.keys(a);
   let count = 0;
   for (const key in b) if (key !== keys[count++]) return false;
-  if (count !== keys.length) return false;
-  // A `Number` is not written by its keys, and has its own `valueOf`:
-  // `Object.getPrototypeOf` is slower than all the rest.
-  return (a.valueOf === b.valueOf && !hasToJson(a)) || undefined;
+  if (a.toJSON) return undefined;
+  return count === keys.length;
 }
-
-/** Read, not `in`: a proxy can have it and not say so. */
-const hasToJson = (a: {
-  readonly valueOf: unknown;
-  readonly toJSON?: unknown;
-}) => typeof a.toJSON === "function";

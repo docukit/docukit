@@ -6,7 +6,7 @@ import type {
   StateDefinition,
   UnsafeDefinition,
 } from "./types.js";
-import { isObjectEmpty } from "./utils.js";
+import { isObjectEmpty, isPlain } from "./utils.js";
 import { decodeOperations, encodeOperations } from "./wire.js";
 import type { CrdtLetterRow, CrdtRow } from "./modes/crdt/types.js";
 
@@ -68,11 +68,8 @@ export function stateValueToJson(
  * same through `structuredClone` (IndexedDB) and travels as it is stored.
  */
 export function toPlainJson(json: unknown): Json {
-  if (typeof json === "object" && json) {
-    const proto: unknown = Object.getPrototypeOf(json);
-    if (proto !== Object.prototype && proto !== Array.prototype)
-      return JSON.parse(JSON.stringify(json)) as Json;
-  }
+  if (typeof json === "object" && json && !isPlain(json))
+    return JSON.parse(JSON.stringify(json)) as Json;
   return json as Json;
 }
 

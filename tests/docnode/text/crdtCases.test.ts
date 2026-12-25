@@ -2927,16 +2927,19 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
     }
   }
   /** It has a `toJSON` only when it is read. */
-  const proxy = new Proxy(
-    {},
-    {
+  const proxyOf = (target: object) =>
+    new Proxy(target, {
       get: (target, key): unknown =>
         key === "toJSON" ? () => 7 : Reflect.get(target, key),
-    },
-  );
+    });
   const boxed = Object.defineProperty(new Number(7), "constructor", {
     value: Object,
   });
+  /** `value` with a hidden `toJSON` that writes `json`. */
+  const writtenAs = (value: object, json: unknown) =>
+    Object.defineProperty(value, "toJSON", { value: () => json });
+  const cycle: { next?: unknown } = {};
+  cycle.next = [cycle, new Date(0)];
   class Link {
     constructor(readonly next: unknown) {}
   }
@@ -2998,7 +3001,7 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
     [
       "with a key more, undefined",
       { a: [{ x: 0, y: 0 }], b: null, c: undefined },
-      true,
+      false,
     ],
     ["in another order", { b: null, a: [{ x: 0, y: 0 }] }, true],
     ["in another order inside", { a: [{ y: 0, x: 0 }], b: null }, true],
@@ -3039,8 +3042,9 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
     ["a toJSON by its key", { amount: {} }, { amount: new Amount() }],
     ["a toJSON by its place", { all: [[]] }, { all: [new Amounts()] }],
     ["a toJSON in order", { at: { x: 0, y: 0 } }, { at: new Turned() }],
-    ["a toJSON of a proxy", { amount: {} }, { amount: proxy }],
-    ["a toJSON of a proxy, as a whole", {}, proxy],
+    ["a toJSON of a proxy", { amount: {} }, { amount: proxyOf({}) }],
+    ["a toJSON of a proxy of a list", { all: [] }, { all: proxyOf([]) }],
+    ["a toJSON of a proxy, as a whole", {}, proxyOf({})],
     ["a boxed number", { amount: {} }, { amount: boxed }],
   ])("%s, with the keys of the default, is saved and sent", (_, no, value) => {
     const Page = defineNode({
@@ -3058,6 +3062,92 @@ describe("crdt(), a value whose keys are not in the order of its type", () => {
     const reloaded = Doc.fromJSON(own, doc.toJSON());
     for (const each of [doc, loaded, reloaded])
       expect(pinOf(each)).toBe(JSON.stringify({ at: value }));
+  });
+
+  test.each([
+    ["a list with its own toJSON", [0], () => writtenAs([0], [0])],
+    ["an object with its own toJSON", { x: 0 }, () => writtenAs({}, { x: 0 })],
+    [
+      "a value with a toJSON inside",
+      { a: [] },
+      () => ({ a: writtenAs([], []) }),
+    ],
+    ["a number with a toJSON", 7, () => writtenAs({}, 7)],
+    ["a key that is undefined", {}, () => ({ x: undefined })],
+    ["a list with undefined", [null], () => [undefined]],
+    ["a list with NaN", [null], () => [NaN]],
+  ])(
+    "%s, written as the default, is the default for each replica",
+    (_, no, write) => {
+      const extra = defineState({
+        fromJSON: (json): unknown => json ?? no,
+        toJSON: write,
+      });
+      const Page = defineNode({ type: "page", additionalState: extra });
+      const extensions = [{ nodes: [Page] }];
+      const doc = new Doc({ ...config, extensions, mode: crdt() });
+      const { own, loaded } = loading(doc, { extensions });
+      doc.onChange(({ operations }) => loaded.applyOperations(operations));
+      const page = doc.createNode(Page);
+      page.additionalState.set("k", "any");
+      doc.root.append(page);
+      doc.forceCommit();
+      for (const each of [doc, loaded, Doc.fromJSON(own, doc.toJSON())]) {
+        const page = each.root.first!;
+        expect(page.is(Page) && page.additionalState.keys()).toStrictEqual([]);
+        expect(JSON.stringify(each.toJSON())).not.toContain('"k"');
+      }
+    },
+  );
+
+  test("a getter that is not written does not run", () => {
+    const meta = Object.defineProperties(
+      {},
+      Object.fromEntries(
+        ["valueOf", "constructor", "x"].map((key) => [
+          key,
+          {
+            get: () => {
+              throw new Error(`${key} was read`);
+            },
+          },
+        ]),
+      ),
+    );
+    const Page = defineNode({
+      type: "page",
+      state: {
+        at: defineState({
+          fromJSON: (json) => ({ meta, n: isPoint(json) ? json.x : 0 }),
+        }),
+      },
+    });
+    const extensions = [{ nodes: [Page] }];
+    const doc = new Doc({ ...config, extensions, mode: crdt() });
+    const page = doc.createNode(Page);
+    page.state.at.set({ meta, n: 1 });
+    doc.root.append(page);
+    doc.forceCommit();
+    page.state.at.set({ meta, n: 2 });
+    doc.forceCommit();
+    expect(JSON.stringify(doc.toJSON())).toContain('{"meta":{},"n":2}');
+  });
+
+  test("a value that is not JSON throws where it is written, not before", () => {
+    const Page = defineNode({
+      type: "page",
+      state: {
+        at: defineState({ fromJSON: (json): unknown => json ?? { next: [] } }),
+      },
+    });
+    const extensions = [{ nodes: [Page] }];
+    const doc = new Doc({ ...config, extensions, mode: crdt() });
+    const page = doc.createNode(Page);
+    page.state.at.set({ next: new Set([1]), cycle });
+    doc.root.append(page);
+    doc.forceCommit();
+    const saved = doc.toJSON();
+    expect(() => JSON.stringify(saved)).toThrowError("circular");
   });
 
   test.each([
