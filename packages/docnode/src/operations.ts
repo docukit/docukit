@@ -575,8 +575,7 @@ export const maybeTriggerListeners = (doc: Doc, ignoreEmptyDiff = false) => {
   } catch (error) {
     // Back from the second pass, where nothing can change the document.
     doc["_lifeCycleStage"] = "normalize";
-    // Without its load the document is empty, and the app could save it so.
-    if (!doc["_recordedLoad"]) doc.abort();
+    doc.abort();
     throw error;
   }
   if (!hasChanges(doc)) return;

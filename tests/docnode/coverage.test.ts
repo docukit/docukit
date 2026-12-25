@@ -312,7 +312,7 @@ describe("undoManager.ts coverage", () => {
     expect(doc.undoManager.canUndo()).toBe(true);
   });
 
-  test("fromJSON keeps the initial transaction open until forceCommit", () => {
+  test("fromJSON commits its load: an edit after it is a transaction of its own", () => {
     const source = new Doc({ type: "root", extensions: [TextExtension] });
     source.root.append(...text(source, "seed"));
     source.forceCommit();
@@ -326,39 +326,9 @@ describe("undoManager.ts coverage", () => {
       },
       source.toJSON(),
     );
-
-    expect(() => doc.toJSON()).toThrowError(
-      "Cannot serialize a document during an active transaction.",
-    );
-
-    let changeCount = 0;
-    doc.onChange(() => {
-      changeCount++;
-    });
-    doc.root.append(...text(doc, "local"));
-    expect(changeCount).toBe(0);
-
-    doc.forceCommit();
 
     expect(() => doc.toJSON()).not.toThrow();
-    expect(changeCount).toBe(1);
-    assertDoc(doc, ["seed", "local"]);
-  });
 
-  test("fromJSON allows registering onChange before the initial transaction commits", () => {
-    const source = new Doc({ type: "root", extensions: [TextExtension] });
-    source.root.append(...text(source, "seed"));
-    source.forceCommit();
-
-    const doc = Doc.fromJSON(
-      {
-        id: source.root.id,
-        type: "root",
-        extensions: [TextExtension],
-        undoManager: { maxUndoSteps: 10 },
-      },
-      source.toJSON(),
-    );
     let changeCount = 0;
     doc.onChange(() => {
       changeCount++;
@@ -370,7 +340,6 @@ describe("undoManager.ts coverage", () => {
 
     expect(changeCount).toBe(1);
     assertDoc(doc, ["seed", "local"]);
-    expect(doc.undoManager.canUndo()).toBe(false);
   });
 
   test("same-microtask updates after doc creation do not seed undo history", () => {

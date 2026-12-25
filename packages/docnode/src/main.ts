@@ -744,8 +744,6 @@ export class Doc {
   };
   /** Whether `fromJSON` loaded nodes that `_recordLoad` did not record yet. */
   protected _unrecordedLoad = false;
-  /** Whether this transaction is the one of a load, as `_recordLoad` recorded it. */
-  protected _recordedLoad = false;
   protected _diff: Diff = {
     deleted: new Map(),
     inserted: new Set(),
@@ -1171,8 +1169,7 @@ export class Doc {
    * - If onNormalize is invoked outside the register of an Extension.
    *
    * An error in the callback rolls back the transaction, as `abort` does, and
-   * is thrown again. Only the transaction of `fromJSON` is not rolled back: the
-   * document keeps what was stored, and `toJSON` throws until it is valid.
+   * is thrown again: in the load of `fromJSON`, by `fromJSON`.
    */
   onNormalize(callback: (ev: { diff: Diff }) => void) {
     if (this._lifeCycleStage !== "init")
@@ -1271,7 +1268,6 @@ export class Doc {
     this._movedInto = undefined;
     this._deletedNew = undefined;
     this._reinserted = undefined;
-    this._recordedLoad = false;
     this._diff = {
       deleted: new Map(),
       inserted: new Set(),
@@ -1285,8 +1281,6 @@ export class Doc {
    * Aborts the current transaction and rolls back all changes.
    */
   abort() {
-    // A load not recorded yet is rolled back too: its inverse is recorded first.
-    if (this._unrecordedLoad) this._recordLoad();
     // A copy, in the order that undoes them (see `maybeTriggerListeners`):
     // applying them records new inverses, which must not change what it reads.
     const [ordered, patch] = this._inverseOperations;
@@ -1542,10 +1536,12 @@ export class Doc {
   /**
    * Creates a new doc from the given JSON.
    *
-   * The initial JSON import starts a transaction, allowing updates made
-   * immediately afterward to be batched with it. The transaction inserts the
-   * stored nodes: its normalize and change events see them. That record is
-   * made only when someone will use it (see `_recordLoad`).
+   * The import is a transaction that inserts the stored nodes, and it commits
+   * before `fromJSON` returns: the normalize and change listeners that
+   * extensions register see them. That record is made only when one of them
+   * will use it (see `_recordLoad`). Updates made right afterward are a
+   * transaction of their own, which skips undo if it starts in the same
+   * microtask, as after `new Doc`.
    *
    * State values are not copied: the document keeps the values of `jsonDoc`
    * (each through its definition's `fromJSON`), so do not change them in
@@ -1557,6 +1553,12 @@ export class Doc {
   static fromJSON(config: DocConfig & { id: string }, jsonDoc: JsonDoc): Doc {
     const doc = new Doc(config);
     withTransaction(doc, () => doc._readJson(jsonDoc));
+    // The load is a transaction of its own: an edit after it is never one
+    // with it, where a delete of a loaded node would leave no operation and
+    // the other replicas would keep the node. What changes the document in
+    // the same microtask still skips undo, as after `new Doc`.
+    doc.forceCommit();
+    doc._transactionFlags = { skipUndo: true };
     return doc;
   }
 
@@ -1870,14 +1872,12 @@ export class Doc {
    * children, in the order a walk finds them, their state, `diff.inserted`
    * and the inverse delete). Like Yjs, which builds its update only when
    * someone listens (`Transaction.js`), it runs only when someone may use
-   * it: when the load's transaction commits with normalize or change
-   * listeners (the undo manager is not one: it ignores a load, which skips
-   * undo), or before anything else changes the document in that
-   * transaction, since later operations and `abort` build on it.
+   * it: when the load's transaction commits, in `fromJSON`, with normalize
+   * or change listeners (the undo manager is not one: it ignores a load,
+   * which skips undo).
    */
   protected _recordLoad() {
     this._unrecordedLoad = false;
-    this._recordedLoad = true;
     const root = this.root;
     const inserts = this._operations[0];
     const patch = this._operations[1];

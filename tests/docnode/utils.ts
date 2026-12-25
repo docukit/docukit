@@ -475,6 +475,22 @@ export const loadAndSave = (doc: Doc) => {
   return loaded.toJSON();
 };
 
+/**
+ * `config` with an extension that registers `listener` for change events.
+ * `Doc.fromJSON` commits its load before it returns: only a listener that an
+ * extension registers sees it.
+ */
+export const listening = <Config extends DocConfig>(
+  config: Config,
+  listener: (event: ChangeEvent) => void,
+) => ({
+  ...config,
+  extensions: [
+    ...config.extensions,
+    { register: (doc: Doc) => void doc.onChange(listener) },
+  ],
+});
+
 export function assertJson(doc: Doc, expected: JsonWithoutId) {
   const json = prettifyJson(doc.toJSON({ unsafe: true }));
   expect(json).toStrictEqual(expected);
