@@ -131,6 +131,9 @@ table.lev th:nth-child(2), table.lev td:nth-child(2) { text-align: right; }
 table.ops.flat tr.grp > th { text-align: left; font-size: 13px; font-weight: 600; padding: 14px 12px 6px; }
 table.ops.flat td:nth-child(4) { min-width: 200px; }
 table.ops.flat td:nth-child(5) { min-width: 130px; }
+table.ops.modes td:nth-child(4) { min-width: 240px; }
+table.ops.modes tr.op td:nth-child(4) code { white-space: normal; }
+td.wrapok { white-space: normal !important; }
 table.prs td, table.prs th { padding-block: 5px; }
 table.prs .ck { text-align: center; white-space: nowrap; }
 table.prs ul.what { margin: 0 0 4px; padding-left: 18px; }
@@ -575,26 +578,78 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <!-- ============================== OPERATIONS ============================== -->
 <div class="page" role="tabpanel" id="p2" aria-labelledby="t2" hidden>
 <section>
-  <h2>Same 7 operations, other rules</h2>
-  <p>Both modes have the same operations. <code>ordered()</code> needs a server that puts all changes in one list. <code>crdt()</code> does not: each change carries what it needs to end the same in any order.</p>
+  <h2>The 7 operations in both modes</h2>
+  <div class="rule">
+    <p><b><code>ordered()</code> says between what, and the server says who goes first.</b> It names both neighbors, or the two ends of a range.</p>
+    <p><b><code>crdt()</code> says exactly which ones, and the newest id wins.</b> It names one neighbor, or the ids it deletes. So it does not need a server.</p>
+  </div>
+  <p>The examples start from these three paragraphs:</p>
+  <pre class="ex"><span class="k">A</span> fish    <span class="k">B</span> bird    <span class="k">C</span> cat</pre>
+  <div class="scroll"><table class="ops flat modes">
+    <thead><tr><th>Operation</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>What changes in <code>crdt()</code></th></tr></thead>
+    <tbody>
+<tr class="grp"><th colspan="4">Nodes: 4</th></tr>
+<tr class="op"><td><b>Insert</b></td><td><code>[0, nodes, parent, prev, next]</code></td><td><code>[7, nodes, prev]</code></td><td>Names one neighbor, not two. At the start of a parent: <code>[7, nodes, 0, parent]</code>.</td></tr>
+<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[0, "p", 0, A, B]</code></td><td><code>[7, "p", A]</code></td><td>a paragraph between A and B · 30 → 25 B</td></tr>
+<tr class="op"><td><b>Delete</b></td><td><code>[1, from, to]</code></td><td><code>[8, from, to]</code></td><td>Not “all that is between”, but the ids that its author saw. The letters of a paragraph have ids too, so it goes from B to its last letter.</td></tr>
+<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[1, B]</code></td><td><code>[8, B, "d"]</code></td><td>paragraph B · 17 → 21 B</td></tr>
+<tr class="op"><td><b>Move</b></td><td><code>[2, from, to, parent, prev, next]</code></td><td><code>[9, item, prev, …]</code></td><td>Says what each item hangs from now: A from C, and B, which came after A, from the start.</td></tr>
+<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[2, A, 0, 0, C]</code></td><td><code>[-3, A, C, B]</code></td><td>A after C · 26 → 28 B</td></tr>
+<tr class="op"><td><b>setState</b></td><td><code>[3, node, key, value]</code></td><td><code>[3, node, key, value]</code></td><td>The same. The newest value wins, not the last to reach the server.</td></tr>
+<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[3, A, "bold", 1]</code></td><td><code>[3, A, "bold", 1]</code></td><td>A in bold · 28 → 32 B</td></tr>
+<tr class="grp"><th colspan="4">Letters: 3</th></tr>
+<tr class="op"><td><b>Insert</b></td><td><code>"prev,next|hello"</code></td><td><code>"prev|hello"</code></td><td>Names one neighbor, not two, as with nodes.</td></tr>
+<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>"h,0|!"</code></td><td><code>"h|!"</code></td><td>a “!” at the end of A · 25 → 23 B</td></tr>
+<tr class="op"><td><b>Delete</b></td><td><code>[5, from, to]</code></td><td><code>[8, from, to]</code></td><td>The same row as for nodes. One row for each run of consecutive ids.</td></tr>
+<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[5, "i", "s"]</code></td><td><code>[8, "i", "s"]</code></td><td>“is” in A · 21 → 21 B</td></tr>
+<tr class="op"><td><b>Move</b></td><td><code>[6, old text, from, to, text, prev, next]</code></td><td><code>[9, first, prev, node, key, length]</code></td><td>The same row as for nodes. It names the first letter and how many follow, and not where they were.</td></tr>
+<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[6, [A, "body"], "s", 0, [C], "t"]</code></td><td><code>[9, "s", "t", C, "body", 2]</code></td><td>“sh” from A to the end of C · 40 → 36 B</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The examples have names (<code>A</code>, <code>"s"</code>) where the real batch has numbers. Bytes are of the whole real batch, <code>ordered()</code> → <code>crdt()</code>, Dec 25. A negative number (<code>-3</code>) is a shorter way to write a move, 9. <code>0</code> is none: no neighbor, or the root. The length of a move is written as 2 × (letters − 1).</p>
+  <h3>What only <code>crdt()</code> has</h3>
+  <ul>
+    <li><b>Stamp.</b> A batch that sets a value or moves starts with a new id, newer than all its author saw. It says who wins.</li>
+    <li><b>Life.</b> Undoing a delete brings the same ids back in their next life: <code>[8, from, to, life]</code>. A delete of the life before does not delete them again.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Two people edit at the same time</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>One</th><th>The other</th><th><code>ordered()</code></th><th><code>crdt()</code></th></tr></thead>
+    <tbody>
+<tr><td class="wrapok">Deletes “is” in <code>fish</code></td><td>Types X between the “i” and the “s”</td><td><code>fh</code>: the X is lost</td><td><code>fXh</code></td></tr>
+<tr><td class="wrapok">Deletes “is” in <code>fish</code></td><td>Presses Enter between the “i” and the “s”</td><td>Delete first: <code>fh</code> and an empty paragraph. Enter first: nothing is deleted, <code>fi / sh</code></td><td><code>f / h</code></td></tr>
+<tr><td class="wrapok">Deletes paragraphs A to C</td><td>Moves C before A</td><td>Delete first: all deleted. Move first: nothing deleted</td><td>All deleted</td></tr>
+<tr><td class="wrapok">Deletes paragraph A</td><td>Drags its text to B</td><td>Delete first: the text is deleted. Move first: it stays in B</td><td>The text is deleted, also in B</td></tr>
+<tr><td class="wrapok">Moves A after B</td><td>Moves A after C</td><td>The last to reach the server</td><td>The one with the newest id</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Results of real runs, in both orders. In <code>ordered()</code>, “first” is the one that the server puts first.</p>
+</section>
+
+<details>
+  <summary>Other rules: repeated or late changes, undo, the stored document</summary>
+  <div class="inner">
   <div class="scroll"><table>
     <thead><tr><th></th><th><code>ordered()</code></th><th><code>crdt()</code></th></tr></thead>
     <tbody>
-<tr><td>Who decides the order of two changes made at the same time</td><td>The server: each change gets a place in one list.</td><td>The change itself: each batch has a stamp, an id newer than all its author saw. The newest wins.</td></tr>
 <tr><td>A change arrives twice</td><td>The server sends it once.</td><td>It does nothing the second time: the document keeps which batches it applied.</td></tr>
 <tr><td>A change arrives before one it needs</td><td>Never, with a server. If it did, it would be lost.</td><td>It waits, stored in the document, and applies when the other arrives. Until then, no <code>onChange</code>. A batch also waits for the one before it of its session, as in Yjs.</td></tr>
-<tr><td>Delete a range</td><td>The whole range or nothing (the range rule).</td><td>Exactly the letters and nodes its author saw.</td></tr>
 <tr><td>What a deleted letter or node leaves</td><td>Nothing.</td><td>A mark in its place, and its link: others can still name it. As Yjs.</td></tr>
 <tr><td>Undo of a delete</td><td>The same ids.</td><td>The same ids, in their next life.</td></tr>
 <tr><td><code>inverseOperations</code></td><td>Can be applied with <code>applyOperations</code>.</td><td>Start with <code>~</code>, and <code>applyOperations</code> refuses them: the undo goes through <code>doc.undoManager</code>. The batches sent to others carry no mark. (<a href="https://github.com/docukit/docukit/pull/261">#261</a>)</td></tr>
 <tr><td>Stored document</td><td>Nodes, values, letters.</td><td>The same, plus links, lives, marks, the batches applied and the ones waiting.</td></tr>
-<tr><td>Operation numbers</td><td>7: insert, delete and move nodes; set a value; insert, delete and move letters.</td><td>The same 7, with numbers of their own: a delete and a move are one row for nodes and letters. A batch of <code>ordered()</code> throws; it is never misread.</td></tr>
     </tbody>
   </table></div>
-</section>
+  <p class="note">A batch of <code>ordered()</code> throws in <code>crdt()</code>: it is never misread.</p>
+  </div>
+</details>
 
-<section>
-  <h2>The same edits in both modes</h2>
+<details>
+  <summary>9 real batches, as they travel</summary>
+  <div class="inner">
   <p class="note">Real batches, made by #261 on Dec 23; the move of a paragraph on Dec 25. <code>S</code> is the session (9 characters in the real ones). A number names a node or letter by its distance from the head, as in <code>wire.ts</code>.</p>
   <div class="scroll"><table>
     <thead><tr><th>Edit</th><th><code>ordered()</code></th><th></th><th><code>crdt()</code></th><th></th><th>Why it differs</th></tr></thead>
@@ -606,19 +661,20 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr><td>Set a value (bold)</td><td><code>[&quot;S.-&quot;,[3,&quot;bold&quot;,1]]</code></td><td>28 B</td><td><code>[&quot;S.B&quot;,[3,-12,&quot;bold&quot;,1]]</code></td><td>32 B</td><td>The head of a <code>crdt()</code> batch is a new id: its stamp. Of two values set at the same time, the newest stamp wins. In <code>ordered()</code>, the server's order decides.</td></tr>
 <tr><td>Move paragraph A after B</td><td><code>[&quot;S.-&quot;,2,1,0,0,2]</code></td><td>25 B</td><td><code>[&quot;S.C&quot;,-7,-13,-12]</code></td><td>26 B</td><td>In <code>crdt()</code> each node hangs from a neighbour. A moves after B, and B, which hung after A, now hangs from the start: the batch names A, where it goes and B.</td></tr>
 <tr><td>Move 2 letters to another text</td><td><code>[&quot;S.-&quot;,6,[1,&quot;body&quot;],5,6,[2],0,7]</code></td><td>40 B</td><td><code>[&quot;S.E&quot;,9,[-5,-4,[-15,&quot;body&quot;],-15],[-11,0,[-14],4]]</code></td><td>58 B</td><td><code>crdt()</code> names each run and where it hangs (a "link"), so that two moves of the same letters end the same in any order.</td></tr>
-<tr><td>Delete a paragraph</td><td><code>[&quot;S.-&quot;,1]</code></td><td>17 B</td><td><code>[&quot;S.-&quot;,[8,1],[8,3],[8,11]]</code></td><td>34 B</td><td><code>crdt()</code> also deletes the letters it saw in it. A letter that someone else moves out of it at the same time stays where it went. A delete takes no stamp.</td></tr>
+<tr><td>Delete a paragraph</td><td><code>[&quot;S.-&quot;,1]</code></td><td>17 B</td><td><code>[&quot;S.-&quot;,[8,1],[8,3],[8,11]]</code></td><td>34 B</td><td><code>crdt()</code> also deletes the letters it saw in it. They are deleted also if someone else moves them out of it at the same time. A delete takes no stamp.</td></tr>
 <tr><td>Undo that delete</td><td><code>[&quot;S.-&quot;,[0,&quot;p&quot;,0,2],&quot;3&gt;@1,body|h&quot;,&quot;11&gt;3,0|!&quot;,[3,&quot;bold&quot;,1]]</code></td><td>65 B</td><td><code>[&quot;S.G&quot;,[7,1,[[-17,&quot;p&quot;]]],&quot;-15+1&gt;|h&quot;,&quot;-7+1&gt;|!&quot;,[3,-17,&quot;bold&quot;,1]]</code></td><td>71 B</td><td>Both bring back the same ids. <code>crdt()</code> adds the life (<code>1</code>): a delete that someone else made of the life before does not delete it again. Its letters need no place: they come back where their marks are.</td></tr>
     </tbody>
   </table></div>
   <p class="note">Sizes are of the real batches, with a 9-character session. A batch that only deletes takes no stamp in <code>crdt()</code>: it does the same in any order.</p>
-</section>
+  </div>
+</details>
 
 <section>
   <h2>What it costs</h2>
   <div class="scroll"><table>
     <thead><tr><th></th><th><code>ordered()</code></th><th><code>crdt()</code></th></tr></thead>
     <tbody>
-<tr><td>The 9 changes above, sent</td><td>291 B</td><td>355 B</td></tr>
+<tr><td>The 9 real batches above, sent</td><td>291 B</td><td>355 B</td></tr>
 <tr><td>The stored document after them</td><td>119 B</td><td>231 B</td></tr>
 <tr><td>B4, stored (Kevin)</td><td>132.5 KB</td><td>154.8 KB</td></tr>
 <tr><td>Bundle, Doc + mode + text()</td><td>22.2 kB</td><td>39.8 kB</td></tr>
