@@ -1,5 +1,6 @@
 import {
   Doc,
+  ordered as orderedMode,
   type DocConfig,
   type Json,
   type JsonDoc,
@@ -35,6 +36,8 @@ export type LegacyJsonDoc = [
  * throws: convert it with `string()`, then change it in the app. The `register`
  * of each extension does not run: the document is the legacy one, without
  * the nodes or changes that the app's extensions make when it loads.
+ * Its `mode` is not used: the result is a document of `ordered()`, the
+ * only mode older versions had.
  *
  * @throws if the document has a node type or a state key that `config`
  * does not define, a value that its definition does not read, or a key
@@ -47,7 +50,7 @@ export type LegacyJsonDoc = [
  * ```
  */
 export function fromLegacyJson(
-  config: DocConfig,
+  config: Omit<DocConfig, "mode">,
   legacy: LegacyJsonDoc,
 ): JsonDoc {
   const [id, type] = legacy;
@@ -102,10 +105,12 @@ export function fromLegacyJson(
   };
   walk(legacy, true);
   // Without the `register` of each extension: it could add nodes to the
-  // converted document, as it does to a new one.
+  // converted document, as it does to a new one. Its operations are of the
+  // ordered mode, the only one older versions had.
   const doc = new Doc({
     ...config,
     id,
+    mode: orderedMode(),
     extensions: config.extensions.map(({ nodes = [] }) => ({ nodes })),
   });
   if (ordered.length === 0 && !patch[id]) return doc.toJSON();
@@ -162,7 +167,7 @@ const parseJson: (text: string) => unknown = JSON.parse;
  * The state definitions of each node type of `config` by key, and its
  * `additionalState`, which takes any other key.
  */
-function typesOf(config: DocConfig) {
+function typesOf(config: Omit<DocConfig, "mode">) {
   type Type = {
     states: Map<string, StateDefinition>;
     additional: StateDefinition | undefined;

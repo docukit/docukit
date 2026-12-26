@@ -127,7 +127,8 @@ const TEXT_ROWS = [
  * run only where the adapter finds the tree's text (otherwise the child reports "not supported" and they are skipped).
  */
 const ROW_MAP: [RegExp, string[]][] = [
-  [/\/text\.ts$/, TEXT_ROWS],
+  // The text API (text/) and the letters of each mode (modes/<mode>/text.ts, letters.ts).
+  [/\/(text\/[^/]+|modes\/[^/]+\/(text|letters))\.ts$/, TEXT_ROWS],
   [/\/exports\/compat\.ts$/, []],
   [/\/types\.ts$/, []],
 ];
@@ -210,9 +211,14 @@ export function changedFiles(a: Tree, b: Tree) {
     .map((f) => `${src}/${f}`);
 }
 
-/** Whether a tree has the `text()` state (milestone 2), so it can run the text rows. */
+/**
+ * Whether a tree has the `text()` state (milestone 2), so it can run the text
+ * rows: in `src/text.ts` until 0.6, in `src/text/` from then on.
+ */
 export const hasText = (tree: Tree) =>
-  existsSync(`${tree.dir}/packages/docnode/src/text.ts`);
+  ["text.ts", "text/index.ts"].some((file) =>
+    existsSync(`${tree.dir}/packages/docnode/src/${file}`),
+  );
 
 /** Bundles a tree with the crdt-benchmarks adapter into bundles/<name>.mjs. */
 export function bundle(name: string, tree: Tree) {

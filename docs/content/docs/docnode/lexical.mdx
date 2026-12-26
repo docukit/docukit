@@ -45,13 +45,13 @@ function Editor({ doc, presence, setPresence }) {
 ```
 
 ```ts tab="Vanilla"
-import { Doc } from "@docukit/docnode";
+import { Doc, ordered } from "@docukit/docnode";
 import {
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
 } from "@docukit/docnode-lexical";
 
-const doc = new Doc(createLexicalDocNodeConfig());
+const doc = new Doc(createLexicalDocNodeConfig({ mode: ordered() }));
 const unbind = syncLexicalWithDoc(editor, doc);
 ```
 
@@ -59,16 +59,19 @@ Configure undo history on the `Doc`, and don't mount Lexical's
 `HistoryPlugin` together with `DocNodePlugin`.
 
 ```ts
-import { Doc } from "@docukit/docnode";
+import { Doc, ordered } from "@docukit/docnode";
 import { createLexicalDocNodeConfig } from "@docukit/docnode-lexical";
 
 const doc = new Doc(
-  createLexicalDocNodeConfig({ undoManager: { maxUndoSteps: 100 } }),
+  createLexicalDocNodeConfig({
+    mode: ordered(),
+    undoManager: { maxUndoSteps: 100 },
+  }),
 );
 ```
 
 Both `DocNodePlugin` and `syncLexicalWithDoc` require a document created or
-loaded with `createLexicalDocNodeConfig()`. The factory registers the root
+loaded with `createLexicalDocNodeConfig({ mode })`. The factory registers the root
 under the document's type (`docnode-lexical` by default) and registers its
 children. Each root property and NodeState key syncs separately. If one
 person changes the direction while another changes the alignment, both
@@ -104,7 +107,7 @@ edits survive.
 
 ## 3. With DocSync (recommended)
 
-Register `createLexicalDocNodeConfig()` in both DocSync bindings. If you
+Register `createLexicalDocNodeConfig({ mode: ordered() })` in both DocSync bindings. If you
 pass a custom `type` to the factory, use the same type in `useDoc`.
 
 ```tsx tab="React"

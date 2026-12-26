@@ -7,6 +7,7 @@ import {
   type DocConfig,
   type JsonDoc,
   type Operations,
+  ordered,
 } from "@docukit/docnode";
 import {
   fromLegacyJson,
@@ -132,6 +133,7 @@ describe("fromLegacyJson", () => {
     });
     const wideConfig: DocConfig = {
       type: "root",
+      mode: ordered(),
       extensions: [{ nodes: [Root, Wide] }],
     };
     const legacy: LegacyJsonDoc = [
@@ -174,6 +176,7 @@ describe("fromLegacyJson", () => {
     }
     const wideConfig: DocConfig = {
       type: "root",
+      mode: ordered(),
       extensions: [{ nodes: [defineNode({ type: "wide", state })] }],
     };
     const legacy: LegacyJsonDoc = [
@@ -212,6 +215,7 @@ describe("fromLegacyJson", () => {
     });
     const openConfig: DocConfig = {
       type: "root",
+      mode: ordered(),
       extensions: [{ nodes: [Open] }],
     };
     const legacy: LegacyJsonDoc = [
@@ -335,6 +339,7 @@ describe("fromLegacyJson", () => {
     });
     const strictConfig: DocConfig = {
       type: "root",
+      mode: ordered(),
       extensions: [{ nodes: [Strict] }],
     };
     const legacy: LegacyJsonDoc = [
@@ -361,6 +366,7 @@ describe("fromLegacyJson", () => {
     });
     const countedConfig: DocConfig = {
       type: "root",
+      mode: ordered(),
       extensions: [{ nodes: [Counted] }],
     };
     const legacy: LegacyJsonDoc = [

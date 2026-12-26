@@ -83,7 +83,7 @@ import { ownId, ownKey } from "./utils.js";
 //   it in the row (from 0), as Automerge's delta columns and lib0's
 //   `IntDiffOptRleEncoder` write ids. A first node that is the head's (`1`)
 //   is left out: `[3, "f", 1]`.
-// - An insert of letters (see `text.ts`) is a string row:
+// - An insert of letters (see `modes/ordered/text.ts`) is a string row:
 //   `"prev,next|text"`, the letters after the first `|` as they are. `prev`
 //   and `next` are letters as the nodes above (a number, or a whole id, which
 //   has a `.`), and `next` is `0` for the end of the text. `"prev|text"`
@@ -110,7 +110,7 @@ import { ownId, ownKey } from "./utils.js";
 //   the second: a split of a text node inserts the new nodes right after it,
 //   then moves its last letters to them.
 // - A delete or a move whose letters are not in one text any more does
-//   nothing: THE RANGE RULE (see `onApplyOperations`).
+//   nothing: THE RANGE RULE (see `applyRows` in `modes/ordered/index.ts`).
 // - A batch of one row that is not a state patch is written without the
 //   row's brackets: `[head, 2, 1, 0, 0, -1]` moves the head's node. A delete
 //   of the head's node alone is `[head, 1]`, and of the head's letter alone

@@ -1,4 +1,11 @@
-import { Doc, defineNode, string, text, type DocNode } from "@docukit/docnode";
+import {
+  Doc,
+  defineNode,
+  string,
+  text,
+  type DocNode,
+  ordered,
+} from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import {
   checkUndoManager,
@@ -34,7 +41,11 @@ function check(
   expected: ReturnType<typeof humanReadableOperations>,
   letters = "",
 ) {
-  const doc = new Doc({ type: "root", extensions: [{ nodes: [Item] }] });
+  const doc = new Doc({
+    type: "root",
+    mode: ordered(),
+    extensions: [{ nodes: [Item] }],
+  });
   checkUndoManager(2, doc, () => {
     const [a, b] = [item(doc, "a", letters), item(doc, "b", letters)];
     doc.root.append(a, b);

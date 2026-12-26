@@ -171,7 +171,7 @@ export class NodeIds {
 
   /**
    * The clock of the first of `count` ids of the session taken at once, as
-   * the letters of a text take them (see `text.ts`): nodes and letters share
+   * the letters of a text take them (see `modes/ordered/text.ts`): nodes and letters share
    * the clock, like the structs of a Yjs client.
    */
   take(count: number) {

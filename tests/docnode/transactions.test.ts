@@ -5,6 +5,7 @@ import {
   type Operations,
   type TransactionFlags,
   type UndoHistory,
+  ordered,
 } from "@docukit/docnode";
 import { _INTERNAL_mergeOperations as mergeOperations } from "@docukit/docnode/internal";
 import {
@@ -145,7 +146,11 @@ describe("update", () => {
 
 describe("throw errors and abort", () => {
   test("abort should rollback to previous state and not trigger listeners", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const { root } = doc;
     checkUndoManager(0, doc, () => {
       root.append(...text(doc, "1"));
@@ -156,7 +161,11 @@ describe("throw errors and abort", () => {
   });
 
   test("should rollback to previous state and not trigger listeners", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const { root } = doc;
     checkUndoManager(2, doc, () => {
       // normal update, no error
@@ -198,7 +207,11 @@ describe("throw errors and abort", () => {
   });
 
   test("throw error in change event", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const node = doc.createNode(Text);
     doc.onChange(() => {
       throw new Error("error in change event");
@@ -356,6 +369,7 @@ describe("undoManager", () => {
       {
         id: source.root.id,
         type: "root",
+        mode: ordered(),
         extensions: [TextExtension],
         undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
       },
@@ -396,6 +410,7 @@ describe("undoManager", () => {
         {
           id: source.root.id,
           type: "root",
+          mode: ordered(),
           extensions: [TextExtension],
           undoManager: { maxUndoSteps: 10, mergeInterval: 500 },
         },
@@ -543,7 +558,11 @@ describe("undoManager", () => {
   });
 
   test("maxUndoSteps 0 disables undo history", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const undoManager = doc.undoManager;
 
     checkUndoManager(1, doc, () => {
@@ -721,7 +740,11 @@ describe("undoManager", () => {
   });
 
   test("Deleting an updated node should not appear in patchState", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const node = doc.createNode(Text);
     doc.root.append(node);
     node.state.value.set("1");
@@ -927,7 +950,11 @@ describe("undoManager events", () => {
 
 describe("applyOperations", () => {
   function createRemoteInsertOperations(value: string): Operations {
-    const source = new Doc({ type: "root", extensions: [TextExtension] });
+    const source = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     let remoteOperations: Operations | undefined;
     updateAndListen(
       source,
@@ -973,7 +1000,11 @@ describe("applyOperations", () => {
   test("applyOperations commits pending updates before applying operations", () => {
     const remoteOperations = createRemoteInsertOperations("remote");
 
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const flags = collectFlags(doc, () => {
       doc.root.append(...text(doc, "local"));
       doc.applyOperations(remoteOperations);
@@ -999,7 +1030,11 @@ describe("applyOperations", () => {
 
   test("applyOperations plus update are committed as two transactions", () => {
     const remoteOperations = createRemoteInsertOperations("remote");
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const flags = collectFlags(doc, () => {
       doc.applyOperations(remoteOperations, { skipUndo: true });
       doc.root.append(...text(doc, "local"));
@@ -1103,7 +1138,11 @@ describe("applyOperations", () => {
 
 describe("change", () => {
   test("Can't trigger an update inside a change event", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const node = doc.createNode(Text);
 
     const assertMutation = (i: string, fn: () => void) => {
@@ -1145,7 +1184,11 @@ describe("change", () => {
   });
 
   test("read only methods don't trigger a change event", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const node = doc.createNode(Text);
 
     const assertReadOnly = (i: string, fn: () => void) => {
@@ -1195,7 +1238,11 @@ describe("change", () => {
   });
 
   test("Can't register a change event inside a change event", async () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
 
     const errorP = new Promise<never>((_, reject) => {
       doc.onChange(() => {
@@ -1219,7 +1266,11 @@ describe("change", () => {
 
 describe("diff", () => {
   test("diff.updated shouldn't include nodes that were inserted in the same transaction", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     checkUndoManager(1, doc, () => {
       updateAndListen(
         doc,
@@ -1248,7 +1299,11 @@ describe("diff", () => {
   });
 
   test("a node can be in diff.updated and diff.moved at the same time", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     checkUndoManager(2, doc, () => {
       doc.root.append(...text(doc, "1", "2", "3"));
       updateAndListen(
@@ -1284,7 +1339,11 @@ describe("diff", () => {
 
 describe("batching", () => {
   test("batch updates", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const logOp: string[] = [];
     doc.onChange(() => {
       logOp.push("change");
@@ -1305,7 +1364,11 @@ describe("batching", () => {
   });
 
   test("batch updates - queueMicrotask", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const logOp: string[] = [];
     doc.onChange(() => {
       logOp.push("change");
@@ -1319,7 +1382,11 @@ describe("batching", () => {
   });
 
   test("batch updates - await", async () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TextExtension],
+    });
     const logOp: string[] = [];
     doc.onChange(() => {
       logOp.push("change");
@@ -1339,6 +1406,7 @@ describe("a move whose anchors were deleted concurrently", () => {
   const config = {
     id: "01kc52hq510g6y44jhq0wqrjb3",
     type: "root",
+    mode: ordered(),
     extensions: [TextExtension],
   };
   const initial = (...values: string[]) => {

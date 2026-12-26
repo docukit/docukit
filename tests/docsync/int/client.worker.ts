@@ -1,4 +1,4 @@
-import { defineNode, string } from "@docukit/docnode";
+import { defineNode, string, ordered } from "@docukit/docnode";
 import { DocNodeBinding } from "@docukit/docsync/docnode";
 import { DocSyncClient, indexedDBProvider } from "@docukit/docsync/client";
 
@@ -25,7 +25,7 @@ self.addEventListener(
       },
       local: { provider: indexedDBProvider },
       docBinding: DocNodeBinding([
-        { type: "test", extensions: [{ nodes: [ChildNode] }] },
+        { type: "test", mode: ordered(), extensions: [{ nodes: [ChildNode] }] },
       ]),
     });
     if (offline) client.disconnect();

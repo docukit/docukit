@@ -1,4 +1,4 @@
-import { defineNode, string, type DocConfig } from "@docukit/docnode";
+import { defineNode, string, type DocConfig, ordered } from "@docukit/docnode";
 
 export const ChildNode = defineNode({
   type: "child",
@@ -7,6 +7,7 @@ export const ChildNode = defineNode({
 
 export const docConfig: DocConfig = {
   type: "test",
+  mode: ordered(),
   extensions: [{ nodes: [ChildNode] }],
 };
 

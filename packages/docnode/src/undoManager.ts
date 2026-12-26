@@ -5,7 +5,7 @@ import {
   type Operations,
 } from "./operations.js";
 import type { UndoManagerConfig } from "./types.js";
-import { decodeOperations, encodeOperations } from "./wire.js";
+import type { ModeEngine } from "./modes/mode.js";
 
 /**
  * `meta` is opaque — consumers attach arbitrary data (e.g. selection). The
@@ -148,11 +148,12 @@ export class UndoManager {
     // edit into its local operations batch, so the replacement document picks
     // it up. Do not skip it when undo is disabled.
     this._doc.forceCommit();
+    const mode = this._doc["_mode"];
     return {
       docId: this._doc.root.id,
       docType: this._doc.root.type,
-      undoStack: this._undoStack.map(exportStackItem),
-      redoStack: this._redoStack.map(exportStackItem),
+      undoStack: this._undoStack.map((item) => exportStackItem(item, mode)),
+      redoStack: this._redoStack.map((item) => exportStackItem(item, mode)),
       ...(this._lastUpdate !== undefined && { lastUpdate: this._lastUpdate }),
     };
   }
@@ -174,8 +175,9 @@ export class UndoManager {
 
     const maxSteps = this._maxUndoSteps;
     // Both stacks first: one that does not decode changes neither.
-    const undoStack = importStack(history.undoStack, maxSteps);
-    const redoStack = importStack(history.redoStack, maxSteps);
+    const mode = this._doc["_mode"];
+    const undoStack = importStack(history.undoStack, maxSteps, mode);
+    const redoStack = importStack(history.redoStack, maxSteps, mode);
     this._undoStack = undoStack;
     this._redoStack = redoStack;
     this._lastUpdate = history.lastUpdate;
@@ -205,10 +207,13 @@ export class UndoManager {
   }
 }
 
-function exportStackItem(item: UndoStackItem): UndoHistoryItem {
+function exportStackItem(
+  item: UndoStackItem,
+  mode: ModeEngine,
+): UndoHistoryItem {
   return {
     // Since #129 the history shares its state values with the stack: do not change them in place.
-    operations: encodeOperations(item.operations),
+    operations: mode.encode(item.operations),
     // Intentionally shallow: history handoff normally disposes the source doc,
     // while persistence owns serialization of its opaque metadata values. A
     // deep clone would reject valid non-serializable editor metadata.
@@ -216,18 +221,22 @@ function exportStackItem(item: UndoStackItem): UndoHistoryItem {
   };
 }
 
-function importStack(items: UndoHistoryItem[], maxSteps: number) {
+function importStack(
+  items: UndoHistoryItem[],
+  maxSteps: number,
+  mode: ModeEngine,
+) {
   const retainedItems = maxSteps === 0 ? [] : items.slice(-maxSteps);
   return retainedItems.map((item) => ({
-    operations: importOperations(item.operations),
+    operations: importOperations(item.operations, mode),
     meta: new Map(Object.entries(item.meta)),
   }));
 }
 
-/** The draft of an item's batch: `decodeOperations` checks its format. */
-function importOperations(operations: Operations) {
+/** The draft of an item's batch: the mode's `decode` checks its format. */
+function importOperations(operations: Operations, mode: ModeEngine) {
   try {
-    return decodeOperations(operations);
+    return mode.decode(operations);
   } catch (cause) {
     throw new TypeError("Invalid undo history", { cause });
   }

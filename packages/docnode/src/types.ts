@@ -1,10 +1,12 @@
 import { type Doc, type DocNode } from "./main.js";
 import type {
+  DeleteLetters,
   InsertLetters,
   MoveLetters,
   Operations,
   OrderedOperation,
 } from "./operations.js";
+import type { Mode } from "./modes/mode.js";
 
 // For convention, we are not goint to uppercase all letters in Json (JSON),
 // except in fromJSON and toJSON functions (for compatibility with the web standard).
@@ -168,9 +170,10 @@ export type AdditionalState = {
 };
 
 /**
- * What a document asks of `text()` (see `text.ts`). The document reaches it
- * through the definitions `text()` makes (`textEngines`), so that only
- * documents with texts bundle it.
+ * What a document and its mode ask of `text()` (see `text/index.ts`). The document
+ * reaches it through the definitions `text()` makes (`textEngines`), so that
+ * only documents with texts bundle it. The mode applies the rows of letters
+ * with it (see `applyRows` in `modes/ordered/index.ts`).
  */
 export type TextEngine = {
   /** What `node.state[key]` gives for a text key. */
@@ -185,12 +188,15 @@ export type TextEngine = {
    * the inserts that put their letters back after the node.
    */
   detach(node: DocNode, keys: string[], inverse?: OrderedOperation[]): void;
-  /** Applies an insert of letters. */
-  insert(doc: Doc, operation: InsertLetters): void;
-  /** Applies a delete of the letters from `start` to `end`. */
-  delete(doc: Doc, start: string, end: string | 0): void;
-  /** Applies a move of letters. */
-  move(doc: Doc, operation: MoveLetters): void;
+  /**
+   * Applies a row of letters of another replica, as `ordered()` does (see
+   * `modes/ordered/letters.ts`): here, so that an app without texts leaves that code
+   * out of its bundle.
+   */
+  applyLetters(
+    doc: Doc,
+    operation: InsertLetters | DeleteLetters | MoveLetters,
+  ): void;
   /** Where the letter `id` is (see `Doc.getLetterById`). */
   letter(
     doc: Doc,
@@ -368,6 +374,21 @@ export type DocConfig = {
    * Configures the document's built-in undo manager.
    */
   undoManager?: UndoManagerConfig;
+  /**
+   * How the document syncs with other replicas. It has no default, so an app
+   * downloads only the mode it uses. Every replica of a document must use the
+   * same mode.
+   *
+   * - `ordered()`: a server puts the operations of all replicas in one
+   *   order, and each replica applies them in that order.
+   *
+   * @example
+   * ```ts
+   * import { ordered } from "@docukit/docnode";
+   * const doc = new Doc({ type: "root", extensions: [], mode: ordered() });
+   * ```
+   */
+  mode: Mode;
 };
 
 // https://github.com/microsoft/TypeScript/issues/13923#issuecomment-2191862501

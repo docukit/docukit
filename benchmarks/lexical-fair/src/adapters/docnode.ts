@@ -4,7 +4,7 @@
 // Kept apart from the CI adapter of the sizes (tests/docnode-lexical/benchmarks/docnode.ts) on purpose: that one
 // encodes every batch inside `onChange` and copies documents with `structuredClone`, which would add work inside the
 // keystroke and load windows measured here.
-import { Doc } from "@docukit/docnode";
+import * as DocNode from "@docukit/docnode";
 import {
   SKIP_UNDO_TAG,
   createLexicalDocNodeConfig,
@@ -26,6 +26,8 @@ const DOC_ID = "01kc52hq510g6y44jhq0wqrjb3";
 const config = {
   ...createLexicalDocNodeConfig({
     type: "fair",
+    // `?.`: a tree from before `mode` has no `ordered`, and ignores the key.
+    mode: DocNode.ordered?.(),
     undoManager: { maxUndoSteps: 100, mergeInterval: 0 },
   }),
   id: DOC_ID,
@@ -44,18 +46,18 @@ const newEditor = (errors: string[]): LexicalEditor =>
     },
   });
 
-const serialize = (doc: Doc): string => {
+const serialize = (doc: DocNode.Doc): string => {
   doc.forceCommit();
   return JSON.stringify(doc.toJSON());
 };
 // Inside the load windows: the stored JSON is read back as it was written, with no check (see README, "Typing").
-const load = (json: string): Doc => {
-  const doc = Doc.fromJSON(config, JSON.parse(json));
+const load = (json: string): DocNode.Doc => {
+  const doc = DocNode.Doc.fromJSON(config, JSON.parse(json));
   doc.forceCommit();
   return doc;
 };
 
-function bindReplica(doc: Doc): Replica {
+function bindReplica(doc: DocNode.Doc): Replica {
   const editor = newEditor([]);
   const unbind = syncLexicalWithDoc(editor, doc);
   let records: unknown[] = [];
@@ -80,7 +82,7 @@ function bindReplica(doc: Doc): Replica {
 }
 
 function createReplica(paragraphs: string[]): Promise<Replica> {
-  const doc = new Doc(config);
+  const doc = new DocNode.Doc(config);
   doc.forceCommit();
   const replica = bindReplica(doc);
   replica.editor.update(

@@ -1,5 +1,5 @@
 import { test, expect, describe } from "vitest";
-import { Doc } from "@docukit/docnode";
+import { Doc, ordered } from "@docukit/docnode";
 import {
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
@@ -30,6 +30,7 @@ describe("docnode to lexical", () => {
     const before = editor.getEditorState();
     const manual = new Doc({
       type: "note",
+      mode: ordered(),
       extensions: [{ nodes: [LexicalDocNode] }],
     });
     expect(() => syncLexicalWithDoc(editor, manual)).toThrow(
@@ -37,7 +38,9 @@ describe("docnode to lexical", () => {
     );
     expect(editor.getEditorState()).toBe(before);
 
-    const doc = new Doc(createLexicalDocNodeConfig({ type: "note" }));
+    const doc = new Doc(
+      createLexicalDocNodeConfig({ type: "note", mode: ordered() }),
+    );
     const unbind = syncLexicalWithDoc(editor, doc);
     editor.update(
       () => {
@@ -51,9 +54,20 @@ describe("docnode to lexical", () => {
   });
 
   test("the document type must be passed to the factory", () => {
-    const doc = new Doc({ ...createLexicalDocNodeConfig(), type: "note" });
+    const doc = new Doc({
+      ...createLexicalDocNodeConfig({ mode: ordered() }),
+      type: "note",
+    });
     expect(() => syncLexicalWithDoc(createEditor(), doc)).toThrow(
       /createLexicalDocNodeConfig/,
+    );
+  });
+
+  test("a call of 0.5, without a config, says that a mode is needed", () => {
+    // @ts-expect-error the config, with its `mode`, is required.
+    const config = createLexicalDocNodeConfig();
+    expect(() => new Doc(config)).toThrowError(
+      "A Doc needs a mode in its config: mode: ordered().",
     );
   });
 

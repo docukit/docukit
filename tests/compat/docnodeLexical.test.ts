@@ -1,4 +1,4 @@
-import { Doc } from "@docukit/docnode";
+import { Doc, ordered } from "@docukit/docnode";
 import {
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
@@ -222,7 +222,7 @@ function lexicalType([, , { j }]: LegacyJsonDoc) {
 function loadedState(
   json: ReturnType<typeof fromLegacyLexicalJson>,
   id: string,
-  config = createLexicalDocNodeConfig(),
+  config = createLexicalDocNodeConfig({ mode: ordered() }),
 ) {
   const doc = Doc.fromJSON({ ...config, id }, json);
   const editor = editorOf(NODES);
@@ -249,8 +249,11 @@ describe("fromLegacyLexicalJson", () => {
       format: "right",
     });
     expect(
-      loadedState(json, legacy[0], createLexicalDocNodeConfig({ type: "note" }))
-        .state,
+      loadedState(
+        json,
+        legacy[0],
+        createLexicalDocNodeConfig({ type: "note", mode: ordered() }),
+      ).state,
     ).toStrictEqual(state);
   });
 
@@ -309,7 +312,10 @@ describe("fromLegacyLexicalJson", () => {
     const loaded = loadedState(
       json,
       legacy[0],
-      createLexicalDocNodeConfig({ nodeIdGenerator: generator }),
+      createLexicalDocNodeConfig({
+        nodeIdGenerator: generator,
+        mode: ordered(),
+      }),
     );
     expect(loaded.state).toStrictEqual(state);
     loaded.doc.root.descendants().forEach((node) => {

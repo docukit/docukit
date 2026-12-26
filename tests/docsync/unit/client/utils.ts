@@ -16,6 +16,7 @@ import {
   type JsonDoc,
   type Operations,
   defineNode,
+  ordered,
 } from "@docukit/docnode";
 
 // ============================================================================
@@ -41,7 +42,11 @@ const createClientConfig = <D extends {}, S extends {}, O extends {}>(
 
 const createDocBinding = () =>
   DocNodeBinding([
-    { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
+    {
+      type: "test",
+      mode: ordered(),
+      extensions: [{ nodes: [TestNode, ChildNode] }],
+    },
   ]);
 
 export const cacheLocalIdentity = (userId: string) => seedMetadata(userId);

@@ -10,6 +10,7 @@ import {
   type Doc,
   type JsonDoc,
   type Operations,
+  ordered,
 } from "@docukit/docnode";
 import { ulid } from "ulid";
 import { vi, type Mock } from "vitest";
@@ -40,7 +41,11 @@ export const generateDocId = () => ulid().toLowerCase();
 
 const createDocBinding = () =>
   DocNodeBinding([
-    { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
+    {
+      type: "test",
+      mode: ordered(),
+      extensions: [{ nodes: [TestNode, ChildNode] }],
+    },
   ]);
 
 // ============================================================================

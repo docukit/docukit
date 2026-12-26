@@ -11,6 +11,7 @@ import {
   type DocNode,
   type Extension,
   type JsonDoc,
+  ordered,
 } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import {
@@ -91,6 +92,7 @@ describe("stored format", () => {
     const doc = new Doc({
       type: "root",
       id: ROOT_ID,
+      mode: ordered(),
       extensions: [{ nodes: [Item] }],
     });
     const item = (label: string, count: number) => {
@@ -216,7 +218,11 @@ describe("stored format", () => {
   });
 
   test("state values are JSON, without the defaults, in the order of the keys", () => {
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
     const node = doc.createNode(TestNode);
     node.state.boolean.set(true);
     node.state.number.set(5);
@@ -242,7 +248,11 @@ describe("stored format", () => {
         }),
       },
     });
-    const doc = new Doc({ type: "root", extensions: [{ nodes: [List] }] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [{ nodes: [List] }],
+    });
     const stored = (value: unknown) => {
       const node = doc.createNode(List);
       node.state.value.set(value);
@@ -263,7 +273,11 @@ describe("stored format", () => {
   });
 
   test("a value that is not plain JSON (a Date) is stored as its JSON", () => {
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [TestExtension],
+    });
     const node = doc.createNode(TestNode);
     node.state.date.set(new Date(Date.UTC(2026, 10, 25)));
     doc.root.append(node);
@@ -287,10 +301,15 @@ describe("stored format", () => {
         },
       });
     const Sender = maybe((value) => (value === undefined ? "undefined" : ""));
-    const sender = new Doc({ type: "root", extensions: [{ nodes: [Sender] }] });
+    const sender = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [{ nodes: [Sender] }],
+    });
     const receiver = new Doc({
       type: "root",
       id: sender.root.id,
+      mode: ordered(),
       extensions: [{ nodes: [maybe()] }],
     });
     const events: ChangeEvent[] = [];
@@ -319,7 +338,11 @@ describe("stored format: more shapes", () => {
       type: "root",
       state: { a: string(""), b: string("") },
     });
-    const doc = new Doc({ type: "root", extensions: [{ nodes: [Root] }] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [{ nodes: [Root] }],
+    });
     if (!doc.root.is(Root)) throw new Error("The root is of type Root");
     doc.root.state.b.set("x");
     doc.forceCommit();
@@ -330,6 +353,7 @@ describe("stored format: more shapes", () => {
   test("types alternate", () => {
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [TextExtension, TestExtension],
     });
     doc.root.append(
@@ -355,7 +379,11 @@ describe("stored format: more shapes", () => {
         value: defineState({ fromJSON: (json): unknown => json ?? "x" }),
       },
     });
-    const doc = new Doc({ type: "root", extensions: [{ nodes: [Any] }] });
+    const doc = new Doc({
+      type: "root",
+      mode: ordered(),
+      extensions: [{ nodes: [Any] }],
+    });
     const node = doc.createNode(Any);
     node.state.value.set({ a: 1 });
     doc.root.append(node);
@@ -382,7 +410,11 @@ describe("stored format: more shapes", () => {
 });
 
 describe("integers are stored as bytes in one column", () => {
-  const testConfig: DocConfig = { type: "root", extensions: [TestExtension] };
+  const testConfig: DocConfig = {
+    type: "root",
+    mode: ordered(),
+    extensions: [TestExtension],
+  };
 
   /** A document with a test node for each of `numbers`, stored. */
   const stored = (numbers: number[]) => {
@@ -459,6 +491,7 @@ describe("integers are stored as bytes in one column", () => {
     const Root = defineNode({ type: "root", state: { count: number(0) } });
     const doc = new Doc({
       type: "root",
+      mode: ordered(),
       extensions: [{ nodes: [Root, TestNode] }],
     });
     if (!doc.root.is(Root)) throw new Error("The root is of type Root");
@@ -629,7 +662,11 @@ describe("texts keep the ids of their letters in a column", () => {
   });
 
   const Root = defineNode({ type: "root", state: { title: text_() } });
-  const rootConfig = { type: "root", extensions: [{ nodes: [Root] }] };
+  const rootConfig = {
+    type: "root",
+    mode: ordered(),
+    extensions: [{ nodes: [Root] }],
+  };
 
   test("the text of the root needs the columns, even without other nodes", () => {
     const doc = new Doc(rootConfig);
@@ -828,7 +865,7 @@ describe("reading a stored document", () => {
     Reflect.set(json, 6, ["good", "bad"]);
     expect(() =>
       Doc.fromJSON(
-        { id: ROOT_ID, type: "root", extensions: [Keep] },
+        { id: ROOT_ID, type: "root", mode: ordered(), extensions: [Keep] },
         packed(json),
       ),
     ).toThrowError("A bad value");
@@ -1194,7 +1231,11 @@ describe("reading a stored document", () => {
 
   test("a node type can have any number of states: one mask per 30 keys", () => {
     const Wide = defineNode({ type: "wide", state: manyStates(120) });
-    const wideConfig = { type: "root", extensions: [{ nodes: [Wide] }] };
+    const wideConfig = {
+      type: "root",
+      mode: ordered(),
+      extensions: [{ nodes: [Wide] }],
+    };
     const doc = new Doc(wideConfig);
     const node = doc.createNode(Wide);
     doc.root.append(node, doc.createNode(Wide));
@@ -1220,6 +1261,7 @@ describe("reading a stored document", () => {
     const WideRoot = defineNode({ type: "wideRoot", state: manyStates(40) });
     const wideConfig = {
       type: "wideRoot",
+      mode: ordered(),
       extensions: [{ nodes: [WideRoot] }],
     };
     const doc = new Doc(wideConfig);
@@ -1538,7 +1580,11 @@ describe("state values are frozen in development and tests", () => {
       value: defineState({ fromJSON: (json): unknown => json ?? null }),
     },
   });
-  const anyConfig = { type: "root", extensions: [{ nodes: [Any] }] };
+  const anyConfig = {
+    type: "root",
+    mode: ordered(),
+    extensions: [{ nodes: [Any] }],
+  };
   const anyDoc = (value: unknown) => {
     const doc = new Doc(anyConfig);
     const node = doc.createNode(Any);

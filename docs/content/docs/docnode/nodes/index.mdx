@@ -14,7 +14,14 @@ A node is the fundamental building block of a DocNode document. Each node has an
 You define what kinds of nodes your document can contain using `NodeDefinitions`; at runtime, the document contains nodes that conform to those definitions.
 
 ```ts
-import { Doc, defineNode, string, number, boolean } from "@docukit/docnode";
+import {
+  Doc,
+  defineNode,
+  ordered,
+  string,
+  number,
+  boolean,
+} from "@docukit/docnode";
 
 // Paragragh with Uppercase is the NodeDefinition (recommended convention)
 const Paragraph = defineNode({
@@ -22,7 +29,11 @@ const Paragraph = defineNode({
   state: { text: string(""), rating: number(0), visible: boolean(true) },
 });
 
-const doc = new Doc({ type: "root", extensions: [{ nodes: [Paragraph] }] });
+const doc = new Doc({
+  type: "root",
+  mode: ordered(),
+  extensions: [{ nodes: [Paragraph] }],
+});
 // paragraph with lowercase is the node (DocNode<typeof Paragraph>)
 const paragraph = doc.createNode(Paragraph);
 doc.root.append(paragraph);
@@ -37,10 +48,10 @@ The root node is the only one that DocNode automatically inserts. Every document
 The root node's ID is considered the document ID, and its type is considered the document type. They are synonymous.
 
 ```ts
-import { Doc } from "@docukit/docnode";
+import { Doc, ordered } from "@docukit/docnode";
 
 // 1. Default id
-const doc = new Doc({ type: "root", extensions: [] });
+const doc = new Doc({ type: "root", mode: ordered(), extensions: [] });
 const root = doc.root;
 console.log(root.id); // random ulid, e.g. '01kdfwt92h5jqa8a0tc7w3jfc8'
 console.log(root.type); // 'root'
@@ -48,6 +59,7 @@ console.log(root.type); // 'root'
 // 2. Custom id
 const doc2 = new Doc({
   type: "richtext-editor",
+  mode: ordered(),
   extensions: [],
   id: "01kdfwy0qdzrq2ysfcpf8jgw0m", // must pass nodeIdGenerator.validate() - see /docs/nodes/id
 });
@@ -66,7 +78,14 @@ console.log(root2.type); // 'richtext-editor' -> The doc type is considered the 
 Node `StateDefinitions` are declared inside `NodeDefinitions`. DocNode ships 3 built‑in `StateDefinitions` for common primitives: `string`, `number`, and `boolean`. If several people can edit the same string at once and you want their edits merged letter by letter, instead of the last `set` replacing the whole string, use [`text()`](/docs/nodes/text).
 
 ```ts
-import { string, number, boolean, defineNode, Doc } from "@docukit/docnode";
+import {
+  string,
+  number,
+  boolean,
+  defineNode,
+  Doc,
+  ordered,
+} from "@docukit/docnode";
 
 const TestNode = defineNode({
   type: "test",
@@ -78,7 +97,11 @@ const TestNode = defineNode({
   },
 });
 
-const doc = new Doc({ type: "root", extensions: [{ nodes: [TestNode] }] });
+const doc = new Doc({
+  type: "root",
+  mode: ordered(),
+  extensions: [{ nodes: [TestNode] }],
+});
 const node = doc.createNode(TestNode);
 doc.root.append(node);
 doc.forceCommit();
@@ -151,7 +174,13 @@ This aspect of DocNode evolves from my experience making [the Lexical editor in 
 More precisely, DocNode will combine all `NodeDefinitions` with the same type into a single and internal “resolved” node definition. The only requirement is that `NodeDefinitions` with the same type must not have duplicate state keys. For DocNode, it is as if there were only one node definition per type at runtime.
 
 ```ts
-import { defineNode, string, Doc, type Extension } from "@docukit/docnode";
+import {
+  defineNode,
+  string,
+  Doc,
+  ordered,
+  type Extension,
+} from "@docukit/docnode";
 
 const TextNode = defineNode({ type: "text", state: { text: string("") } });
 const BaseExtension: Extension = { nodes: [TextNode] };
@@ -165,6 +194,7 @@ const ColoredExtension: Extension = { nodes: [ColoredTextNode] };
 
 const doc = new Doc({
   type: "root",
+  mode: ordered(),
   extensions: [BaseExtension, ColoredExtension],
 });
 

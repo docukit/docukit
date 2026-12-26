@@ -1,4 +1,4 @@
-import { Doc, type JsonDoc, type Operations } from "@docukit/docnode";
+import { Doc, ordered, type JsonDoc, type Operations } from "@docukit/docnode";
 import {
   SKIP_UNDO_TAG,
   createLexicalDocNodeConfig,
@@ -46,6 +46,7 @@ import {
 const config = {
   ...createLexicalDocNodeConfig({
     type: "fair",
+    mode: ordered(),
     // Separate undo steps (no merging), as `stopCapturing()` on the Yjs side.
     undoManager: { maxUndoSteps: 100, mergeInterval: 0 },
   }),

@@ -1,5 +1,5 @@
 import * as Y14 from "@y/y";
-import { Doc, defineNode, string } from "@docukit/docnode";
+import { Doc, defineNode, string, ordered } from "@docukit/docnode";
 import * as Y13 from "yjs";
 import { clientId13, clientId14 } from "./seeded.js";
 
@@ -79,6 +79,7 @@ const DEFINITIONS = {
 
 export const explorerConfig = {
   type: "explorer",
+  mode: ordered(),
   extensions: [{ nodes: [Active, Trash, Folder, File] }],
 };
 
