@@ -5,16 +5,16 @@ import { useState } from "react";
 /**
  * Saved size of a 10,000-letter text while its words are replaced, letter by
  * letter: each session opens the saved document and replaces 200 words in one
- * area of 500 letters. Bytes of `JSON.stringify(doc.toJSON())` (DocNode 0.5.1)
- * and of `Y.encodeStateAsUpdateV2` (Yjs 13.6.29, its smallest format, with
- * `gc` on and no undo manager). Measured by
+ * area of 500 letters. Bytes of `JSON.stringify(doc.toJSON())` (DocNode 0.6.0)
+ * in each mode, and of `Y.encodeStateAsUpdateV2` (Yjs 13.6.29, its smallest
+ * format, with `gc` on and no undo manager). Measured by
  * `tests/docnode/benchmarks/kevin/growth.test.ts`.
  */
 const POINTS = [
-  { words: 0, docnode: 10_067, yjs: 10_032 },
-  { words: 10_000, docnode: 21_609, yjs: 164_959 },
-  { words: 20_000, docnode: 22_590, yjs: 304_558 },
-  { words: 30_000, docnode: 22_784, yjs: 441_152 },
+  { words: 0, docnode: 10_066, crdt: 10_079, yjs: 10_032 },
+  { words: 10_000, docnode: 21_778, crdt: 85_930, yjs: 164_959 },
+  { words: 20_000, docnode: 22_841, crdt: 156_653, yjs: 304_558 },
+  { words: 30_000, docnode: 23_038, crdt: 227_467, yjs: 441_152 },
 ];
 const LAST = POINTS[POINTS.length - 1];
 
@@ -40,8 +40,15 @@ const SERIES = [
     dot: "bg-[#f47230] dark:bg-[#e76624]",
   },
   {
+    key: "crdt",
+    name: "DocNode crdt()",
+    color: "stroke-[#8b5cf6] dark:stroke-[#a78bfa]",
+    fill: "fill-[#8b5cf6] dark:fill-[#a78bfa]",
+    dot: "bg-[#8b5cf6] dark:bg-[#a78bfa]",
+  },
+  {
     key: "docnode",
-    name: "DocNode",
+    name: "DocNode ordered()",
     color: "stroke-[#257de0] dark:stroke-[#338ced]",
     fill: "fill-[#257de0] dark:fill-[#338ced]",
     dot: "bg-[#257de0] dark:bg-[#338ced]",
@@ -76,7 +83,7 @@ export function GrowthChart() {
             viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
             className="h-auto w-full"
             role="img"
-            aria-label="Yjs grows from 10 KB to 441 KB after 30,000 replaced words. DocNode goes from 10 KB to 23 KB and stays there."
+            aria-label="Yjs grows from 10 KB to 441 KB after 30,000 replaced words, and DocNode crdt() to 227 KB. DocNode ordered() goes from 10 KB to 23 KB and stays there."
             onPointerLeave={() => setActive(undefined)}
             onPointerMove={(event) => {
               const box = event.currentTarget.getBoundingClientRect();
@@ -164,7 +171,15 @@ export function GrowthChart() {
               textAnchor="end"
               className="fill-fd-foreground text-[17px] font-semibold sm:text-[12px]"
             >
-              DocNode {kb(LAST.docnode)}
+              ordered() {kb(LAST.docnode)}
+            </text>
+            <text
+              x={RIGHT}
+              y={y(LAST.crdt) - 6}
+              textAnchor="end"
+              className="fill-fd-foreground text-[17px] font-semibold sm:text-[12px]"
+            >
+              crdt() {kb(LAST.crdt)}
             </text>
             <text
               x={RIGHT}
@@ -202,7 +217,8 @@ export function GrowthChart() {
             <thead>
               <tr className="text-left">
                 <th>Words replaced</th>
-                <th>DocNode</th>
+                <th>ordered()</th>
+                <th>crdt()</th>
                 <th>Yjs</th>
               </tr>
             </thead>
@@ -211,17 +227,18 @@ export function GrowthChart() {
                 <tr key={p.words}>
                   <td>{count(p.words)}</td>
                   <td>{kb(p.docnode)}</td>
+                  <td>{kb(p.crdt)}</td>
                   <td>{kb(p.yjs)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           <p className="mt-3">
-            DocNode 0.5.1 and Yjs 13.6.29, uncompressed. Yjs uses its smallest
+            DocNode 0.6.0 and Yjs 13.6.29, uncompressed. Yjs uses its smallest
             format (V2), with garbage collection on and no undo manager. In each
             session someone opens the document and replaces 200 words in one
-            area of the text. Both libraries get the same edits. The academic
-            paper is opened again every 2,000 edits.
+            area of the text. All three get the same edits. The academic paper
+            is opened again every 2,000 edits.
           </p>
         </details>
       </figure>

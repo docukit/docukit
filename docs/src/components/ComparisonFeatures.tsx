@@ -69,16 +69,14 @@ export function TypeFeature() {
     <ClickableHoverCard
       content={
         <div className="prose prose-sm prose-a:text-inherit space-y-2">
-          <h4 className="text-sm font-semibold">ID-based OT vs CRDT</h4>
+          <h4 className="text-sm font-semibold">How copies sync</h4>
           <p className="text-sm">
-            OT is often associated with positional operations: "insert element
-            at position X". It's no surprise this is frequently criticized. When
-            a long-lived branch wants to apply operations, it must transform all
-            of them based on the ones it "missed", which is very slow.{" "}
-            <strong>ID-based OT</strong>, however, can apply its operations
-            directly (O(1)), without needing to transform them. It's basically a
-            CRDT, but without P2P support in exchange for less complexity and
-            metadata.
+            With <code>ordered()</code>, a server puts the changes of all users
+            in one order, and every copy applies them directly, without
+            transforming them. It needs a server, and in exchange documents keep
+            less metadata. With <code>crdt()</code>, copies apply the changes of
+            the others in any order and all end the same, with or without a
+            server, like Yjs.
           </p>
         </div>
       }
@@ -167,21 +165,13 @@ export function BundleSizeFeature() {
           <p className="text-sm">
             The compressed size of the library when included in your application
             bundle. Smaller bundles mean faster page loads and better
-            performance on mobile devices. Links for{" "}
-            <a
-              href="https://bundlejs.com/?q=@docukit/docnode"
-              className="text-blue-600 hover:underline"
-            >
-              DocNode
-            </a>{" "}
-            and{" "}
-            <a
-              href="https://bundlejs.com/?q=yjs"
-              className="text-blue-600 hover:underline"
-            >
-              Yjs
-            </a>{" "}
-            here.
+            performance on mobile devices. For DocNode: <code>Doc</code>, the
+            mode and <code>text()</code>, as an editor imports them. Your app
+            downloads only the mode it uses. For Yjs, the same parts:{" "}
+            <code>Doc</code>, <code>Text</code>, <code>XmlFragment</code>,{" "}
+            <code>XmlElement</code>, <code>UndoManager</code>,{" "}
+            <code>applyUpdate</code>, <code>encodeStateAsUpdate</code> and{" "}
+            <code>encodeStateVector</code>. Both minified with esbuild 0.27.
           </p>
         </div>
       }
@@ -268,8 +258,9 @@ export function HardDeletesFeature() {
           <p className="text-sm">
             CRDTs use soft deletes ("tombstones") to enable P2P sync, causing
             documents to grow forever. Accidentally paste 1000 paragraphs and
-            delete them? A CRDT keeps that metadata permanently. DocNode's
-            server-based approach allows true deletion, keeping documents lean.
+            delete them? A CRDT keeps that metadata permanently. With{" "}
+            <code>ordered()</code>, the server allows true deletion, keeping
+            documents lean.
           </p>
         </div>
       }
@@ -287,13 +278,9 @@ export function P2PSupportFeature() {
           <h4 className="text-sm font-semibold">Peer-to-Peer Networking</h4>
           <p className="text-sm">
             P2P comes with tradeoffs: larger documents and more complex
-            algorithms. DocNode prioritizes simplicity and efficiency with a
-            server-based architecture. Need P2P for your use case? We could
-            implement a CRDT mode with funding—
-            <a href="/contact" className="text-blue-600 hover:underline">
-              contact us
-            </a>
-            .
+            algorithms. Use <code>crdt()</code> when copies sync without a
+            server or stay apart for long, and <code>ordered()</code> when a
+            server orders the changes.
           </p>
         </div>
       }

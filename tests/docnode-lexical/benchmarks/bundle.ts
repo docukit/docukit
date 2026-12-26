@@ -42,9 +42,10 @@ async function bundleSize(contents: string, without = [LEXICAL]) {
   return { raw: bytes.length, gzip: gzipSync(bytes, { level: 9 }).length };
 }
 
-export const docNodeBundle = () =>
+/** DocNode, its binding and the one mode an app picks. */
+export const docNodeBundle = (mode: "ordered" | "crdt") =>
   bundleSize(
-    'export { createLexicalDocNodeConfig, syncLexicalWithDoc } from "@docukit/docnode-lexical"; export { Doc, ordered } from "@docukit/docnode";',
+    `export { createLexicalDocNodeConfig, syncLexicalWithDoc } from "@docukit/docnode-lexical"; export { Doc, ${mode} } from "@docukit/docnode";`,
   );
 
 export const lexicalYBundle = () =>

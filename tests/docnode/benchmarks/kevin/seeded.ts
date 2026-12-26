@@ -18,40 +18,52 @@ export function randomOf(seed0: number) {
  * - `Math.random`: a second stream;
  * - `Date.now`: starts at a fixed instant and moves 1 ms per call.
  */
-export function withSeededIds<T>(measure: () => T, seed = 1): T {
-  const { crypto } = globalThis;
-  const getRandomValues = Object.getOwnPropertyDescriptor(
-    crypto,
-    "getRandomValues",
-  );
-  const { random } = Math;
-  const { now } = Date;
+export const withSeededIds = <T>(measure: () => T, seed = 1): T =>
+  seededIds(seed)(measure);
+
+/**
+ * `withSeededIds` in several steps, for a measurement split in tests: each
+ * call goes on where the last one stopped, so the steps draw the same ids as
+ * one run.
+ */
+export function seededIds(seed = 1) {
   const bytes = randomOf(seed * 2654435761);
+  const random = randomOf(seed * 40503 + 1);
   let time = Date.UTC(2026, 10, 1);
-  Object.defineProperty(crypto, "getRandomValues", {
-    configurable: true,
-    writable: true,
-    value: <A extends ArrayBufferView>(array: A): A => {
-      const view = new Uint8Array(
-        array.buffer,
-        array.byteOffset,
-        array.byteLength,
-      );
-      for (let i = 0; i < view.length; i++) view[i] = Math.floor(bytes() * 256);
-      return array;
-    },
-  });
-  Math.random = randomOf(seed * 40503 + 1);
-  Date.now = () => time++;
-  try {
-    return measure();
-  } finally {
-    if (getRandomValues)
-      Object.defineProperty(crypto, "getRandomValues", getRandomValues);
-    else Reflect.deleteProperty(crypto, "getRandomValues");
+  return <T>(measure: () => T): T => {
+    const { crypto } = globalThis;
+    const getRandomValues = Object.getOwnPropertyDescriptor(
+      crypto,
+      "getRandomValues",
+    );
+    const { random: mathRandom } = Math;
+    const { now } = Date;
+    Object.defineProperty(crypto, "getRandomValues", {
+      configurable: true,
+      writable: true,
+      value: <A extends ArrayBufferView>(array: A): A => {
+        const view = new Uint8Array(
+          array.buffer,
+          array.byteOffset,
+          array.byteLength,
+        );
+        for (let i = 0; i < view.length; i++)
+          view[i] = Math.floor(bytes() * 256);
+        return array;
+      },
+    });
     Math.random = random;
-    Date.now = now;
-  }
+    Date.now = () => time++;
+    try {
+      return measure();
+    } finally {
+      if (getRandomValues)
+        Object.defineProperty(crypto, "getRandomValues", getRandomValues);
+      else Reflect.deleteProperty(crypto, "getRandomValues");
+      Math.random = mathRandom;
+      Date.now = now;
+    }
+  };
 }
 
 // Yjs client ids, drawn like lib0's `random.uint32()` (Yjs 13) and

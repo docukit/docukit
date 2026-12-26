@@ -1,5 +1,33 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`documents that live long, DocNode > a text whose words are replaced > 0 words 1`] = `
+{
+  "bytes": 10066,
+  "words": 0,
+}
+`;
+
+exports[`documents that live long, DocNode > a text whose words are replaced > 10000 words 1`] = `
+{
+  "bytes": 21778,
+  "words": 10000,
+}
+`;
+
+exports[`documents that live long, DocNode > a text whose words are replaced > 20000 words 1`] = `
+{
+  "bytes": 22841,
+  "words": 20000,
+}
+`;
+
+exports[`documents that live long, DocNode > a text whose words are replaced > 30000 words 1`] = `
+{
+  "bytes": 23038,
+  "words": 30000,
+}
+`;
+
 exports[`documents that live long, DocNode > a text whose words are replaced 1`] = `
 [
   {
@@ -25,5 +53,61 @@ exports[`documents that live long, DocNode > the paper of B4 in many sessions 1`
 {
   "bytes": 133343,
   "emptied": 11,
+}
+`;
+
+exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 0 words 1`] = `
+{
+  "bytes": 10075,
+  "words": 0,
+}
+`;
+
+exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 10000 words 1`] = `
+{
+  "bytes": 85691,
+  "words": 10000,
+}
+`;
+
+exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 20000 words 1`] = `
+{
+  "bytes": 156164,
+  "words": 20000,
+}
+`;
+
+exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 30000 words 1`] = `
+{
+  "bytes": 226728,
+  "words": 30000,
+}
+`;
+
+exports[`documents that live long, DocNode crdt() > a text whose words are replaced 1`] = `
+[
+  {
+    "bytes": 10079,
+    "words": 0,
+  },
+  {
+    "bytes": 85930,
+    "words": 10000,
+  },
+  {
+    "bytes": 156653,
+    "words": 20000,
+  },
+  {
+    "bytes": 227467,
+    "words": 30000,
+  },
+]
+`;
+
+exports[`documents that live long, DocNode crdt() > the paper of B4 in many sessions 1`] = `
+{
+  "bytes": 157320,
+  "emptied": 44552,
 }
 `;

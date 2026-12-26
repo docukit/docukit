@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { docNode, YJS13 } from "./crdts.js";
-import { paperInSessions, replacedWords } from "./growth.js";
+import { docNode, docNodeCrdt, YJS13 } from "./crdts.js";
+import {
+  paperInSessions,
+  replacedWords,
+  replacedWordsInSteps,
+} from "./growth.js";
 import { yjsFile } from "./sizes.js";
 
 /**
@@ -11,13 +15,20 @@ import { yjsFile } from "./sizes.js";
 const POINTS = [0, 10_000, 20_000, 30_000];
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
-describe("documents that live long, DocNode", { timeout: 8000 }, () => {
-  test("a text whose words are replaced", () => {
-    expect(replacedWords(docNode(), POINTS)).toMatchSnapshot();
+describe.each([
+  ["DocNode", docNode],
+  ["DocNode crdt()", docNodeCrdt],
+] as const)("documents that live long, %s", { timeout: 8000 }, (_, factory) => {
+  // One test per point, so that each stays short.
+  describe("a text whose words are replaced", () => {
+    const steps = replacedWordsInSteps(factory());
+    test.each(POINTS)("%i words", (point) => {
+      expect(steps.to(point)).toMatchSnapshot();
+    });
   });
 
   test("the paper of B4 in many sessions", () => {
-    expect(paperInSessions(docNode())).toMatchSnapshot();
+    expect(paperInSessions(factory())).toMatchSnapshot();
   });
 });
 
