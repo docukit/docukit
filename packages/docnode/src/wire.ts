@@ -15,7 +15,7 @@ import type {
 import type { Json } from "./types.js";
 import { MAX_CLOCK, clockAt, numberToBase64 } from "./idGenerator.js";
 import { patchOf } from "./operations.js";
-import { ownId, ownKey } from "./utils.js";
+import { isList, ownId, ownKey } from "./utils.js";
 
 // `Operations`, a batch as it travels and is stored, is `[head, ...rows]`,
 // plain JSON read on its own. For example, a bold letter typed in the middle
@@ -117,13 +117,13 @@ import { ownId, ownKey } from "./utils.js";
 //   `[head]`.
 
 /** The number of the state patch row. */
-const PATCH = 3;
+export const PATCH = 3;
 
 /** The clock of `id` if it is `session.clock` (see `clockAt`), else -1. */
-const clockOf = (id: string) => clockAt(id, id.lastIndexOf("."));
+export const clockOf = (id: string) => clockAt(id, id.lastIndexOf("."));
 
 /** Whether `next` is the node made right after `id`: same session, next clock. */
-function follows(id: string, next: string) {
+export function follows(id: string, next: string) {
   const dot = id.lastIndexOf(".");
   const clock = clockAt(id, dot);
   return (
@@ -166,7 +166,7 @@ function headOf(draft: DraftOperations) {
  * named (`key`), and the `prev` of the last insert of nodes (`after`, the
  * text that a move of letters may leave out).
  */
-type Batch = {
+export type Batch = {
   prefix: string;
   dot: number;
   base: number;
@@ -177,7 +177,7 @@ type Batch = {
 };
 
 /** A batch before its first row (see `Batch`). */
-function batchOf(head: string): Batch {
+export function batchOf(head: string): Batch {
   const dot = head.lastIndexOf(".");
   return {
     prefix: head.slice(0, dot + 1),
@@ -195,7 +195,7 @@ function batchOf(head: string): Batch {
  * without their ids, it is built here, from the last of them (`counted`):
  * most batches have no insert after it, and need not write that id.
  */
-function nextId(batch: Batch) {
+export function nextId(batch: Batch) {
   if (batch.counted !== undefined) {
     batch.next = idAfter(batch.counted, 1);
     batch.counted = undefined;
@@ -204,7 +204,7 @@ function nextId(batch: Batch) {
 }
 
 /** `id` as a batch writes it (see the format above). */
-function refOf(id: string | 0, batch: Batch): NodeRef {
+export function refOf(id: string | 0, batch: Batch): NodeRef {
   const { base } = batch;
   if (id === 0 || base < 0 || !id.startsWith(batch.prefix)) return id;
   // -1 for a clock with a dot or one that would not be written back the same.
@@ -214,13 +214,13 @@ function refOf(id: string | 0, batch: Batch): NodeRef {
 }
 
 /** `row` without its trailing zeros: the part after its tag is never 0. */
-function trimmed<Row extends unknown[]>(row: Row): Row {
+export function trimmed<Row extends unknown[]>(row: Row): Row {
   while (row.length > 2 && row[row.length - 1] === 0) row.pop();
   return row;
 }
 
 /** The id `count` clocks after `id`, in its session. */
-function idAfter(id: string, count: number) {
+export function idAfter(id: string, count: number) {
   const dot = id.lastIndexOf(".");
   return id.slice(0, dot + 1) + numberToBase64(clockAt(id, dot) + count);
 }
@@ -267,7 +267,7 @@ function letterRowOf(op: InsertLetters, batch: Batch) {
  * Whether the nodes of an insert are the next ones of the count, from
  * `expected` on: it can leave out their ids (see the format above).
  */
-function isCounted(list: InsertNodes[1], expected: string) {
+export function isCounted(list: InsertNodes[1], expected: string) {
   if (list[0]![0] !== expected) return false;
   for (let at = 1; at < list.length; at++)
     if (!follows(list[at - 1]![0], list[at]![0])) return false;
@@ -275,7 +275,7 @@ function isCounted(list: InsertNodes[1], expected: string) {
 }
 
 /** The nodes of an insert without their ids, as a row writes them. */
-function typesOf(list: InsertNodes[1]) {
+export function typesOf(list: InsertNodes[1]) {
   const types: string[] = [];
   for (let at = 0; at < list.length; ) {
     const type = list[at]![1];
@@ -290,7 +290,7 @@ function typesOf(list: InsertNodes[1]) {
 }
 
 /** The nodes of an insert with their ids, as a row writes them. */
-function nodesOf(list: InsertNodes[1], batch: Batch) {
+export function nodesOf(list: InsertNodes[1], batch: Batch) {
   const nodes: [NodeRef, string][] = [];
   for (let at = 0; at < list.length; ) {
     const id = list[at]![0];
@@ -403,7 +403,7 @@ function rowOf(
  * A text that a move names: a key that is the last one that the batch named
  * is left out.
  */
-function textRefOf(text: TextRef, batch: Batch): TextRefRow {
+export function textRefOf(text: TextRef, batch: Batch): TextRefRow {
   const ref = refOf(text[0], batch);
   return text[1] === batch.key ? [ref] : [ref, (batch.key = text[1])];
 }
@@ -436,7 +436,10 @@ function runLength(
 }
 
 /** The state patch row of a draft (see the format above), if it has one. */
-function patchRowOf(patch: StatePatch, batch: Batch): PatchRow | undefined {
+export function patchRowOf(
+  patch: StatePatch,
+  batch: Batch,
+): PatchRow | undefined {
   const ids: string[] = [];
   const states: Record<string, Json>[] = [];
   for (const [id, state] of patch) {
@@ -501,25 +504,23 @@ export function encodeOperations(draft: DraftOperations): Operations {
   return rows;
 }
 
-/** Whether a part of a batch is a list. */
-const isList = (part: Json | undefined): part is readonly Json[] =>
-  Array.isArray(part);
-
 /** Whether a row of a batch is a list, as a row is. */
-const isRow = (row: string | OperationsRow | undefined): row is OperationsRow =>
-  Array.isArray(row);
+export const isRow = (
+  row: string | OperationsRow | undefined,
+): row is OperationsRow => Array.isArray(row);
 
 /** Whether a batch is one row without its brackets (see the format above). */
-const isFlat = (
+export const isFlat = (
   operations: Operations,
 ): operations is Exclude<Operations, readonly [string, ...OperationsRow[]]> =>
   typeof operations[1] === "number";
 
 /** A batch that does not follow the format above. */
-const invalid = (why: string) => new Error(`Invalid operations: ${why}.`);
+export const invalid = (why: string) =>
+  new Error(`Invalid operations: ${why}.`);
 
 /** The whole id of `ref` (see `refOf`). */
-function nodeOf(ref: Json | undefined, batch: Batch): string {
+export function nodeOf(ref: Json | undefined, batch: Batch): string {
   if (typeof ref === "string") return ownId(ref);
   const { base } = batch;
   if (typeof ref === "number" && base >= 0 && Number.isInteger(ref)) {
@@ -534,7 +535,7 @@ function nodeOf(ref: Json | undefined, batch: Batch): string {
  * The whole id of a node or letter of a string row: a whole id has a `.`,
  * anything else is a number (see `nodeOf`).
  */
-function refIn(ref: string, batch: Batch, index: number) {
+export function refIn(ref: string, batch: Batch, index: number) {
   if (ref.includes(".")) return ownId(ref);
   if (!/^-?\d+$/.test(ref))
     throw invalid(`its row ${index} names '${ref}', which is not a node`);
@@ -545,14 +546,14 @@ function refIn(ref: string, batch: Batch, index: number) {
  * The index of the `"` that closes the JSON string of `row` whose text
  * starts at `from`, or the length of `row` if it does not close.
  */
-function closingQuote(row: string, from: number) {
+export function closingQuote(row: string, from: number) {
   let at = from;
   while (at < row.length && row[at] !== '"') at += row[at] === "\\" ? 2 : 1;
   return at;
 }
 
 /** The node named by the JSON string `text` (see `textNodeOf`). */
-function quotedIn(text: string, index: number) {
+export function quotedIn(text: string, index: number) {
   let id: unknown;
   try {
     id = JSON.parse(text);
@@ -623,7 +624,7 @@ function readLetters(row: string, index: number, batch: Batch): InsertLetters {
  * The key of a text that a row names, or the last one that the batch named
  * if the row leaves it out (see the format above).
  */
-function keyIn(named: string | undefined, batch: Batch, index: number) {
+export function keyIn(named: string | undefined, batch: Batch, index: number) {
   if (named === undefined) {
     if (batch.key === undefined)
       throw invalid(`its row ${index} names a text before a key`);
@@ -633,7 +634,7 @@ function keyIn(named: string | undefined, batch: Batch, index: number) {
 }
 
 /** Like `nodeOf`, but `0` or a left out node (none) is `0`. */
-function idOf(ref: Json | undefined, batch: Batch) {
+export function idOf(ref: Json | undefined, batch: Batch) {
   return ref === 0 || ref === undefined ? 0 : nodeOf(ref, batch);
 }
 
@@ -675,7 +676,7 @@ function assertRun(
 }
 
 /** The nodes of an insert that writes their ids (see `nodesOf`). */
-function readNodes(list: readonly Json[], index: number, batch: Batch) {
+export function readNodes(list: readonly Json[], index: number, batch: Batch) {
   const nodes: InsertNodes[1] = [];
   for (const entry of list) {
     if (!isList(entry) || entry.length !== 2)
@@ -696,7 +697,11 @@ function readNodes(list: readonly Json[], index: number, batch: Batch) {
 }
 
 /** The nodes of an insert that leaves out their ids (see `typesOf`). */
-function readTypes(types: Json | undefined, index: number, batch: Batch) {
+export function readTypes(
+  types: Json | undefined,
+  index: number,
+  batch: Batch,
+) {
   const expected = nextId(batch);
   const dot = expected.lastIndexOf(".");
   const session = expected.slice(0, dot + 1);
@@ -716,7 +721,11 @@ function readTypes(types: Json | undefined, index: number, batch: Batch) {
 }
 
 /** A text that a move names (see `textRefOf`). */
-function textIn(ref: Json | undefined, batch: Batch, index: number): TextRef {
+export function textIn(
+  ref: Json | undefined,
+  batch: Batch,
+  index: number,
+): TextRef {
   if (!isList(ref) || ref.length > 2)
     throw invalid(`its row ${index} is not an operation`);
   const key = ref[1];
@@ -791,7 +800,7 @@ function readRow(
 }
 
 /** The state patch of a patch row (see the format above). */
-function readPatch(row: readonly Json[], batch: Batch): StatePatch {
+export function readPatch(row: readonly Json[], batch: Batch): StatePatch {
   // Without its first node, the head's (see `patchRowOf`): the tag's place
   // stands for it.
   const from = (row.length - 1) % 3 === 2 ? 0 : 1;

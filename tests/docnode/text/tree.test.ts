@@ -3,19 +3,20 @@ import { describe, expect, test } from "vitest";
 import { checkUndoManager } from "../utils.js";
 import {
   bodies,
-  config,
-  docWithParagraph,
   first,
+  inMode,
+  modes,
   orderedServer,
   paragraph,
   randomEdits,
-  textDoc,
 } from "./utils.js";
 
 // A text keeps its runs in a B-tree (`textTree.ts`). Thousands of edits at
 // random places leave thousands of runs: leaves and inner nodes split, and
 // some leaves are left empty.
-describe("a text of many runs", () => {
+describe.each(modes)("a text of many runs in %s", (_, isCrdt) => {
+  const { config, docWithParagraph, textDoc } = inMode(isCrdt);
+
   test("edits at random places give the right text, and undo and redo them", () => {
     const doc = textDoc();
     let expected = "";
@@ -26,7 +27,10 @@ describe("a text of many runs", () => {
   });
 
   test("a replica applies the edits another made at random places", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc, "seed"));
+    const { replica, edit } = orderedServer(
+      (doc) => paragraph(doc, "seed"),
+      isCrdt,
+    );
     const [docA, docB] = [replica(), replica()];
     const batches = edit(docA, (doc) =>
       randomEdits(first(doc).state.body, 3000),

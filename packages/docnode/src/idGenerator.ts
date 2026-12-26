@@ -18,12 +18,10 @@ export const MAX_CLOCK = ALPH_LEN ** CLOCK_DIGITS - 1;
  * a longer session is written whole, as one of a custom generator.
  */
 export const MAX_SESSION_LENGTH = 64;
-/** The random characters of a session: 54 bits. */
-const SESSION_LENGTH = 9;
 
-// O(1) char -> index map
-const IDX = new Int16Array(128).fill(-1);
-for (let i = 0; i < ALPH_LEN; i++) IDX[base64Alphabet.charCodeAt(i)] = i;
+/** The digit of each character code of the alphabet, -1 for the others. */
+export const DIGITS = new Int8Array(128).fill(-1);
+for (let i = 0; i < ALPH_LEN; i++) DIGITS[base64Alphabet.charCodeAt(i)] = i;
 
 export function numberToBase64(num: number): string {
   if (num === 0) return FIRST_CHAR;
@@ -55,43 +53,6 @@ export function ulid() {
   return id;
 }
 
-function randomStringBase64(len: number): string {
-  const out = new Array(len);
-  const CHARS_PER_U32 = 5;
-  const u32Count = Math.ceil(len / CHARS_PER_U32);
-  const buf32 = new Uint32Array(u32Count);
-  crypto.getRandomValues(buf32);
-  let o = 0; // output index
-  for (let i = 0; i < u32Count; i++) {
-    const v = buf32[i]!;
-    for (let k = 0; k < CHARS_PER_U32 && o < len; k++) {
-      out[o++] = base64Alphabet[(v >>> (k * 6)) & 63]!;
-    }
-  }
-  return out.join("");
-}
-
-function incrementStringInBase64(str: string): string {
-  const n = str.length;
-  for (let i = n - 1; i >= 0; i--) {
-    const idx = IDX[str.charCodeAt(i)]!;
-    /* v8 ignore if -- @preserve */
-    if (idx < 0) throw new Error("Invalid base64 digit");
-    if (idx !== ALPH_LEN - 1) {
-      const tailLen = n - i - 1;
-      // bump current digit, reset the tail to the first alphabet char
-      return (
-        str.slice(0, i) +
-        base64Alphabet[idx + 1] +
-        (tailLen ? FIRST_CHAR.repeat(tailLen) : "")
-      );
-    }
-    // carry continues
-  }
-  // all digits were max, prepend next and reset the rest
-  return base64Alphabet[1] + FIRST_CHAR.repeat(n);
-}
-
 /**
  * The clock of an id `session.clock` whose dot is at `dot`, if the session
  * has at most `MAX_SESSION_LENGTH` characters and `numberToBase64` writes the
@@ -105,7 +66,7 @@ export function clockAt(id: string, dot: number) {
   if (length > 1 && id.charCodeAt(dot + 1) === 45) return -1; // "-" = 0
   let clock = 0;
   for (let i = dot + 1; i < id.length; i++) {
-    const digit = IDX[id.charCodeAt(i)] ?? -1;
+    const digit = DIGITS[id.charCodeAt(i)] ?? -1;
     if (digit < 0) return -1;
     clock = clock * ALPH_LEN + digit;
   }
@@ -116,7 +77,7 @@ export function clockAt(id: string, dot: number) {
 function base64ToNumber(text: string, from: number) {
   let num = 0;
   for (let i = from; i < text.length; i++)
-    num = num * ALPH_LEN + IDX[text.charCodeAt(i)]!;
+    num = num * ALPH_LEN + DIGITS[text.charCodeAt(i)]!;
   return num;
 }
 
@@ -140,9 +101,8 @@ function base64ToNumber(text: string, from: number) {
  */
 export class NodeIds {
   private _session = "";
-  private _clock = FIRST_CHAR;
-  /** How many ids this session made: `_clock` as a number. */
-  private _made = 0;
+  /** How many ids this session made: the clock of the next one. */
+  protected _made = 0;
   /** The sessions of the document's nodes, by index. */
   private _sessions: string[] = [];
   /**
@@ -155,19 +115,14 @@ export class NodeIds {
   /** The index of `_session` in `_sessions`. */
   private _index = 0;
   /** The clock of the id `split` read last. */
-  private _splitClock = 0;
+  protected _splitClock = 0;
 
   constructor() {
     this.renew();
   }
 
   /** The next id. */
-  readonly generate = () => {
-    const id = `${this._session}.${this._clock}`;
-    this._clock = incrementStringInBase64(this._clock);
-    this._made++;
-    return id;
-  };
+  readonly generate = () => `${this._session}.${numberToBase64(this._made++)}`;
 
   /**
    * The clock of the first of `count` ids of the session taken at once, as
@@ -177,14 +132,18 @@ export class NodeIds {
   take(count: number) {
     const clock = this._made;
     this._made += count;
-    this._clock = numberToBase64(this._made);
     return clock;
   }
 
   /** Starts a new session: later ids are of it. */
   renew() {
-    this._session = randomStringBase64(SESSION_LENGTH);
-    this._clock = FIRST_CHAR;
+    // 9 characters, 54 bits: 5 characters of 6 bits of each number.
+    const random = new Uint32Array(2);
+    crypto.getRandomValues(random);
+    this._session = "";
+    for (let i = 0; i < 9; i++)
+      this._session +=
+        base64Alphabet[(random[i < 5 ? 0 : 1]! >>> ((i % 5) * 6)) & 63]!;
     this._made = 0;
     this._index = this.register(this._session);
   }

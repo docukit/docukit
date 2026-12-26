@@ -14,8 +14,10 @@ import {
   type JsonDoc,
   type DocConfig,
   ordered,
+  crdt,
 } from "@docukit/docnode";
 import {
+  _INTERNAL_decodeCrdtOperations as decodeCrdt,
   _INTERNAL_decodeOperations as decode,
   _INTERNAL_mergeOperations as mergeOperations,
 } from "@docukit/docnode/internal";
@@ -464,19 +466,22 @@ export function packed(doc: ReadableDoc): JsonDoc {
 export const nextNodeId = (doc: Doc) =>
   doc["_nodeIds"]?.generate() ?? doc["_idGen"].generate();
 
-/** `doc` stored, loaded in a new document with its nodes, and stored again. */
-export const loadAndSave = (doc: Doc) => {
+/** The mode of `doc`, made again for another document. */
+export const modeOf = (doc: Doc) => (doc["_crdt"] ? crdt() : ordered());
+
+/** `doc` stored and loaded in a new document with its nodes and mode. */
+export const reloaded = (doc: Doc) => {
   const loaded = Doc.fromJSON(
     {
       id: doc.root.id,
       type: doc.root.type,
-      mode: ordered(),
+      mode: modeOf(doc),
       extensions: [{ nodes: [...doc["_nodeDefs"]] }],
     },
     doc.toJSON(),
   );
   loaded.forceCommit();
-  return loaded.toJSON();
+  return loaded;
 };
 
 /**
@@ -494,6 +499,9 @@ export const listening = <Config extends DocConfig>(
     { register: (doc: Doc) => void doc.onChange(listener) },
   ],
 });
+
+/** `doc` stored, loaded in a new document, and stored again. */
+export const loadAndSave = (doc: Doc) => reloaded(doc).toJSON();
 
 export function assertJson(doc: Doc, expected: JsonWithoutId) {
   const json = prettifyJson(doc.toJSON({ unsafe: true }));
@@ -711,12 +719,13 @@ export function checkUndoManager(
   const jsonDoc = doc.toJSON();
   const nodes = Array.from(doc["_nodeDefs"]);
   const id = doc.root.id;
+  const isCrdt = doc["_crdt"] !== undefined;
   // This document will replay all doc operations in a single update
   const doc2 = Doc.fromJSON(
     {
       id,
       type: "root",
-      mode: ordered(),
+      mode: modeOf(doc),
       extensions: [{ nodes }],
       undoManager: { maxUndoSteps: 1 },
     },
@@ -729,7 +738,7 @@ export function checkUndoManager(
     {
       id,
       type: "root",
-      mode: ordered(),
+      mode: modeOf(doc),
       extensions: [{ nodes }],
       undoManager: { maxUndoSteps: 10000000, mergeInterval: 0 },
     },
@@ -739,7 +748,7 @@ export function checkUndoManager(
 
   // This document will replay all operations, but twice each operation
   const doc4 = Doc.fromJSON(
-    { id, type: "root", mode: ordered(), extensions: [{ nodes }] },
+    { id, type: "root", mode: modeOf(doc), extensions: [{ nodes }] },
     jsonDoc,
   );
 
@@ -772,8 +781,9 @@ export function checkUndoManager(
     );
 
     const { diff } = changeEvent;
-    const operations = decode(changeEvent.operations);
-    const inverseOperations = decode(changeEvent.inverseOperations);
+    const decodeOf = isCrdt ? decodeCrdt : decode;
+    const operations = decodeOf(changeEvent.operations);
+    const inverseOperations = decodeOf(changeEvent.inverseOperations);
     const allOperations = [...operations[0], ...inverseOperations[0]];
     allOperations.forEach((op) => {
       switch (op[0]) {
@@ -792,7 +802,8 @@ export function checkUndoManager(
           break;
         }
         case 1:
-        case 5: {
+        case 5:
+        case 8: {
           // DELETE NODES OR LETTERS
           const [, start, end] = op;
           expect(start).toMatch(DOCNODE_ID());
@@ -827,6 +838,32 @@ export function checkUndoManager(
           expect(parent === 0).toBe(prev !== 0);
           for (const id of [parent && parent[0], prev, next])
             if (id !== 0) expect(id).toMatch(DOCNODE_ID());
+          break;
+        }
+        case 9: {
+          // MOVE NODES OR LETTERS, OF CRDT()
+          const [, links, stamp] = op;
+          if (stamp !== "") expect(stamp).toMatch(DOCNODE_ID());
+          for (const link of links)
+            for (const id of [
+              link.to[0],
+              link.item,
+              link.parent,
+              link.slot,
+              link.real ?? 0,
+            ])
+              if (id !== 0) expect(id).toMatch(DOCNODE_ID());
+          break;
+        }
+        case 7: {
+          // INSERT LETTERS, OF CRDT()
+          const [, start, letters, life, place] = op;
+          expect(start).toMatch(DOCNODE_ID());
+          expect(letters).not.toBe("");
+          // Letters that come back are where their marks are.
+          if (place === 0) expect(life).toBeGreaterThan(0);
+          const id = typeof place === "object" ? place[0] : place;
+          if (id !== 0) expect(id).toMatch(DOCNODE_ID());
           break;
         }
         default:
@@ -887,6 +924,10 @@ export function checkUndoManager(
     });
   });
   expect(sizeDo).toBe(txCount);
+  if (isCrdt) {
+    checkCrdt(doc, changeEvents, jsonDocs, snapshots, [doc2, doc3, doc4]);
+    return;
+  }
 
   // 2. REPLAY IN A SINGLE UPDATE (doc2)
   const mergedOperations = mergeOperations(
@@ -1082,4 +1123,46 @@ export function replicaAfter(
     replica.forceCommit();
   }
   return replica;
+}
+
+/**
+ * The rest of `checkUndoManager` in `crdt()`: replicas that get the batches
+ * of `doc` in order, each twice, or backwards (they wait for what they need)
+ * end as `doc`; and `doc` undoes its edits (others do not undo them: an undo
+ * is of a replica's own edits), and redoes them, and the replicas get those
+ * too.
+ */
+function checkCrdt(
+  doc: Doc,
+  changeEvents: ChangeEvent[],
+  jsonDocs: JsonDoc[],
+  snapshots: unknown[],
+  [inOrder, twice, backwards]: [Doc, Doc, Doc],
+) {
+  const batches = changeEvents.map((event) => event.operations);
+  for (const [i, batch] of batches.entries()) {
+    inOrder.applyOperations(batch);
+    expect(inOrder.toJSON()).toStrictEqual(jsonDocs[i + 1]);
+    expect(getStateSnapshot(inOrder, false)).toStrictEqual(snapshots[i + 1]);
+    twice.applyOperations(batch);
+    twice.applyOperations(batch);
+  }
+  for (const batch of batches.toReversed()) backwards.applyOperations(batch);
+  for (const replica of [twice, backwards])
+    expect(replica.toJSON()).toStrictEqual(doc.toJSON());
+  const { undoManager } = doc;
+  if (!undoManager.isEnabled) return;
+  const send = (step: () => void) => {
+    const stop = doc.onChange(({ operations }) =>
+      inOrder.applyOperations(operations),
+    );
+    step();
+    doc.forceCommit();
+    stop();
+    expect(inOrder.toJSON()).toStrictEqual(doc.toJSON());
+  };
+  while (undoManager.canUndo()) send(() => undoManager.undo());
+  expect(getStateSnapshot(doc, false)).toStrictEqual(snapshots[0]);
+  while (undoManager.canRedo()) send(() => undoManager.redo());
+  expect(getStateSnapshot(doc, false)).toStrictEqual(snapshots.at(-1));
 }

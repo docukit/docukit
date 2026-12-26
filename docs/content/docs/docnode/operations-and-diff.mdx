@@ -34,7 +34,7 @@ Unless you're building your own sync solution or undo manager, you don't need to
     inverseOperations: {
       name: "inverseOperations",
       type: "Operations",
-      description: "When applied to a document, it will revert the changes made by the operations. Regarding its form and utility, it is the same as operations, see description above.",
+      description: "When applied to a document, it will revert the changes made by the operations. Regarding its form and utility, it is the same as operations, see description above. In `crdt()` it cannot be applied (`applyOperations`throws): undo with`doc.undoManager`.",
       required: true,
     },
     // prettier-ignore

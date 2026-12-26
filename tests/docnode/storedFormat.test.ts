@@ -13,7 +13,7 @@ import {
   type JsonDoc,
   ordered,
 } from "@docukit/docnode";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   TestExtension,
   TestNode,
@@ -1375,21 +1375,11 @@ describe("the load is recorded only if someone will use it", () => {
 
   /** `Doc.fromJSON`, counting how many times it records the load. */
   const load = (docConfig: DocConfig = config) => {
-    let records = 0;
-    const Counter: Extension = {
-      register: (doc) => {
-        const record = doc["_recordLoad"].bind(doc);
-        doc["_recordLoad"] = () => {
-          records++;
-          record();
-        };
-      },
-    };
-    const doc = Doc.fromJSON(
-      withId({ ...docConfig, extensions: [Counter, ...docConfig.extensions] }),
-      stored(),
-    );
-    return { doc, records: () => records };
+    const record = vi.spyOn(docConfig.mode["_engine"], "recordLoad");
+    const json = stored();
+    record.mockClear();
+    const doc = Doc.fromJSON(withId(docConfig), json);
+    return { doc, records: () => record.mock.calls.length };
   };
 
   /** The inserts of `event`, as lists of values under a parent's value. */

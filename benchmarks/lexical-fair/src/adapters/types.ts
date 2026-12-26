@@ -15,7 +15,7 @@ export type Replica = {
 export type LoadedReplica = { editor: LexicalEditor; dispose(): void };
 
 export type Subject = {
-  kind: "docnode" | "yjs";
+  kind: "docnode" | "yjs" | "yjs13";
   createReplica(paragraphs: string[]): Promise<Replica>;
   loadReplica(stored: Uint8Array): Promise<LoadedReplica>;
 };

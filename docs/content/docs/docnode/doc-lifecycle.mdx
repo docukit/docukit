@@ -33,6 +33,7 @@ Let's look at the characteristics of each stage:
   - If the callback mutates the document on the second pass, an error is thrown.
   - This ensures normalization logic is idempotent and safe.
 - Normalizer callbacks can optionally abort the transaction by throwing an error or using `doc.abort()`.
+- In `crdt()`, operations applied with `applyOperations` are never discarded, even if a normalizer throws: each replica may receive them in a different order, so discarding them would leave replicas different. `Doc.fromJSON` also opens such a document: until an edit fixes it, the normalizer keeps refusing the others. Use normalizers to fix the document rather than to reject changes.
 
 ### 4. Change
 
@@ -50,10 +51,12 @@ Let's look at the characteristics of each stage:
 | --------- | ----------- | ---------------------- | -------------------------- |
 | Idle      | N/A         | N/A                    | N/A                        |
 | Update    | Yes         | Yes                    | No                         |
-| Normalize | Yes\*       | Yes                    | Yes                        |
+| Normalize | Yes\*       | Yes\*\*                | Yes                        |
 | Change    | No          | No                     | No                         |
 
 \*Normalize can only mutate the document on the first pass.
+
+\*\*In `crdt()`, not the operations applied with `applyOperations` (see [Normalize](#3-normalize)).
 
 ## Batching
 

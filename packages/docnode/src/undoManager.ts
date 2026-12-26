@@ -1,9 +1,5 @@
-import { type Doc } from "./main.js";
-import {
-  mergeDrafts,
-  type DraftOperations,
-  type Operations,
-} from "./operations.js";
+import type { Doc } from "./main.js";
+import type { DocDraft, Operations } from "./operations.js";
 import type { UndoManagerConfig } from "./types.js";
 import type { ModeEngine } from "./modes/mode.js";
 
@@ -12,10 +8,7 @@ import type { ModeEngine } from "./modes/mode.js";
  * operations are kept as the document records them: merging the steps of a
  * burst of typing needs no decoding, and only `exportHistory` writes them.
  */
-type UndoStackItem = {
-  operations: DraftOperations;
-  meta: Map<string, unknown>;
-};
+type UndoStackItem = { operations: DocDraft; meta: Map<string, unknown> };
 
 export type UndoHistoryItem = {
   operations: Operations;
@@ -35,12 +28,16 @@ type UndoManagerEvent = { meta: UndoStackItem["meta"]; type: "undo" | "redo" };
 type Handler = (event: UndoManagerEvent) => void;
 
 export class UndoManager {
-  private readonly _doc: Doc;
+  protected readonly _doc: Doc;
   private readonly _maxUndoSteps: number;
   private readonly _mergeInterval: number;
   protected _undoStack: UndoStackItem[] = [];
   protected _redoStack: UndoStackItem[] = [];
-  private _txType: "undo" | "redo" | "update" = "update";
+  protected _txType: "undo" | "redo" | "update" = "update";
+  /** What is undone or redone now, and its stack. `crdt()` can refuse it. */
+  protected _popped:
+    | { stack: UndoStackItem[]; item: UndoStackItem; isRefused: boolean }
+    | undefined;
   private _lastUpdate: number | undefined;
   private _pushHandlers = new Set<Handler>();
   private _popHandlers = new Set<Handler>();
@@ -61,39 +58,52 @@ export class UndoManager {
       if (this._txType === "update") {
         const now = Date.now();
         const lastItem = this._undoStack.at(-1);
-        if (
-          lastItem &&
+        const isMerged =
           this._lastUpdate !== undefined &&
-          now - this._lastUpdate < this._mergeInterval
-        ) {
-          lastItem.operations = mergeDrafts(
+          now - this._lastUpdate < this._mergeInterval;
+        // Before the handlers, as one can throw. In `ordered()`, only after
+        // them: they still see there what could be redone.
+        if (this._doc["_crdt"]) this._edited(now);
+        if (lastItem && isMerged) {
+          lastItem.operations = this._doc["_mode"].mergeUndo(
             item.operations,
             lastItem.operations,
           );
-          this._pushHandlers.forEach((h) =>
-            h({ meta: lastItem.meta, type: "undo" }),
-          );
+          this._notify(this._pushHandlers, lastItem, "undo");
         } else {
           if (this._undoStack.length >= this._maxUndoSteps) {
             this._undoStack.shift();
           }
-          this._undoStack.push(item);
-          this._pushHandlers.forEach((h) =>
-            h({ meta: item.meta, type: "undo" }),
-          );
+          this._push("undo", item);
         }
-        this._redoStack = [];
-        this._lastUpdate = now;
-      } else if (this._txType === "undo") {
-        this._redoStack.push(item);
-        this._txType = "update";
-        this._pushHandlers.forEach((h) => h({ meta: item.meta, type: "redo" }));
-      } else {
-        this._undoStack.push(item);
-        this._txType = "update";
-        this._pushHandlers.forEach((h) => h({ meta: item.meta, type: "undo" }));
-      }
+        this._edited(now);
+      } else this._push(this._txType === "undo" ? "redo" : "undo", item);
     };
+  }
+
+  private _notify(
+    handlers: Set<Handler>,
+    { meta }: UndoStackItem,
+    type: "undo" | "redo",
+  ) {
+    handlers.forEach((handler) => handler({ meta, type }));
+  }
+
+  /** Adds `item` to the stack of `type`. */
+  private _push(type: "undo" | "redo", item: UndoStackItem) {
+    this._stackOf(type).push(item);
+    this._txType = "update";
+    this._notify(this._pushHandlers, item, type);
+  }
+
+  private _stackOf(type: "undo" | "redo") {
+    return type === "undo" ? this._undoStack : this._redoStack;
+  }
+
+  /** An edit at `now` has its undo: there is nothing to redo any more. */
+  private _edited(now: number) {
+    this._redoStack = [];
+    this._lastUpdate = now;
   }
 
   get isEnabled() {
@@ -101,10 +111,23 @@ export class UndoManager {
   }
 
   undo() {
+    this._pop("undo");
+  }
+
+  redo() {
+    this._pop("redo");
+  }
+
+  /** Undoes or redoes the last item of its stack. */
+  private _pop(type: "undo" | "redo") {
+    // First: the commit of an edit empties the redo stack.
     this._doc.forceCommit();
-    const item = this._undoStack.pop();
+    const stack = this._stackOf(type);
+    const item = stack.pop();
     if (!item) return;
-    this._txType = "undo";
+    const popped = { stack, item, isRefused: false };
+    this._popped = popped;
+    this._txType = type;
     this._lastUpdate = undefined;
     try {
       this._doc["_applyDraft"](item.operations);
@@ -112,22 +135,9 @@ export class UndoManager {
       // Nothing may have changed (every operation was skipped), in which case
       // no change event resets the mode. It must not leak into the next edit.
       this._txType = "update";
+      this._popped = undefined;
     }
-    this._popHandlers.forEach((h) => h({ meta: item.meta, type: "undo" }));
-  }
-
-  redo() {
-    this._doc.forceCommit();
-    const item = this._redoStack.pop();
-    if (!item) return;
-    this._txType = "redo";
-    this._lastUpdate = undefined;
-    try {
-      this._doc["_applyDraft"](item.operations);
-    } finally {
-      this._txType = "update";
-    }
-    this._popHandlers.forEach((h) => h({ meta: item.meta, type: "redo" }));
+    if (!popped.isRefused) this._notify(this._popHandlers, item, type);
   }
 
   canUndo() {

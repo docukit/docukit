@@ -1,9 +1,9 @@
 import type { DocNode } from "../main.js";
-import { withTransaction } from "../utils.js";
+import { updatedId, withTransaction } from "../utils.js";
 
-// What `node.state[key]` gives for a `text()` key, the same in every mode.
+// What `node.state[key]` gives for a `text()` key, the same in both modes.
 // What depends on how a mode keeps its letters, its `TextParts`, comes from
-// the mode: `modes/ordered/text.ts` for `ordered()`.
+// `../modes/ordered/text.ts` (`ordered()`) or `../modes/crdt/text.ts` (`crdt()`).
 
 /**
  * The change of a text in a transaction, as Quill's `Delta` (Yjs and Loro
@@ -18,6 +18,9 @@ export type TextDelta = (
 
 /** A change as the transaction keeps it, with the letters it deleted. */
 export type Splice = [index: number, deleted: string, inserted: string];
+
+/** A part of what `TextParts.diff` gives: letters kept, inserted or deleted. */
+type DiffPart = number | { insert: string } | { delete: number };
 
 /** What every mode's text has: `S` of `TextParts`. */
 type TextLike = { readonly length: number };
@@ -60,13 +63,124 @@ export type TextParts<S extends TextLike> = {
     at: number,
   ): void;
   /**
-   * The changes of a transaction as one delta over its first text. Its own
-   * in each mode.
+   * Letters deleted and inserted at one place of a delta (see `deltaOf`),
+   * when `crdt()` sees a move in the text: the letters that keep their order
+   * are kept (a number). Else, or without it, an insert, then a delete.
    */
-  delta(splices: readonly Splice[]): TextDelta;
+  diff?(removed: string, inserted: string): DiffPart[] | undefined;
 };
 
 type Parts = TextParts<TextLike>;
+
+/**
+ * A piece of the text at the start of a transaction (see `deltaOf`): kept
+ * letters (a number), new ones (a string) or deleted ones.
+ */
+type Piece = number | string | { deleted: string };
+
+/** The letters a piece of `deltaOf` has in the text now. */
+const sizeNow = (piece: Piece) =>
+  typeof piece === "number"
+    ? piece
+    : typeof piece === "string"
+      ? piece.length
+      : 0;
+
+/**
+ * The changes of a transaction as one delta over the text it started with.
+ * Inserts go before the deletes at the same place, and letters inserted and
+ * deleted in the transaction are left out.
+ */
+function deltaOf(parts: Parts, splices: readonly Splice[]) {
+  // The text at the start, in pieces. The rest of it is kept.
+  const pieces: Piece[] = [];
+  // Where the edit before was, since edits are usually near each other:
+  // the pieces before `at` have `before` letters of the text now.
+  let at = 0;
+  let before = 0;
+  for (const [index, deleted, inserted] of splices) {
+    if (index < before) at = before = 0;
+    // The piece where `index` falls, cut in two there.
+    let i = at;
+    let offset = index - before;
+    while (i < pieces.length && offset >= sizeNow(pieces[i]!)) {
+      offset -= sizeNow(pieces[i]!);
+      i++;
+    }
+    if (offset > 0) {
+      const piece = pieces[i];
+      if (typeof piece === "number")
+        pieces.splice(i, 1, offset, piece - offset);
+      else if (typeof piece === "string")
+        pieces.splice(i, 1, piece.slice(0, offset), piece.slice(offset));
+      // After the pieces (a deleted one has no letters now: the loop went
+      // past it).
+      else pieces.splice(i, 0, offset);
+      i++;
+    }
+    at = i;
+    before = index;
+    // Kept letters it deletes become deleted; new ones are left out.
+    for (let left = deleted.length; left > 0; ) {
+      const piece = pieces[i];
+      const from = deleted.length - left;
+      if (piece === undefined) {
+        pieces.push({ deleted: deleted.slice(from) });
+        left = 0;
+      } else if (typeof piece === "string") {
+        const size = Math.min(piece.length, left);
+        if (size === piece.length) pieces.splice(i, 1);
+        else pieces[i] = piece.slice(size);
+        left -= size;
+      } else if (typeof piece !== "number") i++;
+      else if (piece <= left) {
+        pieces[i++] = { deleted: deleted.slice(from, from + piece) };
+        left -= piece;
+      } else {
+        pieces.splice(i, 1, { deleted: deleted.slice(from) }, piece - left);
+        left = 0;
+      }
+    }
+    if (inserted === "") continue;
+    const prev = pieces[at - 1];
+    if (typeof prev === "string") {
+      pieces[at - 1] = prev + inserted;
+      before += inserted.length;
+    } else pieces.splice(at, 0, inserted);
+  }
+  const delta: TextDelta = [];
+  // Kept letters are written before the next change: the ones at the end
+  // are left out.
+  let kept = 0;
+  let insert = "";
+  let removed = "";
+  const push = (part: DiffPart) => {
+    if (typeof part === "number") kept += part;
+    else {
+      if (kept) delta.push({ retain: kept });
+      kept = 0;
+      delta.push(part);
+    }
+  };
+  const flush = () => {
+    const moved = parts.diff?.(removed, insert);
+    if (moved) for (const part of moved) push(part);
+    else {
+      if (insert) push({ insert });
+      if (removed) push({ delete: removed.length });
+    }
+    insert = removed = "";
+  };
+  for (const piece of pieces) {
+    if (typeof piece === "number") {
+      flush();
+      kept += piece;
+    } else if (typeof piece === "string") insert += piece;
+    else removed += piece.deleted;
+  }
+  flush();
+  return delta;
+}
 
 /** The state value of the node's key. */
 export function valueAt(node: DocNode, key: string) {
@@ -92,31 +206,21 @@ export function lowerBound(runs: readonly { readonly c: number }[], c: number) {
   return low;
 }
 
-/** The error of a `letters` column that does not fit its texts. */
-export const invalidLetters = (what: string) =>
-  new Error(`Invalid stored document: ${what}.`);
-
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
-
-/** Whether `index` falls between the two halves of a surrogate pair. */
-const splitsPair = (text: string, index: number) =>
-  isHighSurrogate(text.charCodeAt(index - 1)) &&
-  isLowSurrogate(text.charCodeAt(index));
 
 const outOfRange = (what: string, index: number, length: number) =>
   new RangeError(
     `The ${what} ${index} is out of the range of a text of length ${length}.`,
   );
-const splitPair = (what: string, index: number) =>
-  new RangeError(
-    `The ${what} ${index} splits a surrogate pair: a letter written with two code units.`,
-  );
 
-/** Throws unless `length` letters from `index` are letters of the text. */
+/**
+ * Throws unless `length` letters from `index` are letters of the text, or of
+ * the string of one that is not a mode's text yet.
+ */
 function checkRange(
   parts: Parts,
-  state: TextLike,
+  state: TextLike | string,
   index: number,
   length: number,
   what: "delete" | "move",
@@ -129,24 +233,20 @@ function checkRange(
 /** Throws unless `index` is a place of the text that splits no letter pair. */
 function checkIndex(
   parts: Parts,
-  state: TextLike,
+  state: TextLike | string,
   index: number,
   what: string,
 ) {
-  if (!Number.isInteger(index) || index < 0 || index > state.length)
-    throw outOfRange(what, index, state.length);
-  if (index === 0 || index === state.length) return;
-  const high = parts.codeAt(state, index - 1);
-  const low = parts.codeAt(state, index);
-  if (isHighSurrogate(high) && isLowSurrogate(low))
-    throw splitPair(what, index);
-}
-
-/** `checkIndex` for the string of a text. */
-function checkPlace(text: string, index: number, what: string) {
-  if (!Number.isInteger(index) || index < 0 || index > text.length)
-    throw outOfRange(what, index, text.length);
-  if (splitsPair(text, index)) throw splitPair(what, index);
+  const { length } = state;
+  if (!Number.isInteger(index) || index < 0 || index > length)
+    throw outOfRange(what, index, length);
+  if (index === 0 || index === length) return;
+  const codeAt = (at: number) =>
+    typeof state === "string" ? state.charCodeAt(at) : parts.codeAt(state, at);
+  if (isHighSurrogate(codeAt(index - 1)) && isLowSurrogate(codeAt(index)))
+    throw new RangeError(
+      `The ${what} ${index} splits a surrogate pair: a letter written with two code units.`,
+    );
 }
 
 /** Throws unless `length` letters can be deleted or moved. */
@@ -160,10 +260,16 @@ function checkLength(length: number, what: "delete" | "move") {
  * of a node in a document is empty (see `stateOf`), and one of a node not
  * inserted yet is a string (see `editLoose`).
  */
-function valueOf(parts: Parts, node: DocNode, key: string) {
+export function valueOf(parts: Parts, node: DocNode, key: string) {
   const value = valueAt(node, key);
   if (parts.isState(value)) return parts.textOf(value);
   return typeof value === "string" ? value : "";
+}
+
+/** Sets the string of a text of a node that is not in the document. */
+function writeLoose(node: DocNode, key: string, value: string) {
+  node.doc["_crdt"]?.keep(node);
+  node["_values"]()[key] = value;
 }
 
 /**
@@ -181,20 +287,21 @@ function editLoose(
 ) {
   withTransaction(node.doc, () => {
     const value = valueOf(parts, node, key);
-    checkPlace(value, index, "index");
-    checkLength(length, "delete");
-    checkPlace(value, index + length, "end");
-    node["_values"]()[key] =
-      value.slice(0, index) + text + value.slice(index + length);
+    checkRange(parts, value, index, length, "delete");
+    writeLoose(
+      node,
+      key,
+      value.slice(0, index) + text + value.slice(index + length),
+    );
   });
 }
 
 /**
- * Replaces the text with `next` (see `TextMethods.set`). Ported from the
- * closed #113 (`defineText.ts`, `_replaceDiff`).
+ * The smallest change that makes `current` the text `next`, without their
+ * common prefix and suffix. Ported from the closed #113 (`defineText.ts`,
+ * `_replaceDiff`).
  */
-function replace(parts: Parts, state: TextLike, next: string) {
-  const current = parts.textOf(state);
+function spliceOf(current: string, next: string): Splice {
   const max = Math.min(current.length, next.length);
   let prefix = 0;
   while (prefix < max && current.charCodeAt(prefix) === next.charCodeAt(prefix))
@@ -209,23 +316,40 @@ function replace(parts: Parts, state: TextLike, next: string) {
     suffix++;
   if (suffix > 0 && isLowSurrogate(next.charCodeAt(next.length - suffix)))
     suffix--;
-  const removed = current.length - prefix - suffix;
-  const inserted = next.slice(prefix, next.length - suffix);
-  // Inserting first keeps the new letters after the one at `prefix - 1`,
-  // even when the deleted ones start right there.
-  parts.insert(state, prefix, inserted);
-  if (removed > 0) parts.delete(state, prefix + inserted.length, removed);
+  return [
+    prefix,
+    current.slice(prefix, current.length - suffix),
+    next.slice(prefix, next.length - suffix),
+  ];
 }
 
-// One string, not a join: the minifier keeps it as one.
-const getPrevError =
-  "getPrev cannot be used on nodes that are not attached or that " +
-  "have been inserted in the current transaction. Usually, you " +
-  "will want to use getPrev with nodes from diff.updated.";
+/** Replaces the text with `next` (see `TextMethods.set`). */
+export function replace(parts: Parts, state: TextLike, next: string) {
+  const [index, removed, inserted] = spliceOf(parts.textOf(state), next);
+  // Inserting first keeps the new letters after the one at `index - 1`,
+  // even when the deleted ones start right there.
+  parts.insert(state, index, inserted);
+  if (removed !== "")
+    parts.delete(state, index + inserted.length, removed.length);
+}
+
+/** The text at the start of a transaction, which made `splices` of it `text`. */
+export function textBefore(text: string, splices: readonly Splice[]) {
+  for (let i = splices.length - 1; i >= 0; i--) {
+    const [index, deleted, inserted] = splices[i]!;
+    text = text.slice(0, index) + deleted + text.slice(index + inserted.length);
+  }
+  return text;
+}
 
 /** The changes of the node's key in this transaction. */
-const splicesOf = (node: DocNode, key: string): readonly Splice[] =>
-  node.doc["_textChanges"]?.get(node)?.get(key) ?? [];
+function splicesOf(parts: Parts, node: DocNode, key: string) {
+  const { doc } = node;
+  const before = doc["_crdt"]?.textBefore(node, key);
+  return before === undefined
+    ? (doc["_textChanges"]?.get(node)?.get(key) ?? [])
+    : [spliceOf(before, valueOf(parts, node, key))];
+}
 
 /**
  * What `node.state[key]` gives for a `text()` key. Exported as a type: it
@@ -253,17 +377,9 @@ export class TextMethods {
    */
   readonly getPrev = (): [changed: boolean, value: string] => {
     const node = this._node;
-    const id = node["_id"];
-    if (id === undefined || !node.doc["_diff"].updated.has(id))
-      throw new Error(getPrevError);
+    updatedId(node);
     const current = valueOf(this._parts, node, this._key);
-    let prev = current;
-    const splices = splicesOf(node, this._key);
-    for (let i = splices.length - 1; i >= 0; i--) {
-      const [index, deleted, inserted] = splices[i]!;
-      prev =
-        prev.slice(0, index) + deleted + prev.slice(index + inserted.length);
-    }
+    const prev = textBefore(current, splicesOf(this._parts, node, this._key));
     return [prev !== current, prev];
   };
 
@@ -279,7 +395,7 @@ export class TextMethods {
       if (!isAttached(node)) {
         const current = valueOf(parts, node, key);
         const next = typeof value === "function" ? value(current) : value;
-        if (next !== current) node["_values"]()[key] = next;
+        if (next !== current) writeLoose(node, key, next);
         return;
       }
       const state = parts.stateOf(node, key);
@@ -380,7 +496,7 @@ export class TextMethods {
 
   /** The change of this transaction (local, remote or undo), as a delta. */
   readonly changes = (): TextDelta =>
-    this._parts.delta(splicesOf(this._node, this._key));
+    deltaOf(this._parts, splicesOf(this._parts, this._node, this._key));
 
   /** The length of the text. */
   get length() {

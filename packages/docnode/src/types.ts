@@ -1,11 +1,6 @@
-import { type Doc, type DocNode } from "./main.js";
-import type {
-  DeleteLetters,
-  InsertLetters,
-  MoveLetters,
-  Operations,
-  OrderedOperation,
-} from "./operations.js";
+import type { Doc, DocNode } from "./main.js";
+import type { DocOperation, Operations } from "./operations.js";
+import type { JsonNodeLinks } from "./modes/crdt/types.js";
 import type { Mode } from "./modes/mode.js";
 
 // For convention, we are not goint to uppercase all letters in Json (JSON),
@@ -101,10 +96,6 @@ export type NodeDefinition<
 /** @internal */
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace NodeState {
-  export type Stringified<T extends NodeDefinition> = {
-    [K in keyof T["state"]]?: string;
-  };
-
   export type Jsonified<T extends NodeDefinition> = {
     [K in keyof T["state"]]?: Json;
   };
@@ -143,7 +134,6 @@ export type UnsafeDefinition = NodeDefinition<string, StateRecord> & {
 
 export type ResolvedNodeDefinition = UnsafeDefinition & {
   defaultState: NodeState.State<UnsafeDefinition>;
-  defaultStrings: NodeState.Stringified<UnsafeDefinition>;
   /** The JSON of each default value, to leave it out of stored documents. */
   defaultJson: Record<string, Json>;
   methods: (node: DocNode) => NodeState.Methods<UnsafeDefinition>;
@@ -171,9 +161,7 @@ export type AdditionalState = {
 
 /**
  * What a document and its mode ask of `text()` (see `text/index.ts`). The document
- * reaches it through the definitions `text()` makes (`textEngines`), so that
- * only documents with texts bundle it. The mode applies the rows of letters
- * with it (see `applyRows` in `modes/ordered/index.ts`).
+ * has one of its mode (see `ModeEngine.text`) if a definition is of `text()`.
  */
 export type TextEngine = {
   /** What `node.state[key]` gives for a text key. */
@@ -182,21 +170,13 @@ export type TextEngine = {
    * The node is inserted: its texts go into the document, and `ordered`
    * gets the inserts of their letters, after the insert of the node.
    */
-  attach(node: DocNode, keys: string[], ordered: OrderedOperation[]): void;
+  attach(node: DocNode, keys: string[], ordered: DocOperation[]): void;
   /**
    * The node is deleted: its texts leave the document, and with `inverse`,
-   * the inserts that put their letters back after the node.
+   * the inserts that put their letters back after the node. Only `ordered()`
+   * calls it.
    */
-  detach(node: DocNode, keys: string[], inverse?: OrderedOperation[]): void;
-  /**
-   * Applies a row of letters of another replica, as `ordered()` does (see
-   * `modes/ordered/letters.ts`): here, so that an app without texts leaves that code
-   * out of its bundle.
-   */
-  applyLetters(
-    doc: Doc,
-    operation: InsertLetters | DeleteLetters | MoveLetters,
-  ): void;
+  detach?(node: DocNode, keys: string[], inverse?: DocOperation[]): void;
   /** Where the letter `id` is (see `Doc.getLetterById`). */
   letter(
     doc: Doc,
@@ -212,6 +192,13 @@ export type TextEngine = {
     write(node: DocNode, key: string): void;
     /** A session, a clock and a length for each run (see `writeIdColumns`). */
     readonly runs: number[];
+    /**
+     * Whether a text with the default value is written anyway: in `crdt()`,
+     * an empty text can keep the marks of its deleted letters.
+     */
+    keeps?(value: unknown): boolean;
+    /** In `crdt()`, writes the sequences that are not texts of the tree. */
+    links?(doc: Doc): JsonNodeLinks;
   };
   /**
    * Reads the `letters` column of a stored document, one text at a time.
@@ -220,11 +207,20 @@ export type TextEngine = {
   lettersReader(
     column: unknown,
     sessions: number[],
+    stored?: JsonNodeLinks,
   ): {
     /** The text of the node's key, `text` with the ids of its runs. */
     read(node: DocNode, key: string, text: string): unknown;
     /** Throws if the column has runs left. */
     end(): void;
+    /** Whether an empty text is read too (see `keeps`). */
+    readonly empty?: boolean;
+    /**
+     * In `crdt()`, reads the texts of deleted nodes and the links, once the
+     * nodes are read, and throws if the column has runs left. Returns
+     * whether the column has letters.
+     */
+    finish?(doc: Doc): boolean;
   };
 };
 
@@ -256,6 +252,7 @@ export type JsonDoc =
       ints?: string,
       custom?: string[],
       letters?: string,
+      nodeLinks?: JsonNodeLinks,
     ];
 
 /**
@@ -381,6 +378,8 @@ export type DocConfig = {
    *
    * - `ordered()`: a server puts the operations of all replicas in one
    *   order, and each replica applies them in that order.
+   * - `crdt()`: each replica applies the operations of the others in any
+   *   order, with a server or without one, and all end the same.
    *
    * @example
    * ```ts
