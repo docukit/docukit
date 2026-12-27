@@ -7,7 +7,7 @@
 // codes, in `errors.json`, and writes the docs page that lists them.
 import ts from "typescript";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 /** What production says instead of the message of code `code`. */
 export const productionMessage = (code: number) =>
@@ -27,7 +27,8 @@ const ERRORS = new Map([
   ["AggregateError", 1],
 ]);
 
-const DEV = 'process.env.NODE_ENV !== "production"';
+/** `isDev` is false where there is no `process` (see `dev.ts`). */
+const DEV = 'isDev && process.env.NODE_ENV !== "production"';
 
 /** A message as the docs show it: its text, with `${…}` where it varies. */
 function messageOf(node: ts.Expression, file: ts.SourceFile) {
@@ -94,9 +95,15 @@ function messagesIn(text: string, fileName: string) {
 
 /**
  * `text` (a module of `dist`), with each message kept for development only.
- * It throws on a message without a code in `codes`.
+ * `dev` is where `dev.js` is from there. It throws on a message without a code
+ * in `codes`.
  */
-export function codeErrors(text: string, fileName: string, codes: string[]) {
+export function codeErrors(
+  text: string,
+  fileName: string,
+  codes: string[],
+  dev = "./dev.js",
+) {
   const { file, found } = messagesIn(text, fileName);
   const edits = found.map(({ node, message, isMaker }) => {
     const code = message === undefined ? -1 : codes.indexOf(message) + 1;
@@ -114,7 +121,13 @@ export function codeErrors(text: string, fileName: string, codes: string[]) {
   let coded = text;
   for (const edit of edits.reverse())
     coded = coded.slice(0, edit.start) + edit.text + coded.slice(edit.end);
-  return coded;
+  if (edits.length === 0) return coded;
+  // At the end: a line before the code would move it from where its source map
+  // says.
+  const end = coded.lastIndexOf("//# sourceMappingURL=");
+  const at = end < 0 ? coded.length : end;
+  const line = `import { isDev } from ${JSON.stringify(dev)};\n`;
+  return coded.slice(0, at) + line + coded.slice(at);
 }
 
 /** `codes` with the messages of `text` (a module of `src`) that it lacks. */
@@ -194,8 +207,15 @@ const command = process.argv[1]?.endsWith("docnode-error-codes.ts")
   : undefined;
 if (command === "build") {
   const codes = readCodes();
-  for (const path of filesIn(join(root, "dist"), ".js"))
-    writeFileSync(path, codeErrors(readFileSync(path, "utf8"), path, codes));
+  const flag = join(root, "dist/src/dev.js");
+  for (const path of filesIn(join(root, "dist"), ".js")) {
+    const text = readFileSync(path, "utf8");
+    const dev = relative(dirname(path), flag);
+    writeFileSync(
+      path,
+      codeErrors(text, path, codes, dev.startsWith(".") ? dev : `./${dev}`),
+    );
+  }
 } else if (command === "update") {
   const codes = codesOfSource();
   writeFileSync(codesFile, `${JSON.stringify(codes, null, 2)}\n`);
