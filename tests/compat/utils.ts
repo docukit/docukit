@@ -10,7 +10,6 @@ import {
   type DocNode,
   type Json,
   type JsonDoc,
-  ordered,
 } from "@docukit/docnode";
 import type { LegacyJsonDoc, upgradeOperations } from "@docukit/compat/docnode";
 import {
@@ -21,6 +20,7 @@ import {
   number as oldNumber,
   string as oldString,
 } from "@docukit/docnode-v041";
+import { testMode } from "../utils/mode.js";
 
 type Style = { color: string; size: number };
 
@@ -51,7 +51,7 @@ export const Note = defineNode({ type: "note", state: { body: string("") } });
 /** The app's config, in the current version. */
 export const config: DocConfig = {
   type: "root",
-  mode: ordered(),
+  mode: testMode(),
   extensions: [{ nodes: [Item, Note] }],
 };
 
@@ -60,7 +60,7 @@ const TextNote = defineNode({ type: "note", state: { body: text() } });
 
 export const textNoteConfig: DocConfig = {
   type: "root",
-  mode: ordered(),
+  mode: testMode(),
   extensions: [{ nodes: [Item, TextNote] }],
 };
 

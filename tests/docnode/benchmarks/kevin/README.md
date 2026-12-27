@@ -19,9 +19,9 @@ document with gzip and uncompressed. DocNode's sizes are snapshots. Yjs's are sa
 DocNode is smaller than the better Yjs in each of its three columns.
 
 ```sh
-pnpm vitest --project node tests/docnode/benchmarks/kevin         # check
-pnpm vitest --project node tests/docnode/benchmarks/kevin -u      # a size changed on purpose: update the snapshots
-BENCH_YJS=1 pnpm vitest --project node tests/docnode/benchmarks/kevin -u   # measure Yjs again
+pnpm vitest --project "node*" tests/docnode/benchmarks/kevin         # check
+pnpm vitest --project "node*" tests/docnode/benchmarks/kevin -u      # a size changed on purpose: update the snapshots
+BENCH_YJS=1 pnpm vitest --project "node*" tests/docnode/benchmarks/kevin -u   # measure Yjs again
 ```
 
 When the whole suite runs, Yjs 14 takes up to 11 s per text row and B4 takes Yjs 5 to 9 s, while DocNode stays

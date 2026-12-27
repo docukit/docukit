@@ -8,7 +8,6 @@ import {
   text,
   type DocConfig,
   type DocNode,
-  ordered,
 } from "@docukit/docnode";
 import {
   applyInServerOrder,
@@ -18,6 +17,7 @@ import {
   readable,
   replicaAfter,
 } from "../utils.js";
+import { testMode } from "../../utils/mode.js";
 
 const Shape = defineNode({
   type: "shape",
@@ -50,7 +50,7 @@ const Formatter = defineNode({
 const config = {
   id: "01kc52hq2wb2tqdx9yeh0r5k4t",
   type: "root",
-  mode: ordered(),
+  mode: testMode(),
   extensions: [{ nodes: [Shape, Plain, Labeled, Formatter] }],
 } satisfies DocConfig;
 
@@ -250,7 +250,7 @@ describe("additionalState", () => {
       () =>
         new Doc({
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [{ nodes: [Shape, Other] }],
         }),
     ).toThrowError("Node type 'shape' has two definitions of additionalState.");
@@ -259,7 +259,7 @@ describe("additionalState", () => {
       () =>
         new Doc({
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [{ nodes: [Texts] }],
         }),
     ).toThrowError(

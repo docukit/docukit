@@ -100,7 +100,7 @@ function moves(seed: number) {
   const random = randomBelow(seed);
   const { replica } = orderedServer((doc) => {
     for (const value of ["abc", "de", "fg", "h"]) paragraph(doc, value);
-  }, true);
+  });
   const docs = [replica(), replica(), replica()];
   const all: Operations[] = [];
   const pending: Operations[][] = docs.map(() => []);
@@ -161,7 +161,7 @@ describe("moves of the same nodes and letters at once, in crdt()", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc, "abjk");
       paragraph(doc, "notes");
-    }, true);
+    });
     const [a, b] = [replica(), replica()];
     const byA = [
       edit(a, (doc) => byText(doc, "notes").state.body.insert(5, " of Ana")),

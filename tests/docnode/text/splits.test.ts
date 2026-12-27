@@ -9,6 +9,7 @@ import {
   textDoc,
   texts,
 } from "./utils.js";
+import { byMode } from "../../utils/mode.js";
 
 // A split of a text: its last letters go to a new node right after it, as a
 // format splits a text node of Lexical. Here a box holds paragraphs side by
@@ -43,15 +44,30 @@ const expectRace = (
 ) => expect(race(setup, a, b)).toStrictEqual(Array(3).fill(result));
 
 describe("the rest of a split", () => {
-  test("leaves the letters another replica split off at the same time", () => {
+  test("leaves the letters another replica split off at the same time, but in crdt()", () => {
     // It goes to a node of the same parent: the edge is the one of its text.
-    expectRace(splitAt(4), splitAt(2), ["ab", "cd", "ef"]);
-    expectRace(splitAt(4), splitAt(1), ["a", "bcd", "ef"]);
+    // In crdt() the newer split takes them.
+    const results = byMode({
+      ordered: [
+        ["ab", "cd", "ef"],
+        ["a", "bcd", "ef"],
+      ],
+      crdt: [
+        ["ab", "", "cdef"],
+        ["a", "", "bcdef"],
+      ],
+    });
+    expectRace(splitAt(4), splitAt(2), results[0]!);
+    expectRace(splitAt(4), splitAt(1), results[1]!);
   });
 
-  test("does nothing if another replica split the text before it", () => {
-    // THE RANGE RULE: its letters are in another text now.
-    expectRace(splitAt(2), splitAt(4), ["ab", "", "cdef"]);
+  test("does nothing if another replica split the text before it, but in crdt()", () => {
+    // THE RANGE RULE of ordered(): its letters are in another text now.
+    const result = byMode({
+      ordered: ["ab", "", "cdef"],
+      crdt: ["ab", "cd", "ef"],
+    });
+    expectRace(splitAt(2), splitAt(4), result);
   });
 
   test("goes nowhere if its parent is gone", () => {

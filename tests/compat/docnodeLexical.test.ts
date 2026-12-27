@@ -1,4 +1,4 @@
-import { Doc, ordered } from "@docukit/docnode";
+import { Doc } from "@docukit/docnode";
 import {
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
@@ -38,6 +38,12 @@ import {
 import type { DocConfig } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { stored } from "./utils.js";
+import { only, testMode } from "../utils/mode.js";
+
+const ofOrdered = only(
+  "ordered",
+  "it converts to documents and operations of ordered()",
+);
 
 /** A custom element with props of its own: a title, and a level at 0 by default. */
 class CardNode extends ElementNode {
@@ -222,7 +228,7 @@ function lexicalType([, , { j }]: LegacyJsonDoc) {
 function loadedState(
   json: ReturnType<typeof fromLegacyLexicalJson>,
   id: string,
-  config = createLexicalDocNodeConfig({ mode: ordered() }),
+  config = createLexicalDocNodeConfig({ mode: testMode() }),
 ) {
   const doc = Doc.fromJSON({ ...config, id }, json);
   const editor = editorOf(NODES);
@@ -230,7 +236,7 @@ function loadedState(
   return { doc, state: editor.getEditorState().toJSON() };
 }
 
-describe("fromLegacyLexicalJson", () => {
+describe.runIf(ofOrdered)("fromLegacyLexicalJson", () => {
   test("keeps a 0.4 root extension's metadata and the document's own type", () => {
     const { legacy, state } = oldDocument(
       () => {
@@ -252,7 +258,7 @@ describe("fromLegacyLexicalJson", () => {
       loadedState(
         json,
         legacy[0],
-        createLexicalDocNodeConfig({ type: "note", mode: ordered() }),
+        createLexicalDocNodeConfig({ type: "note", mode: testMode() }),
       ).state,
     ).toStrictEqual(state);
   });
@@ -314,7 +320,7 @@ describe("fromLegacyLexicalJson", () => {
       legacy[0],
       createLexicalDocNodeConfig({
         nodeIdGenerator: generator,
-        mode: ordered(),
+        mode: testMode(),
       }),
     );
     expect(loaded.state).toStrictEqual(state);

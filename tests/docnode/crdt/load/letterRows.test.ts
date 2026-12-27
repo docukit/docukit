@@ -13,7 +13,7 @@ import {
 import { readSignedColumn, reloaded } from "../../utils.js";
 
 test("a crdt() document stores no row for letters typed in any order", () => {
-  const { replica } = orderedServer((doc) => paragraph(doc, "abcd"), true);
+  const { replica } = orderedServer((doc) => paragraph(doc, "abcd"));
   const doc = replica();
   // At the end of a word, before it, in it, and at both ends of the text.
   for (const [at, text] of [
@@ -36,7 +36,7 @@ test("a crdt() document stores no row for letters typed in any order", () => {
 test("a crdt() document stores no row for a letter typed in a paragraph that Enter cut later", () => {
   /** The rows of "abcdef" cut after "ab", with what `type` typed before. */
   const rowsWith = (expected: string[], type?: (doc: Doc) => void) => {
-    const { replica } = orderedServer((doc) => paragraph(doc, "abcdef"), true);
+    const { replica } = orderedServer((doc) => paragraph(doc, "abcdef"));
     const doc = replica();
     type?.(doc);
     doc.forceCommit();
@@ -61,7 +61,7 @@ test("a crdt() document stores no row for a letter typed in a paragraph that Ent
 test("a crdt() document stores the letters of two people that write in turns, each in a paragraph, as two runs", () => {
   const { replica, edit } = orderedServer((doc) => {
     for (const text of ["a", "b"]) paragraph(doc, text);
-  }, true);
+  });
   const [ana, bob] = [replica(), replica()];
   for (let i = 1; i <= 20; i++) {
     const [byAna, byBob] = [ana, bob].map((doc, at) =>
@@ -82,7 +82,7 @@ test("a crdt() document stores the letters of two people that write in turns, ea
 test("a crdt() document says that a letter goes with the next one, which moved away and back", () => {
   const { replica, edit } = orderedServer((doc) => {
     for (const text of ["ab", "c"]) paragraph(doc, text);
-  }, true);
+  });
   const [ana, bob] = [
     replica(),
     replica({ undoManager: { maxUndoSteps: 1, mergeInterval: 0 } }),
@@ -113,7 +113,7 @@ test("a crdt() document says that a letter goes with the next one, which moved a
 });
 
 test("a crdt() document with letters moved in the root saves the same after a load", () => {
-  const doc = rootTextDoc(true);
+  const doc = rootTextDoc();
   if (!doc.root.is(RootWithText)) throw new Error("not the root with a text");
   const { title } = doc.root.state;
   title.insert(0, "abcd");

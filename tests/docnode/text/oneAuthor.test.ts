@@ -9,8 +9,6 @@ import {
   config,
   enter,
   first,
-  inMode,
-  modes,
   paragraph,
   paragraphs,
   randomBelow,
@@ -39,22 +37,20 @@ function seen(node: DocNode): unknown[] {
 }
 
 /** An empty document whose root has a text, with undo. */
-const authorDoc = (isCrdt: boolean, mergeInterval = 0) =>
+const authorDoc = (mergeInterval = 0) =>
   new Doc({
     ...config,
-    mode: inMode(isCrdt).mode(),
     extensions: [{ nodes: [RootWithText, Paragraph, Box, Pair] }],
     undoManager: { maxUndoSteps: 100, mergeInterval },
   });
 
 /** `doc` saved and loaded again, with the history of its undo. */
-function reloaded(doc: Doc, isCrdt: boolean) {
+function reloaded(doc: Doc) {
   const history = structuredClone(doc.undoManager.exportHistory());
   const loaded = Doc.fromJSON(
     {
       ...config,
       id: doc.root.id,
-      mode: inMode(isCrdt).mode(),
       extensions: [{ nodes: [RootWithText, Paragraph, Box, Pair] }],
       undoManager: { maxUndoSteps: 100, mergeInterval: 0 },
     },
@@ -85,8 +81,8 @@ function expectEveryState(doc: Doc, states: unknown[], name: string) {
 }
 
 /** Takes `steps` in a new document, then undoes and redoes all of them. */
-function undoAndRedo(isCrdt: boolean, ...steps: Step[]) {
-  const doc = authorDoc(isCrdt);
+function undoAndRedo(...steps: Step[]) {
+  const doc = authorDoc();
   doc.forceCommit();
   const states = [seen(doc.root)];
   for (const step of steps) {
@@ -127,10 +123,9 @@ const addBox =
 
 // Each one is the shortest history of a cause of its own: `crdt()` gave back
 // another state in all of them.
-describe.each(modes)("one person undoes and redoes all in %s", (_, isCrdt) => {
+describe("one person undoes and redoes all", () => {
   test("a letter deleted before an Enter, after a delete of the new paragraph", () => {
     undoAndRedo(
-      isCrdt,
       add("abc"),
       (doc) => body(doc).delete(2, 1),
       (doc) => enter(doc, first(doc), 1),
@@ -140,7 +135,6 @@ describe.each(modes)("one person undoes and redoes all in %s", (_, isCrdt) => {
 
   test("letters typed after moved ones", () => {
     undoAndRedo(
-      isCrdt,
       add("abcd", ""),
       (doc) => body(doc).moveTo(0, 2, body(doc, 1), 0),
       (doc) => body(doc, 1).insert(2, "z"),
@@ -148,7 +142,7 @@ describe.each(modes)("one person undoes and redoes all in %s", (_, isCrdt) => {
   });
 
   test("letters typed in two texts in one step", () => {
-    undoAndRedo(isCrdt, add("a", ""), (doc) => {
+    undoAndRedo(add("a", ""), (doc) => {
       body(doc).moveTo(0, 1, body(doc, 1), 0);
       body(doc, 1).insert(1, "xy");
       body(doc).insert(0, "uv");
@@ -157,7 +151,6 @@ describe.each(modes)("one person undoes and redoes all in %s", (_, isCrdt) => {
 
   test("letters that stay where others left, then move themselves", () => {
     undoAndRedo(
-      isCrdt,
       add("ef", ""),
       (doc) => body(doc).insert(0, "xyz"),
       (doc) => body(doc).moveTo(3, 1, body(doc), 4),
@@ -166,7 +159,7 @@ describe.each(modes)("one person undoes and redoes all in %s", (_, isCrdt) => {
   });
 
   test("letters that stay where others left, then a move that aborts", () => {
-    const doc = authorDoc(isCrdt);
+    const doc = authorDoc();
     add("ef", "")(doc);
     doc.forceCommit();
     body(doc).insert(0, "xyz");
@@ -182,7 +175,6 @@ describe.each(modes)("one person undoes and redoes all in %s", (_, isCrdt) => {
 
   test("letters that stay where others left, then a delete of their node", () => {
     undoAndRedo(
-      isCrdt,
       add("abcdef"),
       (doc) => body(doc).insert(5, "xyz"),
       (doc) => body(doc).moveTo(2, 4, body(doc), 5),
@@ -191,7 +183,7 @@ describe.each(modes)("one person undoes and redoes all in %s", (_, isCrdt) => {
   });
 
   test("a delete of letters after one in a new node", () => {
-    undoAndRedo(isCrdt, add("a"), (doc) => {
+    undoAndRedo(add("a"), (doc) => {
       body(doc).insert(1, "b");
       paragraph(doc, "cd").state.body.delete(0, 1);
       body(doc).delete(0, 2);
@@ -200,7 +192,6 @@ describe.each(modes)("one person undoes and redoes all in %s", (_, isCrdt) => {
 
   test("a node moved out of its box, then deleted", () => {
     undoAndRedo(
-      isCrdt,
       addBox("a"),
       (doc) => at(doc, 0, 0).move(at(doc, 0), "before"),
       (doc) => at(doc, 0).delete(),
@@ -209,7 +200,6 @@ describe.each(modes)("one person undoes and redoes all in %s", (_, isCrdt) => {
 
   test("a node moved into one of two that were put before it", () => {
     undoAndRedo(
-      isCrdt,
       addBox("a", "b"),
       (doc) =>
         at(doc, 0, 0).insertBefore(
@@ -221,7 +211,7 @@ describe.each(modes)("one person undoes and redoes all in %s", (_, isCrdt) => {
   });
 
   test("a new node that comes out of a box, deleted in the same step", () => {
-    undoAndRedo(isCrdt, addBox("a"), (doc) => {
+    undoAndRedo(addBox("a"), (doc) => {
       const node = doc.createNode(Paragraph);
       at(doc, 0, 0).replace(node);
       node.move(at(doc, 0), "after");
@@ -231,7 +221,6 @@ describe.each(modes)("one person undoes and redoes all in %s", (_, isCrdt) => {
 
   test("a node deleted in the step that moves the one before it", () => {
     undoAndRedo(
-      isCrdt,
       add("a"),
       (doc) => {
         paragraph(doc, "b");
@@ -356,12 +345,12 @@ function edit(doc: Doc, random: Random) {
  * another one has all the edits as one step of the undo. Another replica gets
  * each batch, and ends with the same document.
  */
-function randomSteps(seed: number, isCrdt: boolean) {
+function randomSteps(seed: number) {
   const random = randomBelow(seed);
   const isOneStep = seed % 4 === 3;
-  let doc = authorDoc(isCrdt, isOneStep ? Infinity : 0);
+  let doc = authorDoc(isOneStep ? Infinity : 0);
   doc.forceCommit();
-  const replica = reloaded(doc, isCrdt);
+  const replica = reloaded(doc);
   const follow = () =>
     doc.onChange(({ operations }) => replica.applyOperations(operations));
   follow();
@@ -377,7 +366,7 @@ function randomSteps(seed: number, isCrdt: boolean) {
   }
   if (isOneStep) states.splice(1, states.length - 2);
   if (seed % 4 === 2) {
-    doc = reloaded(doc, isCrdt);
+    doc = reloaded(doc);
     follow();
   }
   expectEveryState(doc, states, `seed ${seed}`);
@@ -386,7 +375,7 @@ function randomSteps(seed: number, isCrdt: boolean) {
 }
 
 // CI runs 400 seeds; a big run is `SEEDS=50000` (see `seedCount`).
-describe.each(modes)("random steps of one person in %s", (_, isCrdt) => {
+describe("random steps of one person", () => {
   const seeds = seedCount(400);
   const starts = Array.from(
     { length: Math.ceil(seeds / 400) },
@@ -397,7 +386,7 @@ describe.each(modes)("random steps of one person in %s", (_, isCrdt) => {
     { timeout: seedTimeout(6000) },
     (from) => {
       const to = Math.min(from + 400, seeds);
-      for (let seed = from; seed < to; seed++) randomSteps(seed, isCrdt);
+      for (let seed = from; seed < to; seed++) randomSteps(seed);
     },
   );
 });

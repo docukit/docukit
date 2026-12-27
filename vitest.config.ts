@@ -1,18 +1,13 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { basename, dirname, join } from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig, type TestProjectConfiguration } from "vitest/config";
 import type { BrowserConfigOptions } from "vitest/node";
 import { playwright } from "@vitest/browser-playwright";
 import react from "@vitejs/plugin-react";
-
-declare global {
-  /** Set by tests/docsync/int/globalSetup.ts. */
-  var __DOCSYNC_DELETE_SERVER_DOC__:
-    | ((docId: string) => Promise<void>)
-    | undefined;
-  var __DOCSYNC_FORGET_SERVER_DOC__: ((docId: string) => void) | undefined;
-}
+import type {} from "./tests/docsync/int/serverRegistry.js";
+import type { ModeName } from "./tests/utils/modes.js";
 
 // In development: resolve to source files for faster testing without building
 // In CI: use dist files to test what actually gets published
@@ -64,10 +59,39 @@ const nodeExclude = [
   "benchmarks/**",
 ];
 
+// Tests that make no document of DocNode, or only of docsync2, which is not
+// maintained: they run once, in the project `node`.
+const WITHOUT_MODE = [
+  "scripts/**/*.test.ts",
+  "tests/docnode/benchmarks/kevin/yjs.test.ts",
+  "tests/docnode-lexical/benchmarks/lexical-y.test.ts",
+  "tests/docsync/unit/client/queryResultReducer/**/*.test.ts",
+  "tests/docsync/unit/client/reducer.test.ts",
+  "tests/docsync2/**/*.test.ts",
+];
+
+/**
+ * The other tests run in the two modes of DocNode, in a project each (see
+ * `tests/utils/mode.ts`). A folder with the name of a mode is only of it.
+ */
+const inEachMode = (create: (mode: ModeName) => TestProjectConfiguration) => [
+  create("ordered"),
+  create("crdt"),
+];
+const ofTheOther = (mode: ModeName) =>
+  `tests/**/${mode === "crdt" ? "ordered" : "crdt"}/**`;
+
+const docSyncServer = (mode: ModeName) => {
+  const server = globalThis.__DOCSYNC_SERVERS__?.get(mode);
+  if (!server) throw new Error("DocSync test server is down");
+  return server;
+};
+
 const project = (
   name: string,
   browser: boolean,
   options?: {
+    mode?: ModeName;
     include?: string[];
     exclude?: string[];
     globalSetup?: string[];
@@ -95,6 +119,7 @@ const project = (
           ...(options?.include ? { include: options.include } : {}),
           exclude: options?.exclude ?? nodeExclude,
         }),
+    ...(options?.mode ? { provide: { mode: options.mode } } : {}),
     ...(options?.globalSetup ? { globalSetup: options.globalSetup } : {}),
     benchmark: { include: ["**/*browser.bench.ts"] },
     name,
@@ -136,31 +161,43 @@ export default defineConfig({
         "**/*.spec.ts",
       ],
     },
+    // Each mode has its own snapshots.
+    resolveSnapshotPath: (path, extension, context) =>
+      join(
+        dirname(path),
+        "__snapshots__",
+        context.config.name?.endsWith("-crdt") ? "crdt" : "ordered",
+        basename(path) + extension,
+      ),
     projects: [
-      project("node", false),
-      project("browser", true, {
-        exclude: [
-          ...browserExclude,
-          "tests/docsync2/**",
-          "tests/docsync2-react/**",
-        ],
-        globalSetup: ["./tests/docsync/int/globalSetup.ts"],
-        commands: {
-          // Set by the DocSync globalSetup, which runs in this same process.
-          deleteServerDoc: (_context, docId: string) => {
-            const remove = globalThis.__DOCSYNC_DELETE_SERVER_DOC__;
-            if (!remove) throw new Error("DocSync test server is down");
-            return remove(docId);
+      project("node", false, { include: WITHOUT_MODE, exclude: nodeExclude }),
+      ...inEachMode((mode) =>
+        project(`node-${mode}`, false, {
+          mode,
+          exclude: [...nodeExclude, ...WITHOUT_MODE, ofTheOther(mode)],
+        }),
+      ),
+      ...inEachMode((mode) =>
+        project(`browser-${mode}`, true, {
+          mode,
+          exclude: [
+            ...browserExclude,
+            ofTheOther(mode),
+            "tests/docsync2/**",
+            "tests/docsync2-react/**",
+          ],
+          globalSetup: ["./tests/docsync/int/globalSetup.ts"],
+          commands: {
+            deleteServerDoc: (_context, docId: string) =>
+              docSyncServer(mode).deleteDoc(docId),
+            forgetServerDoc: (_context, docId: string) =>
+              docSyncServer(mode).forgetDoc(docId),
           },
-          forgetServerDoc: (_context, docId: string) => {
-            const forgetServerDoc = globalThis.__DOCSYNC_FORGET_SERVER_DOC__;
-            if (!forgetServerDoc)
-              throw new Error("DocSync test server is down");
-            forgetServerDoc(docId);
-          },
-        },
-      }),
+        }),
+      ),
+      // `docsync2-react` takes a document of the tests of `docsync-react`.
       project("browser-docsync2", true, {
+        mode: "ordered",
         include: [
           "tests/docsync2/**/*.browser.test.ts",
           "tests/docsync2/**/*.browser.test.tsx",

@@ -1,17 +1,7 @@
-import {
-  Doc,
-  defineNode,
-  string,
-  text,
-  type DocNode,
-  ordered,
-} from "@docukit/docnode";
-import { describe, expect, test } from "vitest";
-import {
-  checkUndoManager,
-  humanReadableOperations,
-  updateAndListen,
-} from "../utils.js";
+import { Doc, defineNode, string, text, type DocNode } from "@docukit/docnode";
+import { describe, test } from "vitest";
+import { checkUndoManager, expectChange, updateAndListen } from "../utils.js";
+import { testMode } from "../../utils/mode.js";
 
 // The undo of a transaction deletes the nodes it inserted, so what changes in
 // them needs no inverse of its own. Not if something that was in the document
@@ -38,12 +28,12 @@ type Nodes = Record<"a" | "b" | "box" | "inner", DocNode<typeof Item>>;
  */
 function check(
   change: (nodes: Nodes, doc: Doc) => void,
-  expected: ReturnType<typeof humanReadableOperations>,
+  expected: Parameters<typeof expectChange>[2],
   letters = "",
 ) {
   const doc = new Doc({
     type: "root",
-    mode: ordered(),
+    mode: testMode(),
     extensions: [{ nodes: [Item] }],
   });
   checkUndoManager(2, doc, () => {
@@ -54,10 +44,7 @@ function check(
     updateAndListen(
       doc,
       () => change({ a, b, box, inner }, doc),
-      (event) =>
-        expect(humanReadableOperations(doc, event, [box, inner])).toStrictEqual(
-          expected,
-        ),
+      (event) => expectChange(doc, event, expected, [box, inner]),
     );
   });
 }

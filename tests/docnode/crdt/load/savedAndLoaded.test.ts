@@ -26,7 +26,7 @@ function bothEditAndReload(
   a: (doc: Doc) => void,
   b: (doc: Doc) => void,
 ) {
-  const { replica, edit } = orderedServer(setup, true);
+  const { replica, edit } = orderedServer(setup);
   const [docA, docB] = [replica(), replica()];
   const [byA, byB] = [edit(docA, a), edit(docB, b)];
   const loaded = reloaded(docA);
@@ -61,7 +61,7 @@ describe("crdt(), saved and loaded", () => {
   });
 
   test("nodes and letters with clocks past 30 bits come back after a reload", () => {
-    const doc = textDoc({}, true);
+    const doc = textDoc();
     doc["_crdt"]!.ids.take(2 ** 31);
     paragraph(doc, "ab");
     paragraph(doc, "c");
@@ -76,7 +76,7 @@ describe("crdt(), saved and loaded", () => {
   });
 
   test("letters moved in the text of the root are stored the same after a reload", () => {
-    const doc = rootTextDoc(true);
+    const doc = rootTextDoc();
     const root = doc.root;
     if (!root.is(RootWithText)) throw new Error("The root has no text");
     root.state.title.insert(0, "abc");
@@ -141,7 +141,7 @@ describe("crdt(), saved and loaded", () => {
         // "b" goes before "c".
         body.insert(1, "c");
         body.insert(1, "b");
-      }, true);
+      });
       const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
       const [a, b] = [replica({ undoManager }), replica()];
       // The undo puts "b" back before "c", and B moves "c" with "b" or after it.
@@ -164,10 +164,7 @@ describe("crdt(), saved and loaded", () => {
   );
 
   test("an edit that came early waits in the saved document", () => {
-    const { replica, edit } = orderedServer(
-      (doc) => paragraph(doc, "ab"),
-      true,
-    );
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "ab"));
     const [author, other] = [replica(), replica()];
     const body = () => first(author).state.body;
     const typed = edit(author, () => body().insert(2, "x"));
@@ -183,7 +180,7 @@ describe("crdt(), saved and loaded", () => {
   });
 
   test("a long text with letters typed before others keeps them after a reload", () => {
-    const doc = textDoc({}, true);
+    const doc = textDoc();
     const body = paragraph(doc, "a".repeat(80)).state.body;
     doc.forceCommit();
     // Many runs: a letter between each two.
@@ -208,7 +205,7 @@ describe("crdt(), saved and loaded", () => {
       const box = doc.createNode(Box);
       doc.root.append(box);
       box.append(doc.createNode(Paragraph));
-    }, true);
+    });
     const [a, b] = [replica(), replica()];
     const deletesNode = edit(a, (doc) => doc.root.first!.first!.delete());
     const deletesBox = edit(b, (doc) => doc.root.first!.delete());
@@ -220,9 +217,8 @@ describe("crdt(), saved and loaded", () => {
     expect(loaded.toJSON()).toStrictEqual(b.toJSON());
   });
   test("letters that undos put back in two places keep their lives after a reload", () => {
-    const { replica, edit } = orderedServer(
-      (doc) => paragraph(doc, "abcdefgh"),
-      true,
+    const { replica, edit } = orderedServer((doc) =>
+      paragraph(doc, "abcdefgh"),
     );
     const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
     const [a, b] = [replica({ undoManager }), replica()];

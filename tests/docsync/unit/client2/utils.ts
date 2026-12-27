@@ -10,10 +10,10 @@ import {
   type Doc,
   type JsonDoc,
   type Operations,
-  ordered,
 } from "@docukit/docnode";
 import { ulid } from "ulid";
 import { vi, type Mock } from "vitest";
+import { testMode } from "../../../utils/mode.js";
 
 // ============================================================================
 // Node Definitions
@@ -43,7 +43,7 @@ const createDocBinding = () =>
   DocNodeBinding([
     {
       type: "test",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [TestNode, ChildNode] }],
     },
   ]);
@@ -52,14 +52,19 @@ const createDocBinding = () =>
 // Operations Factory
 // ============================================================================
 
-/** Creates test operations - the content doesn't matter for sync tests */
-export const ops = (data: Record<string, string> = {}): Operations => [
-  "",
-  [
-    3,
-    ...Object.entries(data).flatMap(([key, value]) => ["testNode", key, value]),
-  ],
-];
+/**
+ * Creates test operations - the content doesn't matter for sync tests: values of
+ * a node that is not there. Its head names the edit by its data: crdt() needs one.
+ */
+export const ops = (data: Record<string, string> = {}): Operations => {
+  const sets = Object.entries(data).flatMap(([key, value]) => [
+    "node.0",
+    key,
+    value,
+  ]);
+  const session = Object.entries(data).flat().join("-");
+  return [`${session}.0`, [3, ...sets]];
+};
 
 /**
  * The part of a sync request a test checks. Typed loosely: TypeScript gives up

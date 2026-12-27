@@ -11,7 +11,7 @@ describe("crdt(), a node made and deleted in an edit", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc, "a");
       paragraph(doc, "b");
-    }, true);
+    });
     const [author, other] = [replica(), replica()];
     const batches = edit(author, (doc) => {
       paragraph(doc, "new").delete();

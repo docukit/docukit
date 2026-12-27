@@ -30,7 +30,7 @@ describe("crdt(), an operation that names an item as what it is not", () => {
   const setup = () => {
     const base = orderedServer((doc) => {
       for (const text of ["a", "b", ""]) paragraph(doc, text);
-    }, true);
+    });
     const [a, b, e] = paragraphs(base.server);
     e!.state.bold.set(true);
     base.server.forceCommit();

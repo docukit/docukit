@@ -7,7 +7,6 @@ import {
   type DocConfig,
   type JsonDoc,
   type Operations,
-  ordered,
 } from "@docukit/docnode";
 import {
   fromLegacyJson,
@@ -37,10 +36,16 @@ import {
   type OldOperations,
   v05Document,
 } from "./utils.js";
+import { only, testMode } from "../utils/mode.js";
+
+const ofOrdered = only(
+  "ordered",
+  "it converts to documents and operations of ordered()",
+);
 
 const ROOT_ID = "01kc52hq510g6y44jhq0wqrjb3";
 
-describe("fromLegacyJson", () => {
+describe.runIf(ofOrdered)("fromLegacyJson", () => {
   test("a document of DocNode 0.4.1 loads with the same ids, tree and values", () => {
     const { doc: old } = oldDocument();
     const legacy = stored(old.toJSON());
@@ -133,7 +138,7 @@ describe("fromLegacyJson", () => {
     });
     const wideConfig: DocConfig = {
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Root, Wide] }],
     };
     const legacy: LegacyJsonDoc = [
@@ -176,7 +181,7 @@ describe("fromLegacyJson", () => {
     }
     const wideConfig: DocConfig = {
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [defineNode({ type: "wide", state })] }],
     };
     const legacy: LegacyJsonDoc = [
@@ -215,7 +220,7 @@ describe("fromLegacyJson", () => {
     });
     const openConfig: DocConfig = {
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Open] }],
     };
     const legacy: LegacyJsonDoc = [
@@ -339,7 +344,7 @@ describe("fromLegacyJson", () => {
     });
     const strictConfig: DocConfig = {
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Strict] }],
     };
     const legacy: LegacyJsonDoc = [
@@ -366,7 +371,7 @@ describe("fromLegacyJson", () => {
     });
     const countedConfig: DocConfig = {
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Counted] }],
     };
     const legacy: LegacyJsonDoc = [
@@ -381,7 +386,7 @@ describe("fromLegacyJson", () => {
   });
 });
 
-describe("upgradeOperations", () => {
+describe.runIf(ofOrdered)("upgradeOperations", () => {
   test("a batch of the previous format applies as it did", () => {
     const doc = textDoc();
     const id = nextNodeId(doc);
@@ -429,7 +434,7 @@ describe("upgradeOperations", () => {
   });
 });
 
-describe("fromV05Json", () => {
+describe.runIf(ofOrdered)("fromV05Json", () => {
   test("a document of DocNode 0.5.1 loads with the same ids, tree and values", () => {
     const { id, json, tree } = v05Document();
     const load = (stored: JsonDoc) => {

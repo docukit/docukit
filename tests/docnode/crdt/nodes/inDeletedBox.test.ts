@@ -54,7 +54,7 @@ describe("crdt(), a node in a box that others deleted", () => {
     const { replica, edit } = orderedServer((doc) => {
       boxWith(doc, "x");
       paragraph(doc, "y");
-    }, true);
+    });
     const [a, b] = [replica({ undoManager, ...noTitles }), replica()];
     const node = byText(a, "y");
     const byA = edit(a, () => node.move(boxOf(a, "x"), "append"));
@@ -68,9 +68,8 @@ describe("crdt(), a node in a box that others deleted", () => {
     ["changed where normalize still has it", false],
     ["changed by a normalize that then refuses it", true],
   ])("%s, comes back as it was in every replica", (_, refuses) => {
-    const { replica, edit } = orderedServer(
-      (doc) => doc.root.append(doc.createNode(Box)),
-      true,
+    const { replica, edit } = orderedServer((doc) =>
+      doc.root.append(doc.createNode(Box)),
     );
     const seen: string[] = [];
     const clear = {
@@ -112,7 +111,7 @@ describe("crdt(), a node in a box that others deleted", () => {
       const box = doc.createNode(Box);
       box.append(doc.createNode(Box));
       doc.root.append(box);
-    }, true);
+    });
     const [a, b] = [replica({ undoManager }), replica()];
     edit(a, (doc) => doc.root.first!.first!.delete());
     exchange([a, edit(b, (doc) => doc.root.first!.delete())]);
@@ -121,7 +120,7 @@ describe("crdt(), a node in a box that others deleted", () => {
   });
 
   test("undone and redone, every replica saves the same", () => {
-    const { replica, edit } = orderedServer((doc) => boxWith(doc, "x"), true);
+    const { replica, edit } = orderedServer((doc) => boxWith(doc, "x"));
     const [a, b] = [replica({ undoManager }), replica({ undoManager })];
     const deleted = edit(a, (doc) => boxOf(doc, "x").delete());
     // At the same time, B puts a new paragraph "y" into the box.

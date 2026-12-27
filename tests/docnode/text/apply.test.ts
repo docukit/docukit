@@ -1,20 +1,18 @@
-import { Doc, type Operations, ordered } from "@docukit/docnode";
-import { _INTERNAL_decodeOperations as decode } from "@docukit/docnode/internal";
+import { Doc, type Operations } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import {
   Paragraph,
-  batchOf,
   batchesOf,
   bodies,
-  concurrent,
   config,
-  docWithParagraph,
+  concurrent,
   first,
   orderedServer,
   paragraph,
   paragraphs,
   textDoc,
 } from "./utils.js";
+import { byMode } from "../../utils/mode.js";
 
 describe("applying letter rows", () => {
   test("a remote insert lands where it was made", () => {
@@ -64,14 +62,16 @@ describe("applying letter rows", () => {
     ).toStrictEqual([["aXc"], ["aXc"], ["aXc"]]);
   });
 
-  test("if prev and next are gone, the letters are dropped", () => {
+  test("if prev and next are gone, the letters are dropped, but in crdt()", () => {
+    // In crdt() a deleted letter keeps its place.
+    const [inside, end] = byMode({ ordered: ["a", "ab"], crdt: ["aX", "abX"] });
     expect(
       concurrent(
         (doc) => paragraph(doc, "abc"),
         (body) => body.delete(1, 2),
         (body) => body.insert(2, "X"),
       ),
-    ).toStrictEqual([["a"], ["a"], ["a"]]);
+    ).toStrictEqual([[inside], [inside], [inside]]);
     // At the end of the text, there is no next.
     expect(
       concurrent(
@@ -79,7 +79,7 @@ describe("applying letter rows", () => {
         (body) => body.delete(2, 1),
         (body) => body.insert(3, "X"),
       ),
-    ).toStrictEqual([["ab"], ["ab"], ["ab"]]);
+    ).toStrictEqual([[end], [end], [end]]);
   });
 
   test("an insert into an empty text goes first if the text has letters", () => {
@@ -102,24 +102,27 @@ describe("applying letter rows", () => {
     ).toStrictEqual([[], [], []]);
   });
 
-  test("a delete whose first or last letter is gone is dropped", () => {
+  test("a delete whose first or last letter is gone is dropped, but in crdt()", () => {
+    // In crdt() it deletes the ones that it names and are there.
+    const result = byMode({ ordered: ["abd"], crdt: ["ad"] });
     expect(
       concurrent(
         (doc) => paragraph(doc, "abcd"),
         (body) => body.delete(2, 1),
         (body) => body.delete(1, 2),
       ),
-    ).toStrictEqual([["abd"], ["abd"], ["abd"]]);
+    ).toStrictEqual([result, result, result]);
   });
 
-  test("an insert inside a range deleted concurrently is lost (accepted)", () => {
+  test("an insert inside a range deleted concurrently is lost (accepted), but in crdt()", () => {
+    const result = byMode({ ordered: [""], crdt: ["X"] });
     expect(
       concurrent(
         (doc) => paragraph(doc, "abcd"),
         (body) => body.insert(2, "X"),
         (body) => body.delete(0, 4),
       ),
-    ).toStrictEqual([[""], [""], [""]]);
+    ).toStrictEqual([result, result, result]);
   });
 
   test("a rebase of pending edits over the server's converges", () => {
@@ -167,11 +170,19 @@ describe("applying letter rows", () => {
   });
 
   test.each([
-    ["only the letters that are not here", false, ["abdc"]],
-    ["nothing if its anchors are gone too", true, ["c"]],
+    [
+      "only the letters that are not here",
+      false,
+      byMode({ ordered: ["ac", "abdc"], crdt: ["a", "abcd"] }),
+    ],
+    [
+      "nothing if its anchors are gone too",
+      true,
+      byMode({ ordered: ["c", "c"], crdt: ["", "bcd"] }),
+    ],
   ])(
     "an insert puts back %s, as the tree does nodes",
-    (_, deleteA, expected) => {
+    (_, deleteA, [deleted, undone]) => {
       const a = textDoc({
         undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
       });
@@ -182,99 +193,21 @@ describe("applying letter rows", () => {
       };
       send(batchesOf(a, () => paragraph(a, "abcd")));
       // Another replica deleted "b" and "d": the delete of A, from "b" to "d",
-      // finds no first letter and is dropped, so "c" stays.
+      // finds no first letter and is dropped, so "c" stays. In crdt() it deletes
+      // "c", the one that is there.
       first(server).state.body.delete(3, 1);
       first(server).state.body.delete(1, 1);
       if (deleteA) first(server).state.body.delete(0, 1);
       server.forceCommit();
       send(batchesOf(a, () => first(a).state.body.delete(1, 3)));
-      expect(bodies(server)).toStrictEqual([deleteA ? "c" : "ac"]);
+      expect(bodies(server)).toStrictEqual([deleted]);
       // The undo puts back "b", "c" and "d" with their ids: "c" is here, so
-      // only "b" and "d" go, together after "a" (if "a" is there).
+      // only "b" and "d" go, together after "a" (if "a" is there). In crdt()
+      // each one goes back to its place.
       send(batchesOf(a, () => a.undoManager.undo()));
-      expect(bodies(server)).toStrictEqual(expected);
+      expect(bodies(server)).toStrictEqual([undone]);
     },
   );
-
-  test("a delete backwards, or of letters it does not have, is dropped", () => {
-    const { log, replica } = orderedServer((doc) => {
-      paragraph(doc, "ab");
-      paragraph(doc, "cd");
-    });
-    const [ab, cd] = decode(log[0]!)[0].filter((op) => op[0] === 4);
-    const a = ab![1];
-    const c = cd![1];
-    const b = `${a.slice(0, -1)}${String.fromCharCode(a.charCodeAt(a.length - 1) + 1)}`;
-    const doc = replica();
-    doc.applyOperations(["", 5, b, a]);
-    doc.applyOperations(["", 5, c, a]);
-    doc.applyOperations(["", 5, "custom"]);
-    doc.applyOperations(["", 5, a, "custom"]);
-    expect(bodies(doc)).toStrictEqual(["ab", "cd"]);
-    doc.applyOperations(["", 5, a, b]);
-    expect(bodies(doc)).toStrictEqual(["", "cd"]);
-  });
-
-  test("a row names nodes or letters, also when a node has the id of a letter", () => {
-    const { doc, body } = docWithParagraph();
-    body.insert(0, "ab");
-    doc.forceCommit();
-    // The head of a batch that only deletes is the first letter it names.
-    const [a] = batchOf(doc, () => body.delete(0, 1));
-    doc.undoManager.undo();
-    // A node of another replica whose custom id is the id of letter "a".
-    doc.applyOperations(["", 0, [[a, "p"]]]);
-    doc.applyOperations(["", 5, a]);
-    expect(bodies(doc)).toStrictEqual(["b", ""]);
-    doc.applyOperations(["", 1, a]);
-    expect(bodies(doc)).toStrictEqual(["b"]);
-  });
-
-  test("an insert into a key that is not a text, or of a missing node, is dropped", () => {
-    const { replica } = orderedServer((doc) => paragraph(doc, "ab"));
-    const doc = replica();
-    const node = doc.root.first!.id;
-    doc.applyOperations(["a.1", `@${node},title|x`]);
-    doc.applyOperations(["a.1", "@0,body|x"]);
-    doc.applyOperations(["a.1", "@b.1,body|x"]);
-    doc.applyOperations(["a.1", "c.1,c.2|x"]);
-    doc.applyOperations(["", 1, "custom"]);
-    expect(bodies(doc)).toStrictEqual(["ab"]);
-    expect(first(doc).state.title.get()).toBe("");
-  });
-
-  test("a state patch does not set a text", () => {
-    const { replica } = orderedServer((doc) => paragraph(doc, "ab"));
-    const doc = replica();
-    const node = doc.root.first!.id;
-    doc.applyOperations([node, [3, node, "body", "x", node, "title", "t"]]);
-    expect(bodies(doc)).toStrictEqual(["ab"]);
-    expect(first(doc).state.title.get()).toBe("t");
-  });
-
-  test("a document without texts drops letter rows", () => {
-    const { doc: source, body } = docWithParagraph();
-    body.insert(0, "abc");
-    const deleteAndMove = [
-      batchOf(source, () => body.delete(0, 1)),
-      batchOf(source, () => body.moveTo(0, 1, body, 1)),
-    ];
-    const doc = new Doc({ type: "root", mode: ordered(), extensions: [] });
-    doc.applyOperations(["a.1", "@0,body|x"]);
-    doc.applyOperations(["a.1", 1, 1]);
-    for (const batch of deleteAndMove) doc.applyOperations(batch);
-    expect(doc.root.first).toBeUndefined();
-  });
-
-  test("a letter of this session that it did not make starts a new session", () => {
-    const { doc, node } = docWithParagraph();
-    const session = node.id.split(".")[0]!;
-    doc.applyOperations([`${session}.z`, `@${node.id},body|q`]);
-    expect(node.state.body.get()).toBe("q");
-    const fresh = doc.createNode(Paragraph);
-    doc.root.append(fresh);
-    expect(fresh.id.split(".")[0]).not.toBe(session);
-  });
 
   test("the letters of a deleted node leave the document, and an undo brings them back", () => {
     const { replica, edit } = orderedServer((doc) => paragraph(doc, "ab"));
@@ -292,7 +225,9 @@ describe("applying letter rows", () => {
     docB.applyOperations(insertX!);
     expect(bodies(docB)).toStrictEqual([]);
     docB.undoManager.undo();
-    expect(bodies(docB)).toStrictEqual(["Yab"]);
+    // In crdt() "X" went to its place, in the deleted node.
+    const undone = byMode({ ordered: "Yab", crdt: "YaXb" });
+    expect(bodies(docB)).toStrictEqual([undone]);
     docB.applyOperations(insertX!);
     expect(bodies(docB)).toStrictEqual(["YaXb"]);
   });
@@ -332,7 +267,7 @@ describe("applying letter rows", () => {
     // the batch's session, the loaded document's.
     const original = loaded.root.first!.id;
     expect(copy!.slice(1)).toStrictEqual([
-      [0, "p", 0, original],
+      byMode({ ordered: [0, "p", 0, original], crdt: [7, "p", original] }),
       "@1,body|aXb",
     ]);
     // A row of another replica that names a letter of the copy finds it.
@@ -413,26 +348,29 @@ describe("an insert at the start of a text", () => {
     ).toStrictEqual([["Xd"], ["Xd"], ["Xd"]]);
   });
 
-  test("is dropped if the letter that was first and its text are gone", () => {
+  test("is dropped if the letter that was first and its text are gone, but in crdt()", () => {
+    const result = byMode({ ordered: ["abd"], crdt: ["abXd"] });
     const joinAndDelete = (body: unknown, doc: Doc) => {
       join(body, doc);
       paragraphs(doc)[0]!.state.body.delete(2, 1);
     };
     expect(concurrent(ab_cd, joinAndDelete, typeX)).toStrictEqual([
-      ["abd"],
-      ["abd"],
-      ["abd"],
+      result,
+      result,
+      result,
     ]);
   });
 
   test("of two replicas at once: each goes right before the letter that was first", () => {
-    // The one the server gets first stays first.
+    // The one the server gets first stays first. In crdt(), the newer one goes
+    // first, as in any other place.
+    const result = byMode({ ordered: ["XYcd"], crdt: ["YXcd"] });
     expect(
       concurrent(
         (doc) => paragraph(doc, "cd"),
         (body) => body.insert(0, "X"),
         (body) => body.insert(0, "Y"),
       ),
-    ).toStrictEqual([["XYcd"], ["XYcd"], ["XYcd"]]);
+    ).toStrictEqual([result, result, result]);
   });
 });

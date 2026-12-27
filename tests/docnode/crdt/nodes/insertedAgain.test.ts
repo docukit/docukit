@@ -27,7 +27,7 @@ describe("crdt(), a node that others deleted, inserted again", () => {
     const { replica, edit } = orderedServer((doc) => {
       doc.root.append(doc.createNode(Box));
       paragraph(doc, "a");
-    }, true);
+    });
     const [author, other, third] = [replica(), replica(), replica()];
     const node = byText(author, "a");
     const moved = edit(author, (doc) => node.move(doc.root.first!, "append"));
@@ -87,7 +87,7 @@ describe("crdt(), nodes deleted and inserted again", () => {
       for (const text of ["x", "y", "z"])
         byText(doc, text).state.title.set("A");
       paragraph(doc, "");
-    }, true);
+    });
     const [a, b] = [replica({ undoManager }), replica()];
     a.onChange(({ operations }) => b.applyOperations(operations));
     const [x, y, z] = [byText(a, "x"), byText(a, "y"), byText(a, "z")];
@@ -216,7 +216,7 @@ describe("crdt(), nodes deleted and inserted again", () => {
   });
 
   test("do not change the ids of the new ones after them in a batch", () => {
-    const { replica } = orderedServer((doc) => paragraph(doc, "x"), true);
+    const { replica } = orderedServer((doc) => paragraph(doc, "x"));
     const [a, b] = [replica(), replica()];
     const node = paragraphs(a)[0]!;
     const batch = batchOf(a, () => {
@@ -230,7 +230,7 @@ describe("crdt(), nodes deleted and inserted again", () => {
   });
 
   test("are there once, if others moved one into another of them meanwhile", () => {
-    const { replica } = orderedServer((doc) => boxWith(doc, "x"), true);
+    const { replica } = orderedServer((doc) => boxWith(doc, "x"));
     const [a, b, c] = [replica(), replica(), replica()];
     const box = a.root.first!;
     a.applyOperations(
@@ -382,7 +382,7 @@ describe("crdt(), nodes deleted and inserted again", () => {
   test("the event has what others changed in one that normalize inserts again", () => {
     const { replica } = orderedServer((doc) => {
       paragraph(doc, "x");
-    }, true);
+    });
     const seen: boolean[] = [];
     const events: unknown[] = [];
     const again = normalizing((doc) => {
@@ -414,7 +414,7 @@ describe("crdt(), nodes deleted and inserted again", () => {
     let id = "";
     const { replica } = orderedServer((doc) => {
       paragraph(doc, "x");
-    }, true);
+    });
     const a = replica({
       strictMode: false,
       extensions: [
@@ -438,7 +438,7 @@ describe("crdt(), nodes deleted and inserted again", () => {
   test("the event has as updated one whose text normalize changed", () => {
     const { replica } = orderedServer((doc) => {
       paragraph(doc, "x");
-    }, true);
+    });
     const events: unknown[] = [];
     const again = normalizing((doc) => {
       const x = byText(doc, "x");
@@ -458,7 +458,7 @@ describe("crdt(), nodes deleted and inserted again", () => {
   test("the event has as updated one where normalize changed another value and set it back", () => {
     const { replica } = orderedServer((doc) => {
       paragraph(doc, "x");
-    }, true);
+    });
     const events: unknown[] = [];
     const flicker = normalizing((doc) => {
       const { bold, title } = byText(doc, "x").state;
@@ -512,7 +512,7 @@ describe("crdt(), nodes deleted and inserted again", () => {
       doc.root.append(outer);
       doc.root.first!.move(outer, "append");
       byText(doc, "x").state.title.set("A");
-    }, true);
+    });
     const titled = normalizing((doc) => {
       if (isOn) byText(doc, "x").state.title.set("B");
     });

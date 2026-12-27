@@ -28,6 +28,7 @@ import {
   update,
   type Peer,
 } from "../utils.js";
+import { byMode } from "../../utils/mode.js";
 
 /** Types `text` at `offset` of a text node, in its format. */
 const typeIn = (
@@ -219,25 +220,37 @@ describe("text nodes that two people split at the same time", () => {
     (peer: Peer) =>
       format(peer, [0, 0], start, end, type);
 
-  // THE RANGE RULE: the letters that the second person moves or deletes must
+  // THE RANGE RULE of ordered(): the letters that the second person moves or deletes must
   // still be in their text. If the first one moved them, nothing happens: the
-  // second person repeats the edit. The letters never change their order.
+  // second person repeats the edit. In crdt() both edits apply, in either order.
+  // The letters never change their order.
   test("keep the format of the second person if its letters are still in their text", () => {
     expect(
       serverOrders("ABCDEF", formatAt(1, 2), formatAt(3, 4, "italic")),
     ).toStrictEqual([
-      ["A", "B{1}", "CDEF"],
+      byMode({
+        ordered: ["A", "B{1}", "CDEF"],
+        crdt: ["A", "B{1}", "C", "D{2}", "EF"],
+      }),
       ["A", "B{1}", "C", "D{2}", "EF"],
     ]);
   });
 
-  test("of letters that both format keep the format of the first person", () => {
+  test("of letters that both format keep the format of the first person, or in crdt() the newer one", () => {
     const bold = formatAt(8, 15);
     const italic = formatAt(11, 19, "italic");
-    expect(serverOrders("Revenue grew 4% in Q3.", bold, italic)).toStrictEqual([
-      ["Revenue ", "grew 4%{1}", " in Q3."],
-      ["Revenue gre", "w 4% in {2}", "Q3."],
-    ]);
+    expect(serverOrders("Revenue grew 4% in Q3.", bold, italic)).toStrictEqual(
+      byMode({
+        ordered: [
+          ["Revenue ", "grew 4%{1}", " in Q3."],
+          ["Revenue gre", "w 4% in {2}", "Q3."],
+        ],
+        crdt: [
+          ["Revenue ", "gre{1}", "w 4% in {2}", "Q3."],
+          ["Revenue ", "gre{1}", "w 4% in {2}", "Q3."],
+        ],
+      }),
+    );
   });
 
   describe("a format of the start of a text", () => {
@@ -255,10 +268,15 @@ describe("text nodes that two people split at the same time", () => {
 
     test("leaves the rest without it when another person deletes part of both", () => {
       const remove = (peer: Peer) => deleteAt(peer, 3, 8);
-      expect(serverOrders(text, boldNote, remove)).toStrictEqual([
-        ["Note:{1}", " hello big world"],
-        ["Notllo big world"],
-      ]);
+      expect(serverOrders(text, boldNote, remove)).toStrictEqual(
+        byMode({
+          ordered: [["Note:{1}", " hello big world"], ["Notllo big world"]],
+          crdt: [
+            ["Not{1}", "llo big world"],
+            ["Not{1}", "llo big world"],
+          ],
+        }),
+      );
     });
 
     test("keeps the format that another person gives the rest", () => {
@@ -286,11 +304,17 @@ describe("text nodes that two people split at the same time", () => {
     });
   });
 
-  test("a delete of letters that the other person formatted before does nothing", () => {
+  test("a delete of letters that the other person formatted before does nothing, but in crdt()", () => {
     const remove = (peer: Peer) => deleteAt(peer, 4, 13);
     expect(
       serverOrders("The Peritext editor", remove, formatAt(5, 11)),
-    ).toStrictEqual([["The editor"], ["The P", "eritex{1}", "t editor"]]);
+    ).toStrictEqual([
+      ["The editor"],
+      byMode({
+        ordered: ["The P", "eritex{1}", "t editor"],
+        crdt: ["The editor"],
+      }),
+    ]);
   });
 });
 

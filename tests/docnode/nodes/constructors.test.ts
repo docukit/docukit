@@ -5,7 +5,6 @@ import {
   defineState,
   defineNode,
   string,
-  ordered,
 } from "@docukit/docnode";
 import type {
   Json,
@@ -22,6 +21,8 @@ import {
   TextExtension,
   TestExtension,
 } from "../utils.js";
+import { testMode } from "../../utils/mode.js";
+import { modes } from "../../utils/modes.js";
 
 describe("types", () => {
   test("Json", () => {
@@ -151,7 +152,7 @@ describe("types", () => {
       });
       const doc = new Doc({
         type: "root",
-        mode: ordered(),
+        mode: testMode(),
         extensions: [{ nodes: [CounterNode] }],
       });
       checkUndoManager(1, doc, () => {
@@ -168,7 +169,7 @@ describe("types", () => {
           {
             id: doc.root.id,
             type: "root",
-            mode: ordered(),
+            mode: testMode(),
             extensions: [{ nodes: [CounterNode] }],
           },
           json,
@@ -223,7 +224,7 @@ describe("types", () => {
         () =>
           new Doc({
             type: "root",
-            mode: ordered(),
+            mode: testMode(),
             extensions: [{ nodes: [MyNode] }],
           }),
       ).toThrowError(
@@ -309,7 +310,7 @@ describe("types", () => {
     test("DocNode without NodeDefinition should not accept unknown keys", () => {
       const doc = new Doc({
         type: "root",
-        mode: ordered(),
+        mode: testMode(),
         extensions: [TestExtension],
       });
       const unknownNode = doc.root as unknown as DocNode;
@@ -325,7 +326,7 @@ describe("types", () => {
     test("NodeState.State", () => {
       const doc = new Doc({
         type: "root",
-        mode: ordered(),
+        mode: testMode(),
         extensions: [TestExtension],
       });
       const node = doc.createNode(TestNode);
@@ -353,7 +354,7 @@ describe("new Doc", () => {
   test("a config with ordered, not ordered(), throws", () => {
     expect(
       // @ts-expect-error `mode` is what `ordered()` returns.
-      () => new Doc({ type: "root", extensions: [], mode: ordered }),
+      () => new Doc({ type: "root", extensions: [], mode: modes.ordered }),
     ).toThrowError(
       "A Doc needs a mode in its config: mode: ordered() or crdt().",
     );
@@ -368,7 +369,7 @@ describe("new Doc", () => {
       () =>
         new Doc({
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [{ nodes: [TextColliding, Text] }],
         }),
     ).toThrowError(
@@ -384,7 +385,7 @@ describe("new Doc", () => {
         () =>
           new Doc({
             type: "root",
-            mode: ordered(),
+            mode: testMode(),
             extensions: [TextExtension],
             id: "invalid-id",
           }),
@@ -397,7 +398,7 @@ describe("new Doc", () => {
         () =>
           new Doc({
             type: "root",
-            mode: ordered(),
+            mode: testMode(),
             extensions: [TextExtension],
             id: "01KCFHZZ66V3393XHGGX6AEB6T",
           }),
@@ -407,7 +408,7 @@ describe("new Doc", () => {
     test("should accept valid lowercase ULID", () => {
       const doc = new Doc({
         type: "root",
-        mode: ordered(),
+        mode: testMode(),
         extensions: [TextExtension],
         id: "01kcfhzz66v3393xhggx6aeb6t",
       });
@@ -417,7 +418,7 @@ describe("new Doc", () => {
     test("should auto-generate lowercase ULID when id is not provided", () => {
       const doc = new Doc({
         type: "root",
-        mode: ordered(),
+        mode: testMode(),
         extensions: [TextExtension],
       });
       // Generated ULIDs should be lowercase and 26 characters
@@ -429,7 +430,7 @@ describe("new Doc", () => {
         () =>
           new Doc({
             type: "test",
-            mode: ordered(),
+            mode: testMode(),
             extensions: [TextExtension],
             id: "bad-id",
             nodeIdGenerator: {
@@ -443,7 +444,7 @@ describe("new Doc", () => {
     test("custom validate accepts valid root id", () => {
       const doc = new Doc({
         type: "test",
-        mode: ordered(),
+        mode: testMode(),
         extensions: [TextExtension],
         id: "ok-123",
         nodeIdGenerator: {
@@ -460,7 +461,7 @@ describe("createNode", () => {
   test("create node with definition not registered should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const fn = () => doc.root.append(doc.createNode(TestNode));
@@ -472,7 +473,7 @@ describe("createNode", () => {
   test("create node outside of a transaction should NOT throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node = doc.createNode(Text);
@@ -482,7 +483,7 @@ describe("createNode", () => {
   test("private constructor", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     // @ts-expect-error - private constructor
@@ -492,7 +493,7 @@ describe("createNode", () => {
   test("a node has no id until it is inserted", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node = doc.createNode(Text);
@@ -506,7 +507,7 @@ describe("createNode", () => {
   test("a subtree takes its ids when inserted, the parent before its children", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const [child1, child2, parent] = [1, 2, 3].map(() => doc.createNode(Text));

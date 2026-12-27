@@ -10,7 +10,7 @@ import {
 describe("a crdt() delete", () => {
   /** The texts after a delete that `row` says, of ids the replica saw. */
   const textsAfter = (row: (letter: string, node: string) => unknown[]) => {
-    const { replica } = orderedServer((doc) => paragraph(doc, "abc"), true);
+    const { replica } = orderedServer((doc) => paragraph(doc, "abc"));
     const doc = replica();
     const letter = paragraphs(doc)[0]!.state.body.idAt(0);
     // A node of the replica's own session.
@@ -26,7 +26,7 @@ describe("a crdt() delete", () => {
   });
 
   test("to the id of an edit after the last letter deletes the ones there are", () => {
-    const { replica } = orderedServer((doc) => paragraph(doc), true);
+    const { replica } = orderedServer((doc) => paragraph(doc));
     const doc = replica();
     const node = doc.root.first!.id;
     doc.applyOperations(batch("q.1,", `@${node},body|xy`));

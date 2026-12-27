@@ -5,7 +5,6 @@ import {
   type DeepImmutable,
   defineNode,
   string,
-  ordered,
 } from "@docukit/docnode";
 import {
   TestNode,
@@ -19,6 +18,7 @@ import {
   checkUndoManager,
   nextNodeId,
 } from "../utils.js";
+import { customIds, only, testMode } from "../../utils/mode.js";
 
 describe("accessors & getters", () => {
   init(({ doc, root, node1, node2, node4 }) => {
@@ -34,7 +34,7 @@ describe("accessors & getters", () => {
     test("id generator", () => {
       const doc = new Doc({
         type: "root",
-        mode: ordered(),
+        mode: testMode(),
         extensions: [{ nodes: [Text] }],
       });
       const ids = Array.from({ length: 64 ** 3 + 1 }, () => nextNodeId(doc));
@@ -62,30 +62,33 @@ describe("accessors & getters", () => {
         expect(ids[made]).toBe(`${session}.${clock}`);
     });
 
-    test("custom nodeIdGenerator with allNodes uses generate for all nodes", () => {
-      let counter = 0;
-      const doc = new Doc({
-        type: "test",
-        mode: ordered(),
-        extensions: [TextExtension],
-        nodeIdGenerator: {
-          generate: () => `custom-${counter++}`,
-          validate: (id) => id.startsWith("custom-"),
-          allNodes: true,
-        },
-      });
-      expect(doc.root.id).toBe("custom-0");
-      const node = doc.createNode(Text);
-      doc.root.append(node);
-      expect(node.id).toBe("custom-1");
-    });
+    test.runIf(customIds)(
+      "custom nodeIdGenerator with allNodes uses generate for all nodes",
+      () => {
+        let counter = 0;
+        const doc = new Doc({
+          type: "test",
+          mode: testMode(),
+          extensions: [TextExtension],
+          nodeIdGenerator: {
+            generate: () => `custom-${counter++}`,
+            validate: (id) => id.startsWith("custom-"),
+            allNodes: true,
+          },
+        });
+        expect(doc.root.id).toBe("custom-0");
+        const node = doc.createNode(Text);
+        doc.root.append(node);
+        expect(node.id).toBe("custom-1");
+      },
+    );
 
     test("custom nodeIdGenerator without allNodes uses optimized IDs for non-root nodes", () => {
       const baseTime = Date.now();
       let counter = 0;
       const doc = new Doc({
         type: "test",
-        mode: ordered(),
+        mode: testMode(),
         extensions: [TextExtension],
         nodeIdGenerator: {
           generate: () => `ts-${baseTime}-${counter++}`,
@@ -166,7 +169,7 @@ describe("is", () => {
   const X = defineNode({ type: "X", state: { bar: string("") } });
   const doc = new Doc({
     type: "root",
-    mode: ordered(),
+    mode: testMode(),
     extensions: [{ nodes: [TestNode, TestNode2, TestNode3, X] }],
   });
   const node = doc.createNode(TestNode);
@@ -379,7 +382,7 @@ describe("descendants", () => {
   test("find with type guard", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const isText = (node: DocNode) => node.is(Text);
@@ -501,7 +504,7 @@ describe("ancestors", () => {
   test("find with type guard", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -611,7 +614,7 @@ describe("prevSiblings", () => {
   test("find with type guard", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -716,7 +719,7 @@ describe("nextSiblings", () => {
   test("find with type guard", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -843,7 +846,7 @@ describe("children", () => {
   test("find with type guard", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const isText = (node: DocNode) => node.is(Text);
@@ -921,7 +924,7 @@ describe("to()", () => {
   test("find with type guard", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -984,7 +987,7 @@ describe("to()", () => {
 test("DocNode.doc is readonly and not enumerable", () => {
   const doc = new Doc({
     type: "root",
-    mode: ordered(),
+    mode: testMode(),
     extensions: [TextExtension],
   });
   const { root } = doc;
@@ -1003,7 +1006,7 @@ test("DocNode.doc is readonly and not enumerable", () => {
   ]);
   const newDoc = new Doc({
     type: "root",
-    mode: ordered(),
+    mode: testMode(),
     extensions: [TextExtension],
   });
   // @ts-expect-error - readonly
@@ -1012,18 +1015,22 @@ test("DocNode.doc is readonly and not enumerable", () => {
   expect(root.doc).toBe(doc);
 });
 
-test("a node can be read through a Proxy (as Vue, MobX or Valtio wrap it)", () => {
-  const doc = new Doc({
-    type: "root",
-    mode: ordered(),
-    extensions: [TextExtension],
-  });
-  checkUndoManager(1, doc, () => {
-    const node = doc.createNode(Text);
-    doc.root.append(node);
-    const proxy = new Proxy(node, {});
-    expect(proxy.doc).toBe(doc);
-    proxy.state.value.set("hello");
-    expect(proxy.state.value.get()).toBe("hello");
-  });
-});
+const proxies = only("ordered", "crdt() does not support nodes in a Proxy");
+test.runIf(proxies)(
+  "a node can be read through a Proxy (as Vue, MobX or Valtio wrap it)",
+  () => {
+    const doc = new Doc({
+      type: "root",
+      mode: testMode(),
+      extensions: [TextExtension],
+    });
+    checkUndoManager(1, doc, () => {
+      const node = doc.createNode(Text);
+      doc.root.append(node);
+      const proxy = new Proxy(node, {});
+      expect(proxy.doc).toBe(doc);
+      proxy.state.value.set("hello");
+      expect(proxy.state.value.get()).toBe("hello");
+    });
+  },
+);

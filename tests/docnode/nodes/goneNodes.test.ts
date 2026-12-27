@@ -9,6 +9,7 @@ import {
   textDoc,
   textDocConfig,
 } from "../utils.js";
+import { isCrdt, only } from "../../utils/mode.js";
 
 // A deleted node still names the parent and siblings it had. A change next to
 // them used to break the tree (`toJSON` then never ended), or to send the peers
@@ -71,16 +72,27 @@ test("a node of another replica, with the same ids, is not a target", () => {
     doc.toJSON(),
   );
   const theirs = replica.getNodeById(b!.id)!;
-  const fails = (change: () => void) => assertError(doc, change, notInDoc);
+  const fails = (change: () => void) =>
+    assertError(
+      doc,
+      change,
+      isCrdt() ? "The target is from a different doc" : notInDoc,
+    );
   fails(() => a!.copy(theirs, "after"));
   fails(() => a!.move(theirs, "after"));
   fails(() => a!.move(replica.root, "append"));
-  fails(() => a!.to(theirs).delete());
+  assertError(
+    doc,
+    () => a!.to(theirs).delete(),
+    isCrdt() ? "is not a later sibling of" : notInDoc,
+  );
   assertDoc(doc, ["a", "b"]);
   assertDoc(replica, ["a", "b"]);
 });
 
-describe("a node that an undo put back", () => {
+// crdt() refuses the old object: see `crdt/nodes/goneNodes.test.ts`.
+const oldObjects = only("ordered", "crdt() refuses the object from before");
+describe.runIf(oldObjects)("a node that an undo put back", () => {
   /**
    * `a` and `b` in a document and its peer. `a` is deleted and put back by
    * the undo: the document has a new object of it.

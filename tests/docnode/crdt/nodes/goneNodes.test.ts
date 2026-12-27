@@ -23,7 +23,7 @@ describe("crdt(), a node object that is not in the document", () => {
     const { replica, edit } = orderedServer((doc) => {
       boxWith(doc, "x");
       paragraph(doc, "y");
-    }, true);
+    });
     const [a, b] = [replica({ undoManager }), replica()];
     const box = boxOf(a, "x");
     const x = byText(a, "x");
@@ -169,7 +169,7 @@ describe("crdt(), a node object that is not in the document", () => {
 
   test("is the one that a normalize listener refused", () => {
     const refused: DocNode<typeof Paragraph>[] = [];
-    const { replica, edit } = orderedServer(() => undefined, true);
+    const { replica, edit } = orderedServer(() => undefined);
     const once = normalizing((doc) => {
       if (!doc.root.first || refused.length > 0) return;
       refused.push(first(doc));
@@ -185,7 +185,7 @@ describe("crdt(), a node object that is not in the document", () => {
   test("is the one of an undo that a normalize listener refused", () => {
     const refused: DocNode<typeof Paragraph>[] = [];
     let refuses = false;
-    const { replica, edit } = orderedServer((doc) => paragraph(doc, "x"), true);
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "x"));
     const once = normalizing((doc) => {
       if (!refuses) return;
       refused.push(first(doc));

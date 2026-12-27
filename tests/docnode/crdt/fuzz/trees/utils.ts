@@ -5,7 +5,6 @@ import {
   type DocNode,
   type JsonDoc,
   type Operations,
-  crdt,
   operationsSince,
   versionOf,
 } from "@docukit/docnode";
@@ -25,8 +24,8 @@ import {
   textDoc,
   thrownBy,
   treeOf,
-  withSession,
 } from "../../../text/utils.js";
+import { withSession } from "../../../../utils/session.js";
 
 // The runs of the test files of this folder.
 //
@@ -242,7 +241,7 @@ export function edits(
   withHeld = false,
 ) {
   const random = randomBelow(seed);
-  const { replica } = orderedServer((doc) => plant(doc, random), true);
+  const { replica } = orderedServer((doc) => plant(doc, random));
   const undoManager = { maxUndoSteps: 50, mergeInterval: 0 };
   const docs = [0, 1, 2].map(() =>
     replica(
@@ -323,13 +322,13 @@ export function edits(
  */
 export function loads(seed: number) {
   const random = randomBelow(seed);
-  const { server, log } = orderedServer((doc) => plant(doc, random), true);
+  const { server, log } = orderedServer((doc) => plant(doc, random));
   const all = [...log];
   const send = ({ operations }: ChangeEvent) => {
     if (operations[0] !== "") all.push(operations);
   };
   const own = (options: Partial<DocConfig>) => ({
-    ...listening({ ...config, ...options, mode: crdt() }, send),
+    ...listening({ ...config, ...options }, send),
     id: server.root.id,
     undoManager: { maxUndoSteps: 50, mergeInterval: 0 },
   });
@@ -378,7 +377,7 @@ export function loads(seed: number) {
         );
       if (next === 3) docs[i] = start();
     }
-  docs.push(textDoc({ id: server.root.id }, true));
+  docs.push(textDoc({ id: server.root.id }));
   // The state of each one is enough, and so are the batches. What normalize
   // changes after them goes to all too.
   const states = () => {
@@ -408,7 +407,7 @@ export function syncs(seed: number) {
   const random = randomBelow(seed);
   // In half of them, each one changes something after what it gets.
   const listeners = seed % 2 === 0 ? [] : [emptyIsNotBold];
-  const { replica } = orderedServer((doc) => plant(doc, random), true);
+  const { replica } = orderedServer((doc) => plant(doc, random));
   const undoManager = { maxUndoSteps: 50, mergeInterval: 0 };
   const docs = [0, 1, 2].map(() =>
     checkingEvents(replica({ undoManager, ...normalizing(...listeners) })),
@@ -485,7 +484,7 @@ export function syncs(seed: number) {
  */
 export function heldNodes(seed: number) {
   const random = randomBelow(seed);
-  const { replica } = orderedServer((doc) => plant(doc, random), true);
+  const { replica } = orderedServer((doc) => plant(doc, random));
   const isMerged = seed % 2 === 1;
   const mergeInterval = isMerged ? Infinity : 0;
   const undoManager = { maxUndoSteps: 50, mergeInterval };

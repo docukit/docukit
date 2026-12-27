@@ -26,7 +26,7 @@ function bothEdit(
   a: (doc: Doc) => void,
   b: (doc: Doc) => void,
 ) {
-  const { replica, edit } = orderedServer(setup, true);
+  const { replica, edit } = orderedServer(setup);
   const [docA, docB] = [replica(), replica()];
   const [byA, byB] = [edit(docA, a), edit(docB, b)];
   for (const batch of byB) docA.applyOperations(batch);
@@ -38,7 +38,7 @@ function bothEdit(
 
 describe("crdt()", () => {
   test("Backspace after typing", () => {
-    const doc = textDoc({ undoManager: { maxUndoSteps: 100 } }, true);
+    const doc = textDoc({ undoManager: { maxUndoSteps: 100 } });
     checkUndoManager(4, doc, () => {
       const body = paragraph(doc, "abc").state.body;
       doc.forceCommit();
@@ -53,10 +53,9 @@ describe("crdt()", () => {
   });
 
   test("undo and redo of every kind of edit", () => {
-    const doc = textDoc(
-      { undoManager: { maxUndoSteps: 100, mergeInterval: 0 } },
-      true,
-    );
+    const doc = textDoc({
+      undoManager: { maxUndoSteps: 100, mergeInterval: 0 },
+    });
     const commit = (edit: () => void) => {
       edit();
       doc.forceCommit();
@@ -92,7 +91,6 @@ describe("crdt()", () => {
         const made = paragraph(doc, "new");
         first(doc).state.body.moveTo(0, 1, made.state.body, 0);
       },
-      true,
     );
     // The move comes after the letters, so it goes before them.
     expect(a).toStrictEqual(["e", "bnew"]);
@@ -242,7 +240,7 @@ describe("crdt()", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc, "a");
       paragraph(doc, "b");
-    }, true);
+    });
     const [author, other] = [replica(), replica()];
     const batches = edit(author, (doc) => {
       const [a, b] = paragraphs(doc);
@@ -257,7 +255,7 @@ describe("crdt()", () => {
   });
 
   test("letters typed in a node that another deletes stay hidden in it", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc), true);
+    const { replica, edit } = orderedServer((doc) => paragraph(doc));
     const [a, b] = [replica(), replica()];
     const deletes = edit(a, (doc) => first(doc).delete());
     const types = edit(b, (doc) => {
@@ -283,7 +281,7 @@ describe("crdt()", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc);
       paragraph(doc);
-    }, true);
+    });
     const [a, b] = [replica(), replica()];
     edit(a, (doc) => first(doc).delete());
     const batches = edit(b, (doc) => {
@@ -299,10 +297,7 @@ describe("crdt()", () => {
   });
 
   test("a node made and deleted in one edit leaves nothing", () => {
-    const { replica, edit } = orderedServer(
-      (doc) => paragraph(doc, "ab"),
-      true,
-    );
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "ab"));
     const [a, b] = [replica({ undoManager: { maxUndoSteps: 10 } }), replica()];
     const send = (batches: ReturnType<typeof edit>) => {
       for (const batch of batches) b.applyOperations(batch);
@@ -331,7 +326,6 @@ describe("crdt()", () => {
           if (isCommitted) doc.forceCommit();
           doc.root.append(node);
         },
-        true,
       );
     expect(back(false)).toStrictEqual([["ab"], ["ab"]]);
     expect(back(true)).toStrictEqual([["ab"], ["ab"]]);
@@ -346,7 +340,6 @@ describe("crdt()", () => {
         node.state.body.insert(0, "w");
         doc.root.append(node);
       },
-      true,
     );
     expect(texts).toStrictEqual([["wab"], ["wab"]]);
   });
@@ -359,7 +352,6 @@ describe("crdt()", () => {
         body.delete(1, 1);
         body.moveTo(0, 2, first(doc).state.body, 0);
       },
-      true,
     );
     expect(texts).toStrictEqual([
       ["ac", ""],
@@ -378,7 +370,6 @@ describe("crdt()", () => {
         node.state.body.insert(0, "xy");
         node.delete();
       },
-      true,
     );
     expect(texts).toStrictEqual([["ab"], ["ab"]]);
   });
@@ -396,7 +387,6 @@ describe("crdt()", () => {
         node.state.body.insert(0, "xy");
         inner.delete();
       },
-      true,
     );
     expect(texts).toStrictEqual([["ab"], ["ab"]]);
   });
@@ -448,7 +438,7 @@ describe("crdt()", () => {
   });
 
   test("a node made and deleted in one edit, with an old node moved into it, leaves nothing", () => {
-    const { replica, edit } = orderedServer(paragraphsOf("ab", "c"), true);
+    const { replica, edit } = orderedServer(paragraphsOf("ab", "c"));
     const [author, other] = [replica(), replica()];
     const batches = edit(author, (doc) => {
       const node = paragraph(doc, "xy");

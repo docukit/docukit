@@ -1,11 +1,8 @@
+import { Doc, type Operations, defineNode, text } from "@docukit/docnode";
 import {
-  Doc,
-  type Operations,
-  defineNode,
-  text,
-  ordered,
-} from "@docukit/docnode";
-import { _INTERNAL_decodeOperations as decode } from "@docukit/docnode/internal";
+  _INTERNAL_decodeCrdtOperations as decodeCrdt,
+  _INTERNAL_decodeOperations as decodeOrdered,
+} from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import {
   Paragraph,
@@ -14,19 +11,20 @@ import {
   bodies,
   exchange,
   first,
-  inMode,
-  modes,
   paragraph,
+  textDoc,
+  config,
+  docWithParagraph,
 } from "./utils.js";
 import { listening } from "../utils.js";
+import { isCrdt, testMode } from "../../utils/mode.js";
 
 /** "👍" is one letter of two UTF-16 code units. */
 const THUMB = "👍";
 
-describe.each(modes)("text() in %s", (_, isCrdt) => {
+describe("text()", () => {
   /** The number of an insert of nodes (see `modes/crdt/wire.ts`). */
-  const insert = isCrdt ? 7 : 0;
-  const { config, textDoc, docWithParagraph } = inMode(isCrdt);
+  const insert = isCrdt() ? 7 : 0;
 
   test("a load records a text of several runs: another replica gets it", () => {
     const doc = textDoc();
@@ -173,7 +171,7 @@ describe.each(modes)("text() in %s", (_, isCrdt) => {
       "@1,body|ab",
       // `crdt()` writes the node before or the parent, and `ordered()` the
       // parent, the node before and the one after.
-      isCrdt ? [insert, "p", 0, 1] : [insert, "p", 1],
+      isCrdt() ? [insert, "p", 0, 1] : [insert, "p", 1],
       // The key is the last one the batch named.
       "@4|cd",
     ]);
@@ -186,7 +184,7 @@ describe.each(modes)("text() in %s", (_, isCrdt) => {
     doc.forceCommit();
     const [, ...rows] = batchOf(doc, () => node.copy(node, "after"));
     expect(rows).toStrictEqual([
-      isCrdt ? [insert, "p", -3] : [insert, "p", 0, -3],
+      isCrdt() ? [insert, "p", -3] : [insert, "p", 0, -3],
       "@1,body|ab",
     ]);
     expect(bodies(doc)).toStrictEqual(["ab", "ab"]);
@@ -205,7 +203,7 @@ describe.each(modes)("text() in %s", (_, isCrdt) => {
       },
       doc.toJSON(),
     );
-    expect(batches).toStrictEqual([isCrdt ? ["=", 10, doc.toJSON()] : made]);
+    expect(batches).toStrictEqual([isCrdt() ? ["=", 10, doc.toJSON()] : made]);
   });
 
   test.each<[string, (reader: Doc, made: Operations) => void]>([
@@ -222,7 +220,7 @@ describe.each(modes)("text() in %s", (_, isCrdt) => {
     loaded.forceCommit();
     expect(sent).toHaveLength(2);
     // `ordered()` needs them in order.
-    for (const order of isCrdt ? [sent, sent.toReversed()] : [sent]) {
+    for (const order of isCrdt() ? [sent, sent.toReversed()] : [sent]) {
       const reader = textDoc({ id: doc.root.id });
       setup(reader, made);
       exchange([reader, [...order, ...order]]);
@@ -236,7 +234,7 @@ describe.each(modes)("text() in %s", (_, isCrdt) => {
     const Root = defineNode({ type: "root", state: { title: text() } });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Root] }],
     });
     doc.forceCommit();
@@ -247,9 +245,7 @@ describe.each(modes)("text() in %s", (_, isCrdt) => {
   });
 });
 
-describe.each(modes)("text() errors in %s", (_, isCrdt) => {
-  const { textDoc, docWithParagraph } = inMode(isCrdt);
-
+describe("text() errors", () => {
   describe.each([
     ["in the document", () => docWithParagraph()],
     // A string until the node is inserted, checked the same.
@@ -302,9 +298,7 @@ describe.each(modes)("text() errors in %s", (_, isCrdt) => {
   });
 });
 
-describe.each(modes)("more text() errors in %s", (_, isCrdt) => {
-  const { mode, textDoc, docWithParagraph } = inMode(isCrdt);
-
+describe("more text() errors", () => {
   test("an error rolls back the whole transaction, as in the tree's methods", () => {
     const { doc, body } = docWithParagraph();
     body.insert(0, "abc");
@@ -319,7 +313,7 @@ describe.each(modes)("more text() errors in %s", (_, isCrdt) => {
   test("abort puts the text back, also from a normalize listener", () => {
     let abortInNormalize = false;
     const doc = textDoc({
-      mode: mode(),
+      mode: testMode(),
       extensions: [
         {
           nodes: [Paragraph],
@@ -360,7 +354,7 @@ describe.each(modes)("more text() errors in %s", (_, isCrdt) => {
       () =>
         new Doc({
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [{ nodes: [Node] }],
         }),
     ).toThrowError(
@@ -378,11 +372,7 @@ describe.each(modes)("more text() errors in %s", (_, isCrdt) => {
   });
 });
 
-// The stored form and the rows of `ordered()` (see `crdt.test.ts` for
-// `crdt()`).
-describe("text() in ordered()", () => {
-  const { config, textDoc } = inMode(false);
-
+describe("text() in what is stored and sent", () => {
   test("a stored document keeps a text as its string, and its letters keep their ids", () => {
     const doc = textDoc();
     paragraph(doc, "Hola");
@@ -396,70 +386,10 @@ describe("text() in ordered()", () => {
       4,
     ]);
     // An edit names the same letters in both: its prev and next.
+    const decode = isCrdt() ? decodeCrdt : decodeOrdered;
     const edit = (doc: Doc) =>
       decode(batchOf(doc, () => first(doc).state.body.insert(4, "!")))[0][0];
     expect(edit(loaded)?.slice(2)).toStrictEqual(edit(doc)?.slice(2));
     expect(loaded.toJSON()[6]).toStrictEqual(["Hola!"]);
-  });
-
-  test("a node whose id is not session.clock writes its text with its id quoted", () => {
-    const doc = textDoc();
-    doc.applyOperations(["", [0, [["a,b|c", "p"]]]]);
-    doc.forceCommit();
-    const batch = batchOf(doc, () => first(doc).state.body.insert(0, "x"));
-    expect(batch.slice(1)).toStrictEqual(['@"a,b|c",body|x']);
-    const other = textDoc({ id: doc.root.id });
-    other.applyOperations(["", [0, [["a,b|c", "p"]]]]);
-    other.applyOperations(batch);
-    expect(bodies(other)).toStrictEqual(["x"]);
-  });
-
-  test.each(["team|42.1", "a,b.1", "a>b.1", 'a"b.1'])(
-    "a node whose id looks like session.clock but has '%s' is quoted too",
-    (id) => {
-      const doc = textDoc();
-      doc.applyOperations(["", [0, [[id, "p"]]]]);
-      doc.forceCommit();
-      const batch = batchOf(doc, () => first(doc).state.body.insert(0, "x"));
-      expect(batch.slice(1)).toStrictEqual([`@${JSON.stringify(id)},body|x`]);
-      const other = textDoc({ id: doc.root.id });
-      other.applyOperations(["", [0, [[id, "p"]]]]);
-      other.applyOperations(batch);
-      expect(bodies(other)).toStrictEqual(["x"]);
-    },
-  );
-
-  test("with a generator with allNodes, nodes keep its ids and letters get session.clock", () => {
-    // Ids without a time, as a database gives them.
-    const nodeIdGenerator = () => {
-      let count = 0;
-      return {
-        generate: () => `user ${count++}`,
-        validate: () => true,
-        allNodes: true,
-      };
-    };
-    const a = textDoc({
-      nodeIdGenerator: nodeIdGenerator(),
-      undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
-    });
-    const b = textDoc({ nodeIdGenerator: nodeIdGenerator(), id: a.root.id });
-    const sync = (from: Doc, to: Doc, edit: () => void) => {
-      for (const batch of batchesOf(from, edit)) to.applyOperations(batch);
-      to.forceCommit();
-    };
-    sync(a, b, () => paragraph(a, "Hello"));
-    expect(b.root.first!.id).toBe("user 1");
-    const batch = batchOf(b, () => first(b).state.body.insert(0, "> "));
-    // The head: the first new letter, `session.clock`.
-    expect(batch[0]).toMatch(/^[\w-]+\.[\w-]+$/);
-    a.applyOperations(batch);
-    a.forceCommit();
-    expect(bodies(a)).toStrictEqual(["> Hello"]);
-    // An undo puts the letters back into the empty text of the node.
-    first(a).state.body.delete(0, 7);
-    a.forceCommit();
-    a.undoManager.undo();
-    expect(bodies(a)).toStrictEqual(["> Hello"]);
   });
 });

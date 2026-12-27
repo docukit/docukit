@@ -31,7 +31,7 @@ describe("crdt(), a stored document", () => {
     const setup = (doc: Doc) => {
       for (let i = 0; i < 4; i++) doc.root.append(doc.createNode(Box));
     };
-    const { replica, edit } = orderedServer(setup, true);
+    const { replica, edit } = orderedServer(setup);
     const [a, b] = [replica(), replica()];
     const moved = a.root.last!.id;
     exchange([b, edit(a, (doc) => doc.root.last!.move(doc.root, "prepend"))]);
@@ -41,13 +41,13 @@ describe("crdt(), a stored document", () => {
 
   test("of ordered() does not load, unless it is empty", () => {
     const refused = "A stored document of ordered() does not load in crdt().";
-    const doc = textDoc();
+    const doc = textDoc({ mode: ordered() });
     paragraph(doc);
     doc.forceCommit();
     const load = () =>
-      Doc.fromJSON({ ...config, mode: crdt(), id: doc.root.id }, doc.toJSON());
+      Doc.fromJSON({ ...config, id: doc.root.id }, doc.toJSON());
     expect(load).toThrowError(refused);
-    const titled = rootTextDoc();
+    const titled = rootTextDoc(ordered());
     if (titled.root.is(RootWithText)) titled.root.state.title.insert(0, "T");
     titled.forceCommit();
     const withTitle = { ...rootConfig(titled), mode: crdt() };
@@ -79,32 +79,35 @@ describe("crdt(), a stored document", () => {
   });
 
   test("does not load in ordered(), which would lose its links", () => {
-    const doc = textDoc({}, true);
+    const doc = textDoc();
     paragraph(doc, "ab");
     doc.forceCommit();
     expect(() =>
-      Doc.fromJSON({ ...config, id: doc.root.id }, doc.toJSON()),
+      Doc.fromJSON(
+        { ...config, mode: ordered(), id: doc.root.id },
+        doc.toJSON(),
+      ),
     ).toThrowError(
       "A stored document of crdt() does not load in ordered(): every copy of a document must use the same mode.",
     );
   });
 
   test("whose root type is not registered throws that first in ordered()", () => {
-    const doc = textDoc({ type: "other" }, true);
+    const doc = textDoc({ type: "other" });
     paragraph(doc, "ab");
     doc.forceCommit();
     expect(() =>
-      Doc.fromJSON({ ...config, id: doc.root.id }, doc.toJSON()),
+      Doc.fromJSON(
+        { ...config, mode: ordered(), id: doc.root.id },
+        doc.toJSON(),
+      ),
     ).toThrowError("'other' that was not registered");
   });
 
   test("of ordered() without nodes or letters loads", () => {
-    const doc = textDoc();
+    const doc = textDoc({ mode: ordered() });
     doc.forceCommit();
-    const loaded = Doc.fromJSON(
-      { ...config, mode: crdt(), id: doc.root.id },
-      doc.toJSON(),
-    );
+    const loaded = Doc.fromJSON({ ...config, id: doc.root.id }, doc.toJSON());
     loaded.forceCommit();
     paragraph(loaded, "ab");
     loaded.forceCommit();
@@ -112,7 +115,7 @@ describe("crdt(), a stored document", () => {
   });
 
   test("keeps the batches that wait, also with nothing else in it", () => {
-    const { replica } = orderedServer(() => undefined, true);
+    const { replica } = orderedServer(() => undefined);
     const [author, other] = [replica(), replica()];
     const insert = batchOf(author, () => paragraph(author, "a"));
     const remove = batchOf(author, () => author.root.first!.delete());
@@ -143,6 +146,7 @@ describe("crdt(), a stored document", () => {
     let made = 0;
     const generate = () => `user-${made++}`;
     const doc = textDoc({
+      mode: ordered(),
       nodeIdGenerator: { generate, validate: () => true, allNodes: true },
     });
     paragraph(doc, "ab");
@@ -151,7 +155,7 @@ describe("crdt(), a stored document", () => {
     const nodeIdGenerator = { generate, validate: () => true };
     const load = () =>
       Doc.fromJSON(
-        { ...config, mode: crdt(), id: doc.root.id, nodeIdGenerator },
+        { ...config, id: doc.root.id, nodeIdGenerator },
         doc.toJSON(),
       );
     expect(load).toThrowError(

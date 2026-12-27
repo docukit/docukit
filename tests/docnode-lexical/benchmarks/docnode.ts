@@ -1,7 +1,5 @@
 import {
   Doc,
-  crdt,
-  ordered,
   type JsonDoc,
   type Mode,
   type Operations,
@@ -36,6 +34,7 @@ import {
   type Subject,
   tick,
 } from "./subject.js";
+import { isCrdt, testMode } from "../../utils/mode.js";
 
 /**
  * DocNode and its Lexical binding, in a mode, behind the server of
@@ -300,5 +299,5 @@ const subjectOf = (mode: Mode, rebases: boolean): Subject => {
   };
 };
 
-export const docNode = subjectOf(ordered(), true);
-export const docNodeCrdt = subjectOf(crdt(), false);
+/** DocNode in the mode of this run. */
+export const docNode = subjectOf(testMode(), !isCrdt());

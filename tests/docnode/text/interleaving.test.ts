@@ -5,7 +5,7 @@ import {
   kinds,
   wayNames,
 } from "./interleaving.js";
-import { modes } from "./utils.js";
+import { only } from "../../utils/mode.js";
 
 // Words that people write at the same place at the same time do not mix: "abcd"
 // and "wxyz" give "abcdwxyz" or "wxyzabcd", never "awbxcydz". Also if one of
@@ -14,7 +14,7 @@ import { modes } from "./utils.js";
 const isWhole = (text: string) =>
   ["abcd", "wxyz"].every((word) => text.includes(word));
 
-describe.each(modes)("words written at once in %s", (_, isCrdt) => {
+describe("words written at once", () => {
   describe.each(
     kinds.flatMap((kind) => [
       { kind, isOwn: false, of: "a third person" },
@@ -29,7 +29,7 @@ describe.each(modes)("words written at once in %s", (_, isCrdt) => {
           [a, "abcd"],
           [b, "wxyz"],
         ];
-        const ends = atTheSamePlace(isCrdt, kind, start, people, { isOwn });
+        const ends = atTheSamePlace(kind, start, people, { isOwn });
         expect(ends.filter((end) => !isWhole(end))).toStrictEqual([]);
       }
     });
@@ -40,25 +40,27 @@ describe.each(modes)("words written at once in %s", (_, isCrdt) => {
         [way, "wxyz"],
         [way, "1234"],
       ];
-      const ends = atTheSamePlace(isCrdt, kind, "[]", people, { isOwn });
+      const ends = atTheSamePlace(kind, "[]", people, { isOwn });
       const cut = ends.filter((end) => !isWhole(end) || !end.includes("1234"));
       expect(cut).toStrictEqual([]);
     });
   });
 });
 
-// The accepted case.
-
-test("ordered(): words written backwards mix if the server gets a letter of each in turns", () => {
-  const ends = atTheSamePlace(
-    false,
-    "letters",
-    "[]",
-    [
-      ["backwards", "abcd"],
-      ["backwards", "wxyz"],
-    ],
-    { isLive: true },
-  );
-  expect(ends).toContain("[waxbyczd]");
-});
+describe.runIf(only("ordered", "in crdt() they never mix"))(
+  "the accepted case",
+  () => {
+    test("words written backwards mix if the server gets a letter of each in turns", () => {
+      const ends = atTheSamePlace(
+        "letters",
+        "[]",
+        [
+          ["backwards", "abcd"],
+          ["backwards", "wxyz"],
+        ],
+        { isLive: true },
+      );
+      expect(ends).toContain("[waxbyczd]");
+    });
+  },
+);

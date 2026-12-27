@@ -2,25 +2,20 @@ import {
   Doc,
   defineNode,
   defineState,
-  number,
   string,
+  number,
   text as text_,
   type ChangeEvent,
   type DocConfig,
-  type Diff,
   type DocNode,
   type Extension,
   type JsonDoc,
-  ordered,
 } from "@docukit/docnode";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   TestExtension,
   TestNode,
-  Text,
   checkUndoManager,
-  humanReadableOperations,
-  idColumns,
   idsOf,
   loadAndSave,
   intColumnOf,
@@ -30,35 +25,25 @@ import {
   readable,
   repeatedColumn,
   repeatedSignedColumn,
-  type ReadableDoc,
   withBase64,
   sessionOf,
   text,
   textDoc,
   textDocConfig as config,
   TextExtension,
-  assertDoc,
-  listening,
 } from "../utils.js";
+import { paragraph, textDoc as paragraphDoc } from "../text/utils.js";
+import { isCrdt, testMode } from "../../utils/mode.js";
 import {
-  batchesOf,
-  config as paragraphConfig,
-  first,
-  paragraph,
-  textDoc as paragraphDoc,
-} from "../text/utils.js";
-
-const ROOT_ID = "01kc52hq510g6y44jhq0wqrjb3";
-type StoredTypes = [name: string, ...keys: string[]][];
-
-/** `docConfig` with the id `Doc.fromJSON` needs: a stored document has none. */
-const withId = (docConfig: DocConfig, id = ROOT_ID) => ({ ...docConfig, id });
-
-/** The `letters` column of a stored document. */
-const lettersOf = (json: JsonDoc) => {
-  const doc = readable(json);
-  return doc.length === 2 ? [] : doc[10];
-};
+  ROOT_ID,
+  type StoredTypes,
+  withId,
+  lettersOf,
+  readableStored,
+  storedNodes,
+  MAX_CLOCK,
+  twoNodesWithIds,
+} from "./utils.js";
 
 describe("stored format", () => {
   test("the root, then the other nodes in preorder as columns", () => {
@@ -84,60 +69,6 @@ describe("stored format", () => {
     expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
   });
 
-  test("a stored document of 4 nodes, column by column", () => {
-    const Item = defineNode({
-      type: "item",
-      state: { label: string(""), count: number(0) },
-    });
-    const doc = new Doc({
-      type: "root",
-      id: ROOT_ID,
-      mode: ordered(),
-      extensions: [{ nodes: [Item] }],
-    });
-    const item = (label: string, count: number) => {
-      const node = doc.createNode(Item);
-      if (label) node.state.label.set(label);
-      node.state.count.set(count);
-      return node;
-    };
-    doc.root.append(item("a", 5), item("b", 7), item("c", 9));
-    doc.root.first!.append(item("", 1));
-    doc.forceCommit();
-    const json = doc.toJSON();
-    // Each character is a digit of 5 bits of "-0123456789A…". In the type,
-    // children and masks columns, n is the digit 2n, and "k more of the
-    // last" is 2k - 1: "51-2" is 3, 1, 0 and 2 more.
-    expect(json).toStrictEqual([
-      "root",
-      {},
-      [["item", "label", "count"]],
-      "-4",
-      "51-2",
-      "5350",
-      // The integers 5 and 1 hold two places in a row: -2.
-      ["a", -2, "b", 0, "c", 0],
-      // The session, which changes with time: "H,-RU204knX5" is its
-      // length, 9 (18 in zigzag, "H"), then no characters shared with a
-      // session before, and its 9.
-      expect.any(String),
-      // Sessions 0, 0, 0; clocks 0, then 2 after 1 (3), then 3 before 4
-      // (1); lengths 1, 1, 2.
-      "13,-7A,517",
-      "AQUBBwk",
-    ]);
-    expect(readable(json).slice(3)).toStrictEqual([
-      [0, 0, 0, 0],
-      [3, 1, 0, 0, 0],
-      [3, 2, 3, 3],
-      ["a", -2, "b", 0, "c", 0],
-      [sessionOf(doc)],
-      [0, 0, 1, 0, 2, 1, 0, -3, 2],
-      "AQUBBwk",
-    ]);
-    expect(loadAndSave(doc)).toStrictEqual(json);
-  });
-
   test("a run of ids can go down, as prepending makes it", () => {
     const doc = textDoc();
     for (const value of ["1", "2", "3"]) doc.root.prepend(...text(doc, value));
@@ -146,28 +77,6 @@ describe("stored format", () => {
     // Session 0, clock 2, length -3: each number n is 2n, in zigzag.
     expect(doc.toJSON()[8]).toStrictEqual("-,7,A");
     expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
-  });
-
-  test("the ids of nodes of other sessions", () => {
-    const a = textDoc();
-    const b = Doc.fromJSON(withId(config, a.root.id), a.toJSON());
-    b.forceCommit();
-    const sent: Parameters<Doc["applyOperations"]>[0][] = [];
-    b.onChange(({ operations }) => sent.push(operations));
-    b.root.append(...text(b, "b1", "b2"));
-    b.forceCommit();
-    a.root.append(...text(a, "a1"));
-    for (const operations of sent) a.applyOperations(operations);
-    a.root.append(...text(a, "a2"));
-    a.forceCommit();
-    const json = a.toJSON();
-    expect(readable(json)[7]).toStrictEqual([sessionOf(a), sessionOf(b)]);
-    // a1 is clock 0 of the first session, b1 and b2 clocks 0 and 1 of the
-    // second, a2 clock 1 of the first: the session is written minus the
-    // previous run's, the clock minus the one that follows the session's
-    // last.
-    expect(readable(json)[8]).toStrictEqual([0, 0, 1, 1, 0, 2, -1, 0, 1]);
-    expect(loadAndSave(a)).toStrictEqual(json);
   });
 
   test("a loaded document finds the stored session of an id it receives", () => {
@@ -187,40 +96,10 @@ describe("stored format", () => {
     expect(b.toJSON()).toStrictEqual(a.toJSON());
   });
 
-  test("the ids of a custom generator are written as they are", () => {
-    let n = 0;
-    const custom = {
-      ...config,
-      nodeIdGenerator: {
-        generate: () => `ok-${n++}`,
-        validate: (id: string) => id.startsWith("ok-"),
-        allNodes: true,
-      },
-    };
-    const doc = new Doc(custom);
-    doc.root.append(...text(doc, "1", "2"));
-    doc.forceCommit();
-    expect(readable(doc.toJSON()).slice(7)).toStrictEqual([
-      [],
-      ["ok-1", "ok-2"],
-    ]);
-    // Each is a run of length 0: 0 and 1 more, "1" and "1" (a number that
-    // comes more times is 2n + 1). The ids follow the integer column.
-    expect(doc.toJSON().slice(7)).toStrictEqual([
-      "",
-      "11,11,11",
-      "",
-      ["ok-1", "ok-2"],
-    ]);
-    const loaded = Doc.fromJSON(withId(custom, doc.root.id), doc.toJSON());
-    loaded.forceCommit();
-    expect(loaded.toJSON()).toStrictEqual(doc.toJSON());
-  });
-
   test("state values are JSON, without the defaults, in the order of the keys", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TestExtension],
     });
     const node = doc.createNode(TestNode);
@@ -250,7 +129,7 @@ describe("stored format", () => {
     });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [List] }],
     });
     const stored = (value: unknown) => {
@@ -275,7 +154,7 @@ describe("stored format", () => {
   test("a value that is not plain JSON (a Date) is stored as its JSON", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TestExtension],
     });
     const node = doc.createNode(TestNode);
@@ -303,13 +182,13 @@ describe("stored format", () => {
     const Sender = maybe((value) => (value === undefined ? "undefined" : ""));
     const sender = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Sender] }],
     });
     const receiver = new Doc({
       type: "root",
       id: sender.root.id,
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [maybe()] }],
     });
     const events: ChangeEvent[] = [];
@@ -340,20 +219,23 @@ describe("stored format: more shapes", () => {
     });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Root] }],
     });
     if (!doc.root.is(Root)) throw new Error("The root is of type Root");
     doc.root.state.b.set("x");
     doc.forceCommit();
-    expect(doc.toJSON()).toStrictEqual(["root", { b: "x" }]);
+    // In crdt() the columns with its stamps follow.
+    if (isCrdt())
+      expect(doc.toJSON().slice(0, 2)).toStrictEqual(["root", { b: "x" }]);
+    else expect(doc.toJSON()).toStrictEqual(["root", { b: "x" }]);
     expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
   });
 
   test("types alternate", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension, TestExtension],
     });
     doc.root.append(
@@ -381,7 +263,7 @@ describe("stored format: more shapes", () => {
     });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Any] }],
     });
     const node = doc.createNode(Any);
@@ -390,29 +272,12 @@ describe("stored format: more shapes", () => {
     doc.forceCommit();
     expect(doc.toJSON()[6]).toStrictEqual([{ a: 1 }]);
   });
-
-  test("a document with a custom generator loads ids of DocNode's generator", () => {
-    const doc = textDoc();
-    doc.root.append(...text(doc, "1"));
-    doc.forceCommit();
-    const custom = {
-      ...config,
-      nodeIdGenerator: {
-        generate: () => "x",
-        validate: () => true,
-        allNodes: true,
-      },
-    };
-    const loaded = Doc.fromJSON(withId(custom, doc.root.id), doc.toJSON());
-    loaded.forceCommit();
-    expect(idsOf(loaded)).toStrictEqual([doc.root.first!.id]);
-  });
 });
 
 describe("integers are stored as bytes in one column", () => {
   const testConfig: DocConfig = {
     type: "root",
-    mode: ordered(),
+    mode: testMode(),
     extensions: [TestExtension],
   };
 
@@ -483,15 +348,11 @@ describe("integers are stored as bytes in one column", () => {
     expect(load(json)).toStrictEqual([...numbers, 7]);
   });
 
-  test("without integers there is no column", () => {
-    expect(stored([1.5])).toHaveLength(9);
-  });
-
   test("the root's state keeps its integers as JSON", () => {
     const Root = defineNode({ type: "root", state: { count: number(0) } });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Root, TestNode] }],
     });
     if (!doc.root.is(Root)) throw new Error("The root is of type Root");
@@ -503,23 +364,6 @@ describe("integers are stored as bytes in one column", () => {
     const json = doc.toJSON();
     expect(json[1]).toStrictEqual({ count: 5 });
     expect(intsOf(json)).toStrictEqual([3]);
-  });
-
-  test("a 0 is a 0 in a document without the column", () => {
-    // Integers in values, as a document without the column has them.
-    const json = packed([
-      "root",
-      {},
-      [["test", "number"]],
-      [0, 0],
-      [2, 0, 0],
-      [1, 1],
-      [0, 7],
-      [],
-      ["a.0", "a.1"],
-    ]);
-    expect(intColumnOf(json)).toBe("");
-    expect(load(json)).toStrictEqual([0, 7]);
   });
 
   // More bytes than `btoa` takes in one chunk.
@@ -570,78 +414,6 @@ describe("integers are stored as bytes in one column", () => {
 });
 
 describe("texts keep the ids of their letters in a column", () => {
-  test("the string in values, and the id runs of its letters in letters", () => {
-    const a = paragraphDoc();
-    checkUndoManager(1, a, () => {
-      paragraph(a, "Hola mundo");
-      paragraph(a, "chau");
-    });
-    a.forceCommit();
-    // Another session types "," after "Hola".
-    const b = Doc.fromJSON(withId(paragraphConfig, a.root.id), a.toJSON());
-    b.forceCommit();
-    const batches = batchesOf(b, () => first(b).state.body.insert(4, ","));
-    for (const batch of batches) a.applyOperations(batch);
-    a.forceCommit();
-    expect(readable(a.toJSON())).toStrictEqual([
-      "root",
-      {},
-      [["p", "body", "bold", "title"]],
-      [0, 0],
-      [2, 0, 0],
-      [1, 1],
-      ["Hola, mundo", "chau"],
-      [sessionOf(a), sessionOf(b)],
-      // The paragraphs are clocks 0 and 11 of the first session.
-      [0, 0, 1, 0, 10, 1],
-      // No integers.
-      "",
-      // Runs of a session, a clock and a length. "Hola": clocks 1-4 of the
-      // first session (1 after the paragraph's 0), length 4. ",": the next
-      // session, clock 0, length 1. " mundo": the session before, clock 5
-      // (0 after "Hola"), and 0: the rest of the string. "chau": clocks
-      // 12-15 of the same session (1 after the 11 that follows " mundo"),
-      // the rest of its string.
-      [0, 1, 4, 1, 0, 1, -1, 0, 0, 0, 1, 0],
-    ]);
-    // Three columns, each with repeats once: sessions 0, 1, -1, 0; clocks
-    // 1, 0 and 1 more of it, 1; lengths 4, 1, 0 and 1 more of it.
-    expect(a.toJSON()[11]).toBe("-32-,3113,F311");
-    expect(loadAndSave(a)).toStrictEqual(a.toJSON());
-  });
-
-  test("with a node id generator with allNodes, letters keep their ids too", () => {
-    const nodeIdGenerator = () => {
-      let count = 0;
-      return {
-        generate: () => `user ${count++}`,
-        validate: () => true,
-        allNodes: true,
-      };
-    };
-    const a = paragraphDoc({ nodeIdGenerator: nodeIdGenerator() });
-    paragraph(a, "Hello");
-    a.forceCommit();
-    const loaded = Doc.fromJSON(
-      { ...paragraphConfig, id: a.root.id, nodeIdGenerator: nodeIdGenerator() },
-      a.toJSON(),
-    );
-    for (const batch of batchesOf(a, () => first(a).state.body.insert(5, "!")))
-      loaded.applyOperations(batch);
-    expect(first(loaded).state.body.get()).toBe("Hello!");
-  });
-
-  test("runs that follow in clock are written as one", () => {
-    const doc = paragraphDoc();
-    const node = paragraph(doc, "abc");
-    node.state.body.insert(1, "X");
-    node.state.body.delete(1, 1);
-    doc.forceCommit();
-    // Clocks 1-3 again, though "a" and "bc" are runs apart.
-    expect(lettersOf(doc.toJSON())).toStrictEqual([0, 1, 0]);
-    expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
-  });
-
   test("an empty text has no letters, and with integers the column follows them", () => {
     const doc = paragraphDoc();
     paragraph(doc, "");
@@ -654,17 +426,10 @@ describe("texts keep the ids of their letters in a column", () => {
     expect(loadAndSave(doc)).toStrictEqual(json);
   });
 
-  test("a document without letters has no column", () => {
-    const doc = paragraphDoc();
-    paragraph(doc, "");
-    doc.forceCommit();
-    expect(doc.toJSON()).toHaveLength(9);
-  });
-
   const Root = defineNode({ type: "root", state: { title: text_() } });
   const rootConfig = {
     type: "root",
-    mode: ordered(),
+    mode: testMode(),
     extensions: [{ nodes: [Root] }],
   };
 
@@ -688,136 +453,30 @@ describe("texts keep the ids of their letters in a column", () => {
     ]);
     expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
   });
-
-  test("a root's text without its letters throws", () => {
-    expect(() =>
-      Doc.fromJSON(withId(rootConfig), ["root", { title: "T" }]),
-    ).toThrowError(
-      "Invalid stored document: it has fewer letter runs than texts.",
-    );
-  });
-
-  /** A paragraph "abcd" of node `s.0`, with `letters` as its column. */
-  const withLetters = (letters: unknown): JsonDoc => {
-    const json = packed([
-      "root",
-      {},
-      [["p", "body"]],
-      [0],
-      [1, 0],
-      [1],
-      ["abcd"],
-      ["s"],
-      [0, 0, 1],
-      "",
-      [],
-    ]);
-    // Not always a string: what `JSON.parse` of a stored document could
-    // return.
-    Reflect.set(json, 11, letters);
-    return json;
-  };
-
-  test("a loaded text has the ids of its letters", () => {
-    // Letters at clocks 1-2 and 5-6 of `s`.
-    const doc = Doc.fromJSON(
-      withId(paragraphConfig),
-      withLetters(idColumns([0, 1, 2, 0, 2, 0])),
-    );
-    // A row that names "c" (`s.4`: clock 5) inserts after it.
-    doc.applyOperations(["t.0", "s.4,0|X"]);
-    expect(first(doc).state.body.get()).toBe("abcXd");
-  });
-
-  /** The largest clock of an id, `zzzzzzzz`: 8 digits of 64. */
-  const MAX_CLOCK = 64 ** 8 - 1;
-
-  test.each([
-    [5, "its letters are not valid."],
-    // Not three columns, or columns of different lengths.
-    ["-,-", "its letters are not valid."],
-    ["-,--,-", "its letters are not valid."],
-    ["!,-,-", "it has a column that is not valid."],
-    [undefined, "it has fewer letter runs than texts."],
-    [",,", "it has fewer letter runs than texts."],
-    [idColumns([0, 0, 0, 0, 0, 0]), "it has more letter runs than texts."],
-    // Runs of 2 and 1 letters leave one out.
-    [idColumns([0, 0, 2, 0, 0, 1]), "it has a letter run that is not valid."],
-    [idColumns([0, 0, 5]), "it has a letter run that is not valid."],
-    [idColumns([0, 0, -1]), "it has a letter run that is not valid."],
-    [idColumns([1, 0, 0]), "it has a letter run that is not valid."],
-    [idColumns([0, -1, 0]), "it has a letter run that is not valid."],
-    [
-      idColumns([0, MAX_CLOCK - 2, 0]),
-      "it has a letter run that is not valid.",
-    ],
-  ])("letters %j that do not fit throw", (letters, message) => {
-    expect(() =>
-      Doc.fromJSON(withId(paragraphConfig), withLetters(letters)),
-    ).toThrowError(`Invalid stored document: ${message}`);
-  });
-
-  test("a run can end at the largest clock, and a length can be the rest", () => {
-    const json = withLetters(idColumns([0, MAX_CLOCK - 3, 4]));
-    expect(
-      first(Doc.fromJSON(withId(paragraphConfig), json)).state.body.get(),
-    ).toBe("abcd");
-  });
 });
 
 describe("reading a stored document", () => {
-  /** A document with a node in the root for each of `ids`, with lists for columns. */
-  const readableStored = (
-    types: StoredTypes,
-    states: number[],
-    ids: string[],
-  ): ReadableDoc => [
-    "root",
-    {},
-    types,
-    ids.map(() => 0),
-    [ids.length, ...ids.map(() => 0)],
-    states,
-    states.filter((state) => state > 0).map(() => "x"),
-    [],
-    ids,
-  ];
-
-  const stored = (types: StoredTypes, states: number[], ids: string[]) =>
-    packed(readableStored(types, states, ids));
-
   test("an id twice throws", () => {
     expect(() =>
       Doc.fromJSON(
         withId(config),
-        stored([["text", "value"]], [0, 0], ["a.0", "a.0"]),
+        storedNodes([["text", "value"]], [0, 0], ["a.0", "a.0"]),
       ),
     ).toThrowError("Node 'a.0' cannot be inserted because it already exists");
   });
 
   test("a node of the root's type throws", () => {
     expect(() =>
-      Doc.fromJSON(withId(config), stored([["root"]], [0], ["a.0"])),
+      Doc.fromJSON(withId(config), storedNodes([["root"]], [0], ["a.0"])),
     ).toThrowError("You cannot insert nodes of type 'root'");
   });
 
   test("a type that is not registered throws", () => {
     expect(() =>
-      Doc.fromJSON(withId(config), stored([["other"]], [0], ["a.0"])),
+      Doc.fromJSON(withId(config), storedNodes([["other"]], [0], ["a.0"])),
     ).toThrowError(
       "Attempted to create a node of type 'other' that was not registered.",
     );
-  });
-
-  test("a state that is not registered throws, unless no node has it", () => {
-    const types: StoredTypes = [["text", "gone", "value"]];
-    expect(() =>
-      Doc.fromJSON(withId(config), stored(types, [1], ["a.0"])),
-    ).toThrowError("with a state that is not registered: gone");
-    const doc = Doc.fromJSON(withId(config), stored(types, [2], ["a.0"]));
-    const node = doc.root.first!;
-    if (!node.is(Text)) throw new Error("The node is of type Text");
-    expect(node.state.value.get()).toBe("x");
   });
 
   /** Two text nodes in the root, with the type or children column changed. */
@@ -865,33 +524,13 @@ describe("reading a stored document", () => {
     Reflect.set(json, 6, ["good", "bad"]);
     expect(() =>
       Doc.fromJSON(
-        { id: ROOT_ID, type: "root", mode: ordered(), extensions: [Keep] },
+        { id: ROOT_ID, type: "root", mode: testMode(), extensions: [Keep] },
         packed(json),
       ),
     ).toThrowError("A bad value");
     expect(kept!.root).toBe(rootBefore);
     expect(kept!.toJSON()).toStrictEqual(["root", {}]);
     expect(kept!.getNodeById("a.0")).toBeUndefined();
-  });
-
-  test("ids of the form session.clock are read as runs, other ids as they are", () => {
-    const ids = ["s.-", "s.0", "s.1", "t.0-", "s.-0", "s.é", "s.123456789"];
-    const doc = Doc.fromJSON(
-      withId(config),
-      stored([["text"]], [0, 0, 0, 0, 0, 0, 0], ids),
-    );
-    doc.forceCommit();
-    expect(readable(doc.toJSON()).slice(7)).toStrictEqual([
-      ["s", "t"],
-      [0, 0, 3, 1, 64, 1, "s.-0", "s.é", "s.123456789"],
-    ]);
-    expect(loadAndSave(doc).slice(7)).toStrictEqual(doc.toJSON().slice(7));
-    const noDot = Doc.fromJSON(
-      withId(config),
-      stored([["text"]], [0, 0], [".0", "x."]),
-    );
-    noDot.forceCommit();
-    expect(idsOf(noDot)).toStrictEqual([".0", "x."]);
   });
 
   test.each([
@@ -911,26 +550,6 @@ describe("reading a stored document", () => {
     },
   );
 
-  /** The largest clock of an id, `zzzzzzzz`: 8 digits of 64. */
-  const MAX_CLOCK = 64 ** 8 - 1;
-
-  /**
-   * Two text nodes in the root, with the given sessions and ids: for each
-   * run, its session, clock and length (see `ReadableDoc`).
-   */
-  const twoNodesWithIds = (sessions: string[], ids: (string | number)[]) =>
-    packed([
-      "root",
-      {},
-      [["text"]],
-      [0, 0],
-      [2, 0, 0],
-      [0, 0],
-      [],
-      sessions,
-      ids,
-    ]);
-
   test.each([
     [[0, 0, 1], "it has fewer ids than nodes."],
     [[0, 0, 3], "it has more ids than nodes."],
@@ -948,31 +567,6 @@ describe("reading a stored document", () => {
     expect(() =>
       Doc.fromJSON(withId(config), twoNodesWithIds(["s"], ids)),
     ).toThrowError(`Invalid stored document: ${message}`);
-  });
-
-  test("a run's clock is written minus the one that follows its session's last", () => {
-    const doc = Doc.fromJSON(
-      withId(config),
-      twoNodesWithIds(["s"], [0, 0, 1, 0, 1, 1]),
-    );
-    doc.forceCommit();
-    // Clock 0, then clock 2: 1 after the 1 that follows clock 0.
-    expect([doc.root.first!.id, doc.root.last!.id]).toStrictEqual([
-      "s.-",
-      "s.1",
-    ]);
-    expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
-  });
-
-  test("a clock that goes back by the same amount repeats in its column", () => {
-    const doc = Doc.fromJSON(
-      withId(config),
-      stored([["text"]], [0, 0, 0], ["s.9", "s.7", "s.5"]),
-    );
-    doc.forceCommit();
-    // Clocks 10, 8 and 6: 8 is 3 before the 11 that follows 10.
-    expect(idsOf(doc)).toStrictEqual([0, 10, 1, 0, -3, 1, 0, -3, 1]);
-    expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
   });
 
   test("a run needs a session", () => {
@@ -1022,7 +616,10 @@ describe("reading a stored document", () => {
       ["text", ...Array.from({ length: 31 }, (_, k) => `k${k}`)],
     ];
     expect(() =>
-      Doc.fromJSON(withId(config), stored(wide, [0, 0, 0], ["a.0", "a.1"])),
+      Doc.fromJSON(
+        withId(config),
+        storedNodes(wide, [0, 0, 0], ["a.0", "a.1"]),
+      ),
     ).toThrowError(
       "Invalid stored document: it has more masks than its nodes need.",
     );
@@ -1083,18 +680,6 @@ describe("reading a stored document", () => {
     );
   });
 
-  test("a run can reach the largest clock", () => {
-    const doc = Doc.fromJSON(
-      withId(config),
-      twoNodesWithIds(["s"], [0, MAX_CLOCK - 1, 2]),
-    );
-    doc.forceCommit();
-    expect([doc.root.first!.id, doc.root.last!.id]).toStrictEqual([
-      "s.zzzzzzzy",
-      "s.zzzzzzzz",
-    ]);
-  });
-
   test("an empty session throws", () => {
     expect(() =>
       Doc.fromJSON(withId(config), twoNodesWithIds([""], [0, 0, 2])),
@@ -1103,88 +688,12 @@ describe("reading a stored document", () => {
     );
   });
 
-  test("a session longer than 64 characters throws, and its ids are written whole", () => {
-    const session = "s".repeat(65);
-    expect(() =>
-      Doc.fromJSON(withId(config), twoNodesWithIds([session], [0, 0, 2])),
-    ).toThrowError(
-      "Invalid stored document: it has a session that is not valid.",
-    );
-    const ids = [`${session}.-`, `${session}.0`];
-    const doc = Doc.fromJSON(withId(config), twoNodesWithIds([], ids));
-    doc.forceCommit();
-    expect(readable(doc.toJSON()).slice(7)).toStrictEqual([[], ids]);
-    expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
-    // One character shorter, they are a run.
-    const shorter = session.slice(1);
-    const short = Doc.fromJSON(
-      withId(config),
-      twoNodesWithIds([], [`${shorter}.-`, `${shorter}.0`]),
-    );
-    short.forceCommit();
-    expect(readable(short.toJSON()).slice(7)).toStrictEqual([
-      [shorter],
-      [0, 0, 2],
-    ]);
-  });
-
-  test("sessions are one string: their lengths, a dot, then each session", () => {
-    const json = twoNodesWithIds(["abc", "abd"], [0, 0, 1, 1, 0, 1]);
-    // Lengths 3 and 1 more of it; then "abc" and "abd", whole.
-    expect(json[7]).toBe("50.abcabd");
-    const doc = Doc.fromJSON(withId(config), json);
-    expect([doc.root.first!.id, doc.root.last!.id]).toStrictEqual([
-      "abc.-",
-      "abd.-",
-    ]);
-  });
-
   test("a document of 0.5, whose sessions say what they share, does not load", () => {
     const json = twoNodesWithIds(["abc", "abd"], [0, 0, 1, 1, 0, 1]);
     Reflect.set(json, 7, "50,-abc1d");
     expect(() => Doc.fromJSON(withId(config), json)).toThrowError(
       "Invalid stored document: it has a session that is not valid.",
     );
-  });
-
-  test("long columns are written and read back", () => {
-    // A session of 20 characters for each node, and clocks that do not
-    // repeat: columns of thousands of characters.
-    const count = 3000;
-    const alphabet =
-      "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
-    const ids = Array.from(
-      { length: count },
-      (_, i) =>
-        `${String(i).padStart(20, "s")}.${alphabet[1 + Math.floor(i / 64)]}${alphabet[i % 64]}`,
-    );
-    const doc = Doc.fromJSON(
-      withId(config),
-      stored(
-        [["text"]],
-        ids.map(() => 0),
-        ids,
-      ),
-    );
-    doc.forceCommit();
-    const json = doc.toJSON();
-    if (json.length === 2) throw new Error("The document has nodes");
-    expect(json[7].length).toBeGreaterThan(4096);
-    expect(json[8].length).toBeGreaterThan(4096);
-    expect(readable(json)[7]).toStrictEqual(ids.map((id) => id.split(".")[0]));
-    expect(loadAndSave(doc)).toStrictEqual(json);
-  });
-
-  test("a session with a character that is not ASCII is written the same", () => {
-    const doc = Doc.fromJSON(
-      withId(config),
-      twoNodesWithIds([], ["éa.-", "éb.-"]),
-    );
-    doc.forceCommit();
-    // Lengths 2 and 1 more of it; then "éa" and "éb".
-    expect(readable(doc.toJSON())[7]).toStrictEqual(["éa", "éb"]);
-    expect(doc.toJSON()[7]).toBe("30.éaéb");
-    expect(loadAndSave(doc)).toStrictEqual(doc.toJSON());
   });
 
   const invalidSession = "it has a session that is not valid.";
@@ -1212,7 +721,7 @@ describe("reading a stored document", () => {
   });
 
   test("columns without nodes load an empty document", () => {
-    const doc = Doc.fromJSON(withId(config), stored([], [], []));
+    const doc = Doc.fromJSON(withId(config), storedNodes([], [], []));
     const events: ChangeEvent[] = [];
     doc.onChange((event) => events.push(event));
     doc.forceCommit();
@@ -1233,7 +742,7 @@ describe("reading a stored document", () => {
     const Wide = defineNode({ type: "wide", state: manyStates(120) });
     const wideConfig = {
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Wide] }],
     };
     const doc = new Doc(wideConfig);
@@ -1261,7 +770,7 @@ describe("reading a stored document", () => {
     const WideRoot = defineNode({ type: "wideRoot", state: manyStates(40) });
     const wideConfig = {
       type: "wideRoot",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [WideRoot] }],
     };
     const doc = new Doc(wideConfig);
@@ -1270,296 +779,13 @@ describe("reading a stored document", () => {
     root.state.s35!.set(36);
     doc.forceCommit();
     const json = doc.toJSON();
-    expect(json).toStrictEqual(["wideRoot", { s35: 36 }]);
+    // In crdt() the columns with its stamps follow.
+    if (isCrdt())
+      expect(json.slice(0, 2)).toStrictEqual(["wideRoot", { s35: 36 }]);
+    else expect(json).toStrictEqual(["wideRoot", { s35: 36 }]);
     const loaded = Doc.fromJSON(withId(wideConfig), json);
     loaded.forceCommit();
     expect(loaded.toJSON()).toStrictEqual(json);
-  });
-});
-
-describe("loading a stored document is a transaction that inserts it", () => {
-  /** "1" with "1.1" and "1.2" in it, an empty "2", and "3", stored. */
-  const storedTree = () => {
-    const doc = textDoc();
-    doc.root.append(...text(doc, "1", "", "3"));
-    doc.root.first!.append(...text(doc, "1.1", "1.2"));
-    doc.forceCommit();
-    return doc.toJSON();
-  };
-
-  test("normalize and change see the loaded nodes when fromJSON commits", () => {
-    const normalized: string[][] = [];
-    const Normalize: Extension = {
-      register: (doc) =>
-        doc.onNormalize(({ diff }) => normalized.push([...diff.inserted])),
-    };
-    const events: ChangeEvent[] = [];
-    const docConfig = listening(
-      { ...config, strictMode: false, extensions: [TextExtension, Normalize] },
-      (event) => events.push(event),
-    );
-    const doc = Doc.fromJSON(withId(docConfig), storedTree());
-    const ids: string[] = [];
-    doc.root.descendants().forEach((node) => ids.push(node.id));
-    // The document's creation, and then the load.
-    expect(normalized).toStrictEqual([[], ids]);
-    expect(events).toHaveLength(1);
-    expect(humanReadableOperations(doc, events[0]!)).toStrictEqual({
-      operations: [
-        "INSERT: undefined --> 1 -  - 3 <-- undefined | PARENT: ROOT",
-        "INSERT: undefined --> 1.1 - 1.2 <-- undefined | PARENT: 1",
-        'UPDATE: {"1":{"value":"1"},"3":{"value":"3"},"1.1":{"value":"1.1"},"1.2":{"value":"1.2"}}',
-      ],
-      inverseOperations: ["DELETE: from 1 to 3"],
-      diff: {
-        deleted: {},
-        inserted: new Set(["1", "1.1", "1.2", "", "3"]),
-        moved: new Set(),
-        updated: new Set(),
-      },
-    });
-  });
-
-  test("its operations build the same document from an empty one", () => {
-    const json = storedTree();
-    const events: ChangeEvent[] = [];
-    Doc.fromJSON(
-      withId(listening(config, (event) => events.push(event))),
-      json,
-    );
-    const replica = new Doc({ ...config, id: ROOT_ID });
-    replica.applyOperations(events[0]!.operations);
-    replica.forceCommit();
-    expect(replica.toJSON()).toStrictEqual(json);
-  });
-
-  test("an edit right after fromJSON is a batch of its own, without the load", () => {
-    const doc = Doc.fromJSON(withId(config), storedTree());
-    const events: ChangeEvent[] = [];
-    doc.onChange((event) => events.push(event));
-    doc.root.append(...text(doc, "4"));
-    doc.forceCommit();
-    expect(
-      events.map((event) => humanReadableOperations(doc, event).operations),
-    ).toStrictEqual([
-      [
-        "INSERT: 3 --> 4 <-- undefined | PARENT: ROOT",
-        'UPDATE: {"4":{"value":"4"}}',
-      ],
-    ]);
-  });
-
-  test("a delete right after fromJSON reaches the other replicas", () => {
-    const json = storedTree();
-    const doc = Doc.fromJSON(withId(config), json);
-    const replica = Doc.fromJSON(withId(config), json);
-    const events: ChangeEvent[] = [];
-    doc.onChange((event) => events.push(event));
-    doc.root.deleteChildren();
-    doc.forceCommit();
-    for (const event of events) replica.applyOperations(event.operations);
-    replica.forceCommit();
-    assertDoc(replica, []);
-  });
-});
-
-describe("the load is recorded only if someone will use it", () => {
-  /** "1" with "1.1" in it, and "2", stored. */
-  const stored = () => {
-    const doc = textDoc();
-    doc.root.append(...text(doc, "1", "2"));
-    doc.root.first!.append(...text(doc, "1.1"));
-    doc.forceCommit();
-    return doc.toJSON();
-  };
-
-  /** `Doc.fromJSON`, counting how many times it records the load. */
-  const load = (docConfig: DocConfig = config) => {
-    const record = vi.spyOn(docConfig.mode["_engine"], "recordLoad");
-    const json = stored();
-    record.mockClear();
-    const doc = Doc.fromJSON(withId(docConfig), json);
-    return { doc, records: () => record.mock.calls.length };
-  };
-
-  /** The inserts of `event`, as lists of values under a parent's value. */
-  const inserts = (doc: Doc, event: ChangeEvent) =>
-    humanReadableOperations(doc, event).operations.filter((op) =>
-      op.startsWith("INSERT"),
-    );
-
-  const loadedInserts = [
-    "INSERT: undefined --> 1 - 2 <-- undefined | PARENT: ROOT",
-    "INSERT: undefined --> 1.1 <-- undefined | PARENT: 1",
-  ];
-
-  test("nobody listening: nothing is recorded", () => {
-    const { doc, records } = load();
-    expect(records()).toBe(0);
-    expect(doc["_operations"]).toStrictEqual([[], new Map()]);
-    expect(doc["_diff"].inserted.size).toBe(0);
-    // Nothing of the load leaks into the next transaction.
-    const events: ChangeEvent[] = [];
-    doc.onChange((event) => events.push(event));
-    doc.root.append(...text(doc, "3"));
-    doc.forceCommit();
-    expect(events.map((event) => inserts(doc, event))).toStrictEqual([
-      ["INSERT: 2 --> 3 <-- undefined | PARENT: ROOT"],
-    ]);
-  });
-
-  test("a normalize callback sees the loaded nodes", () => {
-    const normalized: string[][] = [];
-    const Normalize: Extension = {
-      register: (doc) =>
-        doc.onNormalize(({ diff }) => normalized.push([...diff.inserted])),
-    };
-    const { doc, records } = load({
-      ...config,
-      strictMode: false,
-      extensions: [TextExtension, Normalize],
-    });
-    expect(records()).toBe(1);
-    const ids: string[] = [];
-    doc.root.descendants().forEach((node) => ids.push(node.id));
-    expect(normalized.at(-1)).toStrictEqual(ids);
-  });
-
-  test("a change listener of an extension sees them", () => {
-    const events: ChangeEvent[] = [];
-    const { doc, records } = load(
-      listening(config, (event) => events.push(event)),
-    );
-    expect(records()).toBe(1);
-    expect(events.map((event) => inserts(doc, event))).toStrictEqual([
-      loadedInserts,
-    ]);
-    expect(events[0]!.diff.inserted.size).toBe(3);
-  });
-
-  test("a change listener that reads nothing still records it", () => {
-    const { records } = load(listening(config, () => undefined));
-    expect(records()).toBe(1);
-  });
-
-  test("a change listener added after fromJSON does not see the load", () => {
-    const { doc, records } = load();
-    const events: ChangeEvent[] = [];
-    doc.onChange((event) => events.push(event));
-    doc.forceCommit();
-    expect(records()).toBe(0);
-    expect(events).toHaveLength(0);
-  });
-
-  test("an undo manager alone does not record it: the load skips undo", async () => {
-    const { doc, records } = load({
-      ...config,
-      undoManager: { maxUndoSteps: 10 },
-    });
-    expect(doc["_undoListener"]).toBeDefined();
-    expect(doc["_changeListeners"].size).toBe(0);
-    expect(records()).toBe(0);
-    expect(doc["_unrecordedLoad"]).toBe(false);
-    expect(doc.undoManager.canUndo()).toBe(false);
-    // After the microtask of the load, a change is undoable, and its undo
-    // leaves the load.
-    await Promise.resolve();
-    const loaded = idsOf(doc);
-    doc.root.append(...text(doc, "3"));
-    doc.forceCommit();
-    doc.undoManager.undo();
-    expect(idsOf(doc)).toStrictEqual(loaded);
-    expect(records()).toBe(0);
-  });
-
-  test("reading the load's event does not load the document again", () => {
-    let registers = 0;
-    const Counted: Extension = { register: () => void registers++ };
-    const sizes: number[] = [];
-    const events: ChangeEvent[] = [];
-    const { doc } = load(
-      listening(
-        listening(
-          { ...config, extensions: [TextExtension, Counted] },
-          (event) => sizes.push(event.diff.inserted.size),
-        ),
-        (event) => events.push(event),
-      ),
-    );
-    expect(inserts(doc, events[0]!)).toStrictEqual(loadedInserts);
-    expect(sizes).toStrictEqual([3]);
-    expect(registers).toBe(1);
-  });
-
-  test("an event read after the document changed shows the load as it was", () => {
-    const events: ChangeEvent[] = [];
-    const { doc, records } = load(
-      listening(config, (event) => events.push(event)),
-    );
-    doc.root.append(...text(doc, "3"));
-    doc.forceCommit();
-    expect(records()).toBe(1);
-    expect(events.map((event) => inserts(doc, event))).toStrictEqual([
-      loadedInserts,
-      ["INSERT: 2 --> 3 <-- undefined | PARENT: ROOT"],
-    ]);
-  });
-
-  test("a normalize event read after a later commit shows the load as it was", () => {
-    const events: { diff: Diff }[] = [];
-    const { doc } = load({
-      ...config,
-      strictMode: false,
-      extensions: [
-        TextExtension,
-        { register: (doc) => doc.onNormalize((event) => events.push(event)) },
-      ],
-    });
-    doc.root.append(...text(doc, "3"));
-    doc.forceCommit();
-    // Empty at the document's first commit, then the load, then "3".
-    expect(events.map(({ diff }) => diff.inserted.size)).toStrictEqual([
-      0, 3, 1,
-    ]);
-  });
-
-  test("a stored value equal to the default is not in the recorded patch", () => {
-    const events: ChangeEvent[] = [];
-    const doc = Doc.fromJSON(
-      withId(listening(config, (event) => events.push(event))),
-      packed([
-        "root",
-        {},
-        [["text", "value"]],
-        [0, 0],
-        [2, 0, 0],
-        [1, 1],
-        ["", "x"],
-        [],
-        ["a.0", "a.1"],
-      ]),
-    );
-    expect(humanReadableOperations(doc, events[0]!).operations).toStrictEqual([
-      "INSERT: undefined -->  - x <-- undefined | PARENT: ROOT",
-      'UPDATE: {"x":{"value":"x"}}',
-    ]);
-  });
-
-  test("fromJSON throws the error of a normalize listener that rejects the load", () => {
-    expect(() =>
-      load({
-        ...config,
-        extensions: [
-          ...config.extensions,
-          {
-            register: (doc) =>
-              doc.onNormalize(() => {
-                if (doc.root.first) throw new Error("not valid");
-              }),
-          },
-        ],
-      }),
-    ).toThrowError("not valid");
   });
 });
 
@@ -1572,7 +798,7 @@ describe("state values are frozen in development and tests", () => {
   });
   const anyConfig = {
     type: "root",
-    mode: ordered(),
+    mode: testMode(),
     extensions: [{ nodes: [Any] }],
   };
   const anyDoc = (value: unknown) => {

@@ -6,12 +6,10 @@ import {
   defineNode,
   defineState,
   text,
-  crdt,
-  ordered,
-  type Mode,
 } from "@docukit/docnode";
 import * as Y13 from "yjs";
 import { clientId13, clientId14 } from "./seeded.js";
+import { isCrdt, testMode } from "../../../utils/mode.js";
 
 /**
  * The part of crdt-benchmarks' `AbstractCrdt` that the rows here use. One
@@ -177,10 +175,10 @@ const value = defineState({ fromJSON: (json): unknown => json ?? null });
 const Item = defineNode({ type: "i", state: { v: value } });
 const Root = defineNode({ type: "root", state: { b: value, t: text() } });
 const ROOT_ID = "01kc52hq510g6y44jhq0wqrjb3";
-const config = (mode: () => Mode) => ({
+const config = () => ({
   type: "root",
   id: ROOT_ID,
-  mode: mode(),
+  mode: testMode(),
   extensions: [{ nodes: [Root, Item] }],
 });
 
@@ -273,8 +271,8 @@ function save(doc: Doc, saved: WeakMap<Uint8Array, JsonDoc>) {
   return bytes;
 }
 
-/** A new factory for each row, so each row gets its own server. */
-export function docNode(): CrdtFactory {
+/** DocNode with `ordered()`: a server orders the updates. */
+function docNodeOrdered(): CrdtFactory {
   const log: Update[] = [];
   const updates = new WeakMap<Uint8Array, Update>();
   const storedDocs = new WeakMap<Uint8Array, JsonDoc>();
@@ -287,8 +285,8 @@ export function docNode(): CrdtFactory {
     const load = (json: JsonDoc | undefined) => {
       const doc =
         json === undefined
-          ? new Doc(config(ordered))
-          : Doc.fromJSON(config(ordered), structuredClone(json));
+          ? new Doc(config())
+          : Doc.fromJSON(config(), structuredClone(json));
       doc.forceCommit();
       return doc;
     };
@@ -356,9 +354,9 @@ export function docNode(): CrdtFactory {
 /**
  * DocNode with `crdt()`: no server orders the updates. A replica applies each
  * update of another one as it arrives, as a CRDT does. Updates and stored
- * documents are their JSON as bytes, as in `docNode`.
+ * documents are their JSON as bytes, as in `docNodeOrdered`.
  */
-export function docNodeCrdt(): CrdtFactory {
+function docNodeCrdt(): CrdtFactory {
   const updates = new WeakMap<
     Uint8Array,
     { author: object; operations: Operations }
@@ -372,8 +370,8 @@ export function docNodeCrdt(): CrdtFactory {
     const author = {};
     const doc =
       stored === undefined
-        ? new Doc(config(crdt))
-        : Doc.fromJSON(config(crdt), structuredClone(stored));
+        ? new Doc(config())
+        : Doc.fromJSON(config(), structuredClone(stored));
     doc.forceCommit();
     let applying = false;
     doc.onChange(({ operations }) => {
@@ -412,3 +410,9 @@ export function docNodeCrdt(): CrdtFactory {
     },
   };
 }
+
+/**
+ * DocNode in the mode of this run. A new factory for each row, so each row
+ * gets its own server.
+ */
+export const docNode = () => (isCrdt() ? docNodeCrdt() : docNodeOrdered());

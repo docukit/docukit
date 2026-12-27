@@ -8,7 +8,6 @@ import {
   type DeepImmutable,
   type StateDefinition,
   type NodeDefinition,
-  ordered,
 } from "@docukit/docnode";
 import {
   Text,
@@ -20,17 +19,18 @@ import {
   assertError,
   TestExtension,
   updateAndListen,
-  humanReadableOperations,
+  expectChange,
   assertDoc,
   text,
   getPrevError,
 } from "../utils.js";
+import { testMode } from "../../utils/mode.js";
 
 describe("state", () => {
   test("state of DocNode<NodeDefinition> should have the correct type", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node = doc.createNode(Text);
@@ -46,7 +46,7 @@ describe("state", () => {
   test("state should have the correct type", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node = doc.createNode(Text);
@@ -62,7 +62,7 @@ describe("state", () => {
   test("get and set state", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node = doc.createNode(Text);
@@ -75,7 +75,7 @@ describe("state", () => {
   test("state methods can be called on their own", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -102,7 +102,7 @@ describe("state", () => {
     });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [MyNode] }],
     });
     checkUndoManager(1, doc, () => {
@@ -117,7 +117,7 @@ describe("state", () => {
         {
           id: doc.root.id,
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [{ nodes: [MyNode] }],
         },
         json,
@@ -133,7 +133,7 @@ describe("state", () => {
         {
           id: doc.root.id,
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [{ nodes: [MyNode] }],
         },
         json2,
@@ -149,7 +149,7 @@ describe("getState", () => {
   test("recently created, not attached yet", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [TestNode] }],
     });
     const x1 = doc.createNode(TestNode);
@@ -161,7 +161,7 @@ describe("getState", () => {
   test("after setState", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [TestNode] }],
     });
     const x1 = doc.createNode(TestNode);
@@ -174,7 +174,7 @@ describe("getState", () => {
   test("in normalize and change events", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [
         { nodes: [TestNode] },
         {
@@ -221,7 +221,7 @@ describe("getState", () => {
   test("getState returns deep immutable", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [TestNode] }],
     });
     const x1 = doc.createNode(TestNode);
@@ -239,7 +239,7 @@ describe("getState", () => {
     const Root2 = defineNode({ type: "root", state: { string: string("") } });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Text, Root2] }],
     });
     checkUndoManager(1, doc, () => {
@@ -267,7 +267,7 @@ describe("getState", () => {
   test("getState", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [TestNode] }],
     });
     const nodeX = doc.createNode(TestNode);
@@ -298,7 +298,7 @@ describe("getPrev", () => {
   test("get prev big/mixed test", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [TestNode] }],
     });
     checkUndoManager(3, doc, () => {
@@ -363,7 +363,7 @@ describe("getPrev", () => {
   test("getPrev in idle", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Text] }],
     });
     checkUndoManager(0, doc, () => {
@@ -375,7 +375,7 @@ describe("getPrev", () => {
   test("getPrev in change and normalize", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [
         {
           nodes: [Text],
@@ -419,7 +419,7 @@ describe("getPrev", () => {
   test("unatached node, not yet inserted", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Text] }],
     });
     checkUndoManager(0, doc, () => {
@@ -432,7 +432,7 @@ describe("getPrev", () => {
   test("unatached node, deleted", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Text] }],
     });
     checkUndoManager(2, doc, () => {
@@ -448,7 +448,7 @@ describe("getPrev", () => {
   test("inserted in same transaction", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Text] }],
     });
     checkUndoManager(1, doc, () => {
@@ -461,7 +461,7 @@ describe("getPrev", () => {
   test("already inserted, not updated", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Text] }],
     });
     checkUndoManager(1, doc, () => {
@@ -475,7 +475,7 @@ describe("getPrev", () => {
   test("already inserted, updated", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Text] }],
     });
     checkUndoManager(2, doc, () => {
@@ -491,7 +491,7 @@ describe("getPrev", () => {
 test("setState should update patchState only if the node is inserted", () => {
   const doc = new Doc({
     type: "root",
-    mode: ordered(),
+    mode: testMode(),
     extensions: [TextExtension],
   });
   const node = doc.createNode(Text);
@@ -512,7 +512,7 @@ test("setState should update patchState only if the node is inserted", () => {
         );
       },
       (changeEvent) => {
-        expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+        expectChange(doc, changeEvent, {
           operations: [
             "INSERT: undefined --> 1 <-- undefined | PARENT: ROOT",
             'UPDATE: {"1":{"value":"1"}}',
@@ -538,7 +538,7 @@ test("setState should update patchState only if the node is inserted", () => {
         );
       },
       (changeEvent) => {
-        expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+        expectChange(doc, changeEvent, {
           operations: ['UPDATE: {"2":{"value":"2"}}'],
           inverseOperations: ['UPDATE: {"2":{"value":"1"}}'],
           diff: {
@@ -557,7 +557,7 @@ describe("setState", () => {
   test("types error for invalid keys or values, runtime error for invalid keys", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -579,7 +579,7 @@ describe("setState", () => {
   test("DocNode without NodeDefinition should not accept unknown keys", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TestExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -597,7 +597,7 @@ describe("setState", () => {
   test("setting state from default value should set default value in inverse operations", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -609,7 +609,7 @@ describe("setState", () => {
           node.state.value.set("newValue");
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             operations: ['UPDATE: {"newValue":{"value":"newValue"}}'],
             inverseOperations: ['UPDATE: {"newValue":{"value":""}}'],
             diff: {
@@ -636,7 +636,7 @@ describe("setState", () => {
     });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [MyNode] }],
     });
     checkUndoManager(2, doc, () => {
@@ -648,7 +648,7 @@ describe("setState", () => {
           node.state.value.set(20n);
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             operations: ['UPDATE: {"20":{"value":"20"}}'],
             inverseOperations: ['UPDATE: {"20":{"value":"10"}}'],
             diff: {
@@ -696,7 +696,7 @@ describe("setState", () => {
 
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [MyNode, MyNode2] }],
     });
     checkUndoManager(1, doc, () => {
@@ -715,7 +715,7 @@ describe("setState", () => {
         {
           id: doc.root.id,
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [{ nodes: [MyNode, MyNode2] }],
         },
         json,
@@ -729,7 +729,7 @@ describe("setState", () => {
   test("setting state to default value", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     let node: DocNode<typeof Text>;
@@ -760,7 +760,7 @@ describe("setState", () => {
   test("updater function", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node = doc.createNode(Text);
@@ -794,7 +794,7 @@ describe("setState", () => {
     });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Text2] }],
     });
     checkUndoManager(3, doc, () => {
@@ -813,7 +813,7 @@ describe("setState", () => {
   test("setting state to prev value should be a no-op", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -834,7 +834,7 @@ describe("setState", () => {
   test("setting state to prev value in real transaction shouldn't include statePatch", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [TestNode] }],
     });
     checkUndoManager(2, doc, () => {
@@ -850,7 +850,7 @@ describe("setState", () => {
           node.state.boolean.set(false);
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             diff: {
               deleted: {},
               inserted: new Set(),
@@ -908,7 +908,7 @@ describe("custom methods", () => {
 
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [CounterNode] }],
     });
     const node = doc.createNode(CounterNode);
@@ -928,7 +928,7 @@ describe("custom methods", () => {
   test("counter - runtime", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [CounterNode] }],
     });
     checkUndoManager(1, doc, () => {

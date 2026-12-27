@@ -32,10 +32,7 @@ import { checkUndoManager, listening, reloaded } from "../../utils.js";
 
 describe("crdt(), an undo", () => {
   test("of a delete of a node that another joined a paragraph into, and of letters moved out of it", () => {
-    const { replica, edit } = orderedServer(
-      paragraphsOf("abcdef", "bcdef"),
-      true,
-    );
+    const { replica, edit } = orderedServer(paragraphsOf("abcdef", "bcdef"));
     const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
     const [a, b] = [replica(), replica({ undoManager })];
     const byA = edit(a, (doc) => {
@@ -55,20 +52,16 @@ describe("crdt(), an undo", () => {
   });
 
   test("of a join and a move back of a letter, after the node it went back to is deleted", () => {
-    const texts = oneEdits(
-      paragraphsOf("ef", "k"),
-      (doc) => {
-        const [from, to] = bodiesOf(doc);
-        from!.moveTo(0, 2, to!, 1);
-        to!.moveTo(1, 1, from!, 0);
-        doc.forceCommit();
-        paragraphs(doc)[0]!.delete();
-        doc.forceCommit();
-        doc.undoManager.undo();
-        doc.undoManager.undo();
-      },
-      true,
-    );
+    const texts = oneEdits(paragraphsOf("ef", "k"), (doc) => {
+      const [from, to] = bodiesOf(doc);
+      from!.moveTo(0, 2, to!, 1);
+      to!.moveTo(1, 1, from!, 0);
+      doc.forceCommit();
+      paragraphs(doc)[0]!.delete();
+      doc.forceCommit();
+      doc.undoManager.undo();
+      doc.undoManager.undo();
+    });
     expect(texts).toStrictEqual([
       ["ef", "k"],
       ["ef", "k"],
@@ -79,7 +72,7 @@ describe("crdt(), an undo", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc, "a");
       paragraph(doc, "b");
-    }, true);
+    });
     const author = replica({
       undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
     });
@@ -102,7 +95,7 @@ describe("crdt(), an undo", () => {
       const box = doc.createNode(Box);
       doc.root.append(box);
       box.append(doc.createNode(Paragraph));
-    }, true);
+    });
     const author = replica({
       undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
     });
@@ -125,7 +118,7 @@ describe("crdt(), an undo", () => {
       doc.root.append(box);
       paragraph(doc, "a").move(box, "append");
       paragraph(doc, "b").move(box, "append");
-    }, true);
+    });
     const author = replica({
       undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
     });
@@ -151,7 +144,7 @@ describe("crdt(), an undo", () => {
       doc.root.append(box);
       paragraph(doc, "p").move(box, "append");
       paragraph(doc, "q").move(box, "append");
-    }, true);
+    });
     const author = replica({
       undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
     });
@@ -172,7 +165,7 @@ describe("crdt(), an undo", () => {
   });
 
   test("and a redo of letters moved out of the text of the root", () => {
-    const doc = rootTextDoc(true);
+    const doc = rootTextDoc();
     const root = doc.root;
     if (!root.is(RootWithText)) throw new Error("The root has no text");
     root.state.title.insert(0, "abc");
@@ -283,10 +276,7 @@ describe("crdt(), the history of the undo", () => {
 
 describe("crdt(), undo with a push handler that throws", () => {
   test("has nothing to redo, and no more steps than it can have", () => {
-    const doc = textDoc(
-      { undoManager: { maxUndoSteps: 1, mergeInterval: 0 } },
-      true,
-    );
+    const doc = textDoc({ undoManager: { maxUndoSteps: 1, mergeInterval: 0 } });
     const { body } = paragraph(doc).state;
     doc.forceCommit();
     body.set("A");
@@ -328,7 +318,7 @@ describe("crdt(), inverse operations", () => {
     paragraph(doc, "ab");
     doc.forceCommit();
     const inverses: Operations[] = [];
-    const own = { ...config, mode: crdt(), id: doc.root.id };
+    const own = { ...config, id: doc.root.id };
     Doc.fromJSON(
       listening(own, (event) => inverses.push(event.inverseOperations)),
       doc.toJSON(),

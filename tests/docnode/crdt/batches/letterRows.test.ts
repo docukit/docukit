@@ -44,7 +44,7 @@ describe("rows of letters of crdt()", () => {
     ],
   ])("new ones %s", (_, edits, expected) => {
     const setup = (doc: Doc) => paragraph(doc, "abcd");
-    const { server, replica, edit } = orderedServer(setup, true);
+    const { server, replica, edit } = orderedServer(setup);
     const [doc, other] = [replica(), replica()];
     const batches = edits.flatMap((write) =>
       edit(doc, (doc) => write(first(doc).state.body)),
@@ -61,7 +61,7 @@ describe("rows of letters of crdt()", () => {
 });
 
 test("a crdt() edit that only inserts letters has no turn", () => {
-  const { replica } = orderedServer((doc) => paragraph(doc, "ab"), true);
+  const { replica } = orderedServer((doc) => paragraph(doc, "ab"));
   const doc = replica();
   const node = first(doc).id;
   const next = batch("q.3:9", `@${node},body|x`);

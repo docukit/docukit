@@ -1,15 +1,11 @@
-import {
-  Doc,
-  type DocConfig,
-  type Operations,
-  ordered,
-} from "@docukit/docnode";
+import { Doc, type DocConfig, type Operations } from "@docukit/docnode";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { Text, TextExtension, nextNodeId } from "../utils.js";
+import { customIds, only, testMode } from "../../utils/mode.js";
 
 const ROOT_ID = "01kc52hq510g6y44jhq0wqrjb3";
-const config = { type: "root", mode: ordered(), extensions: [TextExtension] };
+const config = { type: "root", mode: testMode(), extensions: [TextExtension] };
 
 /**
  * Documents loaded while the random source is frozen: every one gets the
@@ -89,40 +85,45 @@ const values = (doc: Doc) => {
 };
 
 describe("two replicas with the same session", () => {
-  test("nodes: the one that receives an id it did not make yet takes a new session, and in server order both converge", () => {
-    const base = new Doc({ ...config, id: ROOT_ID });
-    base.forceCommit();
-    const json = base.toJSON();
-    const [a, b] = sameSession(() => [
-      replica(Doc.fromJSON({ ...config, id: ROOT_ID }, json)),
-      replica(Doc.fromJSON({ ...config, id: ROOT_ID }, json)),
-    ]);
-    const session = sameSession(() =>
-      nextSession(Doc.fromJSON({ ...config, id: ROOT_ID }, json)),
-    );
-    a.write("from a");
-    b.write("from b", "b again");
-    serverOrder(a, b);
-    // a received `session.1`, which it never made: it took a new session.
-    expect(nextSession(a.doc)).not.toBe(session);
-    expect(nextSession(b.doc)).toBe(session);
-    // What collided: `session.0` keeps the place a gave it and the state b
-    // wrote last. a's value is lost, as Yjs loses the first edit that collided.
-    expect(values(a.doc)).toStrictEqual(["from b", "b again"]);
-    expect(values(b.doc)).toStrictEqual(values(a.doc));
-    // What both write next no longer collides.
-    a.write("a later");
-    b.write("b later");
-    serverOrder(a, b);
-    expect(values(a.doc)).toStrictEqual([
-      "from b",
-      "b again",
-      // b appended after the last node it saw.
-      "b later",
-      "a later",
-    ]);
-    expect(b.doc.toJSON()).toStrictEqual(a.doc.toJSON());
-  });
+  test.runIf(
+    only("ordered", "crdt() has no server order: its changes are not redone"),
+  )(
+    "nodes: the one that receives an id it did not make yet takes a new session, and in server order both converge",
+    () => {
+      const base = new Doc({ ...config, id: ROOT_ID });
+      base.forceCommit();
+      const json = base.toJSON();
+      const [a, b] = sameSession(() => [
+        replica(Doc.fromJSON({ ...config, id: ROOT_ID }, json)),
+        replica(Doc.fromJSON({ ...config, id: ROOT_ID }, json)),
+      ]);
+      const session = sameSession(() =>
+        nextSession(Doc.fromJSON({ ...config, id: ROOT_ID }, json)),
+      );
+      a.write("from a");
+      b.write("from b", "b again");
+      serverOrder(a, b);
+      // a received `session.1`, which it never made: it took a new session.
+      expect(nextSession(a.doc)).not.toBe(session);
+      expect(nextSession(b.doc)).toBe(session);
+      // What collided: `session.0` keeps the place a gave it and the state b
+      // wrote last. a's value is lost, as Yjs loses the first edit that collided.
+      expect(values(a.doc)).toStrictEqual(["from b", "b again"]);
+      expect(values(b.doc)).toStrictEqual(values(a.doc));
+      // What both write next no longer collides.
+      a.write("a later");
+      b.write("b later");
+      serverOrder(a, b);
+      expect(values(a.doc)).toStrictEqual([
+        "from b",
+        "b again",
+        // b appended after the last node it saw.
+        "b later",
+        "a later",
+      ]);
+      expect(b.doc.toJSON()).toStrictEqual(a.doc.toJSON());
+    },
+  );
 
   test("one that loads nodes of its session takes a new one", () => {
     const [writer, loaded] = sameSession(() => {
@@ -146,26 +147,29 @@ describe("two replicas with the same session", () => {
     expect(writer.doc.toJSON()).toStrictEqual(loaded.doc.toJSON());
   });
 
-  test("with its own id generator, a document keeps its session: it has no other to take", () => {
-    const sameIds = (): DocConfig => {
-      let clock = 0;
-      return {
-        ...config,
-        nodeIdGenerator: {
-          generate: () => `same.${clock++}`,
-          validate: () => true,
-          allNodes: true,
-        },
+  test.runIf(customIds)(
+    "with its own id generator, a document keeps its session: it has no other to take",
+    () => {
+      const sameIds = (): DocConfig => {
+        let clock = 0;
+        return {
+          ...config,
+          nodeIdGenerator: {
+            generate: () => `same.${clock++}`,
+            validate: () => true,
+            allNodes: true,
+          },
+        };
       };
-    };
-    const base = new Doc({ ...sameIds(), id: ROOT_ID });
-    base.forceCommit();
-    const json = base.toJSON();
-    const a = replica(Doc.fromJSON({ ...sameIds(), id: ROOT_ID }, json));
-    const b = replica(Doc.fromJSON({ ...sameIds(), id: ROOT_ID }, json));
-    a.write("from a");
-    b.write("from b", "b again");
-    for (const { operations } of b.sent) a.apply(operations);
-    expect(nextSession(a.doc)).toBe("same");
-  });
+      const base = new Doc({ ...sameIds(), id: ROOT_ID });
+      base.forceCommit();
+      const json = base.toJSON();
+      const a = replica(Doc.fromJSON({ ...sameIds(), id: ROOT_ID }, json));
+      const b = replica(Doc.fromJSON({ ...sameIds(), id: ROOT_ID }, json));
+      a.write("from a");
+      b.write("from b", "b again");
+      for (const { operations } of b.sent) a.apply(operations);
+      expect(nextSession(a.doc)).toBe("same");
+    },
+  );
 });

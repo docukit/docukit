@@ -1,4 +1,4 @@
-import { crdt, Doc } from "@docukit/docnode";
+import { Doc } from "@docukit/docnode";
 import { describe, expect, test, vi } from "vitest";
 import {
   config,
@@ -9,8 +9,8 @@ import {
   paragraph,
   textDoc,
   texts,
-  withSession,
 } from "../../text/utils.js";
+import { withSession } from "../../../utils/session.js";
 
 describe("crdt(), ids of the session of the replica, which it did not make", () => {
   const sessionOf = (doc: Doc) => paragraph(doc).id.split(".")[0];
@@ -20,9 +20,8 @@ describe("crdt(), ids of the session of the replica, which it did not make", () 
    * the second applies what the first sends, and takes a new session.
    */
   function twins(edit: (doc: Doc) => void) {
-    const { server, edit: editOf } = orderedServer(
-      (doc) => paragraph(doc, "abc"),
-      true,
+    const { server, edit: editOf } = orderedServer((doc) =>
+      paragraph(doc, "abc"),
     );
     const now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
     // Not the session of `server`, which is of zeros: a load avoids that one.
@@ -34,7 +33,7 @@ describe("crdt(), ids of the session of the replica, which it did not make", () 
       });
     const replica = () => {
       const doc = Doc.fromJSON(
-        { ...config, mode: crdt(), id: server.root.id },
+        { ...config, id: server.root.id },
         server.toJSON(),
       );
       doc.forceCommit();
@@ -64,8 +63,8 @@ describe("crdt(), ids of the session of the replica, which it did not make", () 
     ["in what another one loads, takes a new one", 1, false],
     ["that it made, in what another one loads, keeps it", 2, true],
   ])("%s", (_, session, isKept) => {
-    const a = withSession(1, () => textDoc({}, true));
-    const b = withSession(session, () => textDoc({ id: a.root.id }, true));
+    const a = withSession(1, () => textDoc());
+    const b = withSession(session, () => textDoc({ id: a.root.id }));
     const own = sessionOf(a);
     a.forceCommit();
     if (isKept) exchange([b, loading(a).sent]);

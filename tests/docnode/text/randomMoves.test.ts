@@ -1,4 +1,4 @@
-import { Doc, type DocConfig, type DocNode, crdt } from "@docukit/docnode";
+import { Doc, type DocConfig, type DocNode } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { seedCount, seedTimeout } from "../../utils/seeds.js";
 import { Box, Pair, Paragraph, config, textDoc } from "./utils.js";
@@ -93,17 +93,15 @@ function change(doc: Doc, random: Random) {
 }
 
 /**
- * An author with undo, and a replica that applies each of its batches: in
- * `ordered()`, or in `crdt()` (`isCrdt`).
+ * An author with undo, and a replica that applies each of its batches.
  */
-function authorAndReplica(random: Random, isCrdt: boolean) {
-  const start = textDoc({}, isCrdt);
+function authorAndReplica(random: Random) {
+  const start = textDoc();
   plant(start, random);
   start.forceCommit();
   const load = (options?: Partial<DocConfig>) => {
-    const own = { ...config, ...options, id: start.root.id };
     const doc = Doc.fromJSON(
-      isCrdt ? { ...own, mode: crdt() } : own,
+      { ...config, ...options, id: start.root.id },
       start.toJSON(),
     );
     doc.forceCommit();
@@ -124,9 +122,9 @@ function authorAndReplica(random: Random, isCrdt: boolean) {
  * Six steps of random moves and changes, then every undo gives the first
  * texts and every redo the last ones, with the replica equal all along.
  */
-function undoAndRedo(seed: number, isCrdt: boolean, isExported = false) {
+function undoAndRedo(seed: number, isExported = false) {
   const random = randomOf(seed);
-  const { author, expectEqual } = authorAndReplica(random, isCrdt);
+  const { author, expectEqual } = authorAndReplica(random);
   const values = () => textsOf(author).map((text) => text.get());
   const states = [values()];
   for (let step = 0; step < 6; step++) {
@@ -165,57 +163,52 @@ const SEEDS = Array.from(
 describe.each([
   ["in ordered()", false],
   ["in crdt()", true],
-])(
-  "random moves of letters, %s",
-  { timeout: seedTimeout(2000) },
-  (_, isCrdt) => {
-    test.each(SEEDS)(
-      "an author and a replica end equal, with undo and redo (from seed %i)",
-      (from) => {
-        for (let seed = from; seed < from + PER_GROUP; seed++) {
-          const random = randomOf(seed);
-          const { author, expectEqual } = authorAndReplica(random, isCrdt);
-          for (let step = 0; step < 12; step++) {
-            const kind = random(6);
-            if (kind === 0) author.undoManager.undo();
-            else if (kind === 1) author.undoManager.redo();
-            else
-              for (let i = random(3); i >= 0; i--)
-                if (random(4) === 0) change(author, random);
-                else move(author, random);
-            author.forceCommit();
-            expectEqual();
-          }
+])("random moves of letters, %s", { timeout: seedTimeout(2000) }, (_) => {
+  test.each(SEEDS)(
+    "an author and a replica end equal, with undo and redo (from seed %i)",
+    (from) => {
+      for (let seed = from; seed < from + PER_GROUP; seed++) {
+        const random = randomOf(seed);
+        const { author, expectEqual } = authorAndReplica(random);
+        for (let step = 0; step < 12; step++) {
+          const kind = random(6);
+          if (kind === 0) author.undoManager.undo();
+          else if (kind === 1) author.undoManager.redo();
+          else
+            for (let i = random(3); i >= 0; i--)
+              if (random(4) === 0) change(author, random);
+              else move(author, random);
+          author.forceCommit();
+          expectEqual();
         }
-      },
-    );
+      }
+    },
+  );
 
-    test.each(SEEDS)(
-      "an undo of them gives the first texts (from seed %i)",
-      (from) => {
-        for (let seed = from; seed < from + PER_GROUP; seed++)
-          undoAndRedo(seed, isCrdt);
-      },
-    );
+  test.each(SEEDS)(
+    "an undo of them gives the first texts (from seed %i)",
+    (from) => {
+      for (let seed = from; seed < from + PER_GROUP; seed++) undoAndRedo(seed);
+    },
+  );
 
-    // A redo moves letters into their node, which came back (its insert was
-    // undone): they keep their place among the letters that came with it.
-    test("a redo of a move into a node that came back (seed 16870)", () => {
-      undoAndRedo(16870, isCrdt);
-    });
+  // A redo moves letters into their node, which came back (its insert was
+  // undone): they keep their place among the letters that came with it.
+  test("a redo of a move into a node that came back (seed 16870)", () => {
+    undoAndRedo(16870);
+  });
 
-    // A redo moves letters into a node that came back two redos before:
-    // the move keeps its place among the letters typed with it, which come
-    // back with their own ids.
-    test("a redo of a move into a node back for longer (seed 2905)", () => {
-      undoAndRedo(2905, isCrdt);
-    });
+  // A redo moves letters into a node that came back two redos before:
+  // the move keeps its place among the letters typed with it, which come
+  // back with their own ids.
+  test("a redo of a move into a node back for longer (seed 2905)", () => {
+    undoAndRedo(2905);
+  });
 
-    // Its undo has a move whose letters all moved again since: only what
-    // `keepMove` keeps is left of it.
-    test("an undo of a move with nothing left to move (seed 20970)", () => {
-      undoAndRedo(20970, isCrdt);
-      undoAndRedo(20970, isCrdt, true);
-    });
-  },
-);
+  // Its undo has a move whose letters all moved again since: only what
+  // `keepMove` keeps is left of it.
+  test("an undo of a move with nothing left to move (seed 20970)", () => {
+    undoAndRedo(20970);
+    undoAndRedo(20970, true);
+  });
+});

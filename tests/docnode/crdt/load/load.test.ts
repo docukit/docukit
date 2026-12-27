@@ -41,7 +41,7 @@ describe("crdt(), a load", () => {
   test("of a node in one that was put after it", () => {
     const { replica } = orderedServer((doc) => {
       for (let i = 0; i < 4; i++) doc.root.append(doc.createNode(Box));
-    }, true);
+    });
     const doc = replica();
     const [box, p, , r] = nodesOf(doc).map((node) => node.id);
     // The three after the first one go in it, and then "p", with the one after
@@ -54,16 +54,16 @@ describe("crdt(), a load", () => {
       ],
     ]);
     expect(treeOf(doc)).toStrictEqual([[[[], []]]]);
-    const empty = textDoc({ id: doc.root.id }, true);
+    const empty = textDoc({ id: doc.root.id });
     exchange([empty, loading(doc).sent]);
     expect(empty.toJSON()).toStrictEqual(doc.toJSON());
   });
 
   test("an edit right after it is newer than what it loaded", () => {
-    const { replica, edit } = orderedServer(titled, true);
+    const { replica, edit } = orderedServer(titled);
     const a = replica();
     const sent: Operations[] = [];
-    const listen = listening({ ...config, mode: crdt() }, ({ operations }) =>
+    const listen = listening({ ...config }, ({ operations }) =>
       sent.push(operations),
     );
     const b = Doc.fromJSON({ ...listen, id: a.root.id }, a.toJSON());
@@ -78,7 +78,7 @@ describe("crdt(), a load", () => {
   });
 
   test("what normalize changes in it is newer than what it loaded", () => {
-    const { replica } = orderedServer(titled, true);
+    const { replica } = orderedServer(titled);
     const a = replica();
     const sent: Operations[] = [];
     const fixed = normalizing((doc) => {
@@ -86,7 +86,7 @@ describe("crdt(), a load", () => {
       if (node?.is(Paragraph) && node.state.title.get() === "orig")
         node.state.title.set("fixed");
     });
-    const listen = listening({ ...config, mode: crdt(), ...fixed }, (event) =>
+    const listen = listening({ ...config, ...fixed }, (event) =>
       sent.push(event.operations),
     );
     const b = Doc.fromJSON({ ...listen, id: a.root.id }, a.toJSON());
@@ -107,7 +107,7 @@ describe("crdt(), a load", () => {
   });
 
   test("what normalize changes in it is newer than the stamps of its links", () => {
-    const a = textDoc({}, true);
+    const a = textDoc();
     const node = paragraph(a);
     a.forceCommit();
     for (const title of ["one", "two", "three", "four"]) {
@@ -120,7 +120,7 @@ describe("crdt(), a load", () => {
       if (node?.is(Paragraph) && node.state.title.get() === "four")
         node.state.title.set("fixed");
     });
-    const listen = listening({ ...config, mode: crdt(), ...fixed }, (event) =>
+    const listen = listening({ ...config, ...fixed }, (event) =>
       sent.push(event.operations),
     );
     const b = Doc.fromJSON({ ...listen, id: a.root.id }, a.toJSON());
@@ -130,7 +130,7 @@ describe("crdt(), a load", () => {
   });
 
   test("with an edit of normalize does not set again what it loaded", () => {
-    const { replica, edit } = orderedServer(titled, true);
+    const { replica, edit } = orderedServer(titled);
     const a = replica();
     const stale = a.toJSON();
     const renamed = edit(a, (doc) => first(doc).state.title.set("new"));
@@ -141,7 +141,7 @@ describe("crdt(), a load", () => {
         node.state.bold.set(true);
     });
     const sent: Operations[] = [];
-    const listen = listening({ ...config, mode: crdt(), ...bold }, (event) =>
+    const listen = listening({ ...config, ...bold }, (event) =>
       sent.push(event.operations),
     );
     const b = Doc.fromJSON({ ...listen, id: a.root.id }, stale);
@@ -154,7 +154,7 @@ describe("crdt(), a load", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc, "keep").state.title.set("keep");
       paragraph(doc, "drop").state.title.set("drop");
-    }, true);
+    });
     const a = replica();
     const stale = a.toJSON();
     const renamed = edit(a, (doc) => first(doc).state.title.set("new"));
@@ -164,7 +164,7 @@ describe("crdt(), a load", () => {
         node.delete();
     });
     const sent: Operations[] = [];
-    const listen = listening({ ...config, mode: crdt(), ...dropped }, (event) =>
+    const listen = listening({ ...config, ...dropped }, (event) =>
       sent.push(event.operations),
     );
     const b = Doc.fromJSON({ ...listen, id: a.root.id }, stale);
@@ -182,7 +182,7 @@ describe("crdt(), a load", () => {
     const loadOf = () => {
       const sent: Operations[] = [];
       const send = ({ operations }: ChangeEvent) => sent.push(operations);
-      const doc = new Doc({ ...config, mode: crdt(), undoManager });
+      const doc = new Doc({ ...config, undoManager });
       doc.onChange(send);
       const { body, title } = paragraph(doc, "abcd").state;
       const steps = [
@@ -198,7 +198,7 @@ describe("crdt(), a load", () => {
         step();
         doc.forceCommit();
       }
-      const own = { ...config, mode: crdt(), id: doc.root.id };
+      const own = { ...config, id: doc.root.id };
       const second = reloaded(doc);
       sent.push(...batchesOf(second, () => typeAtEnd(second, "x")));
       const byLoad: Operations[] = [];
@@ -358,7 +358,7 @@ describe("crdt(), a load", () => {
         withRootText,
       ],
     ])("has all of it, with %s", (_, edit, options) => {
-      const doc = textDoc(withRootText, true);
+      const doc = textDoc(withRootText);
       const made = batchesOf(doc, () => paragraph(doc, "a"));
       edit(doc);
       doc.forceCommit();
@@ -395,7 +395,7 @@ describe("crdt(), a load", () => {
       const doc = crdtDoc();
       const [made] = batchesOf(doc, () => paragraph(doc, "B"));
       const typed = batchesOf(doc, () => typeAtEnd(doc, "!"));
-      const other = textDoc({ id: doc.root.id }, true);
+      const other = textDoc({ id: doc.root.id });
       paragraph(other, "A");
       exchange([other, typed]);
       return { made: made!, ...loading(other) };
@@ -423,8 +423,8 @@ describe("crdt(), a load", () => {
         // A clock that is newer than the next one of who gets only the first.
         const [old] = ["1", "2", "3"].flatMap((title) => titled(doc, title));
         const [last] = titled(reloaded(doc), "4");
-        const other = textDoc({ id: doc.root.id }, true);
-        const sender = textDoc({ id: doc.root.id }, true);
+        const other = textDoc({ id: doc.root.id });
+        const sender = textDoc({ id: doc.root.id });
         exchange([sender, [made!]]);
         exchange([other, [last!]]);
         const jsons: JsonDoc[] = [];
@@ -443,7 +443,7 @@ describe("crdt(), a load", () => {
     test("with a waiting edit that fails, has all but that one", () => {
       const doc = crdtDoc();
       const made = batchesOf(doc, () => paragraph(doc, "B"));
-      const other = textDoc({ id: doc.root.id }, true);
+      const other = textDoc({ id: doc.root.id });
       paragraph(other, "A");
       const node = doc.root.first!.id;
       exchange([other, [["zz.9,", `${node}|x`]]]);
@@ -511,7 +511,7 @@ describe("crdt(), a load", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc, "a");
       paragraph(doc, "b");
-    }, true);
+    });
     const a = replica(options);
     let b = replica(options);
     for (let i = 0; i < 3; i++) b = reloadedWith(b, options);

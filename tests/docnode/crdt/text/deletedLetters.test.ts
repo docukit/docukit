@@ -25,7 +25,6 @@ describe("crdt(), deleted letters", () => {
         (doc) => paragraph(doc, "abc"),
         (body) => body.delete(1, 2),
         (body) => body.insert(2, "X"),
-        true,
       ),
     ).toStrictEqual([["aX"], ["aX"], ["aX"]]);
     // At the end of the text.
@@ -34,7 +33,6 @@ describe("crdt(), deleted letters", () => {
         (doc) => paragraph(doc, "abc"),
         (body) => body.delete(2, 1),
         (body) => body.insert(3, "X"),
-        true,
       ),
     ).toStrictEqual([["abX"], ["abX"], ["abX"]]);
   });
@@ -48,7 +46,7 @@ describe("crdt(), deleted letters", () => {
     };
     const typeX = (_: unknown, doc: Doc) =>
       paragraphs(doc)[1]!.state.body.insert(0, "X");
-    expect(concurrent(ab_cd, joinAndDelete, typeX, true)).toStrictEqual([
+    expect(concurrent(ab_cd, joinAndDelete, typeX)).toStrictEqual([
       ["abXd"],
       ["abXd"],
       ["abXd"],
@@ -56,7 +54,7 @@ describe("crdt(), deleted letters", () => {
   });
 
   test("a letter deleted and typed again where it was is no change", () => {
-    const doc = textDoc({}, true);
+    const doc = textDoc();
     const { body } = paragraph(doc, "abcd").state;
     doc.forceCommit();
     body.delete(1, 1);
@@ -65,7 +63,7 @@ describe("crdt(), deleted letters", () => {
   });
 
   test("a delete over letters deleted before in the transaction is one change", () => {
-    const { doc, body } = docWithParagraph(0, true);
+    const { doc, body } = docWithParagraph(0);
     body.insert(0, "abcd");
     doc.forceCommit();
     body.delete(1, 1);
@@ -74,7 +72,7 @@ describe("crdt(), deleted letters", () => {
   });
 
   test("letters right after a delete that empties leaves move", () => {
-    const doc = textDoc({}, true);
+    const doc = textDoc();
     const [body, other] = [
       paragraph(doc).state.body,
       paragraph(doc).state.body,

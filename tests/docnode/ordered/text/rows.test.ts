@@ -13,7 +13,10 @@ import {
   orderedServer,
   paragraph,
   textDoc,
-} from "./utils.js";
+} from "../../text/utils.js";
+
+// The rows of `ordered()` for letters. Those of `crdt()` are in `crdt/batches`
+// and `crdt/load`, and what both do in `text`.
 
 /** The rows of the batch of `edit`, without the head. */
 const rowsOf = (...args: Parameters<typeof batchOf>) =>

@@ -4,12 +4,12 @@ import {
   type JsonDoc,
   type Operations,
   type Version,
-  crdt,
   defineNode,
   number,
   operationsSince,
   text,
   versionOf,
+  ordered,
 } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { seedTimeout } from "../../../utils/seeds.js";
@@ -23,7 +23,7 @@ import {
   treeOf,
 } from "../../text/utils.js";
 
-const own = { ...config, mode: crdt(), id: textDoc().root.id };
+const own = { ...config, id: textDoc().root.id };
 
 /** What `operationsSince` sends, as it travels. */
 const since = (doc: Doc, version: Version) =>
@@ -142,7 +142,7 @@ describe("crdt(), two copies that were apart", () => {
     at(a, 0).state.body.insert(3, "!");
     a.forceCommit();
     expect(operationsSince(a, {})).toStrictEqual(["=", 10, a.toJSON()]);
-    const b = textDoc({ id: a.root.id }, true);
+    const b = textDoc({ id: a.root.id });
     b.applyOperations(since(a, versionOf(b)));
     expect(b.toJSON()).toStrictEqual(a.toJSON());
   });
@@ -195,7 +195,7 @@ describe("crdt(), two copies that were apart", () => {
   });
 
   test("throw in a document of ordered(), or in a transaction", () => {
-    const ofOrdered = new Doc(config);
+    const ofOrdered = new Doc({ ...config, mode: ordered() });
     expect(() => versionOf(ofOrdered)).toThrow("need a document of crdt()");
     expect(() => operationsSince(ofOrdered, {})).toThrow("of crdt()");
     const [a] = copies("one");
@@ -208,7 +208,7 @@ describe("crdt(), two copies that were apart", () => {
     const version = versionOf(a);
     paragraph(a, "two");
     a.forceCommit();
-    const b = textDoc({ id: a.root.id }, true);
+    const b = textDoc({ id: a.root.id });
     const json: JsonDoc = b.toJSON();
     expect(() => b.applyOperations(operationsSince(a, version))).toThrow(
       "this document does not have the version they start from",

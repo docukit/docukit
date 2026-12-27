@@ -8,18 +8,13 @@ import {
   updateAndListen,
   checkUndoManager,
   createTextDocWithUndo,
-  humanReadableOperations,
+  expectChange,
   emptyUpdate,
   assertError,
 } from "../utils.js";
-import {
-  type DocNode,
-  Doc,
-  defineNode,
-  string,
-  ordered,
-} from "@docukit/docnode";
+import { type DocNode, Doc, defineNode, string } from "@docukit/docnode";
 import { Box, config, paragraph, textDoc } from "../text/utils.js";
+import { isCrdt, testMode } from "../../utils/mode.js";
 
 // For a node inserted in the call that throws: it has no id before the call.
 const ALREADY_EXISTS =
@@ -30,12 +25,12 @@ describe("base", () => {
   test("if node to be attached is from a different doc, should throw", () => {
     const doc1 = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const doc2 = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node1 = doc1.createNode(Text);
@@ -46,7 +41,7 @@ describe("base", () => {
   test("if id of node to be attached already exists in the doc, should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node1 = doc.createNode(Text);
@@ -69,7 +64,7 @@ describe("a node in a node that is not in the document", () => {
   test("leaves a new node when it is inserted in another", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -84,7 +79,7 @@ describe("a node in a node that is not in the document", () => {
   test("leaves a deleted node when it is inserted in another", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -103,7 +98,7 @@ describe("a node in a node that is not in the document", () => {
   test("deleted before its parent is no longer in it", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -153,7 +148,7 @@ describe("a node in a node that is not in the document", () => {
   test("cannot be inserted inside itself", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const [c1, c2] = text(doc, "c1", "c2");
@@ -161,7 +156,10 @@ describe("a node in a node that is not in the document", () => {
     const error = "A node cannot be inserted inside itself";
     expect(() => c1!.append(x)).toThrowError(error);
     expect(() => c1!.insertBefore(c1!)).toThrowError(error);
-    expect(() => c2!.insertAfter(c2!)).toThrowError(error);
+    // crdt() checks first that `c2` is in the document.
+    expect(() => c2!.insertAfter(c2!)).toThrowError(
+      isCrdt() ? "This node is not in the document" : error,
+    );
     expect(x.first).toBe(c1);
     expect(c1!.first).toBeUndefined();
   });
@@ -171,7 +169,7 @@ describe("mixed operations", () => {
   test("delete and insert in the same update", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -184,7 +182,7 @@ describe("mixed operations", () => {
           doc.root.append(node1);
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             operations: [
               "INSERT: undefined --> 1 <-- undefined | PARENT: ROOT",
               "DELETE: from 1 to 1",
@@ -215,7 +213,7 @@ describe("mixed operations", () => {
   test("delete, insert and delete again in the same update", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -230,7 +228,7 @@ describe("mixed operations", () => {
           node2!.delete();
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             operations: [
               "DELETE: from 1 to 1",
               "INSERT: undefined --> 1 <-- undefined | PARENT: 2",
@@ -297,13 +295,15 @@ describe("mixed operations", () => {
     doc.forceCommit();
     replica.forceCommit();
     const values = { body: "abc", title: "title" };
-    expect(deleted).toStrictEqual([values, values]);
+    // A batch of crdt() has no values of a node that it leaves deleted.
+    const theirs = isCrdt() ? { body: "abc" } : values;
+    expect(deleted).toStrictEqual([values, theirs]);
   });
 
   test("delete and insert in the same update node with children", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -318,7 +318,7 @@ describe("mixed operations", () => {
           doc.root.append(node1);
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             operations: [
               "DELETE: from 1 to 1",
               "INSERT: 3 --> 1 <-- undefined | PARENT: ROOT",
@@ -351,7 +351,7 @@ describe("mixed operations", () => {
   test("delete and insert in the same update node with children, do the same with one of the children", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -370,7 +370,7 @@ describe("mixed operations", () => {
           assertDoc(doc, ["2", "3", "1", "__1.2", "__1.3", "__1.1"]);
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             operations: [
               "DELETE: from 1 to 1",
               "INSERT: 3 --> 1 <-- undefined | PARENT: ROOT",
@@ -407,7 +407,7 @@ describe("mixed operations", () => {
   test("delete and insert in the same update node with grand children", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -445,7 +445,7 @@ describe("mixed operations", () => {
           ]);
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             operations: [
               "DELETE: from 2 to 2",
               "INSERT: undefined --> 2 <-- 1 | PARENT: ROOT",
@@ -484,7 +484,7 @@ describe("mixed operations", () => {
     });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [Text2] }],
     });
     let node1: DocNode<typeof Text2>;
@@ -502,7 +502,7 @@ describe("mixed operations", () => {
           doc.root.append(node1);
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             diff: {
               deleted: {},
               inserted: new Set(),
@@ -536,7 +536,7 @@ describe("mixed operations", () => {
   test("setState multiple times in the same update", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -552,7 +552,7 @@ describe("mixed operations", () => {
           doc.root.append(node1);
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             operations: [
               "INSERT: undefined --> 3 <-- undefined | PARENT: ROOT",
               'UPDATE: {"3":{"value":"3"}}',
@@ -575,7 +575,7 @@ describe("mixed operations", () => {
           node1.state.value.set("6");
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             operations: ['UPDATE: {"6":{"value":"6"}}'],
             inverseOperations: ['UPDATE: {"6":{"value":"3"}}'],
             diff: {
@@ -593,7 +593,7 @@ describe("mixed operations", () => {
   test("insert, setState multiple times in the same update", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -607,7 +607,7 @@ describe("mixed operations", () => {
           assertDoc(doc, ["3"]);
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             operations: [
               "INSERT: undefined --> 3 <-- undefined | PARENT: ROOT",
               'UPDATE: {"3":{"value":"3"}}',
@@ -628,7 +628,7 @@ describe("mixed operations", () => {
   test("delete and insert multiple nodes in different order and position", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -675,7 +675,7 @@ describe("append", () => {
   test("to root", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -690,7 +690,7 @@ describe("append", () => {
   test("to non-root node", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(3, doc, () => {
@@ -709,7 +709,7 @@ describe("append", () => {
   test("multiple args", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -720,7 +720,7 @@ describe("append", () => {
   test("unattached.append(unattached)", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -736,7 +736,7 @@ describe("append", () => {
           doc.root.append(node1);
         },
         (changeEvent) => {
-          expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+          expectChange(doc, changeEvent, {
             operations: [
               "INSERT: undefined --> 1 <-- undefined | PARENT: ROOT",
               "INSERT: undefined --> 1.1 <-- undefined | PARENT: 1",
@@ -758,7 +758,7 @@ describe("append", () => {
   test("attached.append(attached) should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -778,7 +778,7 @@ describe("append", () => {
   test("unattached.append(attached) should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -798,7 +798,7 @@ describe("append", () => {
   test("zero args", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -812,7 +812,7 @@ describe("append", () => {
   test("append to itself should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -833,7 +833,7 @@ describe("prepend", () => {
   test("to root", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -848,7 +848,7 @@ describe("prepend", () => {
   test("to non-root node", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(3, doc, () => {
@@ -867,7 +867,7 @@ describe("prepend", () => {
   test("multiple args", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -878,7 +878,7 @@ describe("prepend", () => {
   test("prepend on an unattached node should work", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -900,7 +900,7 @@ describe("prepend", () => {
   test("prepend on an unattached but one attached node should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -919,7 +919,7 @@ describe("prepend", () => {
   test("zero args", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -934,7 +934,7 @@ describe("prepend", () => {
   test("prepend to itself should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -964,7 +964,7 @@ describe("insertAfter", () => {
   test("insert after root should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -980,7 +980,7 @@ describe("insertAfter", () => {
   test("zero args", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -993,7 +993,7 @@ describe("insertAfter", () => {
   test("insert after itself should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -1012,7 +1012,7 @@ describe("insertAfter", () => {
   test("node.insertAfter(attached) should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -1034,7 +1034,7 @@ describe("insertAfter", () => {
   test("insert after an unattached node should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -1046,8 +1046,10 @@ describe("insertAfter", () => {
           const node3 = text(doc, "3").at(0)!;
           node2.insertAfter(node3);
         },
-        // TODO: improve error message
-        "Cannot read properties of undefined (reading '_isAttached')",
+        // TODO: improve error message in ordered()
+        isCrdt()
+          ? "This node is not in the document"
+          : "Cannot read properties of undefined (reading '_isAttached')",
       );
     });
   });
@@ -1063,7 +1065,7 @@ describe("insertBefore", () => {
   test("insert before root should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -1108,7 +1110,7 @@ describe("delete", () => {
   test("delete root should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -1145,7 +1147,7 @@ describe("deleteChildren", () => {
   test("deleteChildren", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -1212,7 +1214,7 @@ describe("replace", () => {
   test("replace when there is no siblings", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -1228,7 +1230,7 @@ describe("replace", () => {
   test("replace root should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -1279,7 +1281,7 @@ describe("replace", () => {
   test("unattached.replace() should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -1302,7 +1304,7 @@ describe("replaceChildren", () => {
   test("empty args should delete all children", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -1391,7 +1393,7 @@ describe("move", () => {
   test("target is in the range", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -1426,7 +1428,7 @@ describe("move", () => {
   test("target is descendant of the range", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -1487,7 +1489,7 @@ describe("move", () => {
   test("move to the same position should do nothing", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -1503,7 +1505,7 @@ describe("move", () => {
   test("move before or after the root should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     // checkUndoManager(1, doc, () => {
@@ -1676,7 +1678,7 @@ describe("to", () => {
   test("if is not a later sibling, should throw", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const { root } = doc;
@@ -1703,12 +1705,12 @@ describe("to", () => {
   test("if is not a later sibling, should throw (different documents)", () => {
     const doc1 = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const doc2 = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node1 = doc1.createNode(Text);
@@ -1730,14 +1732,22 @@ describe("to", () => {
     // `node2` is not in `doc1`.
     const notInDoc = (f: () => void) =>
       assertError(doc1, f, "This node is not in the document");
-    notInDoc(() => range.delete());
-    notInDoc(() => range.replace(node2));
-    notInDoc(() => range.move(doc2.root, "append"));
+    // crdt() checks the range first.
+    const fails = isCrdt() ? fn : notInDoc;
+    fails(() => range.delete());
+    fails(() => range.replace(node2));
+    assertError(
+      doc1,
+      () => range.move(doc2.root, "append"),
+      isCrdt()
+        ? "The target is from a different doc"
+        : "This node is not in the document",
+    );
   });
   test("node to itself should work", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(0, doc, () => {
@@ -1759,7 +1769,7 @@ test("A root node cannot be inserted (there cannot be two root nodes)", () => {
   const RootNode = defineNode({ type: "docType" });
   const doc = new Doc({
     type: "docType",
-    mode: ordered(),
+    mode: testMode(),
     extensions: [TextExtension],
   });
   checkUndoManager(0, doc, () => {
@@ -1773,7 +1783,7 @@ test("A root node cannot be inserted (there cannot be two root nodes)", () => {
   });
 
   const doc2 = new Doc({
-    mode: ordered(),
+    mode: testMode(),
     extensions: [TextExtension, { nodes: [RootNode] }],
     type: "docType",
   });

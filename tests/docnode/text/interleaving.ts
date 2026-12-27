@@ -8,6 +8,7 @@ import {
   paragraph,
   texts,
 } from "./utils.js";
+import { isCrdt } from "../../utils/mode.js";
 
 /** What people write: letters in a text, or paragraphs of a letter each. */
 export const kinds = ["letters", "paragraphs"] as const;
@@ -83,18 +84,17 @@ type Options = {
  * the texts that it can end with.
  */
 export function atTheSamePlace(
-  isCrdt: boolean,
   kind: Kind,
   start: string,
   people: Person[],
-  { isOwn = false, isLive = isCrdt }: Options = {},
+  { isOwn = false, isLive = isCrdt() }: Options = {},
 ) {
   const ends = new Set<string>();
-  for (const ahead of isCrdt ? [-1, ...people.keys()] : [-1]) {
+  for (const ahead of isCrdt() ? [-1, ...people.keys()] : [-1]) {
     const { replica, edit } = orderedServer((doc) => {
       if (kind === "letters") paragraph(doc, isOwn ? "" : start);
       else if (!isOwn) for (const letter of start) paragraph(doc, letter);
-    }, isCrdt);
+    });
     const docs = people.map(() => replica());
     const before = isOwn
       ? edit(docs[0]!, (doc) => forwards(doc, kind, 0, start))

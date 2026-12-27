@@ -1,6 +1,6 @@
-import { Doc, type DocNode, crdt } from "@docukit/docnode";
+import { Doc, type DocNode } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
-import { checkUndoManager, reloaded } from "../../utils.js";
+import { reloaded } from "../../utils.js";
 import {
   Box,
   abortedAndClean,
@@ -11,14 +11,11 @@ import {
   enter,
   exchange,
   first,
-  inMode,
   inEveryOrder,
   loading,
-  modes,
   namesOf,
   orderedServer,
   paragraph,
-  paragraphs,
   textDoc,
   texts,
   withFailingRow,
@@ -65,7 +62,7 @@ function undoneWhile(
   ...edits: ((doc: Doc) => void)[]
 ) {
   const documents = [true, false].map((isBeforeUndo) => {
-    const { server, replica, edit } = orderedServer(setup, true);
+    const { server, replica, edit } = orderedServer(setup);
     const [a, b] = [replica({ undoManager }), replica({ undoManager })];
     const byB = edits.flatMap((change) => edit(b, change));
     const byA = edit(a, deleteFirst);
@@ -182,7 +179,7 @@ describe("crdt(), an undo of a delete, while another person", () => {
     ["before", "box(a b) c"],
     ["after", "c"],
   ])("deletes it again, which A gets %s its undo: %s", (when, expected) => {
-    const { server, replica, edit } = orderedServer(boxAndC, true);
+    const { server, replica, edit } = orderedServer(boxAndC);
     const [a, b] = [replica({ undoManager }), replica({ undoManager })];
     const byB = [deleteFirst, undo, deleteFirst].flatMap((x) => edit(b, x));
     const byA = edit(a, deleteFirst);
@@ -202,9 +199,8 @@ describe("crdt(), the values of a node that two people bring back at once", () =
     byA: ((doc: Doc) => void)[],
     byB: ((doc: Doc) => void)[],
   ) => {
-    const { server, replica, edit } = orderedServer(
-      (doc) => paragraph(doc, "p"),
-      true,
+    const { server, replica, edit } = orderedServer((doc) =>
+      paragraph(doc, "p"),
     );
     const [a, b] = [replica({ undoManager }), replica({ undoManager })];
     const fromA = byA.flatMap((change) => edit(a, change));
@@ -250,7 +246,7 @@ describe("crdt(), the values of a node that two people bring back at once", () =
 });
 
 test("crdt(), the undo of a value that someone else set back sends nothing", () => {
-  const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"), true);
+  const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"));
   const [a, b] = [replica({ undoManager }), replica()];
   const setBold = (value: boolean) => (doc: Doc) =>
     first(doc).state.bold.set(value);
@@ -263,7 +259,7 @@ describe("crdt(), the undo of a move", () => {
   test("puts the first node at the start again, with its other half", () => {
     const { replica, edit } = orderedServer((doc) => {
       for (const text of ["ab", "c"]) paragraph(doc, text);
-    }, true);
+    });
     const [a, b] = [replica({ undoManager }), replica()];
     const moved = edit(a, () => first(a).move(a.root, "append"));
     const split = edit(b, () => enter(b, first(b), 1));
@@ -277,57 +273,9 @@ describe("crdt(), the undo of a move", () => {
   });
 });
 
-describe.each(modes)("a node that comes back, in %s", (_, isCrdt) => {
-  const newDoc = () => inMode(isCrdt).textDoc({ undoManager });
-
-  test("has its id after an undo of its delete", () => {
-    const doc = newDoc();
-    let id = "";
-    checkUndoManager(2, doc, () => {
-      id = paragraph(doc, "a").id;
-      doc.forceCommit();
-      first(doc).delete();
-    });
-    undo(doc);
-    expect(paragraphs(doc).map((node) => node.id)).toStrictEqual([id]);
-    doc.undoManager.redo();
-    undo(doc);
-    expect(paragraphs(doc).map((node) => node.id)).toStrictEqual([id]);
-  });
-
-  test("has its id after an undo of its insert and a redo", () => {
-    const doc = newDoc();
-    doc.forceCommit();
-    const { id } = paragraph(doc, "a");
-    doc.forceCommit();
-    undo(doc);
-    expect(paragraphs(doc)).toStrictEqual([]);
-    doc.undoManager.redo();
-    expect(paragraphs(doc).map((node) => node.id)).toStrictEqual([id]);
-    expect(first(doc).state.body.get()).toBe("a");
-  });
-
-  test("has its id when the app inserts it again, somewhere else", () => {
-    const doc = newDoc();
-    const [a, b] = [paragraph(doc, "a"), paragraph(doc, "b")];
-    doc.forceCommit();
-    const ids = [a.id, b.id];
-    a.delete();
-    doc.forceCommit();
-    b.insertAfter(a);
-    doc.forceCommit();
-    const now = () => paragraphs(doc).map((node) => node.id);
-    expect(now()).toStrictEqual([ids[1], ids[0]]);
-    undo(doc);
-    expect(now()).toStrictEqual([ids[1]]);
-    undo(doc);
-    expect(now()).toStrictEqual(ids);
-  });
-});
-
 describe("crdt(), a node that comes back many times", () => {
   test("takes no more room in the stored document", () => {
-    const doc = textDoc({ undoManager }, true);
+    const doc = textDoc({ undoManager });
     boxAndC(doc);
     doc.forceCommit();
     const sizeAfter = (times: number) => {
@@ -345,13 +293,13 @@ describe("crdt(), a node that comes back many times", () => {
   });
 
   test("goes on after a load in the middle, with its history", () => {
-    const { server, replica, edit } = orderedServer(boxAndC, true);
+    const { server, replica, edit } = orderedServer(boxAndC);
     const start = replica({ undoManager });
     const batches = edit(start, deleteFirst);
     batches.push(...edit(start, undo));
     batches.push(...edit(start, (doc) => doc.undoManager.redo()));
     const loaded = Doc.fromJSON(
-      { ...config, mode: crdt(), id: start.root.id, undoManager },
+      { ...config, id: start.root.id, undoManager },
       structuredClone(start.toJSON()),
     );
     loaded.forceCommit();
@@ -369,7 +317,7 @@ describe("crdt(), a node that comes back many times", () => {
 
 describe("crdt(), a node that the app inserts again", () => {
   test("after others moved a node into it, has it", () => {
-    const { server, replica, edit } = orderedServer(boxAndC, true);
+    const { server, replica, edit } = orderedServer(boxAndC);
     const [a, b] = [replica({ undoManager }), replica()];
     const box = a.root.first!;
     const batches = edit(a, () => box.delete());
@@ -391,10 +339,7 @@ describe("crdt(), a node that the app inserts again", () => {
   test.each(["edit", "state"])(
     "after others deleted it, by their %s, has its text",
     (by) => {
-      const { replica, edit } = orderedServer(
-        (doc) => paragraph(doc, "Book"),
-        true,
-      );
+      const { replica, edit } = orderedServer((doc) => paragraph(doc, "Book"));
       const [a, b] = [replica(), checkingEvents(replica())];
       const node = first(b);
       const deleted: DocNode[] = [];
@@ -410,7 +355,7 @@ describe("crdt(), a node that the app inserts again", () => {
   );
 
   test("is new if the edit that made it aborted", () => {
-    const doc = textDoc({}, true);
+    const doc = textDoc();
     const node = paragraph(doc, "a");
     doc.abort();
     doc.root.append(node);
@@ -420,7 +365,7 @@ describe("crdt(), a node that the app inserts again", () => {
   });
 
   test("and aborts, stays deleted, and can come back later", () => {
-    const { server, replica } = orderedServer(boxAndC, true);
+    const { server, replica } = orderedServer(boxAndC);
     const doc = replica();
     const box = doc.root.first!;
     box.delete();
@@ -437,7 +382,7 @@ describe("crdt(), a node that the app inserts again", () => {
 
 describe("crdt(), an edit that aborts leaves nothing", () => {
   test("an undo that deletes a node in a deleted box", () => {
-    const { replica, edit } = orderedServer(boxAndC, true);
+    const { replica, edit } = orderedServer(boxAndC);
     let isValid = true;
     const register = (doc: Doc) =>
       doc.onNormalize(() => {
@@ -498,7 +443,7 @@ describe("crdt(), an edit that aborts leaves nothing", () => {
       "same",
     ]);
     // A batch of someone else that has an error, too.
-    const { replica, edit: editOf } = orderedServer(setup, true);
+    const { replica, edit: editOf } = orderedServer(setup);
     const doc = replica();
     const before = doc.toJSON();
     const [batch] = editOf(replica(), edit);
@@ -509,7 +454,7 @@ describe("crdt(), an edit that aborts leaves nothing", () => {
 
 describe("crdt(), the batches of a node that comes back", () => {
   test("name its life, only if it is not the first one", () => {
-    const doc = textDoc({ undoManager }, true);
+    const doc = textDoc({ undoManager });
     paragraph(doc, "f");
     doc.forceCommit();
     const bold = (value: boolean) => () => first(doc).state.bold.set(value);
@@ -533,10 +478,7 @@ describe("crdt(), the batches of a node that comes back", () => {
   });
 
   test("do not wait once it is deleted again, in any order", () => {
-    const { server, replica, edit } = orderedServer(
-      (doc) => paragraph(doc),
-      true,
-    );
+    const { server, replica, edit } = orderedServer((doc) => paragraph(doc));
     const a = replica({ undoManager });
     const remove = (doc: Doc) => first(doc).delete();
     const batches = [
@@ -554,7 +496,7 @@ describe("crdt(), the batches of a node that comes back", () => {
   });
 
   test("of an id that is not of a node throw and change nothing", () => {
-    const doc = textDoc({}, true);
+    const doc = textDoc();
     paragraph(doc, "a");
     doc.forceCommit();
     const letter = first(doc).state.body.idAt(0);
@@ -573,7 +515,7 @@ describe("crdt(), a move of a node next to a letter, which no one writes", () =>
     ["after", 9],
     ["before", -1],
   ])("%s it throws, and the node can still move", (_, row) => {
-    const { server, replica } = orderedServer(boxAndC, true);
+    const { server, replica } = orderedServer(boxAndC);
     const [a, b] = [replica(), replica()];
     const box = a.root.first!.id;
     const letter = byText(a, "c").state.body.idAt(0);
@@ -591,7 +533,7 @@ describe("crdt(), a move of a node next to a letter, which no one writes", () =>
   });
 
   test("leaves a node of a circle of boxes where it is", () => {
-    const { server, replica } = orderedServer(boxAndC, true);
+    const { server, replica } = orderedServer(boxAndC);
     const doc = replica();
     const [box, c] = [doc.root.first!.id, byText(doc, "c").id];
     const letter = byText(doc, "a").state.body.idAt(0);

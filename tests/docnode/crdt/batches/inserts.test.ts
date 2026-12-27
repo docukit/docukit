@@ -10,7 +10,7 @@ import { reloaded } from "../../utils.js";
 
 describe("a crdt() insert of letters", () => {
   test("into a key that is not a text, or after a node, throws, and of a missing node waits", () => {
-    const { replica } = orderedServer((doc) => paragraph(doc, "ab"), true);
+    const { replica } = orderedServer((doc) => paragraph(doc, "ab"));
     const doc = replica();
     const node = doc.root.first!.id;
     const insert = (row: string) => () => doc.applyOperations(["a.1,", row]);
@@ -26,7 +26,7 @@ describe("a crdt() insert of letters", () => {
   });
 
   test("of which some are here already puts back only the others", () => {
-    const { replica } = orderedServer((doc) => paragraph(doc), true);
+    const { replica } = orderedServer((doc) => paragraph(doc));
     const doc = replica();
     const node = doc.root.first!.id;
     // Letters q.0 to q.3: the first and the last are new.
@@ -42,7 +42,7 @@ describe("a crdt() insert of letters", () => {
 
 describe("a crdt() insert from a replica that no one knows", () => {
   test("of nodes whose ids do not follow each other puts them as they come", () => {
-    const { server } = orderedServer(() => undefined, true);
+    const { server } = orderedServer(() => undefined);
     server.applyOperations(
       batch("zz.9,", 7, [
         ["zz.F", "box"],
@@ -56,7 +56,7 @@ describe("a crdt() insert from a replica that no one knows", () => {
   });
 
   test("of a node that is here already puts only the others", () => {
-    const { replica } = orderedServer((doc) => paragraph(doc, "ab"), true);
+    const { replica } = orderedServer((doc) => paragraph(doc, "ab"));
     const doc = replica();
     const left = doc.root.first!.id;
     const insert = (...ids: string[]) => [7, ids.map((id) => [id, "p"]), left];
@@ -66,7 +66,7 @@ describe("a crdt() insert from a replica that no one knows", () => {
   });
 
   test("of a letter that comes back with the id of an edit does nothing", () => {
-    const { replica } = orderedServer((doc) => paragraph(doc, "ab"), true);
+    const { replica } = orderedServer((doc) => paragraph(doc, "ab"));
     const doc = replica();
     const node = doc.root.first!.id;
     doc.applyOperations(batch("q.1,", [3, node, "title", "t"]));

@@ -1,36 +1,19 @@
-import {
-  type ChangeEvent,
-  Doc,
-  type DocNode,
-  type Operations,
-} from "@docukit/docnode";
-import {
-  _INTERNAL_decodeOperations as decode,
-  _INTERNAL_mergeOperations as mergeOperations,
-} from "@docukit/docnode/internal";
+import type { ChangeEvent, Doc, DocNode } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { checkUndoManager } from "../utils.js";
 import {
-  Pair,
   Paragraph,
   backspace,
-  batchOf,
   bodies,
   concurrent,
-  config,
   docWithParagraph,
   enter,
   first,
-  inMode,
-  modes,
   orderedServer,
   paragraph,
   textDoc,
-  texts,
 } from "./utils.js";
-
-/** The operations of a batch, as it is read. */
-type DraftRows = ReturnType<typeof decode>[0];
+import { byMode } from "../../utils/mode.js";
 
 type Body = DocNode<typeof Paragraph>["state"]["body"];
 
@@ -48,9 +31,7 @@ function eventOf(doc: Doc, edit: () => void) {
   return event!;
 }
 
-describe.each(modes)("moving letters in %s", (_, isCrdt) => {
-  const { docWithParagraph, textDoc } = inMode(isCrdt);
-
+describe("moving letters", () => {
   test("Enter splits a paragraph, and Backspace at the start joins it back", () => {
     const doc = textDoc();
     const node = paragraph(doc, "Hola mundo");
@@ -128,136 +109,7 @@ describe.each(modes)("moving letters in %s", (_, isCrdt) => {
   });
 });
 
-describe("rows of a move", () => {
-  test("Enter: the letters keep their ids, into the empty text of the new node", () => {
-    const { doc, node, body } = docWithParagraph();
-    body.insert(0, "Hola mundo");
-    const { operations, inverseOperations } = eventOf(doc, () =>
-      enter(doc, node, 4),
-    );
-    // The letters are the last ones of their text: `end` is `0`, so the
-    // move also takes what others type after them at the same time. It
-    // leaves out that text: the one of the paragraph the new one is inserted
-    // after, with the key of the text it moves to.
-    expect(operations.slice(1)).toStrictEqual([
-      [0, "p", 0, -11],
-      [6, -6, 0, [1, "body"]],
-    ]);
-    // All the new node has goes back after "a", then the node, the head, is
-    // deleted.
-    expect(inverseOperations.slice(1)).toStrictEqual([
-      [6, [1, "body"], 0, 0, [-11], -7],
-      [1, 1],
-    ]);
-  });
-
-  test("Backspace at the start moves a whole text, without naming its letters", () => {
-    const { doc, node, body } = docWithParagraph();
-    body.insert(0, "Hola mundo");
-    const next = enter(doc, node, 4);
-    const { operations } = eventOf(doc, () => backspace(next));
-    expect(operations.slice(1)).toStrictEqual([
-      [6, [1, "body"], 0, 0, [-11], -7],
-      [1, 1],
-    ]);
-  });
-
-  test("inside a text, between its neighbours, and one letter", () => {
-    const { doc, body } = docWithParagraph();
-    body.insert(0, "abcdef");
-    const { operations, inverseOperations } = eventOf(doc, () =>
-      body.moveTo(1, 2, body, 3),
-    );
-    // "bc" between "e" and "f"; back between "a" and "d". The head is the
-    // paragraph, made right before "a".
-    expect(operations.slice(1)).toStrictEqual([
-      ...[6, [1, "body"], 3, 4, [1], 6, 7],
-    ]);
-    expect(inverseOperations.slice(1)).toStrictEqual([
-      ...[6, [1, "body"], 3, 4, [1], 2, 5],
-    ]);
-    // One letter is the first and the last one.
-    const one = batchOf(doc, () => body.moveTo(2, 1, body, 1));
-    expect(one.slice(1)).toStrictEqual([...[6, [1, "body"], 6, 6, [1], 2, 5]]);
-    // The last letter, "f", to the start, before "a".
-    const last = batchOf(doc, () => body.moveTo(5, 1, body, 0));
-    expect(last.slice(1)).toStrictEqual([...[6, [1, "body"], 7, 0, [1], 0, 2]]);
-  });
-
-  test("after an insert, a split leaves out its text if it is the insert's `prev`, with the key it names", () => {
-    const doc = textDoc();
-    const pair = doc.createNode(Pair);
-    doc.root.append(pair);
-    pair.state.a.insert(0, "abcd");
-    doc.forceCommit();
-    const before = structuredClone(doc.toJSON());
-    const batch = batchOf(doc, () => {
-      const next = doc.createNode(Pair);
-      pair.insertAfter(next);
-      // "cd" to the text of the same key: left out.
-      pair.state.a.moveTo(2, 2, next.state.a, 0);
-      // "b" to the text of another key: named.
-      pair.state.a.moveTo(1, 1, next.state.b, 0);
-    });
-    expect(batch.slice(1)).toStrictEqual([
-      [0, "pair", 0, -5],
-      [6, -2, 0, [1, "a"]],
-      [6, [-5], -3, 0, [1, "b"]],
-    ]);
-    const replica = Doc.fromJSON({ ...config, id: doc.root.id }, before);
-    replica.applyOperations(batch);
-    replica.forceCommit();
-    expect(texts(replica)).toStrictEqual(["a", "", "cd", "b"]);
-    expect(replica.toJSON()).toStrictEqual(doc.toJSON());
-  });
-
-  test("a move that leaves out its text reads it from the last insert", () => {
-    const rows: Operations = [
-      "a.0",
-      [0, [["b.5", "p"]], 0, "b.1"],
-      [6, 0, 0, ["b.5", "body"]],
-      [6, 2, 3, [0], "b.7"],
-      [6, 4, 0, ["b.5"]],
-    ];
-    expect(decode(rows)[0]).toStrictEqual([
-      [0, [["b.5", "p"]], 0, "b.1", 0],
-      [6, ["b.1", "body"], 0, 0, ["b.5", "body"], 0, 0],
-      [6, ["b.1", "body"], "a.1", "a.2", [0, "body"], "b.7", 0],
-      [6, ["b.1", "body"], "a.3", 0, ["b.5", "body"], 0, 0],
-    ]);
-  });
-
-  test("a move names its text first, or leaves it out, and its key", () => {
-    const rows: Operations = [
-      "a.0",
-      [6, [0, "body"], 1, 2, [1], "b.2", "b.3"],
-      [6, ["b.1", "other"], 1, 0, ["x,y"], 0, "b.3"],
-      [6, [1, "body"], 0, 2, [1, "other"]],
-      [6, [1, "body"], 0, 0, [0], 3],
-    ];
-    const ordered: DraftRows = [
-      [6, [0, "body"], "a.0", "a.1", ["a.0", "body"], "b.2", "b.3"],
-      [6, ["b.1", "other"], "a.0", 0, ["x,y", "other"], 0, "b.3"],
-      [6, ["a.0", "body"], 0, "a.1", ["a.0", "other"], 0, 0],
-      [6, ["a.0", "body"], 0, 0, [0, "body"], "a.2", 0],
-    ];
-    expect(decode(rows)[0]).toStrictEqual(ordered);
-    // Written again, they are the same operations.
-    expect(decode(mergeOperations(rows))[0]).toStrictEqual(ordered);
-  });
-
-  test("a batch that only moves letters of the root has no head", () => {
-    const rows: Operations = ["", [6, [0, "body"], 0, 0, ["n", "body"]]];
-    expect(mergeOperations(rows)).toStrictEqual([
-      "",
-      ...[6, [0, "body"], 0, 0, ["n"]],
-    ]);
-  });
-});
-
-describe.each(modes)("changes of a move in %s", (_, isCrdt) => {
-  const { docWithParagraph, textDoc } = inMode(isCrdt);
-
+describe("changes of a move", () => {
   test("both texts report their changes, and both nodes are updated", () => {
     const doc = textDoc();
     const left = paragraph(doc, "Hola");
@@ -293,9 +145,7 @@ describe.each(modes)("changes of a move in %s", (_, isCrdt) => {
   });
 });
 
-describe.each(modes)("undo of a move in %s", (_, isCrdt) => {
-  const { textDoc } = inMode(isCrdt);
-
+describe("undo of a move", () => {
   test("Enter is undone and redone", () => {
     const doc = textDoc();
     checkUndoManager(3, doc, () => {
@@ -411,14 +261,14 @@ describe("applying a move", () => {
       ["adef", "bcz"],
     ],
     [
-      "if a border of the range is gone, nowhere",
+      "if a border of the range is gone, nowhere, or in crdt() the rest of it",
       (body) => body.delete(2, 1),
-      ["abdef", "xyz"],
+      byMode({ ordered: ["abdef", "xyz"], crdt: ["adef", "xbyz"] }),
     ],
     [
-      "if the target node is gone, nowhere",
+      "if the target node is gone, nowhere, or in crdt() they go with it",
       (_, doc) => second(doc).delete(),
-      ["abcdef"],
+      byMode({ ordered: ["abcdef"], crdt: ["adef"] }),
     ],
   ])("a move between texts: %s", (_, a, result) => {
     expect(concurrent(setup, a, moveOut(1, 2, 1))).toStrictEqual(
@@ -432,7 +282,11 @@ describe("applying a move", () => {
       (_, doc) => second(doc).state.body.insert(0, "Q"),
       ["a", "bcQ"],
     ],
-    ["if its node is gone, nowhere", (_, doc) => second(doc).delete(), ["abc"]],
+    [
+      "if its node is gone, nowhere, or in crdt() they go with it",
+      (_, doc) => second(doc).delete(),
+      byMode({ ordered: ["abc"], crdt: ["a"] }),
+    ],
   ])("a move into an empty text: %s", (_, a, result) => {
     const setup = (doc: Doc) => {
       paragraph(doc, "abc");
@@ -443,12 +297,17 @@ describe("applying a move", () => {
     expect(concurrent(setup, a, move)).toStrictEqual(Array(3).fill(result));
   });
 
-  test("a move into the moved letters is dropped", () => {
-    // A moves "x" into "abcdef"; B moves "abc" after "x" at once.
+  test("a move into the moved letters is dropped, but in crdt()", () => {
+    // A moves "x" into "abcdef"; B moves "abc" after "x" at once. In crdt()
+    // "x" stays, as if B's move were the only one.
+    const result = byMode({
+      ordered: ["abxcdef", "yz"],
+      crdt: ["def", "abxcyz"],
+    });
     const a = (body: Body, doc: Doc) =>
       second(doc).state.body.moveTo(0, 1, body, 2);
     expect(concurrent(setup, a, moveOut(0, 3, 1))).toStrictEqual(
-      Array(3).fill(["abxcdef", "yz"]),
+      Array(3).fill(result),
     );
   });
 
