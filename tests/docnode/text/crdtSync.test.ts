@@ -208,6 +208,43 @@ describe("crdt(), two copies that were apart", () => {
     expect(b.toJSON()).toStrictEqual(json);
   });
 
+  test("throw for a copy that does not have a node that got a value", () => {
+    const [a, b] = copies("one");
+    const version = versionOf(a);
+    at(b, 0).state.title.set("title");
+    b.forceCommit();
+    const c = new Doc(own);
+    const json = c.toJSON();
+    const send = () => c.applyOperations(since(b, version));
+    expect(send).toThrow(
+      "this document does not have the version they start from",
+    );
+    expect(c.toJSON()).toStrictEqual(json);
+    // Once it has the node, it gets the value.
+    c.applyOperations(since(a, versionOf(c)));
+    send();
+    expect(at(c, 0).state.title.get()).toBe("title");
+  });
+
+  test("get the values that an extension sets as the document is made", () => {
+    const Root = defineNode({
+      type: "root",
+      state: { count: number(0), size: number(0) },
+    });
+    const setSize = (doc: Doc) =>
+      void (doc.root.is(Root) && doc.root.state.size.set(5));
+    const a = new Doc({
+      ...own,
+      extensions: [{ nodes: [Root], register: setSize }],
+    });
+    const b = new Doc({ ...own, extensions: [{ nodes: [Root] }] });
+    if (!b.root.is(Root)) throw new Error("another root");
+    b.root.state.count.set(1);
+    b.forceCommit();
+    meet(a, b);
+    expect(b.root.state.size.get()).toBe(5);
+  });
+
   /** A message with a bit of everything, for a copy of the document of now. */
   const message = () => {
     const undoManager = { maxUndoSteps: 10, mergeInterval: 0 };

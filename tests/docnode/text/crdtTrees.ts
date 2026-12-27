@@ -400,6 +400,9 @@ export function loads(seed: number) {
  * Throws unless people who edit apart from `seed`, and then sync by pairs with
  * `operationsSince`, save the same document. Some of the batches come too, in any
  * order, and some versions are old: what somebody has already changes nothing.
+ * In a quarter of them, some are of another copy: then it throws, or nothing is
+ * lost. It can bring what says where an item stays without the move that it is
+ * for, and that fires an event: not looked at.
  */
 export function syncs(seed: number) {
   const random = randomBelow(seed);
@@ -415,12 +418,24 @@ export function syncs(seed: number) {
     doc.onChange(({ operations }) => {
       if (operations[0] !== "") all.push(operations);
     });
+  const isMixed = seed % 4 === 3;
+  const receive = (doc: Doc, operations: Operations) =>
+    isMixed ? doc.applyOperations(operations) : receiveSaving(doc, operations);
   const versions = docs.map((doc) => [versionOf(doc)]);
   const pull = (i: number, from: Doc) => {
     const own = versions[i]!;
     own.push(versionOf(docs[i]!));
     const version = random(3) === 0 ? own[random(own.length)] : own.at(-1);
-    receiveSaving(docs[i]!, operationsSince(from, version!));
+    receive(docs[i]!, operationsSince(from, version!));
+    docs[i]!.forceCommit();
+  };
+  const pullForAnother = (i: number, from: Doc) => {
+    const version = versionOf(docs[random(3)]!);
+    try {
+      docs[i]!.applyOperations(operationsSince(from, version));
+    } catch (error) {
+      if (!String(error).includes("does not have the version")) throw error;
+    }
     docs[i]!.forceCommit();
   };
   const syncPair = (i: number, j: number) => {
@@ -439,10 +454,11 @@ export function syncs(seed: number) {
       doc.forceCommit();
       if (random(2) === 0)
         for (const batch of shuffled(all, random).slice(0, random(4)))
-          receiveSaving(doc, batch);
+          receive(doc, batch);
       doc.forceCommit();
     }
     const i = random(3);
+    if (isMixed && random(3) === 0) pullForAnother(i, docs[random(3)]!);
     if (random(3) > 0) syncPair(i, (i + 1 + random(2)) % 3);
   }
   // Until normalize has nothing to change.

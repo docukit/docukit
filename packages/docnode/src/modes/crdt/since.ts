@@ -248,8 +248,13 @@ export function operationsSince(doc: Doc, version: Version): Operations {
     }
 
   const clocks: number[] = [];
-  for (const [s, end] of batches.clocks)
-    if (end > since(s)) clocks.push(sessionIndex(s), since(s), end - since(s));
+  for (const [s, end] of batches.clocks) {
+    const from = Math.min(since(s), end);
+    // Also one that only has what is named here: a copy without it would leave
+    // out what names it, and not ask for it again.
+    if (end > from || indexes.has(s))
+      clocks.push(sessionIndex(s), from, end - from);
+  }
   const part: Part = [
     writeSessions(sessions),
     writeRows(clocks, CLOCK_COLUMNS),

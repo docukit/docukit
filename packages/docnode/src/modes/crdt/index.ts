@@ -174,9 +174,10 @@ export class CrdtDoc {
 
   /**
    * The edit that is made or applied: its session, its tick and its turn `p`
-   * (see `Stamp`). The items of its session from its tick on are new.
+   * (see `Stamp`). The items of its session from its tick on are new. The first
+   * one has turn 1: 0 is none (see `versionOf`).
    */
-  edit: { s: number; c: number; p: number } = { s: 0, c: 0, p: 0 };
+  edit: { s: number; c: number; p: number } = { s: 0, c: 0, p: 1 };
   /** The clock of the last move of the edit (see `turnAt` in `seq.ts`). */
   lastMove = 0;
   /** The items of the state that is merged. */
