@@ -228,6 +228,39 @@ test("a crdt() document stores no row for letters typed in any order", () => {
   expect(links).toHaveLength(1);
 });
 
+test("a crdt() document says that a letter goes with the next one, which moved away and back", () => {
+  const { replica, edit } = orderedServer((doc) => {
+    for (const text of ["ab", "c"]) paragraph(doc, text);
+  }, true);
+  const [ana, bob] = [
+    replica(),
+    replica({ undoManager: { maxUndoSteps: 1, mergeInterval: 0 } }),
+  ];
+  const typed = edit(ana, (doc) => {
+    first(doc).state.body.delete(0, 1);
+    first(doc).state.body.insert(0, "x");
+  });
+  const move = (doc: Doc) => {
+    const [ab, c] = paragraphs(doc);
+    ab!.state.body.moveTo(1, 1, c!.state.body, 1);
+  };
+  const moved = [
+    ...edit(bob, move),
+    ...edit(bob, (doc) => doc.undoManager.undo()),
+  ];
+  exchange([ana, moved]);
+  const loaded = reloaded(ana);
+  // Bob moves it again, without the "x", which goes with it.
+  const again = edit(bob, move);
+  for (const doc of [ana, loaded]) {
+    exchange([doc, again]);
+    expect(texts(doc)).toStrictEqual(["", "cxb"]);
+  }
+  exchange([bob, typed]);
+  expect(loaded.toJSON()).toStrictEqual(ana.toJSON());
+  expect(bob.toJSON()).toStrictEqual(ana.toJSON());
+});
+
 test("a crdt() document with letters moved in the root saves the same after a load", () => {
   const doc = rootTextDoc(true);
   if (!doc.root.is(RootWithText)) throw new Error("not the root with a text");

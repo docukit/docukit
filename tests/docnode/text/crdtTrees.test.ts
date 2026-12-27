@@ -1,6 +1,6 @@
 import { describe, test } from "vitest";
 import { seedTimeout } from "../../utils/seeds.js";
-import { edits, heldNodes, ofSeeds, seedStarts } from "./crdtTrees.js";
+import { edits, heldNodes, loads, ofSeeds, seedStarts } from "./crdtTrees.js";
 
 // CI runs 500 seeds; a big run is `SEEDS=50000` (see `seedCount`).
 describe("three people edit a tree at once, without a server", () => {
@@ -40,3 +40,7 @@ test("seed 1030279 redoes the values", () => heldNodes(1030279));
 // its nodes: both had it.
 test("seed 70345 has each node once", () =>
   edits(70345, true, undefined, true));
+
+// A text cut in pieces here, and whole in another replica, found another place
+// for what goes before the next one: only one of them stored it.
+test("seed 1000435 of loads saves the same document", () => loads(1000435));

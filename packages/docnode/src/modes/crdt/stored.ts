@@ -219,21 +219,27 @@ function isUsual(doc: Doc, open: Run[], run: Run, isRead = false) {
  * it, if that is newer than the last one older than it, and so after that (see
  * `nextTo` in `seq.ts`).
  */
-function beforesIn(doc: Doc, runs: readonly Run[]) {
-  const found = new Map<Run, Run>();
-  if (runs.length < 2) return found;
+function beforesIn(doc: Doc, runs: readonly Run[], isRead = false) {
+  // By the index of each run: a map takes half of the save of an edited text.
+  const found = new Array<Run | undefined>(runs.length).fill(undefined);
   /** The runs until now with none older after them, from the oldest one. */
-  const open: Run[] = [];
-  for (const run of runs) {
+  const open: number[] = [];
+  for (let at = 0; at < runs.length; at++) {
+    const run = runs[at]!;
+    const prev = isRead ? undefined : runs[at - 1];
+    // As it is written, whatever pieces it is in here. Not while it is read, as
+    // what it hangs from is a guess until then.
+    if (prev && !prev.gone === !run.gone && isRestOf(run, prev)) continue;
     const own = placeOf(run);
     let top = open.at(-1);
-    while (top && isNewer(doc, placeOf(top), own)) {
+    while (top !== undefined && isNewer(doc, placeOf(runs[top]!), own)) {
       open.pop();
       const last = open.at(-1);
-      if (!last || isNewer(doc, own, placeOf(last))) found.set(top, run);
+      if (last === undefined || isNewer(doc, own, placeOf(runs[last]!)))
+        found[top] = run;
       top = last;
     }
-    open.push(run);
+    open.push(at);
   }
   return found;
 }
@@ -244,9 +250,16 @@ const hangsFrom = (run: Run, inferred: Inferred | undefined) =>
     ? !run.before && isSame({ s: run.ps, c: run.pc }, inferred.place)
     : run.ps < 0;
 
+/** Whether `run` was put before `next`, and goes with what it mostly does. */
+const isRightBefore = (run: Run, next: Run) =>
+  run.before &&
+  isSame({ s: run.ps, c: run.pc }, placeOf(next)) &&
+  isSame({ s: run.ls, c: run.lc }, usualLeft(next, 0));
+
 /** The place that `run`, put before the next one, goes with mostly. */
-function leftOfNext(doc: Doc, { ps, pc, target }: Run): Name {
-  if (target) return usualLeft(target, 0);
+function leftOfNext(doc: Doc, { ps, pc, target, via }: Run): Name {
+  // Letters that go with one that moved are before its new place.
+  if (target && !via) return usualLeft(target, 0);
   const { run, offset } = must(itemsOf(doc).placeAt(ps, pc));
   return usualLeft(run, offset);
 }
@@ -307,7 +320,8 @@ export function seqWriter(sessionIndex: (session: number) => number) {
           links[other.row + 5] = links[other.row + 6] = 0;
         return false;
       });
-    if (!isMoved && !hasRow && !next && isUsual(doc, open, run)) return;
+    if (!isMoved && !hasRow)
+      if (next ? isRightBefore(run, next) : isUsual(doc, open, run)) return;
     const inferred = parentIn(doc, open, run, chain);
     const { at: place, before, isLeft, isStuck, stay, ps: s, pc: c } = run;
     const left = { s: run.ls, c: run.lc };
@@ -330,11 +344,7 @@ export function seqWriter(sessionIndex: (session: number) => number) {
       return;
     }
     if (!hasRow && !isNext && !place && !isStuck && !hasStay) {
-      const isThere = next
-        ? before &&
-          isSame({ s, c }, placeOf(next)) &&
-          isSame(left, usualLeft(next, 0))
-        : isInferred;
+      const isThere = next ? isRightBefore(run, next) : isInferred;
       // One that was put after a place that was left, and has no row, stays.
       if (isThere) {
         const isAfterLeft =
@@ -387,7 +397,8 @@ export function seqWriter(sessionIndex: (session: number) => number) {
     const all = [...seq.tree.runs()];
     const nexts = beforesIn(doc, all);
     // One loop, not a call per run: a save runs it for every run.
-    for (const run of all) {
+    for (let i = 0; i < all.length; i++) {
+      const run = all[i]!;
       const more = run.gone === 0 ? run.text.length : -run.gone;
       // Runs that follow in clock are written as one.
       if (last && more < 0 === length < 0 && isRestOf(run, last)) {
@@ -396,7 +407,7 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         open[open.length - 1] = run;
         if (run.at) chain = chainAfter(run, run.at);
       } else {
-        linkRow(doc, run, open, nexts.get(run));
+        linkRow(doc, run, open, nexts[i]);
         if (run.life > 0) lifeRow(run.life);
         open.push(run);
         let next = end;
@@ -439,7 +450,7 @@ export function seqWriter(sessionIndex: (session: number) => number) {
       const open: Run[] = [];
       const all = seq ? [...seq.tree.runs()] : [];
       const nexts = beforesIn(doc, all);
-      for (const run of all) {
+      for (const [i, run] of all.entries()) {
         const { s, c, gone, life, text } = run;
         const isRest = last && !last.gone === !gone && isRestOf(run, last);
         if (isRest) {
@@ -449,7 +460,7 @@ export function seqWriter(sessionIndex: (session: number) => number) {
           // One that seems to be the rest of the one before says that it is not.
           const isNext =
             !gone && last?.s === s && last.c + last.text.length === c;
-          linkRow(doc, run, open, nexts.get(run), isNext);
+          linkRow(doc, run, open, nexts[i], isNext);
         }
         open.push(run);
         last = run;
@@ -607,9 +618,9 @@ export function seqReader(
   const edited: Run[][] = [];
   /** Finds the ones of `runs` that go before others: also without a row. */
   const readBefores = (doc: Doc, runs: readonly Run[]) => {
-    const nexts = beforesIn(doc, runs);
-    for (const run of runs) {
-      const next = nexts.get(run);
+    const nexts = beforesIn(doc, runs, true);
+    for (const [i, run] of runs.entries()) {
+      const next = nexts[i];
       if (next && !rowed.has(run)) {
         ({ s: run.ps, c: run.pc } = placeOf(next));
         run.before = true;

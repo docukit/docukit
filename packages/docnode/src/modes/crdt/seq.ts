@@ -640,7 +640,7 @@ function leftFor(
   }
 }
 
-/** `run` goes before the first item of `parent`. */
+/** `run`, which was just put there, goes before the first item of `parent`. */
 function addBefore(doc: Doc, parent: Run, run: Run) {
   const befores = [...(parent.befores ?? [])];
   const isNode = parent.owner.key === undefined;
@@ -648,7 +648,6 @@ function addBefore(doc: Doc, parent: Run, run: Run) {
   befores.splice(at < 0 ? befores.length : at, 0, run);
   keep(parent);
   parent.befores = befores;
-  keep(run);
   run.target = parent;
   noteApart(doc, run);
 }
@@ -748,7 +747,7 @@ export function originFor(
   // where its items are only after this.
   run.isLeft = rank.at !== undefined;
   const parent = headOrTail(found, before);
-  if (parent.isLeft || before) hangAgain(doc, run);
+  if (doc["_crdt"]!.isMoved && (parent.isLeft || before)) hangAgain(doc, run);
   return originOf(doc, run, parent);
 }
 
