@@ -162,7 +162,7 @@ exports[`tree rows, DocNode crdt() > B3.4 1`] = `
   "bytes": 57410,
   "bytesPerUpdate": 37.28,
   "docGzip": 14700,
-  "docRaw": 26736,
+  "docRaw": 26741,
   "updates": 1540,
 }
 `;

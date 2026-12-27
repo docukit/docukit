@@ -12,9 +12,9 @@ import { useState } from "react";
  */
 const POINTS = [
   { words: 0, docnode: 10_066, crdt: 10_075, yjs: 10_032 },
-  { words: 10_000, docnode: 21_778, crdt: 83_605, yjs: 164_959 },
-  { words: 20_000, docnode: 22_841, crdt: 151_885, yjs: 304_558 },
-  { words: 30_000, docnode: 23_038, crdt: 220_233, yjs: 441_152 },
+  { words: 10_000, docnode: 21_778, crdt: 83_851, yjs: 164_959 },
+  { words: 20_000, docnode: 22_841, crdt: 152_429, yjs: 304_558 },
+  { words: 30_000, docnode: 23_038, crdt: 221_081, yjs: 441_152 },
 ];
 const LAST = POINTS[POINTS.length - 1];
 
@@ -83,7 +83,7 @@ export function GrowthChart() {
             viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
             className="h-auto w-full"
             role="img"
-            aria-label="Yjs grows from 10 KB to 441 KB after 30,000 replaced words, and DocNode crdt() to 220 KB. DocNode ordered() goes from 10 KB to 23 KB and stays there."
+            aria-label="Yjs grows from 10 KB to 441 KB after 30,000 replaced words, and DocNode crdt() to 221 KB. DocNode ordered() goes from 10 KB to 23 KB and stays there."
             onPointerLeave={() => setActive(undefined)}
             onPointerMove={(event) => {
               const box = event.currentTarget.getBoundingClientRect();

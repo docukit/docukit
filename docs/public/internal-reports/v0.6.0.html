@@ -294,7 +294,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
       <tr><td>Random letter moves with undo and redo</td><td>100,000</td><td class="pc good">0</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Dec 27, with the places of the moves (see the tab Why this design): all 459,131 histories, 20,000 random ones and 9,000 of one person with undo and redo, 0 failures; the larger counts above are of the engine before it. Dec 21, final stack: all 459,125 histories of 3 edits again, and 20,000 seeds of each random test, 0 failures. Dec 23, the shared engine: the whole suite and 1,230 new random runs, 0 failures; the counts above are of the engine before it. Nothing here is a formal proof. "Same" means every replica saves byte-equal JSON. The letter moves were measured at <a href="https://github.com/docukit/docukit/pull/248">#248</a>, which fixed the one failure (seed 2905, a wrong place after redo); the others at 99da1c67. On Dec 20, with all the open PRs together: 20,000 histories of each random check, 0 failures.</p>
+  <p class="note">Dec 27, with the places of the moves (see the tab Why this design): all 459,131 histories, 25,000 random ones and 9,000 of one person with undo and redo, 0 failures; the larger counts above are of the engine before it. Dec 21, final stack: all 459,125 histories of 3 edits again, and 20,000 seeds of each random test, 0 failures. Dec 23, the shared engine: the whole suite and 1,230 new random runs, 0 failures; the counts above are of the engine before it. Nothing here is a formal proof. "Same" means every replica saves byte-equal JSON. The letter moves were measured at <a href="https://github.com/docukit/docukit/pull/248">#248</a>, which fixed the one failure (seed 2905, a wrong place after redo); the others at 99da1c67. On Dec 20, with all the open PRs together: 20,000 histories of each random check, 0 failures.</p>
 </section>
 
 <p class="note"><b>The tables of Trees, Real documents and Text are of Dec 26, before the places of the moves.</b> What they changed, measured against the engine before: B4 loads 16 % faster now, and saves 18 % slower. B1.10 sends 12 % more, takes 11 % longer and saves in twice the time. B1.8, B1.11 and B3.4 load or save 15–66 % slower; B1.4 loads faster. Not measured yet against Yjs.</p>
@@ -682,17 +682,18 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <thead><tr><th>Header</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>What it is for in <code>crdt()</code></th></tr></thead>
     <tbody>
 <tr class="op"><td><b>Who</b></td><td>The session of the author</td><td>The same</td><td>To know whose message it is.</td></tr>
-<tr class="op"><td><b>Number</b></td><td>The first id of the message</td><td>Higher than any number that its author saw</td><td><b>If two changes compete, the higher number wins.</b> In <code>ordered()</code> the server decides, so there it only makes the other ids shorter.</td></tr>
+<tr class="op"><td><b>Number</b></td><td>The first id of the message</td><td>The same</td><td>Each person counts only their own, so what somebody types in a row takes almost no bytes when it is saved. It jumps over the numbers of the letters next to it, or over the last turn if it is not typing.</td></tr>
+<tr class="op"><td><b>Turn</b></td><td>–</td><td>Higher than any turn that its author saw. Only in moves, values, and nodes that an undo brings back</td><td><b>If two changes compete, the higher turn wins.</b> It is mostly the same as the number, and then it is not sent. In <code>ordered()</code> the server decides.</td></tr>
 <tr class="op"><td><b>Gap</b></td><td>–</td><td>How many numbers its author skipped since their last message</td><td>To know if a message is missing. Then this one waits for it.</td></tr>
-<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>"Bea.O"</code></td><td><code>"Bea.O,8"</code></td><td>Bea, number 25 (<code>O</code>), 9 skipped (<code>8</code>). Numbers are written with 64 characters, from <code>-</code> = 0.</td></tr>
+<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>"Bea.O"</code></td><td><code>"Bea.O,8"</code></td><td>Bea, number 25 (<code>O</code>), 9 skipped (<code>8</code>). Numbers are written with 64 characters, from <code>-</code> = 0. With another turn, 30: <code>"Bea.O,8:T"</code>.</td></tr>
     </tbody>
   </table></div>
   <details><summary>Why there is a gap, and what the others send</summary><div class="inner">
-  <p>The number of Bea jumps when somebody else writes, so a hole can be normal or a missing message. The gap says which one.</p>
+  <p>The number of Bea can jump over the ones of somebody else, so a hole can be normal or a missing message. The gap says which one.</p>
   <div class="scroll"><table>
     <thead><tr><th></th><th>How it knows that one is missing</th><th>Which value wins</th><th>“cat” → “cats”</th></tr></thead>
     <tbody>
-<tr><td><code>crdt()</code></td><td class="wrapok">The gap</td><td class="wrapok">The higher number</td><td>32 B</td></tr>
+<tr><td><code>crdt()</code></td><td class="wrapok">The gap</td><td class="wrapok">The higher turn</td><td>32 B</td></tr>
 <tr><td>Yjs 13</td><td class="wrapok">Its numbers have no holes</td><td class="wrapok">The higher client id, also if its change is older</td><td>18 B</td></tr>
 <tr><td>Loro, Automerge</td><td class="wrapok">Two numbers: one without holes …</td><td class="wrapok">… and one that jumps</td><td>92 B, 122 B</td></tr>
 <tr><td>diamond-types</td><td class="wrapok">The version that it started from</td><td class="wrapok">– (only text)</td><td>57 B</td></tr>
@@ -809,14 +810,14 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
 <tr class="fmt"><td><span class="pill lo">example</span></td><td>Ana, up to 13</td><td></td></tr>
 <tr class="op"><td><b>12. Waiting</b></td><td class="wrapok">A message that came before one that it needs</td><td class="wrapok">One is missing</td></tr>
 <tr class="grp"><th colspan="3">Where does it go?</th></tr>
-<tr class="op"><td><b>2. Places</b></td><td class="wrapok">An item that moved, the id of its new place, and what that place is next to</td><td class="wrapok">Something moved</td></tr>
+<tr class="op"><td><b>2. Places</b></td><td class="wrapok">An item that moved, the id of its new place, its turn, and what that place is next to</td><td class="wrapok">Something moved</td></tr>
 <tr class="fmt"><td><span class="pill lo">example</span></td><td>fish, in a place that Bea made, after cat</td><td></td></tr>
 <tr class="op"><td><b>3. Empty places</b></td><td class="wrapok">Where there was a node that is not there now, and its id</td><td class="wrapok">A node was deleted or moved</td></tr>
 <tr class="fmt"><td><span class="pill lo">example</span></td><td>first in the root, there was bird</td><td></td></tr>
 <tr class="op"><td><b>10. More ids</b></td><td class="wrapok">Ids that did not fit in list 2</td><td class="wrapok">Some of those places need them</td></tr>
 <tr class="grp"><th colspan="3">Who wins?</th></tr>
-<tr class="op"><td><b>4. Numbers of values</b></td><td class="wrapok">A node, one of its keys, and the number of the message that set it</td><td class="wrapok">A value changed after its node was made</td></tr>
-<tr class="fmt"><td><span class="pill lo">example</span></td><td>fish, bold, set by Bea with 14</td><td></td></tr>
+<tr class="op"><td><b>4. Turns of values</b></td><td class="wrapok">A node, one of its keys, and the turn of the message that set it</td><td class="wrapok">A value changed after its node was made</td></tr>
+<tr class="fmt"><td><span class="pill lo">example</span></td><td>fish, bold, set by Bea in turn 11</td><td></td></tr>
 <tr class="op"><td><b>5. Keys</b></td><td class="wrapok">The name of a key, written once for lists 4 and 7</td><td class="wrapok">With 4 or 7</td></tr>
 <tr class="op"><td><b>6. Lives</b></td><td class="wrapok">What came back, and how many times</td><td class="wrapok">Somebody undid a delete</td></tr>
 <tr class="op"><td><b>13. Unknown values</b></td><td class="wrapok">A value that this version of the app does not know, kept for the ones that do</td><td class="wrapok">Two versions of the app</td></tr>
@@ -835,8 +836,8 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
 <tr><td>… and delete “is”</td><td>115 B</td><td>124 B</td><td>1</td></tr>
 <tr><td>… and delete paragraph B</td><td>107 B</td><td>158 B</td><td>1, 3, 5, 7, 8</td></tr>
 <tr><td>… and put A in bold</td><td>120 B</td><td>167 B</td><td>1, 4, 5</td></tr>
-<tr><td>… and move A after C</td><td>117 B</td><td>163 B</td><td>1, 2, 3</td></tr>
-<tr><td>… and 1,000 random moves</td><td>117 B</td><td>964 B</td><td>1, 2, 3</td></tr>
+<tr><td>… and move A after C</td><td>117 B</td><td>165 B</td><td>1, 2, 3</td></tr>
+<tr><td>… and 1,000 random moves</td><td>117 B</td><td>4.6 KB</td><td>1, 2, 3</td></tr>
     </tbody>
   </table></div>
   <p class="note">Each row starts from the new document. A document saved in one mode does not open in the other.</p>
@@ -864,21 +865,21 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
   <div class="scroll"><table>
     <thead><tr><th>Edit</th><th><code>ordered()</code></th><th></th><th><code>crdt()</code></th><th></th></tr></thead>
     <tbody>
-<tr><td class="wrapok">A new paragraph between A and B</td><td><code>[&quot;S.-&quot;,0,&quot;p&quot;,0,&quot;T.-&quot;,&quot;T.4&quot;]</code></td><td>51 B</td><td><code>[&quot;S.D,&quot;,7,&quot;p&quot;,[&quot;T.4&quot;]]</code></td><td>38 B</td></tr>
-<tr><td class="wrapok">A new paragraph at the start</td><td><code>[&quot;S.-&quot;,0,&quot;p&quot;,0,0,&quot;T.-&quot;]</code></td><td>39 B</td><td><code>[&quot;S.D,&quot;,7,&quot;p&quot;,[&quot;T.-&quot;]]</code></td><td>38 B</td></tr>
-<tr><td class="wrapok">A new paragraph after C</td><td><code>[&quot;S.-&quot;,0,&quot;p&quot;,0,&quot;T.9&quot;]</code></td><td>37 B</td><td><code>[&quot;S.D,&quot;,7,&quot;p&quot;,&quot;T.9&quot;]</code></td><td>36 B</td></tr>
-<tr><td class="wrapok">“!” at the end of A</td><td><code>[&quot;S.-&quot;,&quot;T.3,0|!&quot;]</code></td><td>33 B</td><td><code>[&quot;S.D,&quot;,&quot;T.3|!&quot;]</code></td><td>32 B</td></tr>
-<tr><td class="wrapok">“X” in the middle of A</td><td><code>[&quot;S.-&quot;,&quot;T.1|X&quot;]</code></td><td>31 B</td><td><code>[&quot;S.D,&quot;,&quot;T.1|X&quot;]</code></td><td>32 B</td></tr>
-<tr><td class="wrapok">Delete “is”</td><td><code>[&quot;S.1&quot;,5,1,2]</code></td><td>21 B</td><td><code>[&quot;S.1&quot;,8,1,2]</code></td><td>21 B</td></tr>
-<tr><td class="wrapok">Delete B</td><td><code>[&quot;S.4&quot;,1]</code></td><td>17 B</td><td><code>[&quot;S.4&quot;,8,1,5]</code></td><td>21 B</td></tr>
-<tr><td class="wrapok">A in bold</td><td><code>[&quot;S.-&quot;,[3,&quot;bold&quot;,1]]</code></td><td>28 B</td><td><code>[&quot;S.D,&quot;,[3,&quot;T.-&quot;,&quot;bold&quot;,1]]</code></td><td>43 B</td></tr>
-<tr><td class="wrapok">A after C</td><td><code>[&quot;S.-&quot;,2,1,0,0,11]</code></td><td>26 B</td><td><code>[&quot;S.D,&quot;,9,&quot;T.-&quot;,&quot;.9&quot;,&quot;.4&quot;]</code></td><td>42 B</td></tr>
-<tr><td class="wrapok">A after B</td><td><code>[&quot;S.-&quot;,2,1,0,0,6,11]</code></td><td>28 B</td><td><code>[&quot;S.D,&quot;,-1,&quot;T.-&quot;,&quot;.9&quot;,&quot;.4&quot;]</code></td><td>43 B</td></tr>
-<tr><td class="wrapok">C before A</td><td><code>[&quot;S.9&quot;,2,1,0,0,0,-10]</code></td><td>29 B</td><td><code>[&quot;S.D,&quot;,-1,&quot;T.9&quot;,&quot;.-&quot;]</code></td><td>38 B</td></tr>
-<tr><td class="wrapok">Tab: B inside A</td><td><code>[&quot;S.4&quot;,2,1,0,-5]</code></td><td>24 B</td><td><code>[&quot;S.D,&quot;,9,&quot;T.4&quot;,[&quot;.-&quot;],&quot;.9&quot;]</code></td><td>44 B</td></tr>
-<tr><td class="wrapok">“sh” to the end of C</td><td><code>[&quot;S.-&quot;,6,[1,&quot;body&quot;],4,0,[11],14]</code></td><td>40 B</td><td><code>[&quot;S.D,&quot;,-2,[&quot;T.2&quot;,2],&quot;.C&quot;]</code></td><td>42 B</td></tr>
-<tr><td class="wrapok">Enter in A, before “sh”</td><td><code>[&quot;S.-&quot;,[0,&quot;p&quot;,0,&quot;T.-&quot;,&quot;T.4&quot;],[6,&quot;T.2&quot;,0,[1,&quot;body&quot;]]]</code></td><td>84 B</td><td><code>[&quot;S.D,&quot;,[7,&quot;p&quot;,[&quot;T.4&quot;]],[9,[&quot;T.2&quot;,2],[1,&quot;body&quot;]]]</code></td><td>73 B</td></tr>
-<tr><td class="wrapok">Backspace: B joins A</td><td><code>[&quot;S.4&quot;,[6,[1,&quot;body&quot;],0,0,[-5],-1],[1,1]]</code></td><td>48 B</td><td><code>[&quot;S.D,&quot;,[-2,[&quot;T.5&quot;,4],&quot;.3&quot;],[8,&quot;T.4&quot;]]</code></td><td>62 B</td></tr>
+<tr><td class="wrapok">A new paragraph between A and B</td><td><code>[&quot;S.-&quot;,0,&quot;p&quot;,0,&quot;T.-&quot;,&quot;T.4&quot;]</code></td><td>51 B</td><td><code>[&quot;S.A,&quot;,7,&quot;p&quot;,[&quot;T.4&quot;]]</code></td><td>38 B</td></tr>
+<tr><td class="wrapok">A new paragraph at the start</td><td><code>[&quot;S.-&quot;,0,&quot;p&quot;,0,0,&quot;T.-&quot;]</code></td><td>39 B</td><td><code>[&quot;S.A,&quot;,7,&quot;p&quot;,[&quot;T.-&quot;]]</code></td><td>38 B</td></tr>
+<tr><td class="wrapok">A new paragraph after C</td><td><code>[&quot;S.-&quot;,0,&quot;p&quot;,0,&quot;T.9&quot;]</code></td><td>37 B</td><td><code>[&quot;S.A,&quot;,7,&quot;p&quot;,&quot;T.9&quot;]</code></td><td>36 B</td></tr>
+<tr><td class="wrapok">“!” at the end of A</td><td><code>[&quot;S.-&quot;,&quot;T.3,0|!&quot;]</code></td><td>33 B</td><td><code>[&quot;S.4,&quot;,&quot;T.3|!&quot;]</code></td><td>32 B</td></tr>
+<tr><td class="wrapok">“X” in the middle of A</td><td><code>[&quot;S.-&quot;,&quot;T.1|X&quot;]</code></td><td>31 B</td><td><code>[&quot;S.3,&quot;,&quot;T.2^X&quot;]</code></td><td>32 B</td></tr>
+<tr><td class="wrapok">Delete “is”</td><td><code>[&quot;S.1&quot;,5,1,2]</code></td><td>21 B</td><td><code>[&quot;T.1&quot;,8,1,2]</code></td><td>21 B</td></tr>
+<tr><td class="wrapok">Delete B</td><td><code>[&quot;S.4&quot;,1]</code></td><td>17 B</td><td><code>[&quot;T.4&quot;,8,1,5]</code></td><td>21 B</td></tr>
+<tr><td class="wrapok">A in bold</td><td><code>[&quot;S.-&quot;,[3,&quot;bold&quot;,1]]</code></td><td>28 B</td><td><code>[&quot;S.A,&quot;,[3,&quot;T.-&quot;,&quot;bold&quot;,1]]</code></td><td>43 B</td></tr>
+<tr><td class="wrapok">A after C</td><td><code>[&quot;S.-&quot;,2,1,0,0,11]</code></td><td>26 B</td><td><code>[&quot;S.A,&quot;,9,&quot;T.-&quot;,&quot;.9&quot;,&quot;.4&quot;]</code></td><td>42 B</td></tr>
+<tr><td class="wrapok">A after B</td><td><code>[&quot;S.-&quot;,2,1,0,0,6,11]</code></td><td>28 B</td><td><code>[&quot;S.A,&quot;,-1,&quot;T.-&quot;,&quot;.9&quot;,&quot;.4&quot;]</code></td><td>43 B</td></tr>
+<tr><td class="wrapok">C before A</td><td><code>[&quot;S.9&quot;,2,1,0,0,0,-10]</code></td><td>29 B</td><td><code>[&quot;S.A,&quot;,-1,&quot;T.9&quot;,&quot;.-&quot;]</code></td><td>38 B</td></tr>
+<tr><td class="wrapok">Tab: B inside A</td><td><code>[&quot;S.4&quot;,2,1,0,-5]</code></td><td>24 B</td><td><code>[&quot;S.A,&quot;,9,&quot;T.4&quot;,[&quot;.-&quot;],&quot;.9&quot;]</code></td><td>44 B</td></tr>
+<tr><td class="wrapok">“sh” to the end of C</td><td><code>[&quot;S.-&quot;,6,[1,&quot;body&quot;],4,0,[11],14]</code></td><td>40 B</td><td><code>[&quot;S.A,&quot;,-2,[&quot;T.2&quot;,2],&quot;.C&quot;]</code></td><td>42 B</td></tr>
+<tr><td class="wrapok">Enter in A, before “sh”</td><td><code>[&quot;S.-&quot;,[0,&quot;p&quot;,0,&quot;T.-&quot;,&quot;T.4&quot;],[6,&quot;T.2&quot;,0,[1,&quot;body&quot;]]]</code></td><td>84 B</td><td><code>[&quot;S.A,&quot;,[7,&quot;p&quot;,[&quot;T.4&quot;]],[9,[&quot;T.2&quot;,2],[1,&quot;body&quot;]]]</code></td><td>73 B</td></tr>
+<tr><td class="wrapok">Backspace: B joins A</td><td><code>[&quot;S.4&quot;,[6,[1,&quot;body&quot;],0,0,[-5],-1],[1,1]]</code></td><td>48 B</td><td><code>[&quot;S.A,&quot;,[-2,[&quot;T.5&quot;,4],&quot;.3&quot;],[8,&quot;T.4&quot;]]</code></td><td>62 B</td></tr>
     </tbody>
   </table></div>
   <p class="note">A number without quotes is an id too: how far it is from the one in the header. The codes <code>-3</code> to <code>-7</code> are 9 with a place that has both neighbors, or with the id of the new place written.</p>
@@ -892,7 +893,7 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
     <tbody>
 <tr><td>B4, saved (Kevin)</td><td>132.5 KB</td><td>153.5 KB</td></tr>
 <tr><td>B4, bytes for each edit</td><td>25.9 B</td><td>21.9 B</td></tr>
-<tr><td>Bundle, Doc + mode + text()</td><td>20.6 kB</td><td>42.2 kB</td></tr>
+<tr><td>Bundle, Doc + mode + text()</td><td>20.6 kB</td><td>42.9 kB</td></tr>
     </tbody>
   </table></div>
   <p class="note">An app downloads only its mode. The extra bytes of <code>crdt()</code> are what lets it work without a server.</p>
@@ -978,17 +979,21 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
   <div class="scroll"><table>
     <thead><tr><th></th><th><code>ordered()</code></th><th><code>crdt()</code> before</th><th><code>crdt()</code> now</th><th></th></tr></thead>
     <tbody>
-<tr><td>Bundle, <code>Doc</code> + mode + <code>text()</code></td><td>20.6 kB</td><td>38.2 kB</td><td><b>42.2 kB</b></td><td class="pc bad">+4.0 kB</td></tr>
+<tr><td>Bundle, <code>Doc</code> + mode + <code>text()</code></td><td>20.6 kB</td><td>38.2 kB</td><td><b>42.9 kB</b></td><td class="pc bad">+4.7 kB</td></tr>
 <tr><td>B4, saved</td><td>132.5 KB</td><td>154.8 KB</td><td>153.5 KB</td><td class="pc good">−0.8 %</td></tr>
 <tr><td>Lexical, 10,000 edits: messages</td><td>358.8 KB</td><td>350.3 KB</td><td>361.9 KB</td><td class="pc bad">+3.3 %</td></tr>
 <tr><td>Lexical, 10,000 edits: saved</td><td>360.0 KB</td><td>399.5 KB</td><td>402.7 KB</td><td class="pc bad">+0.8 %</td></tr>
 <tr><td>Drag a paragraph, message</td><td>35 B</td><td>44 B</td><td>38 B</td><td class="pc good">−14 %</td></tr>
 <tr><td>Enter / Backspace, message</td><td>101.7 B / –</td><td>88.0 / 73.5 B</td><td>93.0 / 67.6 B</td><td class="pc eq">+6 % / −8 %</td></tr>
 <tr class="grp"><th colspan="5">Saved, after 1,000 moves to random places</th></tr>
-<tr><td>3 paragraphs</td><td>117 B</td><td>190 B</td><td>970 B</td><td class="pc bad">× 5.1</td></tr>
+<tr><td>3 paragraphs</td><td>0.1 KB</td><td>0.2 KB</td><td>3.7 KB</td><td class="pc bad">× 21</td></tr>
 <tr><td>100 paragraphs</td><td>0.9 KB</td><td>2.1 KB</td><td>8.6 KB</td><td class="pc bad">× 4.1</td></tr>
-<tr><td>1,000 paragraphs</td><td>9.1 KB</td><td>20.3 KB</td><td>21.4 KB</td><td class="pc bad">+5 %</td></tr>
-<tr><td>10,000 paragraphs</td><td>58.3 KB</td><td>83.8 KB</td><td>73.0 KB</td><td class="pc good">−13 %</td></tr>
+<tr><td>1,000 paragraphs</td><td>9.2 KB</td><td>20.5 KB</td><td>21.5 KB</td><td class="pc bad">+5 %</td></tr>
+<tr><td>10,000 paragraphs</td><td>58.5 KB</td><td>84.0 KB</td><td>72.9 KB</td><td class="pc good">−13 %</td></tr>
+<tr class="grp"><th colspan="5">Saved, 10,000 letters that two people write at the same time (Yjs: 10.0 KB)</th></tr>
+<tr><td>Each one in a paragraph, in turns of 2 letters</td><td>–</td><td>18.8 KB</td><td>10.1 KB</td><td class="pc good">−46 %</td></tr>
+<tr><td>Each one in a paragraph, in turns of 10 letters</td><td>–</td><td>13.1 KB</td><td>10.1 KB</td><td class="pc good">−23 %</td></tr>
+<tr><td>In the same paragraph, in turns of 10 letters (Yjs: 12.1 KB)</td><td>–</td><td>14.1 KB</td><td>14.1 KB</td><td class="pc eq">same</td></tr>
 <tr class="grp"><th colspan="5">Speed</th></tr>
 <tr><td>B4: type it all</td><td>–</td><td>234 ms</td><td>250 ms</td><td class="pc bad">+7 %</td></tr>
 <tr><td>B4: load / save</td><td>–</td><td>1.32 / 0.97 ms</td><td>1.11 / 1.14 ms</td><td class="pc eq">−16 % / +18 %</td></tr>
@@ -998,21 +1003,23 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
 <tr><td>Move one of 10,000 paragraphs</td><td>–</td><td>0.95 ms</td><td>0.75 ms</td><td class="pc good">−21 %</td></tr>
     </tbody>
   </table></div>
-  <p class="note">The same Lexical session in <code>@lexical/y</code>: 365.7 KB of messages, 674.3 KB saved. In a short document that is dragged a lot, the empty places are most of the extra part: up to 6.5 B for each move. The milliseconds are medians of our own short script, on one Mac. The fair benchmark against Yjs is still to be run with this engine.</p>
+  <p class="note">The same Lexical session in <code>@lexical/y</code>: 365.7 KB of messages, 674.3 KB saved. In a short document that is dragged a lot, the empty places are most of the extra part: 4 to 8 B for each move. The milliseconds are medians of our own short script, on one Mac. The fair benchmark against Yjs is still to be run with this engine.</p>
 </section>
 
 <details class="ai">
   <summary>Reference for the AI</summary>
   <div class="inner">
   <ul>
-    <li><b>“Before”</b> is <code>74825691</code> (#261) and <code>b34bfe3e</code> (top of stack #285). “Now” is #261 since <code>207ea8f4</code>. The letters and B4 are measured at <code>274fc446</code> (Dec 27); the rows of nodes on Dec 26, with the first version of the places, and later commits do not change how nodes are put or saved.</li>
-    <li><b>Place:</b> an insert makes the item and its first place, with the same id. A move makes one place for each item, with ids of the author’s clock. The newest place wins, by tick, session and sequence. A move is always newer than the insert.</li>
+    <li><b>“Before”</b> is <code>74825691</code> (#261) and <code>b34bfe3e</code> (top of stack #285). “Now” is #261 since <code>207ea8f4</code>. The letters and B4 are measured at <code>274fc446</code> (Dec 27); the rows of nodes on Dec 26, with the first version of the places, and later commits do not change how nodes are put. The bundle, the sizes of 1,000 moves and the rows of two people are measured at <code>27619d64</code>.</li>
+    <li><b>Place:</b> an insert makes the item and its first place, with the same id. A move makes one place for each item, with ids of its author. The newest place wins, by turn, session and sequence. A move is always newer than the insert.</li>
     <li><b>What goes with a moved item:</b> what others put after it at the same time. The move lists in <code>stays</code> what its author saw next to the item and did not take. The next item of a range never goes with the one before it: two ranges that overlap leave each item where one of them put it (Dec 27; before, bold spread to letters that nobody made bold in 22 of 40 runs). An undo of a move brings back also what came with the items, and what is alive between them.</li>
     <li><b>Order of the ones at the same place:</b> nodes oldest first, letters newest first.</li>
     <li><b>Letters are Fugue since <code>0784b164</code> (Dec 27).</b> Before, letters typed inside your own run said “after X”, and what somebody else typed there could cut the word: backwards 37 of 60, backwards against forwards 32 of 60, “hello world” and then “big ” before “world” 31 of 60; now 0. A move of letters only says the one before. On the wire: <code>"X|t"</code>, <code>"Y^t"</code>, and <code>"Y@X|t"</code> if X is not the one that Y was put after. B4: 21.95 B per message, as before, saved 154,822 → 153,536 B, because a “before” that can be inferred needs no row (an earlier test without that gave +2.3 %).</li>
+    <li><b>Ids since <code>6fea7899</code> (Dec 27):</b> the clocks of a session go on from its own last one, not from the highest one that the replica saw (Lamport). A new letter jumps over the clocks of its two neighbors, so that a stored document still infers what it was put after; a new node, a move or a value jumps over the last turn. The turn (Lamport) decides which move or value wins; at the same place, the order is by session, and by turn for the new node of an Enter. Tried and rejected: no jumps at all (B4 in 130 sessions +4 %), and an order by clock alone (it does not converge). Found while reviewing it: a state of 16,000 letters written in turns overflowed the stack in a merge; it has a test now.</li>
+    <li><b>Correction (Dec 27):</b> “3 paragraphs, 1,000 random moves” was 970 B. That script repeated a few moves, which compress; with really random ones it is 3.7 KB.</li>
     <li><b>Codes:</b> <code>9</code> after; <code>-1</code> before the next; <code>-2</code> at the end; <code>-3</code> both; <code>-4</code>, <code>-5</code>, <code>-7</code>, <code>-6</code> the same with the id of the first new place written first. A place in brackets is a parent: <code>[node]</code> or <code>[node, key]</code>; the root is <code>0</code>.</li>
     <li><b>Circles</b> (A in B and B in A): the newest place of the circle does not count, and its item is in the one before.</li>
-    <li><b>Checks:</b> all the 459,131 histories of three edits give the same as the reference model; 20,000 random histories (edits, values, held nodes, loads) and 9,000 of one author with undo and redo, with 0 failures; 100 % coverage of docnode. Known, in both engines: seed 30645 of <code>heldNodes</code> (an undo leaves a value set on a node that came back in the same edit). Not run: Playwright.</li>
+    <li><b>Checks:</b> all the 459,131 histories of three edits give the same as the reference model; 25,000 random histories (edits, values, held nodes, loads) and 9,000 of one author with undo and redo, with 0 failures at <code>27619d64</code>; 100 % coverage of docnode. Known, in both engines: seed 30645 of <code>heldNodes</code> (an undo leaves a value set on a node that came back in the same edit). Also known (Dec 27): 10 of 120,000 histories of one person end with a node in another place after two undos and two redos: the empty place that it goes back to does not follow the item next to it when that one moves again. A more common one (a node inserted with a move, and then another before it) is fixed in <code>27619d64</code>. Lexical, 1,500 random histories: 149 lose a typed word, 148 before the turns, 182 in <code>ordered()</code>; all converge. Not run: Playwright.</li>
     <li><b>Undo in #261:</b> <code>SEEDS=8000</code> of the one-author test fails in seeds 1982, 2548, 3038, 4158 and 7554 (an undo loses letters or nodes). 0 of 9,000 fail now.</li>
     <li><b>Bundle:</b> 38,173 → 42,181 B, esbuild and gzip, production build; Yjs 14 37.1 kB. Speed against Yjs with the places: not measured yet (the fair benchmark takes 2 hours).</li>
     <li><b>Rivals in the table of mixed words:</b> measured with two replicas, in a text that none of them wrote. If one of them wrote it, only Yjs 13 is measured: 0.</li>

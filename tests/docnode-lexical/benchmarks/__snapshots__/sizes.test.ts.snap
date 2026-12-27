@@ -123,8 +123,8 @@ exports[`sizes, DocNode crdt() > the 10,000-edit session > bytes of the session,
     "raw": 361907,
   },
   "storedAfterSession": {
-    "gzip": 162186,
-    "raw": 402680,
+    "gzip": 162220,
+    "raw": 402744,
   },
 }
 `;

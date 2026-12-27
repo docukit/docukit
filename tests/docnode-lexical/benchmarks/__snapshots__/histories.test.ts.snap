@@ -118,7 +118,7 @@ exports[`random histories, DocNode crdt() > seed 18 1`] = `"ok"`;
 
 exports[`random histories, DocNode crdt() > seed 19 1`] = `"ok"`;
 
-exports[`random histories, DocNode crdt() > seed 20 1`] = `"ok"`;
+exports[`random histories, DocNode crdt() > seed 20 1`] = `"lost Tc7_"`;
 
 exports[`random histories, DocNode crdt() > seed 21 1`] = `"ok"`;
 

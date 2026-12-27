@@ -65,21 +65,21 @@ exports[`documents that live long, DocNode crdt() > a text whose words are repla
 
 exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 10000 words 1`] = `
 {
-  "bytes": 83605,
+  "bytes": 83851,
   "words": 10000,
 }
 `;
 
 exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 20000 words 1`] = `
 {
-  "bytes": 151885,
+  "bytes": 152429,
   "words": 20000,
 }
 `;
 
 exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 30000 words 1`] = `
 {
-  "bytes": 220233,
+  "bytes": 221081,
   "words": 30000,
 }
 `;
@@ -107,7 +107,7 @@ exports[`documents that live long, DocNode crdt() > a text whose words are repla
 
 exports[`documents that live long, DocNode crdt() > the paper of B4 in many sessions 1`] = `
 {
-  "bytes": 156034,
-  "emptied": 43308,
+  "bytes": 156319,
+  "emptied": 43563,
 }
 `;
