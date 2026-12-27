@@ -913,12 +913,13 @@ export const goesWith = (run: Run) =>
 
 /**
  * The place that `run` is after, if it was put after one: where that item is
- * now, or where a move said that it stays.
+ * now, or where a move said that it stays. In a circle, where it was put, as the
+ * next move will say (see `moveTo`): what goes before it reads this.
  */
 export function leftOf(doc: Doc, run: Run): Name | undefined {
-  const { ls, lc, stay } = run;
+  const { ls, lc, stay, isStuck } = run;
   if (ls < 0) return undefined;
-  const name = stay ?? { s: ls, c: lc };
+  const name = (isStuck ? undefined : stay) ?? { s: ls, c: lc };
   if (!goesWith(run)) return name;
   const items = itemsOf(doc);
   const { run: left, offset } = items.placeAt(name.s, name.c)!;

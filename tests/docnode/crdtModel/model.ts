@@ -288,11 +288,11 @@ class Items {
   }
   /**
    * The place that `p` is after, if it was inserted after one: where that item
-   * is now, or where a move said that it stays.
+   * is now, or where a move said that it stays. In a circle, where it was put.
    */
   leftOf(p: Place) {
     if (!p.left) return undefined;
-    const stay = this.stayOf(p);
+    const stay = this.stuck.has(p.id) ? undefined : this.stayOf(p);
     if (stay) return stay;
     const left = this._byId.get(p.left)!;
     return this.goesWith(p) ? this._live.get(left.child)! : left;
@@ -796,11 +796,13 @@ export class Replica {
       moved.add(child);
       const at = L.after(live, L.boxOf.get(child)!, L.isNode(live));
       stayAll(live);
+      this._skipNext(at);
       facts.push(...this._place(child, at));
       const last = facts.at(-1);
       if (last?.t !== "place") throw new Error("no place");
       facts.push({ t: "stay", op, id: last.id, at: live.id });
     }
+    this._skipNext(at);
     for (const x of named) {
       const from = L.liveOf(x)!;
       back.push({ child: x, place: from.id });
@@ -815,6 +817,14 @@ export class Replica {
     }
     for (const f of facts) this._put(f);
     return back;
+  }
+  /**
+   * The first place of a move does not take the clock right after the one of the
+   * place `at`: it would be the next one of the same move (see `isNextOf`).
+   */
+  private _skipNext({ anchor, before }: Pos) {
+    const c = this._cur!;
+    if (!before && anchor === itemId(c.clock + c.ids - 1, this.peer)) c.ids++;
   }
   private _place(child: string, at: Pos, low = false): Fact[] {
     const seq = this._cur!.ids++;

@@ -797,33 +797,47 @@ describe("crdt(), saved and loaded", () => {
     expect(a).toStrictEqual([]);
   });
 
-  test("letters that an undo puts back, and one that another put after them, come after a reload", () => {
-    const { replica, edit } = orderedServer((doc) => {
-      const body = paragraph(doc, "a").state.body;
-      paragraph(doc, "z");
-      // "b" goes before "c".
-      body.insert(1, "c");
-      body.insert(1, "b");
-    }, true);
-    const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
-    const [a, b] = [replica({ undoManager }), replica()];
-    // The undo puts "b" back before "c", and B puts "c" after "b".
-    const byA = edit(a, (a) => {
-      const [from, to] = paragraphs(a);
-      from!.state.body.moveTo(1, 1, to!.state.body, 1);
-      a.forceCommit();
-      a.undoManager.undo();
-    });
-    const byB = edit(b, (b) => {
-      const [from, to] = paragraphs(b);
-      from!.state.body.moveTo(1, 1, to!.state.body, 1);
-      from!.state.body.moveTo(1, 1, to!.state.body, 2);
-    });
-    exchange([a, byB], [b, byA]);
-    expect(texts(a)).toStrictEqual(["ab", "zc"]);
-    expect(b.toJSON()).toStrictEqual(a.toJSON());
-    expect(reloaded(a).toJSON()).toStrictEqual(a.toJSON());
-  });
+  test.each<[string, string[], [number, number, number][]]>([
+    ["the next one of the same move stays", ["ab", "zc"], [[1, 2, 1]]],
+    // Two moves: the second one puts "c" after "b", and it goes with it.
+    [
+      "one that another move put after it goes with it",
+      ["abc", "z"],
+      [
+        [1, 1, 1],
+        [1, 1, 2],
+      ],
+    ],
+  ])(
+    "after an undo of a moved letter, %s, also after a reload",
+    (_, end, moves) => {
+      const { replica, edit } = orderedServer((doc) => {
+        const body = paragraph(doc, "a").state.body;
+        paragraph(doc, "z");
+        // "b" goes before "c".
+        body.insert(1, "c");
+        body.insert(1, "b");
+      }, true);
+      const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
+      const [a, b] = [replica({ undoManager }), replica()];
+      // The undo puts "b" back before "c", and B moves "c" with "b" or after it.
+      const byA = edit(a, (a) => {
+        const [from, to] = paragraphs(a);
+        from!.state.body.moveTo(1, 1, to!.state.body, 1);
+        a.forceCommit();
+        a.undoManager.undo();
+      });
+      const byB = edit(b, (b) => {
+        const [from, to] = paragraphs(b);
+        for (const [start, length, index] of moves)
+          from!.state.body.moveTo(start, length, to!.state.body, index);
+      });
+      exchange([a, byB], [b, byA]);
+      expect(texts(a)).toStrictEqual(end);
+      expect(b.toJSON()).toStrictEqual(a.toJSON());
+      expect(reloaded(a).toJSON()).toStrictEqual(a.toJSON());
+    },
+  );
 
   test("an edit that came early waits in the saved document", () => {
     const { replica, edit } = orderedServer(

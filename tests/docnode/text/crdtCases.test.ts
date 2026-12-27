@@ -376,6 +376,39 @@ describe("crdt(), circles of moves", () => {
     ]);
   });
 
+  test("what goes before a node of a circle goes with the same one as it, before and after the next move", () => {
+    const { server, replica, edit } = orderedServer((doc) => {
+      paragraph(doc, "b");
+      paragraph(doc, "g");
+    }, true);
+    const [p, q, r] = [replica(), replica(), replica()];
+    const addAfterG = (value: string) => (doc: Doc) => {
+      const node = doc.createNode(Paragraph);
+      node.state.body.insert(0, value);
+      byText(doc, "g").insertAfter(node);
+    };
+    const move =
+      (value: string, target: string, position: "append" | "after") =>
+      (doc: Doc) =>
+        byText(doc, value).move(byText(doc, target), position);
+    const inserts = [edit(p, addAfterG("c")), edit(p, addAfterG("e"))].flat();
+    const into = edit(r, move("g", "b", "append"));
+    exchange([p, into]);
+    const back = edit(p, move("g", "c", "after"));
+    const circle = edit(q, move("b", "g", "append"));
+    exchange([q, [...into, ...inserts, ...back]]);
+    const last = edit(q, move("g", "c", "append"));
+    const ends = inEveryOrder(server, [
+      ...into,
+      ...inserts,
+      ...back,
+      ...circle,
+      ...last,
+    ]);
+    expect(ends).toStrictEqual([q.toJSON()]);
+    expect(reloaded(q).toJSON()).toStrictEqual(q.toJSON());
+  });
+
   test("a move with two circles of boxes keeps the others where they are", () => {
     const setup = (doc: Doc) => {
       for (const text of ["p", "q", "r", "s", "t"]) paragraph(doc, text);

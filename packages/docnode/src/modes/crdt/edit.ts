@@ -632,9 +632,19 @@ export function applyMove(doc: Doc, move: CrdtMove) {
   let count = 0;
   for (const [, length] of items) count += length;
   let first: Name;
-  if (stamp === "") crdt.goAbove(crdt.edit.p - 1);
-  if (stamp === "") first = { s: crdt.ids["_index"], c: crdt.ids.take(count) };
-  else {
+  if (stamp === "") {
+    const { ids } = crdt;
+    crdt.goAbove(crdt.edit.p - 1);
+    const made = ids["_made"];
+    const s = ids["_index"];
+    // Not right after the clock of the place that it goes after: that would be
+    // the next one of the same move (see `isNextOf`).
+    if (!next && left === idAt(doc, { s, c: made - 1 })) {
+      crdt.goAbove(made);
+      if (ids["_made"] === made) ids.take(1);
+    }
+    first = { s, c: ids.take(count) };
+  } else {
     first = nameIn(doc, stamp);
     takeId(doc, { s: first.s, c: first.c + count - 1 });
   }
