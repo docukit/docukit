@@ -1329,6 +1329,13 @@ function circlesOf(doc: Doc) {
 export function stay(doc: Doc, run: Run, at: Name) {
   const own = { s: run.ls, c: run.lc };
   const runAt = ({ s, c }: Name) => itemsOf(doc).placeAt(s, c)!.run;
+  const itemAt = ({ s, c }: Name) => {
+    const at = itemsOf(doc).placeAt(s, c);
+    return at && idAt(doc, { s: at.run.s, c: at.run.c + at.offset });
+  };
+  // No one writes one of another item: it could name itself.
+  if (itemAt(at) !== itemAt(own))
+    throw notA(idAt(doc, at), run.owner.key === undefined);
   const { stay: old } = run;
   if (old && !isSame(at, own))
     if (isSame(old, own) || !isNewerPlace(doc, runAt(at), runAt(old)))

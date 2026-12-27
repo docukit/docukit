@@ -245,7 +245,7 @@ describe("crdt(), two copies that were apart", () => {
     expect(b.root.state.size.get()).toBe(5);
   });
 
-  /** A message with a bit of everything, for a copy of the document of now. */
+  /** A message with a bit of everything, and copies of the document it is for. */
   const message = () => {
     const undoManager = { maxUndoSteps: 10, mergeInterval: 0 };
     const [first] = copies("one", "two", "three");
@@ -262,8 +262,8 @@ describe("crdt(), two copies that were apart", () => {
     at(a, 1).state.body.delete(0, 1);
     paragraph(a, "last");
     a.forceCommit();
-    const b = Doc.fromJSON(own, json);
-    return { b, parts: listOf(since(a, versionOf(b))[2]) };
+    const copy = () => Doc.fromJSON(own, json);
+    return { copy, parts: listOf(since(a, versionOf(copy()))[2]) };
   };
   const listOf = (part: unknown): unknown[] =>
     Array.isArray(part) ? part : [];
@@ -276,6 +276,12 @@ describe("crdt(), two copies that were apart", () => {
     ["no parts", () => 1],
     ["no sessions", (parts: unknown[]) => parts.with(0, 1)],
     ["a text that is not one", (parts: unknown[]) => parts.with(3, {})],
+    [
+      // The third column, with 7 zeros.
+      "runs of no items",
+      (parts: unknown[]) =>
+        parts.with(2, String(parts[2]).split(",").with(2, "1B").join(",")),
+    ],
     ["less letters", (parts: unknown[]) => parts.with(3, "")],
     ["no nodes", (parts: unknown[]) => parts.with(4, [])],
     ["nodes without values", (parts: unknown[]) => parts.with(4, [["p", 1]])],
@@ -287,21 +293,22 @@ describe("crdt(), two copies that were apart", () => {
     ["no values", (parts: unknown[]) => parts.with(7, [])],
     ["a batch that is not one", (parts: unknown[]) => [...parts, [1]]],
   ])("a message with %s is not valid", (_, change) => {
-    const { b, parts } = message();
+    const { copy, parts } = message();
+    const b = copy();
     const json = b.toJSON();
     expect(() => send(b, change(parts))).toThrow("Invalid operations");
     expect(b.toJSON()).toStrictEqual(json);
   });
 
   test("a message with any character changed throws and changes nothing, or is applied", () => {
-    const { parts } = message();
+    const { copy, parts } = message();
     const digits = "-0Az,";
     const wrong = new Set<string>();
     for (const [i, part] of parts.entries()) {
       if (typeof part !== "string") continue;
       for (let k = 0; k < part.length; k++)
         for (const digit of digits) {
-          const { b } = message();
+          const b = copy();
           const json = JSON.stringify(b.toJSON());
           try {
             send(
