@@ -99,8 +99,8 @@ export class CrdtIds extends NodeIds {
     if (!this.isState) super.avoid(sessions);
   }
 
-  /** The highest turn that this replica saw (see `Stamp`). */
-  turn = -1;
+  /** The highest turn that this replica saw (see `Stamp`): an insert has 0. */
+  turn = 0;
 
   /** The edits of this replica from now on are newer than `turn`. */
   saw(turn: number) {
@@ -403,8 +403,9 @@ export class CrdtDoc {
 
   /**
    * The clocks of an edit go on from the last one of its session, or from the
-   * places next to its first item, if they are higher: then a stored document
-   * mostly need not say what it was put after (see `parentIn`).
+   * places next to its first new one, if they are higher: then a stored document
+   * mostly need not say what it was put after (see `parentIn`). And from the last
+   * turn, if it starts with what has one: then its tick is its turn.
    */
   goAbove(clock: number) {
     const { edit, ids } = this;
@@ -750,12 +751,10 @@ export class CrdtDoc {
       this.apart,
     ])
       own.clear();
-    // Its rows name nodes by session and clock. New ids come after all of
-    // these (see `CrdtIds`).
+    // Its rows name nodes by session and clock.
     for (const node of doc["_nodeMap"].values()) {
       if (node === doc.root) continue;
       if (node["_session"] < 0) throw needsClocks();
-      this.ids.saw(node["_clock"]);
     }
     const reader = letters ?? seqReader("", sessions, stored);
     const hasLetters = reader.finish!(doc);

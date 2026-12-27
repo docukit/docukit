@@ -29,6 +29,7 @@ import {
   endOf,
   firstRun,
   followersOf,
+  goAboveNext,
   goesWith,
   goesWithNext,
   isNextOf,
@@ -575,6 +576,7 @@ export function moveTo(
     isLow: boolean,
     stays: [string, string][],
   ) => {
+    goAboveNext(to, left);
     const { left: prev, next } = nextTo(doc, to, left);
     moves.push([9, items, prev, next, isLow, stays, ""]);
   };

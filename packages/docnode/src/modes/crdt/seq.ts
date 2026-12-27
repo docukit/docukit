@@ -447,6 +447,16 @@ export function endPlaceOf(run: Run, isHead = false): Name {
   return { s, c: isHead ? c : c + sizeOf(run) - 1 };
 }
 
+/**
+ * The new places after `left`, of an insert or of a move, go on from the ones
+ * next to them (see `CrdtDoc.goAbove`).
+ */
+export function goAboveNext(seq: Seq, left: Run | undefined) {
+  const next = left ? runAfter(seq.tree, left) : firstRun(seq.tree);
+  const { c } = left ? endPlaceOf(left) : { c: -1 };
+  seq.node.doc["_crdt"]!.goAbove(Math.max(c, next ? placeOf(next).c : -1));
+}
+
 /** The items before the end of `run`: none without it. */
 export const endOf = (run: Run | undefined) =>
   run ? startOf(run.owner, run) + run.text.length : 0;

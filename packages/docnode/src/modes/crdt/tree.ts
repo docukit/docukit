@@ -59,6 +59,7 @@ import {
   endPlaceOf,
   find,
   firstRun,
+  goAboveNext,
   headOrTail,
   isNewer,
   isSame,
@@ -215,15 +216,14 @@ function insertAfter(
       )
         end++;
       const written: [string, string][] = [];
-      const crdt = doc["_crdt"]!;
-      crdt.goAbove(crdt.edit.p - 1);
+      const seq = childrenOf(doc, parent.id);
+      goAboveNext(seq, left);
       for (let k = start; k <= end; k++) {
         const node = nodes[k]!;
         node["_takeId"]();
         written.push([node.id, node.type]);
       }
       const name = nameOfNode(first);
-      const seq = childrenOf(doc, parent.id);
       const to = nextTo(doc, seq, left);
       const origin = originFor(doc, to, { ...name, at: undefined }, true);
       const box = parent === doc.root ? 0 : parent.id;

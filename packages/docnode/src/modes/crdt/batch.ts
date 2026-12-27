@@ -192,9 +192,6 @@ function needsTurn(doc: Doc, [ordered, patch]: DocDraft, s: number, t: number) {
   return false;
 }
 
-/** Whether it inserts nodes: new ones go after them (see `goAbove`). */
-const hasNodes = ([ordered]: DocDraft) => ordered.some((op) => op[0] === 0);
-
 /** What the head of a batch says (see `headOf`). */
 type Head = {
   s: number;
@@ -423,9 +420,7 @@ function applyRemote(doc: Doc, draft: CrdtDraft, { s, t, p }: Head) {
   for (const [id, state] of patch)
     setValues(doc, id, state, lives?.get(id) ?? 0, stamp);
   if (s < 0) return;
-  const last = lastClock(doc, draft, s, t);
-  crdt.batches.cover(s, last);
-  if (hasNodes(draft)) crdt.ids.saw(last);
+  crdt.batches.cover(s, lastClock(doc, draft, s, t));
 }
 
 /**
@@ -513,8 +508,6 @@ export function commit(doc: Doc) {
     ids.saw(p);
   }
   // What the others will cover when they apply the batch.
-  const last = lastClock(doc, operations, s, c);
-  batches.cover(s, last);
-  if (hasNodes(operations)) ids.saw(last);
+  batches.cover(s, lastClock(doc, operations, s, c));
   return head;
 }

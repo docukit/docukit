@@ -20,7 +20,7 @@ import { isHidden, isSeq, stateOf } from "./items.js";
 import {
   endPlaceOf,
   find,
-  firstRun,
+  goAboveNext,
   headOrTail,
   isAfter,
   leftFor,
@@ -158,9 +158,7 @@ const parts: TextParts<Seq> = {
     const s = ids["_index"];
     const origin = originAt(seq, index, { s, c: ids["_made"] });
     const { left } = origin;
-    const next = left ? runAfter(seq.tree, left) : firstRun(seq.tree);
-    const { c } = left ? endPlaceOf(left) : { c: -1 };
-    seq.node.doc["_crdt"]!.goAbove(Math.max(c, next ? placeOf(next).c : -1));
+    goAboveNext(seq, left);
     insertLetters(origin, index, text, { s, c: ids.take(text.length) });
   },
   delete: deleteItems,

@@ -473,10 +473,10 @@ describe("a stored document of crdt() that is not valid", () => {
     [
       "a move next to no letter",
       "its links are not valid",
-      // Its flags say that it is where it seems to be: now its row says where.
       links(([, flags, , , , sessions, clocks]) => {
-        const at = flags!.findIndex((flag) => (flag & 3) === 3);
-        flags![at]! -= 2;
+        const at = flags!.findIndex((flag) => flag & 1);
+        // Its row says where it is, and not that it is where it seems to be.
+        flags![at]! &= ~2;
         sessions![at] = 1;
         clocks![at] = 50;
       }),
@@ -484,9 +484,9 @@ describe("a stored document of crdt() that is not valid", () => {
     ["a letter after a newer one", "its links are not valid", parent(50)],
     ["a letter after none", "is not a letter", parent(-1)],
     [
-      "a place next to a newer one",
+      "a letter after itself",
       "its links are not valid",
-      links((columns) => (columns[4]![0]! -= 2)),
+      links((columns) => (columns[6]![3]! += 1)),
     ],
     [
       "a move of letters that no one put anywhere",
@@ -547,13 +547,16 @@ describe("a stored document of crdt() that is not valid", () => {
     expect(texts(a)).toStrictEqual(["bcdafe"]);
     const json = structuredClone(a.toJSON());
     // "a" is after the new place of "f", and that one after the one of "a".
-    links(([, , , , , sessions, clocks]) => {
-      expect([sessions, clocks]).toStrictEqual([
-        [0, 1, 1, 1],
-        [0, 3, -5, -1],
+    links(([, flags, , moves, ids, sessions, clocks]) => {
+      expect([flags, moves, ids]).toStrictEqual([
+        [3, 3, 0],
+        [2, 3, 0],
+        [6, -4, 0],
       ]);
-      [sessions![1], clocks![1]] = [3, 0];
-      [sessions![2], clocks![2]] = [2, -5];
+      // Their rows say it, and not that they are where they seem to be.
+      flags!.splice(0, 2, 1, 1);
+      sessions!.splice(0, 2, 3, 2);
+      clocks!.splice(0, 2, 2, 0);
     })(json);
     const before = other.toJSON();
     expect(() => other.applyOperations(batch("=", 10, json))).toThrow(
@@ -737,14 +740,14 @@ describe("a crdt() move", () => {
       ([, , c]) => c!.move(c!.doc.root, "prepend"),
       '-1,"s.5",".-"',
       '9,"s.5",".5"',
-      '9,"s.5",-2',
+      '9,"s.5",-7',
     ],
     [
       "of a node into another one",
       ([, b, c]) => b!.move(c!, "append"),
       '9,"s.2",[".5"],".5"',
       '-1,"s.2",".5"',
-      '9,"s.2",-2',
+      '9,"s.2",-7',
     ],
     [
       "of a letter to another text",
@@ -758,7 +761,7 @@ describe("a crdt() move", () => {
       ([a, b]) => b!.state.body.moveTo(0, 2, a!.state.body, 2),
       '-2,["s.3",2],".1"',
       '9,["s.3",2],".4"',
-      '9,["s.3",2],-3',
+      '9,["s.3",2],-4',
     ],
   ])(
     "%s names what moves, where it goes and what stays",
