@@ -1546,7 +1546,9 @@ describe("a move whose anchors were deleted concurrently", () => {
       },
       (replica) => byValue(replica, "2").move(byValue(replica, "1.1"), "after"),
     );
-    // In crdt() the place after "1.1" is where that is now.
-    assertDoc(server, isCrdt() ? ["1.1", "2"] : ["1.1"]);
+    // In crdt() what is put after a node goes with it if another person moves
+    // that at the same time: here each one goes with the other. The newer move
+    // wins, and it is into "1", which is deleted.
+    assertDoc(server, isCrdt() ? [] : ["1.1"]);
   });
 });

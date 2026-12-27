@@ -23,6 +23,7 @@ import { ULID_REGEX } from "valibot";
 import { expect, vi } from "vitest";
 import { testMode } from "../utils/mode.js";
 import { modes } from "../utils/modes.js";
+import { withSession } from "../utils/session.js";
 
 /**
  * Two replicas' nodes are equal when they have the same id, type, state and
@@ -1098,11 +1099,15 @@ export function applyInServerOrder(
   first: (doc: Doc) => void,
   second: (doc: Doc) => void,
 ) {
-  const load = () => {
-    const doc = Doc.fromJSON(config, initial);
-    doc.forceCommit();
-    return doc;
-  };
+  // Each one has a newer session than the one before: in crdt() that decides
+  // between two edits of the same turn.
+  let session = 1;
+  const load = () =>
+    withSession(session++, () => {
+      const doc = Doc.fromJSON(config, initial);
+      doc.forceCommit();
+      return doc;
+    });
   const edit = (change: (doc: Doc) => void) => {
     const replica = load();
     const batches: Operations[] = [];
