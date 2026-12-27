@@ -91,8 +91,8 @@ exports[`tree rows, DocNode crdt() > B1.8 1`] = `
 {
   "bytes": 274738,
   "bytesPerUpdate": 45.79,
-  "docGzip": 24227,
-  "docRaw": 32103,
+  "docGzip": 24224,
+  "docRaw": 32102,
   "updates": 6000,
 }
 `;
@@ -101,8 +101,8 @@ exports[`tree rows, DocNode crdt() > B1.9 1`] = `
 {
   "bytes": 62947,
   "bytesPerUpdate": 62947,
-  "docGzip": 24227,
-  "docRaw": 32103,
+  "docGzip": 24224,
+  "docRaw": 32102,
   "updates": 1,
 }
 `;
@@ -111,8 +111,8 @@ exports[`tree rows, DocNode crdt() > B1.10 1`] = `
 {
   "bytes": 286736,
   "bytesPerUpdate": 47.79,
-  "docGzip": 24226,
-  "docRaw": 32105,
+  "docGzip": 24225,
+  "docRaw": 32104,
   "updates": 6000,
 }
 `;
@@ -121,8 +121,8 @@ exports[`tree rows, DocNode crdt() > B1.11 1`] = `
 {
   "bytes": 294121,
   "bytesPerUpdate": 49.02,
-  "docGzip": 36550,
-  "docRaw": 49597,
+  "docGzip": 36548,
+  "docRaw": 49596,
   "updates": 6000,
 }
 `;
@@ -131,8 +131,8 @@ exports[`tree rows, DocNode crdt() > B3.1 1`] = `
 {
   "bytes": 88210,
   "bytesPerUpdate": 57.28,
-  "docGzip": 10572,
-  "docRaw": 17025,
+  "docGzip": 10548,
+  "docRaw": 13949,
   "updates": 1540,
 }
 `;
@@ -141,8 +141,8 @@ exports[`tree rows, DocNode crdt() > B3.2 1`] = `
 {
   "bytes": 131330,
   "bytesPerUpdate": 85.28,
-  "docGzip": 10600,
-  "docRaw": 17053,
+  "docGzip": 10575,
+  "docRaw": 13977,
   "updates": 1540,
 }
 `;
@@ -151,8 +151,8 @@ exports[`tree rows, DocNode crdt() > B3.3 1`] = `
 {
   "bytes": 7863240,
   "bytesPerUpdate": 5106,
-  "docGzip": 10601,
-  "docRaw": 21644,
+  "docGzip": 10583,
+  "docRaw": 18568,
   "updates": 1540,
 }
 `;
@@ -161,8 +161,8 @@ exports[`tree rows, DocNode crdt() > B3.4 1`] = `
 {
   "bytes": 57410,
   "bytesPerUpdate": 37.28,
-  "docGzip": 14700,
-  "docRaw": 26741,
+  "docGzip": 14664,
+  "docRaw": 23655,
   "updates": 1540,
 }
 `;
@@ -170,6 +170,6 @@ exports[`tree rows, DocNode crdt() > B3.4 1`] = `
 exports[`tree rows, DocNode crdt() > file explorer like Fluski's, 2,000 nodes 1`] = `
 {
   "docGzip": 7742,
-  "docRaw": 39643,
+  "docRaw": 39642,
 }
 `;
