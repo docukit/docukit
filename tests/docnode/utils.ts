@@ -842,17 +842,21 @@ export function checkUndoManager(
         }
         case 9: {
           // MOVE NODES OR LETTERS, OF CRDT()
-          const [, links, stamp] = op;
-          if (stamp !== "") expect(stamp).toMatch(DOCNODE_ID());
-          for (const link of links)
-            for (const id of [
-              link.to[0],
-              link.item,
-              link.parent,
-              link.slot,
-              link.real ?? 0,
-            ])
-              if (id !== 0) expect(id).toMatch(DOCNODE_ID());
+          const [, items, left, next, , stays, stamp] = op;
+          expect(items.length).toBeGreaterThan(0);
+          for (const [, length] of items) expect(length).toBeGreaterThan(0);
+          const at = typeof left === "object" ? left[0] : left;
+          const ids = items.map(([id]) => id);
+          for (const id of [...ids, at, next, ...stays.flat(), stamp || 0])
+            if (id !== 0) expect(id).toMatch(DOCNODE_ID());
+          break;
+        }
+        case 11: {
+          // UNDO OF A MOVE, OF CRDT()
+          const [, items, places] = op;
+          expect(places).toHaveLength(items.length);
+          for (const id of [...items.map(([id]) => id), ...places])
+            if (id !== 0) expect(id).toMatch(DOCNODE_ID());
           break;
         }
         case 7: {

@@ -62,42 +62,41 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", "a.1@a.2,body|x"), "its row 1 is not an operation"],
     [batch("s.0", [7, []], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0.5], [8, 1]), "its row 1 is not an operation"],
-    // A move of nothing, and two with a stamp that no edit has.
+    // A move of nothing, and two with new places that no edit has.
     [batch("s.0", 9), "names '', not a session.clock"],
-    [batch("s.0", -20, 0, 1), "names '', not a session.clock"],
-    [batch("s.0", -20, "x", 1), "names 'x', not a session.clock"],
-    [batch("s.0", -3, [], 0), "its row 1 is not an operation"],
-    [batch("s.0", -3, 1, 0, [0], [2, 3], 0), "its row 1 is not an operation"],
+    [batch("s.0", -4, 0, 1, 2), "names '', not a session.clock"],
+    [batch("s.0", -4, "x", 1, 2), "names 'x', not a session.clock"],
+    [batch("s.0", 9, [], 1), "its row 1 is not an operation"],
+    [batch("s.0", 9, [2, 0], 1), "its row 1 is not an operation"],
+    [batch("s.0", -4, "a.zzzzzzzz", 1, 2), "its row 1 is not an operation"],
     // Numbers that are not of a move.
-    [batch("s.0", -11, 1, 2), "its row 1 is not an operation"],
-    [batch("s.0", -19, 1, 2), "its row 1 is not an operation"],
-    [batch("s.0", -31, 1, 1, 2), "its row 1 is not an operation"],
-    [batch("s.0", -0.5, 1), "its row 1 is not an operation"],
-    // A chain of one link, and a move again whose first one has no clocks.
-    [batch("s.0", -7, 1), "its row 1 is not an operation"],
-    [batch("s.0", -2, 1), "its row 1 is not an operation"],
-    // One to a list without its node, and one with no session before it to take.
-    [batch("s.0", 9, 1, 0, []), "its row 1 is not an operation"],
-    [batch("s.0", 9, ".1"), "names '.1', not a session.clock"],
-    [batch("s.0", [9, 1, 0, 1, "body", 0.5]), "its row 1 is not an operation"],
-    // A link with one part too many.
-    [batch("s.0", [9, 1, 0, 0, 0, 0, 0, 0]), "its row 1 is not an operation"],
-    [
-      batch("s.0", [-3, 1, 0, [0, 0, 0, 0, 0]]),
-      "its row 1 is not an operation",
-    ],
-    [batch("s.0", [-3, 1, 0, "x", 0]), "names 'x', not a session.clock"],
-    // A slot of what is the newest there, and what a link that is no repair
-    // hung from.
-    [batch("s.0", 9, 1, 0, 0, -9, 2), "its row 1 is not an operation"],
-    [batch("s.0", 9, 1, 0, 0, 0, 0, 2), "its row 1 is not an operation"],
-    // Parts that are no ids, and several items in a place for one.
-    [batch("s.0", 9, 1, 0, 0, 0, false), "false is not a node of the head's"],
-    [batch("s.0", 9, 1, 0, 0, 0, 0, false), "false is not a node of the"],
-    [batch("s.0", 9, 1, 0, "", "unused"), "names '', not a session.clock"],
-    [batch("s.0", 9, [1, 2]), "its row 1 is not an operation"],
-    [batch("s.0", -3, 1), "its row 1 is not an operation"],
-    [batch("s.0", -3, 1, 0, [0], [[2], false]), "its row 1 is not an"],
+    [batch("s.0", -8, 1, 2), "its row 1 is not an operation"],
+    [batch("s.0", -0.5, 1, 2), "its row 1 is not an operation"],
+    // Nowhere, and before nothing.
+    [batch("s.0", 9, 1), "names '', not a session.clock"],
+    [batch("s.0", 9, 1, []), "names '', not a session.clock"],
+    [batch("s.0", -1, 1), "names '', not a session.clock"],
+    [batch("s.0", -3, 1, 2), "names '', not a session.clock"],
+    // One with no session before it to take.
+    [batch("s.0", 9, ".1", 2), "names '.1', not a session.clock"],
+    // A key that is none, one part too many, and the end of a start.
+    [batch("s.0", 9, 1, [2, 0.5]), "its row 1 is not an operation"],
+    [batch("s.0", 9, 1, [2, "body", 3]), "its row 1 is not an operation"],
+    [batch("s.0", -2, 1, [2]), "its row 1 is not an operation"],
+    [batch("s.0", 9, 1, 2, 3, 4), "its row 1 is not an operation"],
+    // What stays is no id, or does not say where.
+    [batch("s.0", 9, 1, 2, "x"), "names 'x', not a session.clock"],
+    [batch("s.0", 9, 1, 2, false), "false is not a node of the head's"],
+    [batch("s.0", 9, 1, 2, [3]), "names '', not a session.clock"],
+    // What undoes a move, without the places.
+    [batch("s.0", 11, 1), "its row 1 is not an operation"],
+    [batch("s.0", 11, 1, [2, 3]), "its row 1 is not an operation"],
+    [batch("s.0", 11, 1, [2], 3), "its row 1 is not an operation"],
+    // It is only for the undo of who made the move.
+    [batch("s.0", 11, 1, [2]), "they undo a move"],
+    // New nodes before one, with a place too many.
+    [batch("s.0", 7, "p", [2, 3, 4]), "its row 1 is not an operation"],
+    [batch("s.0", 7, "p", [2], 3), "its row 1 is not an operation"],
     [batch("s.0", [7], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0, 0], [8, 1]), "its row 1 is not an operation"],
     // A delete, and the life of a value, of nothing.
@@ -147,7 +146,7 @@ describe("a crdt() batch that does not follow the format", () => {
     const doc = replica();
     const [a, b] = paragraphs(doc).map(({ id }) => id);
     const before = doc.toJSON();
-    const move = [9, b, 0, 0, 0, false];
+    const move = [9, b, [0], false];
     const sent = batchesOf(doc, () =>
       expect(() =>
         doc.applyOperations(batch("q.3,", [8, a], move)),
@@ -193,7 +192,7 @@ describe("a stored document of crdt() that is not valid", () => {
   const write = (columns: number[][]) => columns.map(signedColumn).join(",");
 
   /**
-   * A document with what `crdt()` stores: marks, a move of letters and a
+   * A document with what `crdt()` stores: marks, moves of letters and a
    * deleted node with letters that another typed in it, hidden.
    */
   function stored() {
@@ -205,6 +204,7 @@ describe("a stored document of crdt() that is not valid", () => {
     const [left, right] = paragraphs(a);
     left!.state.body.delete(1, 1);
     left!.state.body.moveTo(0, 1, right!.state.body, 1);
+    left!.state.body.moveTo(1, 1, left!.state.body, 0);
     a.forceCommit();
     const typed = edit(b, (doc) =>
       paragraphs(doc)[1]!.state.body.insert(1, "Q"),
@@ -259,13 +259,21 @@ describe("a stored document of crdt() that is not valid", () => {
     ["one more run", runs((c) => c.forEach((column) => column.push(0)))],
     ["a link to no session", links(([, , , session]) => (session![0]! -= 50))],
     [
-      "a link to a text it does not have",
-      links(([, flags]) => (flags![0]! += 8)),
+      "a run before a next one it does not have",
+      links(([, flags, , , , sessions, clocks]) => {
+        flags!.splice(-1, 1, 4);
+        sessions!.splice(-1, 1, 0);
+        clocks!.splice(-1, 1, 0);
+      }),
     ],
     [
-      "a run before a next one it does not have",
-      links(([, flags]) => (flags![0]! -= 1)),
+      "a run before one, and after none that it says",
+      (json) => {
+        links(([, flags]) => (flags![flags!.length - 1]! += 4 + 64))(json);
+        part(9, write([[0], [0]]))(json);
+      },
     ],
+    ["one more name", (json) => part(9, write([[1], [0]]))(json)],
     ["hidden texts without keys", part(4, "body")],
     ["a hidden text with a key that is not text", part(4, [5])],
     ["no hidden texts", part(8, "")],
@@ -284,13 +292,14 @@ describe("a stored document of crdt() that is not valid", () => {
     ).toThrowError("Invalid stored document: its links are not valid.");
   });
 
-  /** Changes the clock of what the first of its links that `is` hangs from. */
-  const parent = (is: (flags: number) => boolean, by: number) =>
-    links(([, flags, , sessions, clocks]) => {
-      const at = flags!.findIndex((flag, i) => is(flag) && sessions![i]! > 0);
+  /** Changes the clock of what the first letter that no move put hangs from. */
+  const parent = (by: number) =>
+    links(([, flags, , , , sessions, clocks]) => {
+      const at = flags!.findIndex(
+        (flag, i) => !(flag & 1) && sessions![i]! > 0,
+      );
       clocks![at]! += by;
     });
-  const isMove = (flags: number) => (flags & 2) > 0;
 
   /** With a batch that waits, `batch`. */
   const waits = (batch: unknown) => (json: unknown[]) => {
@@ -301,26 +310,33 @@ describe("a stored document of crdt() that is not valid", () => {
 
   // It throws where what it names is too, as where it is not.
   test.each<[string, string, (json: unknown[]) => void]>([
-    ["a move after no letter", "is not a letter", parent(isMove, 50)],
     [
-      "a letter after a newer one",
+      "a move next to no letter",
       "its links are not valid",
-      parent((flags) => !isMove(flags), 50),
+      // Its flags say that it is where it seems to be: now its row says where.
+      links(([, flags, , , , sessions, clocks]) => {
+        const at = flags!.findIndex((flag) => (flag & 3) === 3);
+        flags![at]! -= 2;
+        sessions![at] = 1;
+        clocks![at] = 50;
+      }),
+    ],
+    ["a letter after a newer one", "its links are not valid", parent(50)],
+    ["a letter after none", "is not a letter", parent(-1)],
+    [
+      "a place next to a newer one",
+      "its links are not valid",
+      links((columns) => (columns[4]![0]! -= 2)),
     ],
     [
-      "a letter after none",
-      "is not a letter",
-      parent((flags) => !isMove(flags), -1),
-    ],
-    [
-      "a move of letters it does not have",
-      "is not a letter",
-      links(([, , lengths]) => (lengths![0]! += 50)),
+      "a move of letters that no one put anywhere",
+      "its links are not valid",
+      runs(([sessions]) => (sessions![0]! -= 1)),
     ],
     [
       "a move with an id that it does not cover",
       "its links are not valid",
-      links((columns) => (columns[8]![0]! += 50)),
+      links((columns) => (columns[4]![0]! += 50)),
     ],
     ["items that it does not cover", "its links are not valid", part(0, "")],
     [
@@ -502,73 +518,79 @@ describe("a crdt() move", () => {
     return node;
   };
 
-  // Each paragraph hangs from the one before, and each letter too. The setup
+  // Each paragraph goes after the one before, and each letter too. The setup
   // made "s.-" (the first paragraph), "s.0" ("a"), "s.1" ("b"), "s.2" (the
-  // second paragraph), and so on up to "s.7" ("f").
+  // second paragraph), and so on up to "s.7" ("f"). An undo puts it next to the
+  // place that it left, and a redo next to the one that the undo made it leave.
   test.each<
     [string, (nodes: Nodes) => void, move: string, undo: string, redo: string]
   >([
     [
       "of a node after the next one, which stays",
       ([a, b]) => a!.move(b!, "after"),
-      '-7,"s.-",".2"',
-      '-8,"s.2",".-"',
-      '-9,"s.-",".2"',
+      '-1,"s.-",".5",".2"',
+      '-1,"s.-",".2"',
+      '9,"s.-",-2',
     ],
     [
       "of a node to the end",
       ([a, , c]) => a!.move(c!, "after"),
-      '-3,"s.-",".5",".2"',
-      '-8,"s.2",".-"',
-      '-5,"s.-",".5",".2"',
+      '9,"s.-",".5",".2"',
+      '-1,"s.-",".2"',
+      '9,"s.-",-2',
     ],
     [
       "of a node to the start",
       ([, , c]) => c!.move(c!.doc.root, "prepend"),
-      '9,"s.5"',
-      '-1,"s.5",".2"',
-      '-2,"s.5"',
+      '-1,"s.5",".-"',
+      '9,"s.5",".5"',
+      '9,"s.5",-2',
     ],
     [
       "of a node into another one",
       ([, b, c]) => b!.move(c!, "append"),
-      '-3,"s.2",0,[".5"],".5",".-",[]',
-      '-8,"s.5",".2",".-"',
-      '-5,"s.2",0,[".5"],".5",".-",[]',
+      '9,"s.2",[".5"],".5"',
+      '-1,"s.2",".5"',
+      '9,"s.2",-2',
     ],
     [
       "of a letter to another text",
       ([a, b]) => a!.state.body.moveTo(0, 1, b!.state.body, 1),
-      '-3,"s.0",".3",[".2","body",-3],".1",0,[".-"]',
-      '-8,"s.1",".0",0,[".-","body"]',
-      '-5,"s.0",".3",[".2","body",-3],".1",0,[".-"]',
+      '9,"s.0",".3",".1"',
+      '9,"s.0",".0"',
+      '9,"s.0",-2',
     ],
     [
       "of a whole text to the end of another one",
       ([a, b]) => b!.state.body.moveTo(0, 2, a!.state.body, 2),
-      '9,"s.3",".1",".-","body",2',
-      '-1,"s.3",0,".2","body",2',
-      '-2,"s.3",".1",".-","body",2',
+      '-2,["s.3",2],".1"',
+      '9,["s.3",2],".4"',
+      '9,["s.3",2],-3',
     ],
-  ])("%s names what moves and where it hangs", (_, move, ...expected) => {
-    const { server, replica, edit } = orderedServer(setup, true);
-    const doc = replica({ undoManager: { maxUndoSteps: 1, mergeInterval: 0 } });
-    const batches = [
-      ...edit(doc, (doc) => move(paragraphs(doc))),
-      ...edit(doc, (doc) => doc.undoManager.undo()),
-      ...edit(doc, (doc) => doc.undoManager.redo()),
-    ];
-    const session = `"${server.root.first!.id.split(".")[0]}.`;
-    const rows = batches.map(([, ...row]) =>
-      JSON.stringify(row).slice(1, -1).replaceAll(session, '"s.'),
-    );
-    expect(rows).toStrictEqual(expected);
-    const other = replica();
-    exchange([other, batches]);
-    expect(other.toJSON()).toStrictEqual(doc.toJSON());
-  });
+  ])(
+    "%s names what moves, where it goes and what stays",
+    (_, move, ...expected) => {
+      const { server, replica, edit } = orderedServer(setup, true);
+      const doc = replica({
+        undoManager: { maxUndoSteps: 1, mergeInterval: 0 },
+      });
+      const batches = [
+        ...edit(doc, (doc) => move(paragraphs(doc))),
+        ...edit(doc, (doc) => doc.undoManager.undo()),
+        ...edit(doc, (doc) => doc.undoManager.redo()),
+      ];
+      const session = `"${server.root.first!.id.split(".")[0]}.`;
+      const rows = batches.map(([, ...row]) =>
+        JSON.stringify(row).slice(1, -1).replaceAll(session, '"s.'),
+      );
+      expect(rows).toStrictEqual(expected);
+      const other = replica();
+      exchange([other, batches]);
+      expect(other.toJSON()).toStrictEqual(doc.toJSON());
+    },
+  );
 
-  test("of two nodes in a row says how many in one digit", () => {
+  test("of two nodes in a row says how many", () => {
     const { replica, edit } = orderedServer(() => undefined, true);
     const doc = replica();
     const nodes = [0, 1, 2].map(() => doc.createNode(Paragraph));
@@ -576,13 +598,13 @@ describe("a crdt() move", () => {
     const batches = edit(doc, () =>
       nodes[1]!.to(nodes[2]!).move(doc.root, "prepend"),
     );
-    expect(batches[0]!.slice(1)).toStrictEqual([9, -2, 0, 0, 2]);
+    expect(batches[0]!.slice(1)).toStrictEqual([-1, [-2, 2], -3]);
   });
 
-  test("of a node that is not right after the one it hangs from says it for what stays", () => {
+  test("of a node leaves the one that was put after it", () => {
     const { replica, edit } = orderedServer(setup, true);
     const doc = replica();
-    // "older" and "newer" hang from "ab", and "next" from "older".
+    // "older" and "newer" were put after "ab", and "next" after "older".
     const [a] = paragraphs(doc);
     const [older, newer, next] = [withX(a!), withX(a!), withX(a!)];
     const batches = [
@@ -593,15 +615,14 @@ describe("a crdt() move", () => {
       }),
       ...edit(doc, () => older.move(doc.root, "prepend")),
     ];
-    expect(batches.at(-1)!.slice(1)).toStrictEqual([
-      ...[-3, -6, 0, -2, -4, [0, -9]],
-    ]);
+    expect(batches.at(-1)!.slice(1)).toStrictEqual([-1, -6, a!.id, -2]);
+    expect(texts(doc)).toStrictEqual(["x", "ab", "x", "x", "cd", "ef"]);
     const other = replica();
     exchange([other, batches]);
     expect(other.toJSON()).toStrictEqual(doc.toJSON());
   });
 
-  test("of a node to the end names once what stays, also what others made", () => {
+  test("of a node to the end names what stays, also what others made", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc, "a");
       paragraph(doc, "c");
@@ -618,14 +639,17 @@ describe("a crdt() move", () => {
     const batches = edit(doc, (doc) =>
       byText(doc, "a").move(byText(doc, "c"), "after"),
     );
-    // "x" and "c" hung from "a", and stay: "a" goes after "c".
-    expect(batches[0]!.slice(1)).toStrictEqual([-7, a, [x, c]]);
+    // "x" and "c" were put after "a", and stay: "a" goes after "c".
+    const [session, clock] = c!.split(".");
+    expect(a!.split(".")[0]).toBe(session);
+    const near = `.${clock}`;
+    expect(batches[0]!.slice(1)).toStrictEqual([9, a, near, [near, 0, x, 0]]);
     exchange([other, batches]);
     expect(other.toJSON()).toStrictEqual(doc.toJSON());
     expect(texts(doc)).toStrictEqual(["x", "c", "a"]);
   });
 
-  test("that is undone right after its node was made is not a move again", () => {
+  test("that is undone right after its node was made", () => {
     const { replica, edit } = orderedServer(setup, true);
     const doc = replica({ undoManager: { maxUndoSteps: 1, mergeInterval: 0 } });
     const node = doc.createNode(Paragraph);
@@ -634,8 +658,8 @@ describe("a crdt() move", () => {
       ...edit(doc, () => node.move(doc.root, "prepend")),
       ...edit(doc, () => doc.undoManager.undo()),
     ];
-    // The node has the id that the move would have if it was two edits ago.
-    expect(batches.at(-1)!.slice(1, 3)).toStrictEqual([-1, -2]);
+    // It goes next to the place that it left.
+    expect(batches.at(-1)!.slice(1)).toStrictEqual([9, -2, -2]);
     const other = replica();
     exchange([other, batches]);
     expect(other.toJSON()).toStrictEqual(doc.toJSON());
@@ -683,7 +707,7 @@ describe("a crdt() move", () => {
   });
 });
 
-describe("a crdt() move that hangs again what others moved", () => {
+describe("a crdt() move of what others moved", () => {
   /** Of two bold paragraphs one after the other, only the first one stays so. */
   const noTwoBold = normalizing((doc) => {
     for (const { prev, state } of paragraphs(doc))
@@ -718,7 +742,7 @@ describe("a crdt() move that hangs again what others moved", () => {
     "waits for that move, so nobody normalizes a tree that nobody had (saved: %s)",
     (isSaved) => {
       const { ana, bob, cleo, byAna, edit, move } = setup();
-      // "a", which hung from "c", stays.
+      // "a", which went after "c", stays.
       const byBob = edit(bob, move("c", "b", "before"));
       expect(batchesOf(cleo, () => exchange([cleo, byBob]))).toStrictEqual([]);
       expect(shown(cleo)).toBe("a b* c d*");
@@ -730,9 +754,9 @@ describe("a crdt() move that hangs again what others moved", () => {
     },
   );
 
-  // Bob's move only leaves "c" where Ana's left it, so it does not wait for hers.
-  // If it did, Cleo's, which came later and waits for none, would go before it:
-  // "d*" next to "a*", which no author had, takes a mark off.
+  // Bob's move puts "a" before the place that Ana's gave to "b", so it waits
+  // for hers. Cleo's waits for none: where it comes before one of them, "d*" is
+  // next to "a*", which no author had, and that takes a mark off.
   test.each<[order: number[], shown: string[]]>([
     [
       [0, 1, 2],
@@ -744,11 +768,11 @@ describe("a crdt() move that hangs again what others moved", () => {
     ],
     [
       [1, 0, 2],
-      ["c a* b d*", "c a* b d*", "d* c a* b"],
+      ["a* b c d*", "c a* b d*", "d* c a* b"],
     ],
     [
       [1, 2, 0],
-      ["c a* b d*", "d* c a* b", "d* c a* b"],
+      ["a* b c d*", "d* a b c", "d* c a b"],
     ],
     [
       [2, 0, 1],
@@ -756,10 +780,10 @@ describe("a crdt() move that hangs again what others moved", () => {
     ],
     [
       [2, 1, 0],
-      ["d* a b c", "d* c a b", "d* c a b"],
+      ["d* a b c", "d* a b c", "d* c a b"],
     ],
   ])(
-    "does not wait for one that left them there, in the order %j",
+    "waits for the one that put them there, in the order %j",
     (order, trees) => {
       const { replica, edit } = orderedServer((doc) => {
         for (const text of ["a", "b", "c", "d"]) paragraph(doc, text);
@@ -797,8 +821,8 @@ describe("a crdt() move of letters from a replica that no one knows", () => {
     const doc = replica();
     const [from, to] = paragraphs(doc);
     const letter = from!.state.body.idAt(0);
-    doc.applyOperations(["zz.9,", 9, letter, 0, to!.id, "body"]);
-    // "b" and "c" hang from "a": with no link that keeps them, they go too.
+    doc.applyOperations(["zz.9,", 9, letter, [to!.id, "body"]]);
+    // "b" and "c" go after "a": without saying that they stay, they go too.
     expect(texts(doc)).toStrictEqual(["", "abcxy"]);
   });
 });

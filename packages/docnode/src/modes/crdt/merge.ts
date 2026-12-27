@@ -3,16 +3,31 @@ import type { CrdtDoc } from "./index.js";
 import { stateKeyToJson } from "../../operations.js";
 import { sizeOf } from "../../text/runs.js";
 import { idAfter } from "../../wire.js";
-import { applyLink, deleteRow, insertRow, takeId } from "./edit.js";
-import { addChange, check, idAt, idsOf, itemsOf, runsOf } from "./items.js";
+import { deleteRow, insertRow, takeId } from "./edit.js";
+import {
+  addChange,
+  check,
+  checkPlace,
+  idAt,
+  idsOf,
+  itemsOf,
+  placeIn,
+  runsOf,
+  type Items,
+} from "./items.js";
 import {
   endOf,
+  hang,
+  headOrTail,
   isNewer,
+  isSame,
+  makePlaces,
   originFor,
   place,
+  placeOf,
   refOf,
-  stampOf,
-  type Name,
+  stay,
+  type Next,
   type Run,
 } from "./seq.js";
 import { invalidLinks, must } from "./stored.js";
@@ -42,28 +57,44 @@ const isNodes = ({ owner }: Run) => owner.key === undefined;
  * that it has: what others make next to it would wait for ever.
  */
 export function readRuns(doc: Doc) {
-  itemsOf(doc);
+  const items = itemsOf(doc);
   const { batches } = doc["_crdt"]!;
-  const checkCovered = (name: Name | undefined, length = 1) => {
-    if (name && !batches.has(name.s, name.c + length - 1)) throw invalidLinks();
-  };
   const runs = [...runsOf(doc)];
   for (const run of runs) {
-    const { ps, pc, link, c } = run;
-    checkCovered(run, sizeOf(run));
-    for (const name of [link?.slot, link?.real, link?.pin]) checkCovered(name);
-    if (link) check(doc, idAt(doc, run), isNodes(run), link.length);
-    // What nobody moved hangs from an older item.
-    else if (pc >= c) throw invalidLinks();
-    if (ps >= 0) check(doc, idAt(doc, { s: ps, c: pc }), isNodes(run));
+    const { ps, pc, ls, lc, stay, isLeft, at } = run;
+    for (const { s, c } of [run, placeOf(run)])
+      if (!batches.has(s, c + sizeOf(run) - 1)) throw invalidLinks();
+    // What it was put next to was there before.
+    if (Math.max(pc, lc) >= placeOf(run).c) throw invalidLinks();
+    for (const name of [{ s: ps, c: pc }, { s: ls, c: lc }, stay])
+      if (name && name.s >= 0) checkPlace(doc, idAt(doc, name), isNodes(run));
+    // Each item is somewhere, and has a first place.
+    if (isLeft || at) {
+      check(doc, idAt(doc, run), isNodes(run), sizeOf(run));
+      if (!items.placeAt(run.s, run.c)) throw invalidLinks();
+    }
   }
   return runs;
 }
 
-/** Adds the items of `run` that are not here, as they were inserted. */
-function addItems(doc: Doc, run: Run, nodeOf: (id: string) => DocNode) {
+/** Where `run` was put. */
+const nextOf = (doc: Doc, { owner, ps, pc, ls, lc, before }: Run): Next => ({
+  left: ls < 0 ? refOf(owner) : idAt(doc, { s: ls, c: lc }),
+  next: before ? idAt(doc, { s: ps, c: pc }) : 0,
+});
+
+/**
+ * Adds the items of `run`, their first places, that are not here, as they were
+ * inserted. `theirs` has what they are now, which can be in other places.
+ */
+function addItems(
+  doc: Doc,
+  run: Run,
+  theirs: Items,
+  nodeOf: (id: string) => DocNode,
+) {
   const crdt = doc["_crdt"]!;
-  const { s, c, text, gone, ps, pc } = run;
+  const { s, c } = run;
   const end = c + sizeOf(run);
   const isNode = isNodes(run);
   check(doc, idAt(doc, run), isNode, end - c, true);
@@ -73,27 +104,17 @@ function addItems(doc: Doc, run: Run, nodeOf: (id: string) => DocNode) {
       at = here.c + sizeOf(here);
       continue;
     }
-    const to = Math.min(end, here?.c ?? end);
-    const items = text.slice(at - c, to - c);
-    const name = { s, c: at };
-    // One that moved is at the start of its sequence, until its link says. Not a
-    // node, which goes to the root: a link before its own could put its box in
-    // it, and no link would be the one to cut (see `cutsOf`).
-    const isStart = at === c && (run.link !== undefined || ps < 0);
-    const parent = at > c ? { s, c: at - 1 } : { s: ps, c: pc };
-    const origin = originFor(
-      doc,
-      !isStart
-        ? idAt(doc, parent)
-        : isNode && run.link
-          ? [0]
-          : refOf(run.owner),
-      at === c && !isStart && run.before,
-      name,
-      isNode,
-    );
+    const now = theirs.find(s, at)!;
+    const to = Math.min(end, here?.c ?? end, now.c + sizeOf(now));
+    const items = now.text.slice(at - now.c, to - now.c);
+    const rank = { s, c: at, at: undefined };
+    const next =
+      at > c
+        ? { left: idAt(doc, { s, c: at - 1 }), next: 0 as const }
+        : nextOf(doc, run);
+    const origin = originFor(doc, next, rank, isNode);
     const index = endOf(origin.left);
-    place(origin, index, items, name, gone && to - at);
+    place(origin, index, items, rank, now.gone && to - at);
     if (!isNode) addChange(origin.seq, [index, "", items]);
     else
       for (const id of idsOf(doc, { s, c: at, text: items })) {
@@ -102,6 +123,20 @@ function addItems(doc: Doc, run: Run, nodeOf: (id: string) => DocNode) {
       }
     at = to;
   }
+}
+
+/**
+ * Adds the places of `run`, which a move made, if they are not here. All of them
+ * are or none: an edit is applied whole.
+ */
+function addPlaces(doc: Doc, run: Run) {
+  const { s, c, seq, isLow } = run.at!;
+  if (itemsOf(doc).placeAt(s, c)) return;
+  const { ls, lc, stay } = run;
+  const isBack = stay !== undefined && isSame(stay, { s: ls, c: lc });
+  const items = [[{ s: run.s, c: run.c }, sizeOf(run)] as const];
+  const to = nextOf(doc, run);
+  makePlaces(doc, { items, to, isBack, isLow, first: { s, c }, seq }, []);
 }
 
 /** Merges `state` into `doc`. */
@@ -113,29 +148,46 @@ export function merge(doc: Doc, { crdt: theirs, nodes, runs }: State) {
   crdt.edit = { s: -2, c: 0 };
   for (const [s, end] of theirs.batches.clocks) takeId(doc, { s, c: end - 1 });
 
-  // First the items, each after the one that it hangs from, which is older.
-  for (const run of runs.sort((a, b) => a.c - b.c)) addItems(doc, run, nodeOf);
-
-  // Then where the ones that moved are, in the order of the moves.
-  const moved = runs
-    .flatMap(({ link, ...run }) => (link ? { ...run, link } : []))
-    .sort((a, b) => (isNewer(doc, stampOf(a.link), stampOf(b.link)) ? 1 : -1));
-  for (const run of moved) {
-    const { ps, pc, before } = run;
-    const { slot, real, pin, seq, ...link } = run.link;
-    const row = {
-      ...link,
-      item: idAt(doc, run),
-      parent: ps < 0 ? 0 : idAt(doc, { s: ps, c: pc }),
-      before,
-      slot: slot ? idAt(doc, slot) : 0,
-      real: undefined,
-    } as const;
-    applyLink(doc, row, { real, pin, seq }, !slot);
+  // First the places, each after the one that it hangs from and the first one
+  // of its item. What stays next to a place says so before its item leaves.
+  const items = must(theirs.items);
+  const done = new Set<Run>();
+  const add = (run: Run | undefined) => {
+    if (!run || done.has(run)) return;
+    done.add(run);
+    const { ps, pc, ls, lc } = run;
+    for (const { s, c } of [
+      { s: ps, c: pc },
+      { s: ls, c: lc },
+    ])
+      if (s >= 0) add(items.placeAt(s, c)!.run);
+    if (!run.at) addItems(doc, run, items, nodeOf);
+    else {
+      for (let k = 0; k < sizeOf(run); ) {
+        const { run: first, offset } = must(items.placeAt(run.s, run.c + k));
+        add(first);
+        k += sizeOf(first) - offset;
+      }
+      addPlaces(doc, run);
+    }
+  };
+  const sorted = [...runs].sort((a, b) =>
+    isNewer(doc, placeOf(a), placeOf(b)) ? 1 : -1,
+  );
+  for (const run of sorted) if (!run.at) add(run);
+  for (const run of sorted) add(run);
+  // What stays, once all the places are here.
+  const kept: Run[] = [];
+  for (const run of runs) {
+    if (!run.stay) continue;
+    const own = headOrTail(placeIn(doc, idAt(doc, placeOf(run)))!, true);
+    if (stay(doc, own, run.stay)) kept.push(own);
   }
+  if (kept.length > 0) hang(doc, kept);
 
   // Then which ones are there, in which life.
   for (const run of runs) {
+    if (run.isLeft) continue;
     const { text, gone, life } = run;
     const id = idAt(doc, run);
     if (gone) deleteRow(doc, [8, id, idAfter(id, gone - 1), life]);

@@ -4,8 +4,16 @@ import type { CrdtDraft, SeqRef } from "./types.js";
 import { clockAt, numberToBase64 } from "../../idGenerator.js";
 import { addMovedInto } from "../../operations.js";
 import { invalid } from "../../wire.js";
-import { applyMove, deleteRow, insertRow } from "./edit.js";
-import { check, checkNew, idAt, textKeysOf } from "./items.js";
+import { applyBack, applyMove, deleteRow, insertRow } from "./edit.js";
+import {
+  check,
+  checkNew,
+  checkPlace,
+  idAt,
+  nameIn,
+  notA,
+  textKeysOf,
+} from "./items.js";
 import { find } from "./seq.js";
 import {
   deleteShown,
@@ -17,7 +25,7 @@ import {
   setValues,
   sync,
 } from "./tree.js";
-import { decodeCrdtOperations, tickOf } from "./wire.js";
+import { decodeCrdtOperations, lengthOf, tickOf } from "./wire.js";
 
 // The batches of others and of this replica.
 //
@@ -225,8 +233,7 @@ function missingOf(doc: Doc, [ordered, patch]: CrdtDraft, { s, from }: Head) {
     switch (op[0]) {
       case 0:
         if (op[5]) for (const [id] of op[1]) name(id);
-        name(op[2]);
-        name(op[3]);
+        for (const id of op.slice(2, 5)) if (typeof id === "string") name(id);
         break;
       case 3:
         // The lives of its values: they wait for what gives them.
@@ -248,13 +255,18 @@ function missingOf(doc: Doc, [ordered, patch]: CrdtDraft, { s, from }: Head) {
         name(op[1]);
         name(op[2]);
         break;
-      case 9:
-        for (const { to, item, length, parent, slot, real } of op[1]) {
-          // Every item that it moves: one that came later would not know that
-          // this move took it, and an older one could win there.
-          name(item, length);
-          for (const id of [to[0], parent, slot, real]) name(id);
+      case 9: {
+        const [, items, left, next, , stays] = op;
+        // Every item that it moves: one that came later would not know that
+        // this move took it, and an older one could win there.
+        for (const [id, length] of items) name(id, length);
+        name(typeof left === "object" ? left[0] : left);
+        name(next);
+        for (const [id, at] of stays) {
+          name(id);
+          name(at);
         }
+      }
     }
   for (const id of patch.keys()) name(id);
   return missing;
@@ -269,8 +281,8 @@ function lastClock(doc: Doc, [ordered, patch]: DocDraft, s: number, t: number) {
       for (const [id] of op[1]) end = Math.max(end, ids.endIn(s, id, 1));
     else if (op[0] === 7 && op[3] === 0)
       end = Math.max(end, ids.endIn(s, op[1], op[2].length));
-    else if (op[0] === 9 && op[2] !== "")
-      end = Math.max(end, ids.endIn(s, op[2], op[1].length));
+    else if (op[0] === 9)
+      end = Math.max(end, ids.endIn(s, op[6], lengthOf(op[1])));
   for (const id of patch.keys()) end = Math.max(end, ids.endIn(s, id, 1));
   return end - 1;
 }
@@ -287,10 +299,7 @@ function checkRow(doc: Doc, op: CrdtDraft[0][number]) {
   const { ids } = doc["_crdt"]!;
   /** An id that the row takes, for a node or as a stamp. */
   const checkOwn = (id: string) =>
-    checkNew(doc, id, {
-      s: id === "" ? NaN : ids.split(id),
-      c: ids.splitClock,
-    });
+    checkNew(doc, id, { s: ids.split(id), c: ids.splitClock });
   /** A sequence: also of a node that is deleted, whose type nobody knows. */
   const checkSeq = ([id, key]: SeqRef) => {
     const isRoot = id === 0 || id === root.id;
@@ -310,20 +319,26 @@ function checkRow(doc: Doc, op: CrdtDraft[0][number]) {
       checkSeq([op[2]]);
       for (const [id] of op[1]) checkOwn(id);
     }
-    if (op[3]) check(doc, op[3], true);
+    for (const id of [op[3], op[4]]) if (id) checkPlace(doc, id, true);
   } else if (op[0] === 3) for (const [id] of op[1]) check(doc, id, true);
   else if (op[0] === 7) {
     // Its letters, and the one that new ones go next to, as they are looked
     // up (see `insertRow`): most batches are one of these.
     if (typeof op[4] === "object") checkSeq(op[4]);
   } else if (op[0] === 9) {
-    checkOwn(op[2]);
-    for (const { to, item, length, parent } of op[1]) {
-      const isNode = to[1] === undefined;
-      checkSeq(to);
-      check(doc, item, isNode, length);
-      if (parent) check(doc, parent, isNode);
+    const [, items, left, next, , stays, stamp] = op;
+    checkOwn(stamp);
+    const first = nameIn(doc, items[0]![0]);
+    const isNode = find(doc, idAt(doc, first))?.run.owner.key === undefined;
+    for (const [id, length] of items) check(doc, id, isNode, length);
+    if (next) checkPlace(doc, next, isNode);
+    if (typeof left === "string") checkPlace(doc, left, isNode);
+    else if (left) {
+      checkSeq(left);
+      if ((left[1] === undefined) !== isNode) throw notA(items[0]![0], !isNode);
     }
+    // Nodes too in a move of letters, if there was a circle (see `moveTo`).
+    for (const [id, at] of stays) checkPlace(doc, at, checkPlace(doc, id));
   }
 }
 
@@ -343,8 +358,12 @@ function applyRemote(doc: Doc, draft: CrdtDraft, { s, t }: Head) {
     checkRow(doc, op);
     switch (op[0]) {
       case 0: {
-        const [, list, parent, prev, , life] = op;
-        if (!life) insertNodesRow(doc, list, parent || root, prev);
+        const [, list, parent, prev, next, life] = op;
+        if (!life)
+          insertNodesRow(doc, list, {
+            left: prev || (next ? 0 : [parent || root]),
+            next,
+          });
         else
           for (const [id, type] of list) {
             giveLife(doc, id, type, life, patch.get(id) ?? {}, stamp);
@@ -362,7 +381,8 @@ function applyRemote(doc: Doc, draft: CrdtDraft, { s, t }: Head) {
       case 8:
         deleteRow(doc, op);
         break;
-      default:
+      case 9:
+        // What undoes a move is not sent (see `decodeCrdtOperations`).
         applyMove(doc, op);
     }
   }
@@ -383,27 +403,44 @@ function applyRemote(doc: Doc, draft: CrdtDraft, { s, t }: Head) {
 export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
   /** The nodes that its inserts bring back with their values. */
   const inserted = new Set<string>();
+  /**
+   * The nodes that it deletes, until all is moved or one comes back: a move after
+   * one can take something out of it, which would be deleted with it.
+   */
+  let deletes: (() => void)[] = [];
+  const deleteAll = () => {
+    for (const act of deletes) act();
+    deletes = [];
+  };
   for (const op of ordered) {
     if (op[0] === 0) {
+      deleteAll();
       for (const [id] of op[1]) inserted.add(id);
       restoreNodes(doc, op[1], patch);
       continue;
     }
     if (op[0] === 7) insertRow(doc, op);
     if (op[0] === 8) {
-      deleteShown(doc, op[1], op[2]);
-      deleteRow(doc, op);
+      const act = () => {
+        deleteShown(doc, op[1], op[2]);
+        deleteRow(doc, op);
+        sync(doc);
+      };
+      if (find(doc, op[1])!.run.owner.key === undefined) deletes.push(act);
+      else act();
     }
-    if (op[0] === 9) {
-      applyMove(doc, op);
+    if (op[0] === 11) {
+      applyBack(doc, op);
       // What the edit moved can be old: its new place is not all new.
-      for (const { to } of op[1]) {
-        const box = to[0] === 0 ? doc.root : doc.getNodeById(to[0]);
+      for (const [id] of op[1]) {
+        const { owner } = find(doc, id)!.run;
+        const box = doc.getNodeById(owner.node.id);
         if (box) addMovedInto(box, doc.root);
       }
     }
     sync(doc);
   }
+  deleteAll();
   for (const [id, state] of patch) {
     const node = doc.getNodeById(id);
     if (node && !inserted.has(id)) setLocalValues(doc, node, state);

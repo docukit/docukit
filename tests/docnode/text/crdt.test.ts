@@ -283,6 +283,19 @@ describe("crdt()", () => {
         },
       ],
     ],
+    [
+      "a node inserted in another, which it replaces then",
+      [
+        (doc) => {
+          const [a, b] = paragraphs(doc);
+          const made = doc.createNode(Paragraph);
+          made.state.body.insert(0, "e");
+          b!.move(a!, "append");
+          b!.insertBefore(made);
+          a!.replace(made);
+        },
+      ],
+    ],
   ])("undo and redo of nodes that come back: %s", (_, edits) => {
     const { seen, expected } = undoneAndRedone(edits);
     expect(seen).toStrictEqual(expected);
@@ -533,9 +546,7 @@ describe("crdt()", () => {
       },
     );
     expect(a).toStrictEqual(b);
-    // Each move has its own clock. The first one has another row before it
-    // (for "e", which stays), so it is newer and goes first.
-    expect(a).toStrictEqual(["a", "e", "dbc"]);
+    expect(a).toStrictEqual(["a", "e", "bcd"]);
   });
 
   test("a move of a letter beats an older one of the letters before it", () => {
@@ -562,12 +573,10 @@ describe("crdt()", () => {
   });
 });
 
-// A move names its letters from the first one of each piece on. The ones
-// after the first one hang from the letter before them, as typed: they rank
-// so, and each one keeps the last move that named it. Then the order the
-// moves come in does not matter.
+// A move puts its letters one after the other: where the newest move of a
+// letter takes it, the ones that another move put after it go too.
 describe("crdt(), letters that a move names after the first one", () => {
-  test("rank as typed, also where the move lost on the ones before them", () => {
+  test("go together, also where the move lost on the ones before them", () => {
     const texts = exchangeRounds(
       paragraphsOf("bcdefg", "g", "fg", ""),
       [
@@ -582,17 +591,17 @@ describe("crdt(), letters that a move names after the first one", () => {
           from!.moveTo(3, 5, to!, 2);
         },
       ],
-      // The undo puts back "cde" after "b", and loses on "cd" where the
-      // move of B comes first: "e" goes on after "d" in both orders.
+      // The undo puts back "cde" after "b", and at the same time B moves what
+      // it has of them.
       [
         (a) => a.undoManager.undo(),
         (b) => {
           const [, to, , from] = bodiesOf(b);
-          from!.moveTo(0, 3, to!, 1);
+          from!.moveTo(0, from!.length, to!, 1);
         },
       ],
     );
-    expect(texts).toStrictEqual(["b", "gcdgefxyz", "fg", ""]);
+    expect(texts).toStrictEqual(["b", "gcdefxyzg", "fg", ""]);
   });
 
   test("are not where a circle is cut, but the first one", () => {
@@ -638,8 +647,8 @@ describe("crdt(), letters that a move names after the first one", () => {
     expect(texts).toStrictEqual(["ffg", "fg", "dge"]);
   });
 
-  test("can take the move where it lost on the ones before them", () => {
-    // "c" goes on after "b" in a run, and only "b" stays where B wants.
+  test("go with the ones before them where another move takes those", () => {
+    // "a" goes where B wants, and "bc" after it.
     const texts = exchangeRounds(paragraphsOf("abc", "de"), [
       (a) => {
         const [from, to] = bodiesOf(a);
@@ -650,10 +659,10 @@ describe("crdt(), letters that a move names after the first one", () => {
         from!.moveTo(0, 1, to!, 0);
       },
     ]);
-    expect(texts).toStrictEqual(["bc", "ade"]);
+    expect(texts).toStrictEqual(["", "abcde"]);
   });
 
-  test("can take the move where it lost on the one right before them", () => {
+  test("go with the one right before them where another move takes it", () => {
     const texts = exchangeRounds(paragraphsOf("defg", "defg", ""), [
       (a) => {
         const [to, from] = bodiesOf(a);
@@ -664,7 +673,7 @@ describe("crdt(), letters that a move names after the first one", () => {
         from!.moveTo(0, 2, to!, 0);
       },
     ]);
-    expect(texts).toStrictEqual(["defg", "fg", "de"]);
+    expect(texts).toStrictEqual(["defg", "", "defg"]);
   });
 });
 
@@ -753,7 +762,7 @@ describe("crdt(), saved and loaded", () => {
     expect(a).toStrictEqual([]);
   });
 
-  test("a circle cut where an undo put letters back before another comes after a reload", () => {
+  test("letters that an undo put back before another, which moves after them, come after a reload", () => {
     const { replica, edit } = orderedServer((doc) => {
       const body = paragraph(doc, "a").state.body;
       paragraph(doc, "z");
@@ -763,7 +772,7 @@ describe("crdt(), saved and loaded", () => {
     }, true);
     const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
     const [a, b] = [replica({ undoManager }), replica()];
-    // The undo puts "b" back before "c", and B puts "c" after "b": a circle.
+    // The undo puts "b" back before "c", and B puts "c" after "b".
     const byA = edit(a, (a) => {
       const [from, to] = paragraphs(a);
       from!.state.body.moveTo(1, 1, to!.state.body, 1);
@@ -776,7 +785,7 @@ describe("crdt(), saved and loaded", () => {
       from!.state.body.moveTo(1, 1, to!.state.body, 2);
     });
     exchange([a, byB], [b, byA]);
-    expect(texts(a)).toStrictEqual(["bca", "z"]);
+    expect(texts(a)).toStrictEqual(["abc", "z"]);
     expect(b.toJSON()).toStrictEqual(a.toJSON());
     expect(reloaded(a).toJSON()).toStrictEqual(a.toJSON());
   });
@@ -1378,14 +1387,14 @@ describe("crdt(), a normalize listener", () => {
   });
 });
 
-describe("crdt(), circles of node moves", () => {
-  test("are cut at their newest link, which stays where it is when the others move", () => {
+describe("crdt(), two nodes that move after each other at once", () => {
+  test("end one after the other, and stay there when the others move", () => {
     const { replica, edit } = orderedServer((doc) => {
       for (const text of ["p", "r", "q", "x", "s", "u", "t"])
         paragraph(doc, text);
     }, true);
     const [a, b] = [replica(), replica()];
-    // Two circles: "p" after "q" and "q" after "p", and so "s" and "t".
+    // "p" after "q" and "q" after "p", and so "s" and "t".
     const byA = edit(a, (doc) => {
       byText(doc, "p").move(byText(doc, "q"), "after");
       byText(doc, "s").move(byText(doc, "t"), "after");
@@ -1396,14 +1405,14 @@ describe("crdt(), circles of node moves", () => {
     });
     for (const batch of byB) a.applyOperations(batch);
     for (const batch of byA) b.applyOperations(batch);
-    // Each cut goes to the start, as the newest there.
-    expect(texts(a)).toStrictEqual(["t", "s", "q", "p", "r", "x", "u"]);
+    // The older move of each two goes with the other one.
+    expect(texts(a)).toStrictEqual(["q", "p", "r", "x", "t", "s", "u"]);
     const moves = edit(a, (doc) => {
       byText(doc, "q").move(doc.root, "append");
       byText(doc, "p").move(doc.root, "append");
     });
     for (const batch of moves) b.applyOperations(batch);
-    expect(texts(a)).toStrictEqual(["t", "s", "r", "x", "u", "q", "p"]);
+    expect(texts(a)).toStrictEqual(["r", "x", "t", "s", "u", "q", "p"]);
     expect(b.toJSON()).toStrictEqual(a.toJSON());
   });
 });

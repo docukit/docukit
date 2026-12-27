@@ -483,7 +483,7 @@ export function namesOf(doc: Doc, start: Doc) {
 }
 
 /** Every order of `items`. */
-function ordersOf<T>(items: T[]): T[][] {
+export function ordersOf<T>(items: T[]): T[][] {
   if (items.length <= 1) return [items];
   return items.flatMap((item, i) =>
     ordersOf(items.toSpliced(i, 1)).map((rest) => [item, ...rest]),

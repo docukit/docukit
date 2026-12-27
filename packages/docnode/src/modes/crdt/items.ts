@@ -4,7 +4,7 @@ import type { SeqRef } from "./types.js";
 import type { Splice } from "../../text/methods.js";
 import { lowerBound, valueAt } from "../../text/methods.js";
 import { sizeOf } from "../../text/runs.js";
-import { Run, Seq, record, tailOf, type Name } from "./seq.js";
+import { Run, Seq, placeOf, record, tailOf, type Name } from "./seq.js";
 import { numberToBase64 } from "../../idGenerator.js";
 import { parseStateKey } from "../../operations.js";
 import { freezeInDev } from "../../utils.js";
@@ -32,6 +32,9 @@ const hasItem = (run: Run | undefined, s: number, c: number) =>
 /** About how many runs a list of `Items` has. */
 const CHUNK = 256;
 
+/** A run by its first place, for the ones that a move made or left. */
+type Placed = Name & { run: Run };
+
 /**
  * The runs of all the sequences by session, sorted by clock, to find the one
  * of an id. In lists of some runs, as an insert in a long one would take more
@@ -39,12 +42,19 @@ const CHUNK = 256;
  */
 export class Items {
   private readonly _sessions = new Map<number, Run[][]>();
+  /**
+   * The runs that a move made or left, by the session of their places. The
+   * place of any other item has its id.
+   */
+  private readonly _places = new Map<number, Placed[]>();
   /** The run `from` found last. */
   private _last: Run | undefined;
 
   constructor(runs: Iterable<Run>) {
     const sessions = new Map<number, Run[]>();
     for (const run of runs) {
+      if (run.isLeft || run.at) this._addPlace(run);
+      if (run.isLeft) continue;
       const own = sessions.get(run.s);
       if (own) own.push(run);
       else sessions.set(run.s, [run]);
@@ -69,8 +79,36 @@ export class Items {
     return from;
   }
 
+  private _addPlace(run: Run) {
+    const { s, c } = placeOf(run);
+    const own = this._places.get(s);
+    const placed = { s, c, run };
+    if (own) own.splice(lowerBound(own, c), 0, placed);
+    else this._places.set(s, [placed]);
+  }
+
+  /** The runs that a move made or left. */
+  *placed() {
+    for (const own of this._places.values())
+      for (const { run } of own) yield run;
+  }
+
+  /** The run of the place `c` of session `s`, and which one of it that is. */
+  placeAt(s: number, c: number) {
+    const own = this._places.get(s);
+    if (own) {
+      const at = own[lowerBound(own, c + 1) - 1];
+      if (at && c < at.c + sizeOf(at.run))
+        return { run: at.run, offset: c - at.c };
+    }
+    const run = this.find(s, c);
+    return run && !run.at ? { run, offset: c - run.c } : undefined;
+  }
+
   /** Adds a run whose items are not here yet. */
   add(run: Run) {
+    if (run.isLeft || run.at) this._addPlace(run);
+    if (run.isLeft) return;
     let chunks = this._sessions.get(run.s);
     if (!chunks) this._sessions.set(run.s, (chunks = [[]]));
     const at = this._find(chunks, run.c);
@@ -80,6 +118,12 @@ export class Items {
   }
 
   remove(run: Run) {
+    if (run.isLeft || run.at) {
+      const { s, c } = placeOf(run);
+      const own = this._places.get(s)!;
+      own.splice(lowerBound(own, c), 1);
+    }
+    if (run.isLeft) return;
     const chunks = this._sessions.get(run.s)!;
     const at = this._find(chunks, run.c);
     const chunk = chunks[at]!;
@@ -157,6 +201,12 @@ export function idsOf(doc: Doc, { s, c, text }: Pick<Run, "s" | "c" | "text">) {
 
 /** The id of the last item of `run`. */
 export const lastIdOf = (doc: Doc, run: Run) => idAt(doc, tailOf(run));
+
+/** The place `id`, if it is here: its run and its offset there. */
+export function placeIn(doc: Doc, id: string) {
+  const { s, c } = nameIn(doc, id);
+  return itemsOf(doc).placeAt(s, c);
+}
 
 /** The name of the item `id`. */
 export const nameIn = (doc: Doc, id: string): Name => {
@@ -289,6 +339,17 @@ export function check(
     if (from === next) next = to;
   }
   if (next < end) throw notA(id, isNode);
+}
+
+/**
+ * Throws unless the place `id` is of a node (`isNode`), or of a letter: of any
+ * of them without it. Returns whether it is of a node.
+ */
+export function checkPlace(doc: Doc, id: string, isNode?: boolean) {
+  const run = placeIn(doc, id)?.run;
+  const isOfNode = run?.owner.key === undefined;
+  if (!run || (isNode ?? isOfNode) !== isOfNode) throw notA(id, !!isNode);
+  return isOfNode;
 }
 
 /** The children of the node `id`. */

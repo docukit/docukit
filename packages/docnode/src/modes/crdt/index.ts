@@ -159,8 +159,14 @@ export class CrdtDoc {
    * every node, and the texts of the ones out of the tree (see `items.ts`).
    */
   readonly seqs = new Map<string, Seq>();
-  /** The runs whose link is cut, to break a circle. */
-  readonly cuts = new Set<Run>();
+  /** Whether a move made places here, ever: mostly not, and it is faster. */
+  isMoved = false;
+  /** The places that do not count, as they close a circle. */
+  readonly voids = new Set<Run>();
+  /** The runs that do not go with their item, as they would close a circle. */
+  readonly stuck = new Set<Run>();
+  /** The nodes put before one that they are not next to (see `noteApart`). */
+  readonly apart = new Set<Run>();
   /** The nodes that are out of the tree and not deleted (see `tree.ts`). */
   readonly ghosts = new Map<string, DocNode>();
   /** The stamps of the values set after their node's insert. */
@@ -724,7 +730,9 @@ export class CrdtDoc {
       this.ghosts,
       this.stamps,
       this.births,
-      this.cuts,
+      this.voids,
+      this.stuck,
+      this.apart,
     ])
       own.clear();
     // Its rows name nodes by session and clock. New ids come after all of

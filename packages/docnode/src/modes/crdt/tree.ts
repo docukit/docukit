@@ -20,11 +20,10 @@ import {
   isObjectEmpty,
 } from "../../utils.js";
 import {
-  applyMove,
   insertOf,
   insertRow,
   keepMarks,
-  linksOf,
+  moveTo,
   pushDeletes,
   restoresOf,
   revive,
@@ -57,17 +56,22 @@ import {
   NODE,
   Seq,
   endOf,
+  endPlaceOf,
   find,
   firstRun,
+  headOrTail,
   isNewer,
   isSame,
   lastRun,
+  nextTo,
   originFor,
   partOf,
   place,
   record,
   runBefore,
   type Name,
+  type Next,
+  type Origin,
   type Run,
   type Stamp,
 } from "./seq.js";
@@ -116,51 +120,37 @@ function isVisible(doc: Doc, id: string) {
   return at !== undefined;
 }
 
-/**
- * The item right before node `next` in `seq` (its last one without it), also
- * a deleted one; 0 if there is none.
- */
-function itemBefore(doc: Doc, { tree }: Seq, next: DocNode | undefined) {
-  const at = next && find(doc, next.id);
-  if (at?.offset)
-    return idAt(doc, { s: at.run.s, c: at.run.c + at.offset - 1 });
-  const run = at ? runBefore(tree, at.run) : lastRun(tree);
-  return run ? lastIdOf(doc, run) : 0;
-}
+/** The run that ends with node `id`. */
+const runTo = (doc: Doc, id: string) => headOrTail(find(doc, id)!, false);
 
 // ### Insert
 
-/** Puts the new nodes from `name` on after the item `left` of `box`. */
-function putNodes(
-  doc: Doc,
-  name: Name,
-  count: number,
-  box: string,
-  left: string | 0,
-) {
-  const origin = originFor(doc, left === 0 ? [box] : left, false, name, true);
+/** Puts the new nodes from `name` on where `origin` says. */
+function putNodes(doc: Doc, origin: Origin, name: Name, count: number) {
   const index = endOf(origin.left);
   const text = NODE.repeat(count);
   place(origin, index, text, name);
   for (const id of idsOf(doc, { ...name, text })) doc["_crdt"]!.touch(id);
 }
 
-/** The item of `parent` that goes before what is put at `position` of `target`. */
-const leftAt = (
+/** The run of `parent` that goes before what is put at `position` of `target`. */
+function leftAt(
   doc: Doc,
   parent: DocNode,
   position: Position,
   target: DocNode,
-) =>
-  position === "after"
-    ? target.id
-    : position === "prepend"
-      ? 0
-      : itemBefore(
-          doc,
-          childrenOf(doc, parent.id),
-          position === "before" ? target : undefined,
-        );
+): Run | undefined {
+  if (position === "after") return runTo(doc, target.id);
+  if (position === "prepend") return undefined;
+  const { tree } = childrenOf(doc, parent.id);
+  let run =
+    position === "before"
+      ? runBefore(tree, headOrTail(find(doc, target.id)!, true))
+      : lastRun(tree);
+  // Not a place that its items left.
+  while (run?.isLeft) run = runBefore(tree, run);
+  return run;
+}
 
 /** `ModeEngine.insert`: `nodes` go into `parent`, before `next`. */
 export function insertNodes(
@@ -185,8 +175,8 @@ export function insertNodes(
 }
 
 /**
- * Writes the insert of `nodes` into `parent`, after the item `left` (0 for its
- * start), right after `prev` in the tree: a row for the new ones that follow
+ * Writes the insert of `nodes` into `parent`, after the run `left` (at its start
+ * without it), right after `prev` in the tree: a row for the new ones that follow
  * each other (see `insertRows` in `../ordered/`). The ones that the document
  * had come back (see `putBack`), and go to `back`. With `undo`, an undo deletes
  * them.
@@ -195,7 +185,7 @@ function insertAfter(
   doc: Doc,
   nodes: readonly DocNode[],
   parent: DocNode,
-  left: string | 0,
+  left: Run | undefined,
   prev: DocNode | undefined,
   undo: boolean,
   back: DocNode[],
@@ -230,9 +220,19 @@ function insertAfter(
         node["_takeId"]();
         written.push([node.id, node.type]);
       }
-      putNodes(doc, nameOfNode(first), written.length, parent.id, left);
+      const name = nameOfNode(first);
+      const seq = childrenOf(doc, parent.id);
+      const to = nextTo(doc, seq, left);
+      const origin = originFor(doc, to, { ...name, at: undefined }, true);
       const box = parent === doc.root ? 0 : parent.id;
-      doc["_operations"][0].push([0, written, box, left, 0]);
+      doc["_operations"][0].push([
+        0,
+        written,
+        box,
+        typeof to.left === "string" ? to.left : 0,
+        to.next,
+      ]);
+      putNodes(doc, origin, name, written.length);
       // A delete for each row, as a replica that applies the rows has.
       if (undo)
         doc["_inverseOperations"][0].push([
@@ -247,14 +247,14 @@ function insertAfter(
     const last = nodes[end]!;
     if (last.first) {
       const children = listOf(last.children());
-      insertAfter(doc, children, last, 0, undefined, false, back);
+      insertAfter(doc, children, last, undefined, undefined, false, back);
     }
     if (wasHere) {
       // The map of nodes takes the other ones after this.
       last["_register"](doc["_nodeMap"]);
       back.push(last);
     }
-    left = last.id;
+    left = runTo(doc, last.id);
     prev = last;
     start = end + 1;
   }
@@ -263,19 +263,21 @@ function insertAfter(
 /**
  * The app inserts `node` again, which it deleted or which is in a deleted box,
  * into `box`: with its id, and with the values it has now. It goes after the
- * item `left`, where `prev` is the one shown before it, unless it is there
+ * run `left`, where `prev` is the one shown before it, unless it is there
  * already. With `undo`, an undo deletes it.
  */
 function putBack(
   doc: Doc,
   node: DocNode,
   box: string,
-  left: string | 0,
+  left: Run | undefined,
   prev: string | undefined,
   undo: boolean,
 ) {
   const { id } = node;
   const crdt = doc["_crdt"]!;
+  // Its run can have the node, which is then cut out of it.
+  const to = left && endPlaceOf(left);
   const run = runOf(doc, id);
   const seq = run.owner;
   const wasGone = run.gone > 0;
@@ -284,15 +286,20 @@ function putBack(
   // Whether the one shown before it is the one that the app wants there.
   let at = runBefore(seq.tree, run);
   const shownAt = (run: Run) => doc.getNodeById(lastIdOf(doc, run));
-  while (at && !shownAt(at)) at = runBefore(seq.tree, at);
+  while (at && (at.isLeft || !shownAt(at))) at = runBefore(seq.tree, at);
   const isThere =
     seq.node.id === box && (at ? shownAt(at)!.id : undefined) === prev;
   // The undo goes the other way: back to its place, then deleted.
-  if (wasGone && (undo || !isThere))
-    doc["_inverseOperations"][0].push([8, id, 0, 0]);
+  if (wasGone && (undo || !isThere)) {
+    const inverse = doc["_inverseOperations"][0];
+    // One of this edit goes last, after what the edit moved into it is out.
+    if (isNew(doc, run)) inverse.unshift([8, id, 0, 0]);
+    else inverse.push([8, id, 0, 0]);
+  }
   if (isThere) return;
   const taken = takeRange(seq, startOf(seq, run), 1, true);
-  applyMove(doc, linksOf(doc, taken, childrenOf(doc, box), left, false));
+  if (to) left = headOrTail(itemsOf(doc).placeAt(to.s, to.c)!, false);
+  moveTo(doc, taken, childrenOf(doc, box), left);
 }
 
 /**
@@ -537,7 +544,7 @@ export function moveNodes(
   const taken = takeRange(owner, index, nodes.length, true);
   // Not one of them: they would be there already, and not move.
   const at = leftAt(doc, parent, position, target);
-  applyMove(doc, linksOf(doc, taken, childrenOf(doc, parent.id), at, false));
+  moveTo(doc, taken, childrenOf(doc, parent.id), at);
   addMovedInto(parent, startNode.parent!);
   const { inserted, moved } = doc["_diff"];
   for (const { id } of nodes) if (!inserted.has(id)) moved.add(id);
@@ -550,15 +557,17 @@ export function moveNodes(
 export function insertNodesRow(
   doc: Doc,
   list: readonly [string, string][],
-  box: string,
-  left: string | 0,
+  to: Next,
 ) {
   const crdt = doc["_crdt"]!;
   let first: Name | undefined;
   let count = 0;
   /** The nodes of the list that follow each other in clock go at once. */
   const flush = () => {
-    if (first) putNodes(doc, first, count, box, left);
+    if (!first) return;
+    const rank = { ...first, at: undefined };
+    const origin = originFor(doc, to, rank, true);
+    putNodes(doc, origin, first, count);
   };
   for (const [id, type] of list) {
     // One that is here already stays as it is.
@@ -575,7 +584,7 @@ export function insertNodesRow(
     }
     if (first) {
       flush();
-      left = idAt(doc, { s: first.s, c: first.c + count - 1 });
+      to = { left: idAt(doc, { s: first.s, c: first.c + count - 1 }), next: 0 };
     }
     first = name;
     count = 1;

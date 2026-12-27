@@ -570,40 +570,40 @@ describe("crdt(), the batches of a node that comes back", () => {
 describe("crdt(), a move of a node next to a letter, which no one writes", () => {
   // A node and a letter are never in the same sequence.
   test.each([
-    ["after", 0],
-    ["before", 1],
-  ])("%s it throws, and the node can still move", (_, flags) => {
+    ["after", 9],
+    ["before", -1],
+  ])("%s it throws, and the node can still move", (_, row) => {
     const { server, replica } = orderedServer(boxAndC, true);
     const [a, b] = [replica(), replica()];
     const box = a.root.first!.id;
     const letter = byText(a, "c").state.body.idAt(0);
     for (const doc of [a, b])
-      expect(() =>
-        doc.applyOperations(["z.z0,", 9, box, letter, 0, flags]),
-      ).toThrow(`'${letter}' is not a node`);
+      expect(() => doc.applyOperations(["z.z0,", row, box, letter])).toThrow(
+        `'${letter}' is not a node`,
+      );
     expect(namesOf(a, server)).toBe("box(a b) c");
     const loaded = reloaded(a);
     for (const doc of [a, b, loaded]) {
-      doc.applyOperations(["z.z1,", 9, box]);
+      doc.applyOperations(["z.z1,", 9, box, [0]]);
       expect(namesOf(doc, server)).toBe("box(a b) c");
       expect(doc.toJSON()).toStrictEqual(a.toJSON());
     }
   });
 
-  test("leaves a node cut from a circle of boxes", () => {
+  test("leaves a node of a circle of boxes where it is", () => {
     const { server, replica } = orderedServer(boxAndC, true);
     const doc = replica();
     const [box, c] = [doc.root.first!.id, byText(doc, "c").id];
     const letter = byText(doc, "a").state.body.idAt(0);
-    // "c" and the box go in each other: the cut, at "c", puts it in the root.
-    doc.applyOperations(["z.z0,", 9, box, 0, c]);
-    doc.applyOperations(["z.z1", 9, c, 0, box]);
+    // "c" and the box go in each other: the move of "c" does not count.
+    doc.applyOperations(["z.z0,", 9, box, [c]]);
+    doc.applyOperations(["z.z1", 9, c, [box]]);
     expect(namesOf(doc, server)).toBe("c(box(a b))");
     expect(() => doc.applyOperations(["z.z2", 9, c, letter])).toThrow(
       `'${letter}' is not a node`,
     );
     expect(namesOf(doc, server)).toBe("c(box(a b))");
-    doc.applyOperations(["z.z3,0", 9, c]);
+    doc.applyOperations(["z.z3,0", 9, c, [0]]);
     expect(namesOf(doc, server)).toBe("c(box(a b))");
   });
 });

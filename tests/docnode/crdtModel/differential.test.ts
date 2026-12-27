@@ -11,7 +11,7 @@ import { everyHistory, randomHistory } from "./histories.js";
 // an insert into a paragraph deleted at the same time, and a move into one
 // (Backspace into a deleted paragraph).
 
-// All the histories of three edits (459,125) run on demand, in minutes:
+// All the histories of three edits (459,131) run on demand, in minutes:
 //
 // ```sh
 // HISTORIES=all pnpm vitest --project node tests/docnode/crdtModel
@@ -55,8 +55,8 @@ describe("DocNode in crdt(), against the model", () => {
         }
       };
       const { failed, lost } = await failuresOf(counted());
-      expect(count).toBe(459_125);
       expect(failed.slice(0, 5)).toStrictEqual([]);
+      expect(count).toBe(459_131);
       console.log("losses of every history of three edits:", lost);
     },
   );

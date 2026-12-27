@@ -2,7 +2,17 @@ import type { Doc, DocNode } from "../../main.js";
 import type { Json } from "../../types.js";
 import type { SeqRef } from "./types.js";
 import type { Splice } from "../../text/methods.js";
-import { addChange, itemsOf, notA, seqOf, touch } from "./items.js";
+import {
+  addChange,
+  idAt,
+  itemsOf,
+  nameIn,
+  notA,
+  placeIn,
+  runsOf,
+  seqOf,
+  touch,
+} from "./items.js";
 import { TextTree, isLeaf, type Branch, type Leaf } from "../../text/tree.js";
 import { sizeOf, startOf } from "../../text/runs.js";
 
@@ -21,33 +31,48 @@ import { sizeOf, startOf } from "../../text/runs.js";
 // - A deleted item keeps its place, as a mark. A delete names the life that it
 //   ends, and an undo gives the next one.
 //
-// ## Links: items that move without a log
+// ## Places: items that move
 //
-// Each item hangs from another one: the one it was put after, or, typed at
-// the start of a text, the one it was typed before. The first item of an
-// empty sequence hangs from its start. Reading that tree gives the sequence:
-// what goes before an item, the item, what goes after it, and among the ones
-// at the same place, the newest first (RGA, as Automerge).
+// An item is not its place. An insert makes the item and its first place, with
+// the same id. A move makes one more place for it, with an id of its own, and
+// the newest one is where the item is. The places that it left stay for ever:
+// they hold nothing, but others are next to them.
 //
-// A move hangs a piece from somewhere else. It names only its tops, the items
-// that hang from one out of the piece: the rest comes along, also what others
-// put there at the same time. What hangs from the piece but does not move
-// stays, with a link to the item before the hole (a repair).
+// Each place hangs from another one: the one it was put after, or before. The
+// first one of an empty sequence hangs from its start. That never changes, so
+// reading that tree gives the sequence: what goes before a place, the place,
+// what goes after it. So who did not move stays where it was, whatever its
+// neighbours do at the same time.
 //
-//   "hola mundo", Enter before "m":   m hangs from the start of the new text
-//   "!" typed after "o" meanwhile:    it hangs from "o", so it goes with it
+//   A B C, A goes after C and, at the same time, B goes after C:
+//   (A) (B) C A B      the places that they left are still there, empty
 //
-// For each item the newest link wins, a move's or a repair's. All the links
-// of one edit have its clock, so it wins or loses as a whole against another
-// one made at the same time. So what a sequence is depends on which operations
-// came, and not on their order: nothing is undone and done again, and a move
-// that lost is not kept.
+// What was put after an item goes with it, if that moves at the same time: so
+// the text of a split, a join or a format stays in order. A move names what its
+// author saw there and does not take (`stays`), so what it does not name is what
+// it did not see:
 //
-// Two moves can make a circle: A hangs from B, and B from A. Or, as nodes have
-// children, A is in B, and B in A. It is cut at its newest link, whose piece
-// goes to the start of the sequence of its move, or to the start of the root
-// if the circle goes through boxes. The next move made here writes the cut
-// down as a repair: the piece would jump if the circle went away.
+//   "hola mundo", Enter before "m":   new places for "mundo", in the new text
+//   "!" typed after "o" meanwhile:    it goes with the "o"
+//
+// So what a sequence is depends on which operations came, and not on their
+// order: nothing is undone and done again.
+//
+// Moves made at the same time can make a circle. If something in it goes with
+// an item, the newest one does not (`isStuck`): it is where it was put. If not,
+// as A goes in B and B in A, the newest place does not count (`isVoid`): its item
+// is in the one before. The next move made here writes both down: they would
+// jump if the circle went away.
+//
+// ## The ones next to the same place
+//
+// - Letters: the newest first (RGA, as Automerge). They go after the letter
+//   before them, or before the next one if somebody typed there already.
+// - Nodes: after the one before them, or before the next place if one hangs
+//   there already (Fugue). So the ones next to the same place were put there at
+//   the same time, and any order is right: the oldest first. Two people who
+//   press Enter in the same text then have its parts in order.
+// - What came with an item goes before the next one of its move (see `rankOf`).
 
 /** What the text of a run has for each node. */
 export const NODE = "n";
@@ -55,35 +80,49 @@ export const NODE = "n";
 /** The item `c` of session `s`. */
 export type Name = { readonly s: number; readonly c: number };
 
-/** A move of an item: the newest one wins, whatever the order they come in. */
-export type Link = {
-  /**
-   * Its place among the items that hang from the same one: newest first.
-   * Without it, as typed: an item that its move named after the ones before
-   * it (see `movePart`).
-   */
-  slot: Name | undefined;
-  /** Or after all the others, those newer than it too: at the end. */
-  low: boolean;
-  /** The last real move of the item, if any. */
-  real: Name | undefined;
-  /** The last repair after it: its item stayed when the one before left. */
-  pin: Name | undefined;
-  /**
-   * The index of its row in its edit: its stamp (`pin`, or else `real`) minus
-   * it is the clock of the edit, which all its rows share.
-   */
+/** The first place of a run that a move made, each other one the next one. */
+export type Place = Name & {
+  /** Its index in its edit: its clock minus it is the tick of that. */
   seq: number;
-  /** The sequence that it goes to the start of if it is cut. */
-  to: SeqRef;
-  /** Cut, to break a circle: at the start of `to` (1) or of the root (2). */
-  cut: 0 | 1 | 2;
-  /**
-   * How many items from the first of its run its move named: the ones after
-   * them that hang one after the other go with them, but are not moved by it
-   * (see `lastMoveOf`).
-   */
-  length: number;
+  /** After all the others next to the same one, those newer than it too. */
+  isLow: boolean;
+  /** It does not count, as it closes a circle. */
+  isVoid: boolean;
+};
+
+/**
+ * What few runs have, those next to something that moved, or that something
+ * goes before: with a field for each of these in every run, a load would take
+ * a third more memory. It never changes: the run gets another one.
+ */
+type Rare = {
+  /** Its places, if a move made them: else they have the ids of its items. */
+  at: Place | undefined;
+  /** Whether its items left: they are in newer places. */
+  isLeft: boolean;
+  /** Where a move said that it stays: a place of the item it goes with. */
+  stay: Name | undefined;
+  /** It does not go with that item, as it would close a circle. */
+  isStuck: boolean;
+  /** The place it hangs from now, if it is not the one it was put next to. */
+  via: Name | undefined;
+  /** Whether it came with that item to where it is: it goes after it there. */
+  isCarried: boolean;
+  /** The runs that hang from its first place and go before it, in order. */
+  befores: Run[] | undefined;
+  /** The run whose `befores` has it, while it goes before one. */
+  target: Run | undefined;
+};
+
+const USUAL: Rare = {
+  at: undefined,
+  isLeft: false,
+  stay: undefined,
+  isStuck: false,
+  via: undefined,
+  isCarried: false,
+  befores: undefined,
+  target: undefined,
 };
 
 /**
@@ -109,19 +148,21 @@ export class Run {
   /** Its leaf in the owner's tree, while it is there. */
   leaf: Leaf<Run> | undefined = undefined;
   /**
-   * The item that its first one hangs from: `ps` is -1 for the start of the
-   * sequence. Each other item hangs from the one before.
+   * The place that its first one hangs from: `ps` is -1 for the start of the
+   * sequence. Each other one hangs from the one before.
    */
   ps = -1;
   pc = -1;
-  /** Whether it goes before that item, not after it. */
+  /** Whether it goes before that place, not after it. */
   before = false;
-  /** Set if its first item was moved. */
-  link: Link | undefined = undefined;
-  /** The runs that hang from its first item and go before it, in order. */
-  befores: Run[] | undefined = undefined;
-  /** The run whose `befores` has it, while it goes before one. */
-  target: Run | undefined = undefined;
+  /**
+   * The place of the item that it goes with, if that leaves: the one that it
+   * was put after. Mostly the one it hangs from. `ls` is -1 without it.
+   */
+  ls = -1;
+  lc = -1;
+  /** What few runs have: see `Rare`. */
+  _rare = USUAL;
 
   constructor(s: number, c: number, text: string, owner: Seq, life = 0) {
     this.life = life;
@@ -129,6 +170,55 @@ export class Run {
     this.c = c;
     this.text = text;
     this.owner = owner;
+  }
+
+  get at() {
+    return this._rare.at;
+  }
+  set at(at) {
+    this._rare = { ...this._rare, at };
+  }
+  get isLeft() {
+    return this._rare.isLeft;
+  }
+  set isLeft(isLeft) {
+    this._rare = { ...this._rare, isLeft };
+  }
+  get stay() {
+    return this._rare.stay;
+  }
+  set stay(stay) {
+    this._rare = { ...this._rare, stay };
+  }
+  get isStuck() {
+    return this._rare.isStuck;
+  }
+  set isStuck(isStuck) {
+    this._rare = { ...this._rare, isStuck };
+  }
+  get via() {
+    return this._rare.via;
+  }
+  set via(via) {
+    this._rare = { ...this._rare, via };
+  }
+  get isCarried() {
+    return this._rare.isCarried;
+  }
+  set isCarried(isCarried) {
+    this._rare = { ...this._rare, isCarried };
+  }
+  get befores() {
+    return this._rare.befores;
+  }
+  set befores(befores) {
+    this._rare = { ...this._rare, befores };
+  }
+  get target() {
+    return this._rare.target;
+  }
+  set target(target) {
+    this._rare = { ...this._rare, target };
   }
 }
 
@@ -179,13 +269,13 @@ export function record(seq: Seq, undo: () => void) {
 
 /** An abort puts `run` back as it is now: before each change of it. */
 export function keep(run: Run) {
-  const { c, text, gone, life, owner } = run;
-  const { ps, pc, before, link, befores, target } = run;
+  const { c, text, gone, life, owner, ps, pc, before, ls, lc } = run;
+  // Not all of the run: its leaf and its owner are the ones of where it is.
+  const { _rare } = run;
   record(owner, () => {
     owner.tree.resize(run, text.length - run.text.length);
-    Object.assign(run, { c, text, gone, life, ps, pc, before, befores });
-    run.target = target;
-    setLink(run, link);
+    const old = { c, text, gone, life, ps, pc, before, ls, lc, _rare };
+    Object.assign(run, old);
   });
 }
 
@@ -217,14 +307,6 @@ export function removeRun(run: Run) {
   const left = runBefore(owner.tree, run);
   owner.tree.remove(run);
   record(owner, () => owner.tree.insert(left, run));
-}
-
-/** Gives the first item of `run` the link `link`, or none. */
-export function setLink(run: Run, link: Link | undefined) {
-  const { cuts } = run.owner.node.doc["_crdt"]!;
-  run.link = link;
-  if (link?.cut) cuts.add(run);
-  else cuts.delete(run);
 }
 
 /** The first run under `node`, or the last if `step` is -1. */
@@ -263,15 +345,36 @@ export const runBefore = (tree: TextTree<Run>, run: Run) =>
 export const firstRun = (tree: TextTree<Run>) => endRun(tree["_rootOf"](), 1);
 export const lastRun = (tree: TextTree<Run>) => endRun(tree["_rootOf"](), -1);
 
+/** The first place of `run`. */
+export const placeOf = (run: Run): Name => run.at ?? run;
+
 /** Whether `run` is the rest of `prev`: they can be one run. */
-export const isRestOf = (run: Run, prev: Run) =>
-  prev.s === run.s &&
-  prev.c + sizeOf(prev) === run.c &&
-  prev.life === run.life &&
-  run.ps === run.s &&
-  run.pc === run.c - 1 &&
-  !run.before &&
-  !run.link;
+export function isRestOf(run: Run, prev: Run) {
+  const size = sizeOf(prev);
+  const [at, before] = [run.at, prev.at];
+  if (
+    prev.s !== run.s ||
+    prev.c + size !== run.c ||
+    prev.life !== run.life ||
+    prev.isLeft !== run.isLeft ||
+    run.before ||
+    run.stay ||
+    run.isStuck ||
+    run.via
+  )
+    return false;
+  if (!at || !before)
+    return at === before && run.ps === run.s && run.pc === run.c - 1;
+  return (
+    at.s === before.s &&
+    at.c === before.c + size &&
+    at.seq === before.seq + size &&
+    at.isLow === before.isLow &&
+    at.isVoid === before.isVoid &&
+    run.ps === at.s &&
+    run.pc === at.c - 1
+  );
+}
 
 /**
  * Cuts `run` in two: the second part, which it returns, starts at item
@@ -281,9 +384,12 @@ export function split(run: Run, offset: number) {
   const { owner, s } = run;
   const c = run.c + offset;
   const right = new Run(s, c, run.text.slice(offset), owner, run.life);
-  right.ps = s;
-  right.pc = c - 1;
-  const { text, gone } = run;
+  const { text, gone, at } = run;
+  if (run.isLeft) right.isLeft = true;
+  if (at) right.at = { ...at, c: at.c + offset, seq: at.seq + offset };
+  const place = placeOf(right);
+  right.ps = right.ls = place.s;
+  right.pc = right.lc = place.c - 1;
   if (gone) {
     right.gone = gone - offset;
     run.gone = offset;
@@ -327,6 +433,12 @@ export const tailOf = (run: Run): Name => ({
   c: run.c + sizeOf(run) - 1,
 });
 
+/** The last place of `run`, or the first one if `isHead`. */
+export function endPlaceOf(run: Run, isHead = false): Name {
+  const { s, c } = placeOf(run);
+  return { s, c: isHead ? c : c + sizeOf(run) - 1 };
+}
+
 /** The items before the end of `run`: none without it. */
 export const endOf = (run: Run | undefined) =>
   run ? startOf(run.owner, run) + run.text.length : 0;
@@ -352,9 +464,6 @@ export type Stamp = {
   held?: Json | undefined;
 };
 
-/** What says where an item goes among the ones at the same place. */
-type Rank = { slot: Name; stamp: Stamp; low: boolean };
-
 export const isSame = (a: Name, b: Name) => a.s === b.s && a.c === b.c;
 
 /**
@@ -372,61 +481,68 @@ export function isNewer(
   return ids.session(a.s) > ids.session(b.s);
 }
 
-/** The stamp of a link: of its repair if it has one, as that came later. */
-export function stampOf({
-  real,
-  pin,
-  seq,
-}: Pick<Link, "real" | "pin" | "seq">): Stamp {
-  const { s, c } = (pin ?? real)!;
-  return { s, c: c - seq, q: seq };
+/**
+ * Whether the place of `a` is newer than the one of `b`, of the same item: by
+ * the ticks of their edits, so that an edit wins or loses as a whole. Any move
+ * is newer than the insert.
+ */
+export const isNewerPlace = (doc: Doc, a: Run, b: Run) =>
+  a.at && b.at ? isNewer(doc, tickOf(a), tickOf(b)) : a.at !== undefined;
+
+/** The tick of the edit that made the place of `run`, or its insert. */
+const tickOf = ({ at, s, c }: Run): Stamp =>
+  at ? { s: at.s, c: at.c - at.seq, q: at.seq } : { s, c, q: 0 };
+
+/** What says where a run goes among the ones next to the same place. */
+type Rank = Pick<Run, "at" | "s" | "c" | "ps" | "pc" | "before" | "isCarried">;
+
+/**
+ * The first thing that says it: a move to the end goes after all the others.
+ * What came with an item goes before the next one of its move, which was right
+ * after it.
+ */
+function rankOf({ at, ps, pc, before, isCarried }: Rank) {
+  if (at?.isLow) return 3;
+  if (at && !before && at.s === ps && at.c === pc + 1) return 2;
+  return isCarried ? 1 : 0;
 }
 
-/** The rank of `run`: its link's, or else its item's, as typed. */
-export function rankOf({ link, s, c }: Run): Rank {
-  return link?.slot
-    ? { slot: link.slot, stamp: stampOf(link), low: link.low }
-    : typedRank({ s, c });
-}
-
-/** The rank of items typed with the id of `item`. */
-const typedRank = ({ s, c }: Name): Rank => ({
-  slot: { s, c },
-  stamp: { s, c, q: 0 },
-  low: false,
-});
-
-/** Whether `a` goes before `b`, both hanging from the same item. */
-function goesFirst(doc: Doc, a: Rank, b: Rank) {
-  if (a.low !== b.low) return b.low;
-  if (!isSame(a.slot, b.slot)) return isNewer(doc, a.slot, b.slot);
-  return isNewer(doc, a.stamp, b.stamp);
+/** Whether `a` goes before `b`, both next to the same place of a sequence. */
+function goesFirst(doc: Doc, a: Rank, b: Rank, isNode: boolean) {
+  const order = rankOf(a) - rankOf(b);
+  if (order !== 0) return order < 0;
+  return isNewer(doc, a.at ?? a, b.at ?? b) !== isNode;
 }
 
 // ### What hangs from what
 
-/** The run with the item that `run` hangs from, also if its link is cut. */
-export const linkedTo = (doc: Doc, { ps, pc }: Run) =>
-  ps < 0 ? undefined : itemsOf(doc).find(ps, pc);
+/** The place that `run` hangs from, if not the start of a sequence. */
+export const linkOf = ({ via, ps, pc }: Run): Name | undefined =>
+  via ?? (ps < 0 ? undefined : { s: ps, c: pc });
 
-/** The run with the item that `run` hangs from, or the start of a sequence. */
-export const parentOf = (doc: Doc, run: Run) =>
-  run.link?.cut ? undefined : linkedTo(doc, run);
+/** Whether `run` is before the place that it hangs from now. */
+export const isBefore = ({ before, isCarried, owner }: Run) =>
+  // A node was put before the one after its item, and comes after that.
+  before && !(isCarried && owner.key === undefined);
+
+/** The run with the place that `run` hangs from, if any. */
+export function parentOf(doc: Doc, run: Run) {
+  if (run.target) return run.target;
+  const link = linkOf(run);
+  return link && itemsOf(doc).placeAt(link.s, link.c)?.run;
+}
 
 /**
- * Whether `run` hangs from the last item of `parent`, and goes after it (from
+ * Whether `run` hangs from the last place of `parent`, and goes after it (from
  * the start of its sequence without it).
  */
-export const isAfter = (run: Run, parent: Run | undefined) =>
-  parent
-    ? !run.before &&
-      !run.link?.cut &&
-      run.ps === parent.s &&
-      run.pc === parent.c + sizeOf(parent) - 1
-    : run.ps < 0 || !!run.link?.cut;
-
-/** Whether `run` goes before the item that it hangs from. */
-export const isBefore = (run: Run) => run.before && !run.link?.cut;
+export function isAfter(run: Run, parent: Run | undefined) {
+  if (!parent) return run.ps < 0;
+  if (isBefore(run)) return false;
+  const [s, c] = run.via ? [run.via.s, run.via.c] : [run.ps, run.pc];
+  const place = placeOf(parent);
+  return s === place.s && c === place.c + sizeOf(parent) - 1;
+}
 
 /** The first run of the piece of `run`: what hangs from it, in order. */
 export function firstOfPiece(run: Run) {
@@ -478,25 +594,26 @@ export function topAfter(doc: Doc, tree: TextTree<Run>, left: Run | undefined) {
 }
 
 /**
- * The run that items of `rank` go after if they hang from `parent` (from the
+ * The run that places of `rank` go after if they hang from `parent` (from the
  * start of `seq` without it), or first if undefined.
  */
 function leftFor(
   doc: Doc,
-  { tree }: Seq,
+  { tree, key }: Seq,
   parent: Run | undefined,
   before: boolean,
   rank: Rank,
 ) {
+  const isNode = key === undefined;
   if (parent && before) {
     const next = parent.befores?.find((run) =>
-      goesFirst(doc, rank, rankOf(run)),
+      goesFirst(doc, rank, run, isNode),
     );
     return runBefore(tree, next ? firstOfPiece(next) : parent);
   }
   for (let left = parent; ; ) {
     const next = topAfter(doc, tree, left);
-    if (!next || !isAfter(next, parent) || goesFirst(doc, rank, rankOf(next)))
+    if (!next || !isAfter(next, parent) || goesFirst(doc, rank, next, isNode))
       return left;
     left = lastOfPiece(doc, next);
   }
@@ -505,54 +622,149 @@ function leftFor(
 /** `run` goes before the first item of `parent`. */
 function addBefore(doc: Doc, parent: Run, run: Run) {
   const befores = [...(parent.befores ?? [])];
-  const rank = rankOf(run);
-  const at = befores.findIndex((other) => goesFirst(doc, rank, rankOf(other)));
+  const isNode = parent.owner.key === undefined;
+  const at = befores.findIndex((other) => goesFirst(doc, run, other, isNode));
   befores.splice(at < 0 ? befores.length : at, 0, run);
   keep(parent);
   parent.befores = befores;
   keep(run);
   run.target = parent;
+  noteApart(doc, run);
+}
+
+/**
+ * Keeps `run` in `CrdtDoc.apart` if it is a node that was put before another
+ * one, and is not there now, or that was not put after the same place.
+ */
+export function noteApart(doc: Doc, run: Run) {
+  const { target, ls, lc, owner, before } = run;
+  if (!before || owner.key !== undefined) return;
+  if (target && isSame({ s: target.ls, c: target.lc }, { s: ls, c: lc }))
+    return;
+  const { apart } = doc["_crdt"]!;
+  if (apart.has(run)) return;
+  apart.add(run);
+  record(owner, () => apart.delete(run));
 }
 
 // ### New items
 
-/** Where new items go: after `left`, hanging from an item. */
-export type Origin = {
+/** Where new items go: after `left`, hanging from an item (see `Run`). */
+export type Origin = Pick<
+  Run,
+  "ps" | "pc" | "before" | "ls" | "lc" | "via" | "isCarried"
+> & {
   seq: Seq;
   left: Run | undefined;
-  ps: number;
-  pc: number;
-  /** The run whose first item it hangs from, if it goes before it. */
-  before: Run | undefined;
+  /** The run that it goes before, if it does. */
+  target: Run | undefined;
 };
 
+/** The place that something was put next to, as an operation says it. */
+export type Next = {
+  /**
+   * After it, or at the start of a sequence. If 0, the one that `next` was put
+   * after.
+   */
+  left: SeqRef | string | 0;
+  /** Right before it, and it goes with `left` if it is a node. */
+  next: string | 0;
+};
+
+/** The place that the one at `offset` of `run` was put after: -1 without it. */
+export const leftIn = (run: Run, offset: number): Name =>
+  offset > 0
+    ? { s: placeOf(run).s, c: placeOf(run).c + offset - 1 }
+    : { s: run.ls, c: run.lc };
+
+/** The place that `next` says that something goes after, if any. */
+export function leftAt(doc: Doc, { left, next }: Next) {
+  if (typeof left === "string") return placeIn(doc, left);
+  if (left || !next) return undefined;
+  const { run, offset } = placeIn(doc, next)!;
+  const { s, c } = leftIn(run, offset);
+  return s < 0 ? undefined : itemsOf(doc).placeAt(s, c);
+}
+
 /**
- * Where the new item `name` goes: after the item `place` names, or before it,
- * or at the start of a sequence. It throws if that item is not here, or if
- * one of the two is a node and the other a letter (see `checkRow`).
+ * Where a new place of `rank` goes. It throws if a place that it names is not
+ * here, or if one is of a node and the other of a letter (see `checkRow`).
  */
 export function originFor(
   doc: Doc,
-  place: SeqRef | string,
-  isBefore: boolean,
-  name: Name,
+  { left, next }: Next,
+  rank: Pick<Run, "at" | "s" | "c">,
   isNode: boolean,
 ): Origin {
-  let run: Run | undefined;
-  if (typeof place === "string") {
-    const item = find(doc, place);
-    if (!item || (item.run.owner.key === undefined) !== isNode)
-      throw notA(place, isNode);
-    run = headOrTail(item, isBefore);
+  const before = next !== 0;
+  const at = before ? next : left;
+  if (typeof at === "object") return originAt(doc, seqOf(doc, at), rank);
+  const found = placeIn(doc, String(at));
+  if (!found || (found.run.owner.key === undefined) !== isNode)
+    throw notA(String(at), isNode);
+  const run = new Run(rank.s, rank.c, "", found.run.owner);
+  run.at = rank.at;
+  run.before = before;
+  const last = endPlaceOf(found.run, true);
+  run.ps = last.s;
+  run.pc = last.c + found.offset;
+  // Letters that go before one go with it.
+  if (typeof left !== "object") {
+    const own = left && isNode ? nameIn(doc, left) : undefined;
+    const { run: parent, offset } = found;
+    ({ s: run.ls, c: run.lc } =
+      own ?? (isNode ? leftIn(parent, offset) : { s: run.ps, c: run.pc }));
   }
-  const seq = typeof place === "string" ? run!.owner : seqOf(doc, place);
-  return {
-    seq,
-    left: leftFor(doc, seq, run, isBefore, typedRank(name)),
-    ps: run ? run.s : -1,
-    pc: run ? (isBefore ? run.c : run.c + sizeOf(run) - 1) : -1,
-    before: isBefore ? run : undefined,
-  };
+  // Next to an item that moved meanwhile. Not a new place of a move: it is
+  // where its items are only after this.
+  run.isLeft = rank.at !== undefined;
+  const parent = headOrTail(found, before);
+  if (parent.isLeft || (isNode && before)) hangAgain(doc, run);
+  return originOf(doc, run, parent);
+}
+
+/** An origin at the start of `seq`. */
+const originAt = (
+  doc: Doc,
+  seq: Seq,
+  { s, c, at }: Pick<Run, "at" | "s" | "c">,
+) => {
+  const run = new Run(s, c, "", seq);
+  run.at = at;
+  return originOf(doc, run, undefined);
+};
+
+/** The origin that the empty `run` says: `parent` is the one it hangs from. */
+function originOf(doc: Doc, run: Run, parent: Run | undefined): Origin {
+  const { ps, pc, before, ls, lc, via, isCarried } = run;
+  const isFirst = isBefore(run);
+  if (via) parent = headOrTail(itemsOf(doc).placeAt(via.s, via.c)!, isFirst);
+  const seq = parent?.owner ?? run.owner;
+  const left = leftFor(doc, seq, parent, isFirst, run);
+  const target = isFirst ? parent : undefined;
+  return { seq, left, target, ps, pc, before, ls, lc, via, isCarried };
+}
+
+/**
+ * Where something is put to be right after the run `left`, or at the start of
+ * `seq`: after it, but nodes before the next place if one hangs there already.
+ */
+export function nextTo(doc: Doc, seq: Seq, left: Run | undefined): Next {
+  const at = left ? idAt(doc, endPlaceOf(left)) : refOf(seq);
+  if (seq.key !== undefined) return { left: at, next: 0 };
+  const next = left ? runAfter(seq.tree, left) : firstRun(seq.tree);
+  if (!next) return { left: at, next: 0 };
+  const { isMoved, apart } = doc["_crdt"]!;
+  const own = { s: next.ls, c: next.lc };
+  const isUsual = left ? isSame(own, endPlaceOf(left)) : own.s < 0;
+  // The ones that each go before the next one were put after the same place:
+  // without a climb for each one that is put at the start of a list.
+  const isThere =
+    isMoved || apart.size > 0
+      ? isAfter(topAfter(doc, seq.tree, left)!, left)
+      : isUsual;
+  if (!isThere) return { left: at, next: 0 };
+  return { left: isUsual || !left ? 0 : at, next: idAt(doc, placeOf(next)) };
 }
 
 /**
@@ -561,18 +773,20 @@ export function originFor(
  * that is in it. Without a `text`, a mark of `gone` items.
  */
 export function place(
-  { seq, left, ps, pc, before }: Origin,
+  { seq, left, target, ps, pc, before, ls, lc, via, isCarried }: Origin,
   index: number,
   text: string,
   { s, c }: Name,
   gone = 0,
 ) {
   const { doc } = seq.node;
+  const at = left && placeOf(left);
   const offset =
-    left && !before && left.s === ps && pc >= left.c ? pc - left.c + 1 : 0;
+    at && !before && !via && at.s === ps && pc >= at.c ? pc - at.c + 1 : 0;
   let run = left;
   if (
     run?.life === 0 &&
+    !run.at &&
     gone === 0 &&
     ps === s &&
     pc === c - 1 &&
@@ -596,11 +810,15 @@ export function place(
     run = new Run(s, c, text, seq);
     run.ps = ps;
     run.pc = pc;
-    run.before = before !== undefined;
+    run.before = before;
+    run.ls = ls;
+    run.lc = lc;
+    if (via || isCarried) Object.assign(run, { via, isCarried });
     run.gone = gone;
     insertRun(seq, left, run);
     doc["_crdt"]!.items?.add(run);
-    if (before) addBefore(doc, before, run);
+    if (target) addBefore(doc, target, run);
+    else noteApart(doc, run);
   }
   seq.at = run;
   seq.before = index;
@@ -617,212 +835,435 @@ export function find(doc: Doc, id: string) {
   return run && { run, offset: clock - run.c };
 }
 
-// ### Links that change
+// ### Places that change
+
+/** Whether `run` goes with the item that it was put after. */
+export const goesWith = ({ ls, isLeft, stay, isStuck }: Run) =>
+  ls >= 0 && !isLeft && !stay && !isStuck;
+
+/**
+ * The place that `run` is after, if it was put after one: where that item is
+ * now, or where a move said that it stays.
+ */
+export function leftOf(doc: Doc, run: Run): Name | undefined {
+  const { ls, lc, stay } = run;
+  if (ls < 0) return undefined;
+  const name = stay ?? { s: ls, c: lc };
+  if (!goesWith(run)) return name;
+  const items = itemsOf(doc);
+  const { run: left, offset } = items.placeAt(name.s, name.c)!;
+  if (!left.isLeft) return name;
+  // Its item is in a newer place.
+  const c = left.c + offset;
+  const live = items.find(left.s, c)!;
+  const place = placeOf(live);
+  return { s: place.s, c: place.c + c - live.c };
+}
+
+/** Where `run` was put, if it has to go with an item from there: where it is. */
+export function movedLeft(doc: Doc, run: Run) {
+  const left = goesWith(run) ? leftOf(doc, run) : undefined;
+  return left && (left.s !== run.ls || left.c !== run.lc) ? left : undefined;
+}
+
+/** Where a run has to hang now (see `Run`). */
+type Link = Name & { isCarried: boolean };
+
+/** Whether `run` is not after the place that it was put after. */
+const isAway = (run: Run, left: Name | undefined) =>
+  left !== undefined && !run.isStuck && !isSame(left, { s: run.ls, c: run.lc });
+
+/** Where `run` has to hang now, if not at the start of a sequence. */
+function edgeOf(doc: Doc, run: Run): Link | undefined {
+  const { ps, pc, ls, lc } = run;
+  if (ps < 0) return undefined;
+  const next = { s: ps, c: pc };
+  const own = { s: ls, c: lc };
+  const now = leftOf(doc, run);
+  const isCarried = isAway(run, now);
+  const left = isCarried ? now! : own;
+  if (ls < 0 || isSame(next, own))
+    return { ...(ls < 0 ? next : left), isCarried };
+  // Before the next one only if that is where the left one is.
+  const { run: parent, offset } = itemsOf(doc).placeAt(ps, pc)!;
+  const isThere =
+    offset === 0 && isSame({ s: parent.ls, c: parent.lc }, own)
+      ? isSame(leftOf(doc, parent)!, left)
+      : !isCarried;
+  return isThere ? { ...next, isCarried: false } : { ...left, isCarried: true };
+}
+
+/** What goes with the items of `runs`, with the place of its one. */
+export function followersOf(doc: Doc, runs: readonly Run[]) {
+  const items = itemsOf(doc);
+  const from = new Set(runs);
+  const found = new Map<Run, Name>();
+  // The nodes that were put before the next one hang from that, which mostly
+  // goes with the same one.
+  const near = new Set(doc["_crdt"]!.apart);
+  for (const run of runs) for (const kid of kidsOf(doc, run)) near.add(kid);
+  for (const run of near) {
+    for (const before of run.befores ?? []) near.add(before);
+    if (!goesWith(run)) continue;
+    const left = leftOf(doc, run)!;
+    if (from.has(items.placeAt(left.s, left.c)!.run)) found.set(run, left);
+  }
+  return found;
+}
 
 /** Takes the piece of `run` out of its sequence. */
 function pull(doc: Doc, run: Run, runs = pieceOf(doc, run)) {
-  if (isBefore(run)) {
-    const parent = parentOf(doc, run)!;
+  if (run.target) {
+    const parent = run.target;
     keep(parent);
     parent.befores = parent.befores!.filter((other) => other !== run);
   }
   keep(run);
   run.target = undefined;
-  takeRuns(runs);
-  return runs;
-}
-
-/** Takes `runs`, one after the other, out of their sequence. */
-function takeRuns(runs: Run[]) {
-  const seq = runs[0]!.owner;
+  const seq = run.owner;
   const index = startOf(seq, runs[0]!);
   let text = "";
   // From the last one: the one before it, which `removeRun` looks for, is
   // then right there, and not past the leaves that this empties.
-  for (const run of [...runs].reverse()) {
-    removeRun(run);
-    text = run.text + text;
+  for (const each of [...runs].reverse()) {
+    removeRun(each);
+    text = each.text + text;
   }
   changed(seq, [index, text, ""], runs);
+  return runs;
 }
 
-/** Puts `runs` after `left`, or first in `seq` without it. */
-function putRuns(seq: Seq, left: Run | undefined, runs: Run[]) {
+/** `run` hangs from the place `link` from now on. */
+function setLink(run: Run, link: Link | undefined) {
+  const isCarried = !!link?.isCarried;
+  if (run.isCarried !== isCarried) run.isCarried = isCarried;
+  run.via =
+    link && (link.s !== run.ps || link.c !== run.pc)
+      ? { s: link.s, c: link.c }
+      : undefined;
+}
+
+/** Puts `runs`, the piece of `run`, where that hangs. */
+function put(doc: Doc, run: Run, runs: Run[]) {
+  const { s, c } = linkOf(run)!;
+  const isFirst = isBefore(run);
+  const parent = headOrTail(itemsOf(doc).placeAt(s, c)!, isFirst);
+  const seq = parent.owner;
+  const left = leftFor(doc, seq, parent, isFirst, run);
+  if (isFirst) addBefore(doc, parent, run);
+  else noteApart(doc, run);
   const index = endOf(left);
   changed(seq, [index, "", insertRuns(seq, left, runs)], runs);
 }
 
-/** The most runs that a piece can pass to its new place (see `pass`). */
-const MAX_PASSED = 16;
-
 /**
- * Whether `runs`, the piece of `run`, go to a place a few runs before them, or
- * stay where they are, when `run` hangs after `parent`: then those runs move,
- * and not a long piece. The nodes of a document mostly hang each one from the
- * one before: a move of one gives the next one its place, and all the ones
- * after it are its piece.
+ * Hangs each one of `runs` from where it has to, with its piece. Returns whether
+ * it can: not if there is a circle.
  */
-function pass(doc: Doc, run: Run, runs: Run[], parent: Run, link: Link) {
-  const { owner } = run;
-  if (runs.length <= MAX_PASSED || run.before || parent.owner !== owner)
-    return false;
-  // As in `leftFor`: right after `parent`.
-  let next = topAfter(doc, owner.tree, parent);
-  if (next === run) next = topAfter(doc, owner.tree, runs.at(-1));
-  const isFirst =
-    !next ||
-    !isAfter(next, parent) ||
-    goesFirst(doc, rankOf({ ...run, link }), rankOf(next));
-  if (!isFirst) return false;
-  const passed: Run[] = [];
-  let at = runBefore(owner.tree, runs[0]!);
-  for (; at && at !== parent; at = runBefore(owner.tree, at)) {
-    if (passed.length === MAX_PASSED) return false;
-    passed.unshift(at);
+function relink(doc: Doc, runs: Iterable<Run>) {
+  for (const run of runs) {
+    const link = edgeOf(doc, run);
+    const now = linkOf(run);
+    if (link && now && isSame(link, now)) {
+      setLink(run, link);
+      continue;
+    }
+    if (!link) continue;
+    const piece = pieceOf(doc, run);
+    if (piece.includes(itemsOf(doc).placeAt(link.s, link.c)!.run)) return false;
+    pull(doc, run, piece);
+    setLink(run, link);
+    put(doc, run, piece);
+    if (isInItself(doc, run.owner)) return false;
   }
-  if (!at) return false;
-  if (passed.length === 0) return true;
-  takeRuns(passed);
-  putRuns(owner, runs.at(-1), passed);
   return true;
 }
 
-/** Puts `runs`, the piece of `run`, where its link says. */
-function put(doc: Doc, run: Run, runs: Run[]) {
-  // Cut there: while the link was cut, marks could be joined over it.
-  const to = parentOf(doc, run);
-  const parent =
-    to && headOrTail({ run: to, offset: run.pc - to.c }, run.before);
-  const seq =
-    parent?.owner ?? seqOf(doc, run.link!.cut === 2 ? [0] : run.link!.to);
-  const left = leftFor(doc, seq, parent, run.before, rankOf(run));
-  if (parent && run.before) addBefore(doc, parent, run);
-  putRuns(seq, left, runs);
-}
+/** Where `run`, which was just read, hangs now (see `Run.via`). */
+export const hangAgain = (doc: Doc, run: Run) => setLink(run, edgeOf(doc, run));
 
-/** Keeps `runs`, the piece of `run`, until its place is known. */
-function setAside({ owner }: Run, runs: Run[]) {
-  const seq = new Seq(owner.node, owner.key);
-  seq.isAside = true;
-  insertRuns(seq, undefined, runs);
-}
-
-/** The item of the box that has the children `[node]`, if it is not the root. */
-const boxRun = (doc: Doc, [node]: SeqRef) =>
-  node === 0 ? undefined : find(doc, node)?.run;
-
-/**
- * The links to cut: the newest of each circle that goes through `starts`, of
- * the ones with a slot. An item hangs from an older one, but by a link with a
- * slot: one without hangs from the item before it, as typed (see `Link`), and
- * a circle has one with a slot at least. First the circles of what hangs from
- * what (1), then the ones that go through boxes too (2).
- */
-function cutsOf(doc: Doc, starts: ReadonlySet<Run>) {
-  const cuts = new Map<Run, 1 | 2>();
-  for (const level of [1, 2] as const) {
-    const next = (run: Run) => {
-      const { owner, link } = run;
-      if (level === 1) return linkedTo(doc, run);
-      if (owner.key !== undefined) return undefined;
-      return (
-        (cuts.has(run) ? undefined : linkedTo(doc, run)) ??
-        boxRun(doc, link?.to ?? refOf(owner))
-      );
-    };
-    const found: Run[] = [];
-    const done = new Set<Run>();
-    for (const start of starts) {
-      const path: Run[] = [];
-      let at: Run | undefined = start;
-      for (; at && !done.has(at); at = next(at)) {
-        done.add(at);
-        path.push(at);
-      }
-      // A walk that gets to where another one was makes no new circle.
-      const from = at ? path.indexOf(at) : -1;
-      if (from < 0) continue;
-      const moved = path.slice(from).filter((run) => run.link?.slot);
-      found.push(
-        moved.reduce((a, b) =>
-          isNewer(doc, stampOf(b.link!), stampOf(a.link!)) ? b : a,
-        ),
-      );
-    }
-    for (const run of found) cuts.set(run, level);
+/** Hangs `runs`, which changed, and what was put before them. */
+export function hang(doc: Doc, runs: Iterable<Run>) {
+  const { apart, voids, stuck } = doc["_crdt"]!;
+  const all = new Set(runs);
+  const before = (run: Run) => ({ s: run.ps, c: run.pc });
+  for (const run of all) {
+    for (const other of run.befores ?? []) all.add(other);
+    if (run.owner.key !== undefined || run.ls < 0) continue;
+    // What was put before it, where it goes: they can be together again.
+    for (const other of apart)
+      if (isSame(before(other), placeOf(run))) all.add(other);
   }
-  return cuts;
+  // Also the circles, if there are: one can be gone, or another one there.
+  if (voids.size > 0 || stuck.size > 0 || !relink(doc, all)) settle(doc);
 }
 
-/** Whether a piece `runs` of children has the box of `seq` in it. */
-function isInside(doc: Doc, seq: Seq, from: Seq, runs: Run[]) {
-  const of = new Set(runs);
-  while (seq !== from && seq.key === undefined) {
-    const box = boxRun(doc, refOf(seq));
-    if (!box) return false;
-    if (of.has(box)) return true;
-    seq = box.owner;
+/** The run of the node of `seq`, if `seq` is its children and it is no root. */
+function boxOf(doc: Doc, seq: Seq) {
+  if (seq.key !== undefined || seq.node.id === doc.root.id) return undefined;
+  return find(doc, seq.node.id)?.run;
+}
+
+/** Whether the node of `seq` is in itself. */
+function isInItself(doc: Doc, seq: Seq) {
+  const seen = new Set<string>();
+  for (let at: Seq | undefined = seq; at; at = boxOf(doc, at)?.owner) {
+    if (seen.has(at.node.id)) return true;
+    seen.add(at.node.id);
   }
   return false;
 }
 
+/** The items of `from` go to the places of `to`, which are of the same ones. */
+function transfer(doc: Doc, from: Run, to: Run) {
+  const items = itemsOf(doc);
+  const { text, gone, life } = from;
+  keep(from);
+  keep(to);
+  items.remove(from);
+  items.remove(to);
+  const index = startOf(from.owner, from);
+  from.owner.tree.resize(from, -text.length);
+  from.gone = sizeOf(from);
+  from.text = "";
+  from.life = 0;
+  from.isLeft = true;
+  to.owner.tree.resize(to, text.length);
+  to.text = text;
+  to.gone = gone;
+  to.life = life;
+  to.isLeft = false;
+  items.add(from);
+  items.add(to);
+  changed(from.owner, [index, text, ""], [to]);
+  changed(to.owner, [startOf(to.owner, to), "", text], [to]);
+}
+
 /**
- * Hangs the piece of `run` from where `link` says. Only its piece moves,
- * unless there is a circle: then the cuts are found again.
+ * The runs that hang from `run`. All of them are at its ends: the ones that go
+ * after an item in the middle of it go after the items after that too.
  */
-export function connect(
-  doc: Doc,
-  run: Run,
-  link: Link,
-  parent: Name | undefined,
-  before: boolean,
-  isRest: boolean,
-) {
-  const { cuts } = doc["_crdt"]!;
-  const to = parent && itemsOf(doc).find(parent.s, parent.c);
-  const from = run.owner;
-  const runs = pieceOf(doc, run);
-  const cut =
-    cuts.size > 0 ||
-    (to !== undefined && runs.includes(to)) ||
-    isInside(doc, to ? to.owner : seqOf(doc, link.to), from, runs);
-  const isPassed =
-    to !== undefined && !cut && !before && pass(doc, run, runs, to, link);
-  if (isPassed) keep(run);
-  else pull(doc, run, runs);
-  run.ps = parent ? parent.s : -1;
-  run.pc = parent ? parent.c : -1;
-  run.before = before;
-  // Items that go on after the ones before them keep no link (see
-  // `movePart`): a circle is not cut there (see `cutsOf`). They have it while
-  // they are set aside: it is cut, so what they go after does not take them
-  // with it.
-  setLink(run, isRest && !cut ? undefined : { ...link, cut: cut ? 1 : 0 });
-  if (isPassed) return;
-  if (!cut) return put(doc, run, runs);
-  setAside(run, runs);
-  // Puts it back with the cuts found again: the pieces cut before and now are
-  // set aside too, and go back after them.
-  const pieces = new Set([run]);
-  const aside = (other: Run) => {
-    if (pieces.has(other)) return;
-    pieces.add(other);
-    setAside(other, pull(doc, other));
-    setLink(other, { ...other.link!, cut: 1 });
-  };
-  [...cuts].forEach(aside);
-  // A new circle goes through a link that changed.
-  const now = cutsOf(doc, pieces);
-  for (const other of now.keys()) aside(other);
-  for (const piece of pieces) {
-    const own = pull(doc, piece);
-    const isPlain = isRest && piece === run;
-    setLink(
-      piece,
-      isPlain ? undefined : { ...piece.link!, cut: now.get(piece) ?? 0 },
-    );
-    put(doc, piece, own);
+export function kidsOf(doc: Doc, run: Run) {
+  const kids = [...(run.befores ?? [])];
+  const { tree } = run.owner;
+  for (let left = run; ; ) {
+    const next = topAfter(doc, tree, left);
+    if (!next || parentOf(doc, next) !== run) return kids;
+    kids.push(next);
+    left = lastOfPiece(doc, next);
   }
+}
+
+/**
+ * New places for `items`, one after the other: the first one where `to` says,
+ * with the id `first`, its index in its edit `seq`.
+ */
+export type Places = {
+  items: readonly (readonly [Name, number])[];
+  to: Next;
+  /** Whether it stays there, next to a place that one of them left. */
+  isBack: boolean;
+  isLow: boolean;
+  first: Name;
+  seq: number;
+};
+
+/**
+ * Makes `places`, and takes their items to them where they are the newest ones.
+ * `stays` are the runs that a move said that stay. Returns where the items were,
+ * in the order of their new places.
+ */
+export function makePlaces(
+  doc: Doc,
+  { items, to, isBack, isLow, first, seq }: Places,
+  stays: readonly Run[],
+) {
+  const crdt = doc["_crdt"]!;
+  const { voids, stuck } = crdt;
+  crdt.isMoved = true;
+  const all = itemsOf(doc);
+  const made: Run[] = [];
+  const old: Run[] = [];
+  /** Where the items of each one were, as `old` can be cut after this. */
+  const taken: { owner: Seq; item: Name; place: Name; size: number }[] = [];
+  let count = 0;
+  for (const [{ s, c }, length] of items)
+    for (let k = 0; k < length; ) {
+      const from = partOf(all.find(s, c + k)!, c + k, c + length);
+      const size = sizeOf(from);
+      const run = new Run(s, c + k, "", from.owner);
+      run.gone = size;
+      run.isLeft = true;
+      const at = { s: first.s, c: first.c + count, seq: seq + count };
+      run.at = { ...at, isLow, isVoid: false };
+      const left = made.at(-1);
+      let target: Run | undefined;
+      if (left) {
+        run.ps = run.ls = at.s;
+        run.pc = run.lc = at.c - 1;
+        run.owner = left.owner;
+        insertRun(left.owner, left, run);
+      } else {
+        const isNode = from.owner.key === undefined;
+        const {
+          seq,
+          left,
+          target: next,
+          ...link
+        } = originFor(doc, to, run, isNode);
+        target = next;
+        Object.assign(run, link, { owner: seq });
+        if (isBack) run.stay = { s: run.ls, c: run.lc };
+        insertRun(seq, left, run);
+      }
+      all.add(run);
+      if (target) addBefore(doc, target, run);
+      else noteApart(doc, run);
+      made.push(run);
+      old.push(from);
+      const { owner } = from;
+      taken.push({ owner, item: { s, c: c + k }, place: placeOf(from), size });
+      k += size;
+      count += size;
+    }
+  if (voids.size > 0 || stuck.size > 0) settle(doc);
+  else {
+    const changes = new Set(stays);
+    // What goes with the items goes now, and so do they with others.
+    for (const run of followersOf(doc, old).keys()) changes.add(run);
+    made.forEach((run, i) => {
+      const from = old[i]!;
+      if (!isNewerPlace(doc, run, from)) return;
+      transfer(doc, from, run);
+      changes.add(from).add(run);
+    });
+    hang(doc, changes);
+    if (isInItself(doc, made[0]!.owner)) settle(doc);
+  }
+  return taken;
+}
+
+/**
+ * Finds again what closes a circle, and does not count then: what goes with an
+ * item, or a place (see the top of this file), the newest one of each circle
+ * until there is none. People have to move things into or after each other at
+ * the same time for it, so it looks at the whole document.
+ */
+function settle(doc: Doc) {
+  const crdt = doc["_crdt"]!;
+  const { voids, stuck } = crdt;
+  const items = itemsOf(doc);
+  // One item for each run, so that the ones of the same item are as long.
+  for (const run of [...items.placed()])
+    for (let rest = run; sizeOf(rest) > 1; ) rest = split(rest, 1);
+  const byItem = new Map<string, Run[]>();
+  for (const run of [...items.placed()]) {
+    const key = `${run.s}.${run.c}`;
+    const own = byItem.get(key);
+    if (own) own.push(run);
+    else {
+      const live = partOf(items.find(run.s, run.c)!, run.c, run.c + 1);
+      byItem.set(key, live === run || live.at ? [run] : [live, run]);
+    }
+  }
+  const mark = (run: Run, isVoid: boolean, isOut: boolean) => {
+    const set = isVoid ? voids : stuck;
+    keep(run);
+    if (isVoid) run.at = { ...run.at!, isVoid: isOut };
+    else run.isStuck = isOut;
+    const change = (isIn: boolean) => (isIn ? set.add(run) : set.delete(run));
+    change(isOut);
+    crdt.onAbort(() => change(!isOut));
+  };
+  for (const run of [...voids]) mark(run, true, false);
+  for (const run of [...stuck]) mark(run, false, false);
+  for (const own of byItem.values())
+    own.sort((a, b) => (isNewerPlace(doc, a, b) ? -1 : 1));
+  for (;;) {
+    for (const own of byItem.values()) {
+      const to = own.find((run) => !run.at?.isVoid)!;
+      if (to.isLeft) transfer(doc, own.find((run) => !run.isLeft)!, to);
+    }
+    const found = circlesOf(doc);
+    if (found.length === 0) break;
+    for (const circle of found) {
+      const carried = circle.filter((run) => isAway(run, leftOf(doc, run)));
+      const isVoid = carried.length === 0;
+      const newest = (
+        isVoid ? circle.filter((run) => run.at && !run.isLeft) : carried
+      ).reduce((a, b) => (isNewer(doc, tickOf(b), tickOf(a)) ? b : a));
+      mark(
+        isVoid ? newest : headOrTail({ run: newest, offset: 0 }, true),
+        isVoid,
+        true,
+      );
+    }
+  }
+  // All of them out first: one can go to a piece that has to go too.
+  const out = new Map<Run, Run[]>();
+  for (const run of [...runsOf(doc)]) {
+    const link = edgeOf(doc, run);
+    const now = linkOf(run);
+    if (!link || isSame(link, now!)) {
+      setLink(run, link);
+      continue;
+    }
+    out.set(run, []);
+  }
+  for (const run of out.keys()) {
+    const link = edgeOf(doc, run);
+    const { node, key } = run.owner;
+    const runs = pull(doc, run);
+    const aside = new Seq(node, key);
+    aside.isAside = true;
+    insertRuns(aside, undefined, runs);
+    setLink(run, link);
+  }
+  for (const run of out.keys()) {
+    const runs = pieceOf(doc, run);
+    for (const each of [...runs].reverse()) removeRun(each);
+    put(doc, run, runs);
+  }
+}
+
+/** The runs of each circle: by what hangs from what, and by what is in what. */
+function circlesOf(doc: Doc) {
+  const items = itemsOf(doc);
+  const found: Run[][] = [];
+  const done = new Set<Run>();
+  for (const start of [...items.placed()]) {
+    const path: Run[] = [];
+    let at: Run | undefined = start;
+    while (at && !done.has(at)) {
+      done.add(at);
+      path.push(at);
+      const link = edgeOf(doc, at);
+      at = link ? items.placeAt(link.s, link.c)?.run : boxOf(doc, at.owner);
+    }
+    // A walk that gets to where another one was makes no new circle.
+    const from = at ? path.indexOf(at) : -1;
+    if (from >= 0) found.push(path.slice(from));
+  }
+  return found;
+}
+
+/**
+ * `run`, which goes with the item it was put after, stays next to the place `at`
+ * of that item. If moves said more than one: where it was put, or else the
+ * newest one. Returns whether it changed: then it has to be hung again (see
+ * `hang`).
+ */
+export function stay(doc: Doc, run: Run, at: Name) {
+  const own = { s: run.ls, c: run.lc };
+  const runAt = ({ s, c }: Name) => itemsOf(doc).placeAt(s, c)!.run;
+  const { stay: old } = run;
+  if (old && !isSame(at, own))
+    if (isSame(old, own) || !isNewerPlace(doc, runAt(at), runAt(old)))
+      return false;
+  if (old && isSame(at, old)) return false;
+  keep(run);
+  run.stay = { s: at.s, c: at.c };
+  return true;
 }
 
 /**

@@ -39,31 +39,36 @@ export type CrdtDelete = [
 ];
 
 /**
- * Where a move hangs the item `item`, and what hangs from it, from (see
- * "Links" in `seq.ts`): after the item `parent`, or before it (`before`), or
- * at the start of `to` if it is `0`. `slot` says where among the ones there,
- * `0` as the newest, or at the end (`low`). A repair has in `real` the last
- * move of the item that its author had seen, `0` if none. The link names
- * `length` items from `item`, of one session with consecutive clocks: each
- * one after the one before it, as they were.
+ * A move of the items `items`, each entry `length` ones from `start` on: they
+ * get new places (see `seq.ts`), one after the other, whose ids are the next
+ * ones from `stamp` on. The first one goes after the place `left`, or at the
+ * start of a sequence. With `next`, right before that place: `left` is 0 if it is
+ * the one that `next` was put after, as mostly. `isLow`: after what others put
+ * there at the same time.
+ *
+ * `stays` has what was next to the items and does not go with them: the place
+ * `id` stays next to the place `at`.
  */
-export type ItemLink = {
-  to: SeqRef;
-  item: string;
-  length: number;
-  parent: string | 0;
-  before: boolean;
-  low: boolean;
-  slot: string | 0;
-  real: string | 0 | undefined;
-};
+export type CrdtMove = [
+  operation: 9,
+  items: [start: string, length: number][],
+  left: SeqRef | string | 0,
+  next: string | 0,
+  isLow: boolean,
+  stays: [id: string, at: string][],
+  stamp: string,
+];
 
 /**
- * A move of items: new links for some, each with the next clock from `stamp`
- * on, which says which of two moves is newer. It is "" in an inverse, which
- * takes it when it is applied.
+ * What undoes a move: each entry of `items` goes back to right after the places
+ * that it left, from the one of `places` on, or right after the entry before with
+ * `0`: it only went with that. Never sent: applying it makes a new move.
  */
-export type CrdtMove = [operation: 9, links: ItemLink[], stamp: string];
+export type CrdtBack = [
+  operation: 11,
+  items: [start: string, length: number][],
+  places: (string | 0)[],
+];
 
 /**
  * The lives that the values of a batch were set in, of its nodes that are not
@@ -79,11 +84,14 @@ export type CrdtLetterRow =
   | CrdtInsertLetters
   | CrdtDelete
   | CrdtMove
+  | CrdtBack
   | CrdtValueLives;
 
 /**
  * An operation of `crdt()`, as the document records it. An insert of nodes
- * goes after `prev`, or without it at the start of `parent`.
+ * goes after the place `prev`, or at the start of `parent` without it. With
+ * `next`, right before that place, and `prev` is 0 if it is the one that `next`
+ * was put after, as mostly.
  */
 export type CrdtOperation = InsertNodes | CrdtLetterRow;
 
@@ -103,7 +111,8 @@ export type LongJson = Exclude<JsonDoc, { length: 2 }>;
  * - `covered`: up to where the batches of each session were applied, two
  *   numbers: the index of the session in `sessions`, from the one after the
  *   session before, and the clock after the last one.
- * - `links`: a row for each run whose place does not say what it hangs from.
+ * - `links`: a row for each run that does not hang from where it seems to, or
+ *   that a move put there.
  * - `marks`: the deleted nodes in the boxes of the tree: how many runs after
  *   the mark before, and its session, clock and length.
  * - `stamps`: the stamps of values set after their node's insert: the node's
@@ -115,7 +124,7 @@ export type LongJson = Exclude<JsonDoc, { length: 2 }>;
  *   id, and 2 times the index of the key in `keys`, plus 1 if its text, the
  *   next one of `texts`, is not empty; or minus how many runs its children are.
  * - `runs`: their runs, as the ones of the `letters` column.
- * - `refs`: the sequences of the links that go to another one if they are cut.
+ * - `names`: more of the rows of `links`, the ids that few of them have.
  * - `ghosts`: the type and values of each node in `hidden`.
  * - `pending`: the batches that wait.
  * - `held`: the values that the type of their node does not have (see
@@ -132,7 +141,7 @@ export type JsonNodeLinks = [
   hidden?: string,
   runs?: string,
   texts?: string[],
-  refs?: SeqRef[],
+  names?: string,
   ghosts?: [type: string, state: Record<string, Json>][],
   pending?: Operations[],
   held?: Json[],

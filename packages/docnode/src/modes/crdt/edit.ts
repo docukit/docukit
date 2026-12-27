@@ -1,10 +1,10 @@
 import type { Doc } from "../../main.js";
 import type { DocOperation } from "../../operations.js";
 import type {
+  CrdtBack,
   CrdtDelete,
   CrdtInsertLetters,
   CrdtMove,
-  ItemLink,
 } from "./types.js";
 import { follows, idAfter } from "../../wire.js";
 import type { Splice } from "../../text/methods.js";
@@ -20,41 +20,38 @@ import {
   isInNew,
   isNew,
   itemsOf,
-  lastIdOf,
   nameIn,
+  placeIn,
   type Items,
 } from "./items.js";
 import {
   Run,
-  connect,
   endOf,
-  find,
-  firstOfPiece,
   firstRun,
+  followersOf,
+  goesWith,
   headOrTail,
-  isAfter,
-  isBefore,
-  isNewer,
   isRestOf,
+  leftAt,
+  leftOf,
   isSame,
   keep,
-  lastOfPiece,
-  linkedTo,
+  makePlaces,
+  movedLeft,
+  nextTo,
   originFor,
   parentOf,
   partOf,
-  pieceOf,
   place,
-  rankOf,
+  pieceOf,
+  placeOf,
   refOf,
   removeRun,
   runAfter,
   runBefore,
-  setLink,
   split,
-  stampOf,
+  stay as stayAt,
   topAfter,
-  type Link,
   type Name,
   type Origin,
   type Seq,
@@ -88,7 +85,7 @@ export function insertLetters(
   // The rows of a batch of others are not kept.
   const at =
     ps < 0 || doc["_crdt"]!.isRemote ? refOf(seq) : idAt(doc, { s: ps, c: pc });
-  recordInsert(seq, index, [7, idAt(doc, name), text, 0, at, !!before]);
+  recordInsert(seq, index, [7, idAt(doc, name), text, 0, at, before]);
   place(origin, index, text, name);
 }
 
@@ -156,7 +153,11 @@ function insertAt(
 ) {
   // Letters to bring back that never were here.
   if (at === 0) return;
-  const origin = originFor(doc, at, before, name, false);
+  const to = {
+    left: at,
+    next: before && typeof at === "string" ? at : 0,
+  } as const;
+  const origin = originFor(doc, to, { ...name, at: undefined }, false);
   const index = endOf(origin.left);
   insertLetters(origin, index, text, name);
 }
@@ -264,7 +265,7 @@ export function keepMarks(seq: Seq, index: number, length: number) {
   if (length === 1 && offset > 0 && offset === run.text.length - 1) {
     const { items: near } = run.leaf!;
     const mark = near[near.indexOf(run) + 1];
-    if (mark?.gone && isRestOf(mark, run)) {
+    if (mark?.gone && !mark.at && isRestOf(mark, run)) {
       const text = run.text.slice(offset);
       taken.push(new Run(run.s, run.c + offset, text, seq, run.life));
       keep(run);
@@ -273,6 +274,7 @@ export function keepMarks(seq: Seq, index: number, length: number) {
       tree.resize(run, -1);
       mark.c--;
       mark.pc--;
+      mark.lc--;
       mark.gone++;
       return taken;
     }
@@ -419,20 +421,6 @@ export function deleteRow(doc: Doc, [, start, end, life]: CrdtDelete) {
 // ### Move
 
 /**
- * The run that hangs from one of `runs`, if `next` is the first of its piece:
- * `next` itself, or the one that it goes before.
- */
-function rootIn(doc: Doc, next: Run, runs: ReadonlySet<Run>) {
-  for (let run = next; ; ) {
-    const parent = parentOf(doc, run);
-    if (!parent) return undefined;
-    if (runs.has(parent)) return run;
-    if (!isBefore(run)) return undefined;
-    run = parent;
-  }
-}
-
-/**
  * The runs with the `length` items from `index` of `source`, and no others:
  * the marks after them too if they go to its end (and the ones before them if
  * they are all), unless `isExact`.
@@ -455,404 +443,334 @@ export function takeRange(
     const size = index + length - source.before;
     if (size < sizeOf(last)) split(last, size);
   }
-  const taken = new Set<Run>();
+  const taken: Run[] = [];
   for (let run: Run | undefined = first; run; run = runAfter(tree, run)) {
-    taken.add(run);
+    if (!run.isLeft) taken.push(run);
     if (run === last) break;
   }
   return taken;
 }
 
+/** Adds the items of `run` to `items`, with the ones that they follow. */
+function pushItems(doc: Doc, items: [string, number][], run: Run) {
+  const id = idAt(doc, run);
+  const last = items.at(-1);
+  if (last && idAfter(...last) === id) last[1] += sizeOf(run);
+  else items.push([id, sizeOf(run)]);
+}
+
 /**
- * The move of the runs `taken`, in a row in their sequence, to `seq`: after
- * the item `target`, or to its start without it. `isLast`: it goes to the end,
- * after what others put there at the same time.
+ * The runs `taken`, a range of a text, without the letters that a move does not
+ * have to name: the ones typed after another one of them, as they go with it. So
+ * a format of a text that was typed in many times names few of them, and makes
+ * few places.
  */
-export function linksOf(
-  doc: Doc,
-  taken: ReadonlySet<Run>,
-  seq: Seq,
-  target: string | 0,
-  isLast: boolean,
-): CrdtMove {
-  const runs = [...taken];
-  const [first] = runs;
-  const source = first!.owner;
-  const { tree } = source;
-  const tops: Run[] = [];
-  // What hangs from them and stays, before them and after them.
-  const befores = new Set<Run>();
-  const starts = new Set<Run>();
-  for (const run of taken) {
-    const parent = parentOf(doc, run);
-    if (!parent || !taken.has(parent)) tops.push(run);
-    for (const other of run.befores ?? [])
-      if (!taken.has(other)) {
-        befores.add(other);
-        starts.add(firstOfPiece(other));
+export function withoutTyped(doc: Doc, taken: readonly Run[]) {
+  const { tree } = taken[0]!.owner;
+  /** What something that does not go with it hangs from: the move names it. */
+  const holders = new Set<Run>();
+  const hold = (run: Run | undefined) => {
+    for (let at = run && parentOf(doc, run); at && !holders.has(at); ) {
+      holders.add(at);
+      at = parentOf(doc, at);
+    }
+  };
+  // The places that something left at both ends and in between, and the
+  // letters next to them.
+  let run = runBefore(tree, taken[0]!);
+  for (; run?.isLeft; run = runBefore(tree, run)) hold(run);
+  hold(run);
+  const last = taken.at(-1)!;
+  for (run = taken[0]!; run !== last; run = runAfter(tree, run)!)
+    if (run.isLeft) hold(run);
+  for (run = runAfter(tree, last); run?.isLeft; run = runAfter(tree, run))
+    hold(run);
+  hold(run);
+  for (;;) {
+    const { size } = holders;
+    const named = namedIn(doc, taken, holders);
+    // The places that they leave stay.
+    for (const run of named) hold(run);
+    if (holders.size === size) return named;
+  }
+}
+
+/** The runs of `taken` that a move names (see `withoutTyped`). */
+function namedIn(doc: Doc, taken: readonly Run[], holders: ReadonlySet<Run>) {
+  const items = itemsOf(doc);
+  const { tree } = taken[0]!.owner;
+  const named: Run[] = [];
+  /** The runs after the last one named, and whether one came with nothing. */
+  let near = new Set<Run>();
+  let isFirst = false;
+  for (const [i, run] of taken.entries()) {
+    const last = named.at(-1);
+    const isNext = last?.s === run.s && last.c + sizeOf(last) === run.c;
+    // Not after a place that something left there: an undo can put it back.
+    const isNear = i > 0 && runBefore(tree, run) === taken[i - 1];
+    if (
+      last &&
+      isNear &&
+      !isNext &&
+      isTyped(run) &&
+      !holders.has(run) &&
+      !(isFirst && run.isCarried)
+    ) {
+      const { s, c } = leftOf(doc, run)!;
+      const { run: left, offset } = items.placeAt(s, c)!;
+      if (near.has(left) || (left === last && offset === sizeOf(last) - 1)) {
+        near.add(run);
+        isFirst ||= !run.isCarried;
+        continue;
       }
-  }
-  const stay: Run[] = [];
-  let hole = runBefore(tree, first!);
-  while (hole && starts.size > 0) {
-    if (befores.has(hole)) stay.unshift(hole);
-    starts.delete(hole);
-    hole = runBefore(tree, hole);
-  }
-  for (let next = runAfter(tree, runs.at(-1)!); next; ) {
-    const run = rootIn(doc, next, taken);
-    if (!run) break;
-    stay.push(run);
-    next = runAfter(tree, lastOfPiece(doc, run));
-  }
-  const old = hole ? lastIdOf(doc, hole) : 0;
-  // They take the place among the others of the last top, if it is there.
-  const top = tops.at(-1)!;
-  const rank = rankOf(top);
-  let inherits = stay.length > 0 && isAfter(top, hole);
-  if (inherits)
-    for (let left = hole; ; ) {
-      const next = topAfter(doc, tree, left);
-      if (!next || !isAfter(next, hole)) break;
-      const { slot } = rankOf(next);
-      if (next !== top && isSame(slot, rank.slot)) inherits = false;
-      if (isNewer(doc, rank.slot, slot)) break;
-      left = lastOfPiece(doc, next);
     }
-  let low = false;
-  if (isLast && target !== 0) {
-    low = true;
-    // The items after the target are not moved ones: a move to the same
-    // place moves nothing.
-    const parent = headOrTail(find(doc, target)!, false);
-    const next = topAfter(doc, seq.tree, parent);
-    if (next && isAfter(next, parent)) low = rankOf(next).low;
+    named.push(run);
+    near = new Set();
+    isFirst = false;
   }
-  const links: ItemLink[] = [];
-  for (const run of stay.reverse()) {
-    const real = run.link?.real;
-    links.push({
-      to: refOf(source),
-      item: idAt(doc, run),
-      // Only the item that hung from one that moves: what hangs from it
-      // stays with it.
-      length: 1,
-      parent: old,
-      before: false,
-      low: inherits && rank.low,
-      slot: inherits ? idAt(doc, rank.slot) : 0,
-      real: real ? idAt(doc, real) : 0,
-    });
-  }
-  for (const run of tops.reverse())
-    links.push({
-      to: refOf(seq),
-      item: idAt(doc, run),
-      length: sizeOf(run),
-      parent: target,
-      before: false,
-      low,
-      slot: 0,
-      real: undefined,
-    });
-  return [9, links, ""];
+  return named;
 }
+
+/** Whether the letters of `run` are where they were typed, after another one. */
+const isTyped = (run: Run) => !run.at && !run.before && goesWith(run);
+
+type MoveOptions = {
+  /** After what others put there at the same time. */
+  isLow?: boolean;
+  /** An undo: what came with the items goes back with them. */
+  isUndo?: boolean;
+  /** The ones that go with them too (see `withoutTyped`). */
+  all?: readonly Run[];
+};
 
 /**
- * The link of `run` as it is, for a move that puts back or keeps its first
- * `length` items.
+ * Moves the runs `taken` to right after the run `left` of `seq`, or to its
+ * start without it.
  */
-function linkOf(
+export function moveTo(
   doc: Doc,
-  run: Run,
-  isRepair: boolean,
-  length: number,
-): ItemLink {
-  const { link, ps, pc } = run;
-  return {
-    // Where it is, also cut.
-    to: refOf(run.owner),
-    item: idAt(doc, run),
-    length,
-    parent: link?.cut || ps < 0 ? 0 : idAt(doc, { s: ps, c: pc }),
-    before: isBefore(run),
-    low: link?.low ?? false,
-    slot: idAt(doc, link?.slot ?? run),
-    real: isRepair ? (link?.real ? idAt(doc, link.real) : 0) : undefined,
+  taken: readonly Run[],
+  seq: Seq,
+  left: Run | undefined,
+  { isLow = false, isUndo = false, all = taken }: MoveOptions = {},
+) {
+  const { voids, stuck } = doc["_crdt"]!;
+  const moves: CrdtMove[] = [];
+  /** Adds a move to right after `left`: its place is found before any is made. */
+  const add = (
+    items: [string, number][],
+    to: Seq,
+    left: Run | undefined,
+    isLow: boolean,
+    stays: [string, string][],
+  ) => {
+    const { left: prev, next } = nextTo(doc, to, left);
+    moves.push([9, items, prev, next, isLow, stays, ""]);
   };
+  const isTaken = new Set(all);
+  const stays: [string, string][] = [];
+  const stay = (run: Run, at: Name) =>
+    stays.push([idAt(doc, placeOf(run)), idAt(doc, at)]);
+  /** What `runs` leave where they are: their places, and what goes with them. */
+  const stayAll = (runs: readonly Run[]) => {
+    for (const run of runs) {
+      const at = movedLeft(doc, run);
+      if (at) stay(run, at);
+    }
+    for (const [run, at] of followersOf(doc, runs))
+      if (
+        !isTaken.has(run) &&
+        (!isUndo || isSame(at, { s: run.ls, c: run.lc }))
+      )
+        stay(run, at);
+  };
+  // The circles that there are can go away with this: what goes with nothing
+  // because of one stays so, and then what does not count.
+  for (const run of byName(doc, stuck, placeOf))
+    stay(run, { s: run.ls, c: run.lc });
+  for (const run of byName(doc, voids, placeOf))
+    for (let { s, c } = run, k = 0; k < sizeOf(run); k++) {
+      const live = partOf(itemsOf(doc).find(s, c + k)!, c + k, c + k + 1);
+      if (isTaken.has(live)) continue;
+      isTaken.add(live);
+      stayAll([live]);
+      add([[idAt(doc, live), 1]], live.owner, live, false, stays.splice(0));
+    }
+  const items: [string, number][] = [];
+  for (const run of taken) pushItems(doc, items, run);
+  stayAll(taken);
+  add(items, seq, left, isLow && left !== undefined, stays);
+  for (const move of moves) applyMove(doc, move);
 }
 
-/** What says how new a link is (see `stampOf`). */
-type LinkStamp = Pick<Link, "real" | "pin" | "seq">;
-
-/** Applies a move (see `CrdtMove`). */
-export function applyMove(doc: Doc, operation: CrdtMove) {
+/** Applies a move (see `CrdtMove`): without a stamp, one of this replica. */
+export function applyMove(doc: Doc, move: CrdtMove) {
   const crdt = doc["_crdt"]!;
-  const { ids } = crdt;
-  const isOwn = operation[2] === "";
-  const rows = [...operation[1]];
+  const [, items, left, next, isLow, stays, stamp] = move;
+  let count = 0;
+  for (const [, length] of items) count += length;
   let first: Name;
-  let ties: ItemLink[][] = [];
-  if (isOwn) {
-    // What is cut now stays so, also when the circle goes away, and where it is
-    // among the others of its slot.
-    const moved = new Set(rows.map(({ item }) => item));
-    const isKept = ({ item }: ItemLink) => !moved.has(item);
-    let kept: ItemLink[] = [];
-    for (const run of crdt.cuts)
-      if (!moved.has(idAt(doc, run)))
-        kept = withTie(kept, tieOf(doc, run).filter(isKept));
-    rows.push(...kept);
-    first = { s: ids["_index"], c: ids.take(rows.length) };
-    ties = tiesOf(doc, rows);
-  } else {
-    first = nameIn(doc, operation[2]);
-    takeId(doc, { s: first.s, c: first.c + rows.length - 1 });
+  if (stamp === "") first = { s: crdt.ids["_index"], c: crdt.ids.take(count) };
+  else {
+    first = nameIn(doc, stamp);
+    takeId(doc, { s: first.s, c: first.c + count - 1 });
   }
-  const applied: ItemLink[] = [];
-  let inverse: ItemLink[] = [];
-
-  rows.forEach((row, i) => {
-    const isRepair = row.real !== undefined;
-    // The tick of its edit, as values have it: an edit wins or loses as a
-    // whole. `seq` is its clock in the edit.
-    const own = { s: first.s, c: first.c + i };
-    const seq = own.c - crdt.edit.c;
-    const real = !isRepair
-      ? own
-      : isOwn
-        ? headOrTail(find(doc, row.item)!, true).link?.real
-        : row.real
-          ? nameIn(doc, row.real)
-          : undefined;
-    applied.push(isRepair ? { ...row, real: real ? idAt(doc, real) : 0 } : row);
-    const move = { real, pin: isRepair ? own : undefined, seq };
-    for (const back of applyLink(doc, row, move)) inverse.push(back);
+  const own = items.map(([id, length]) => [nameIn(doc, id), length] as const);
+  // Next to a place that one of them left, as an undo: it stays there.
+  const at = leftAt(doc, { left, next });
+  const isBack = own.some(([{ s, c }, length]) => {
+    const from = at?.run.s === s ? at.run.c + at.offset - c : -1;
+    return from >= 0 && from < length;
   });
-  doc["_operations"][0].push([9, applied, idAt(doc, first)]);
-  if (inverse.length === 0) return;
-  // The last one first: what stayed goes back after what moved is there.
-  inverse.reverse();
-  for (const tie of ties) inverse = withTie(inverse, tie);
-  doc["_inverseOperations"][0].push([9, inverse, ""]);
-}
-
-/**
- * Applies the link `row`, of the move `move`, to the items that it names where
- * it is the newest one: returns what puts them back. `isRest`: its first item
- * is not the first one that its move named, but goes on after that (see
- * `movePart`).
- */
-export function applyLink(
-  doc: Doc,
-  row: ItemLink,
-  move: LinkStamp,
-  isRest = false,
-) {
-  const inverse: ItemLink[] = [];
-  // The item after the ones that it names, if the last move that named it
-  // named these too (see `keepMove`).
-  const next = idAfter(row.item, row.length);
-  const last = lastMoveOfItem(doc, next);
-  // Whether the move took the items right before the next part.
-  let isTaken = false;
-  // Its items can be in several runs here (see `checkRow`): each one after
-  // the one before it, as they were.
-  for (let k = 0; k < row.length; ) {
-    const id = idAfter(row.item, k);
-    const run = headOrTail(find(doc, id)!, true);
-    // The items of the run that the last move of its first one did not name
-    // are a part of their own: the move can win on them and not on it (see
-    // `lastMoveOf`).
-    const before = lastMoveOf(doc, run, 0);
-    if (before && before.end < run.c + sizeOf(run))
-      split(run, before.end - run.c);
-    const isPart = k > 0 || isRest;
-    const part =
-      k > 0
-        ? {
-            ...row,
-            item: id,
-            length: row.length - k,
-            parent: idAfter(row.item, k - 1),
-            before: false,
-            low: false,
-            slot: id,
-          }
-        : row;
-    k += sizeOf(run);
-    // Still right after the item before it: it goes with it already, if the
-    // move took that one. Else the move can still win on it.
-    const isTyped = !run.link && run.pc === run.c - 1 && !run.before;
-    if (isPart && isTyped && isTaken) continue;
-    const back = movePart(doc, run, part, move, isPart, isTaken);
-    isTaken = back !== false;
-    if (typeof back === "object") inverse.push(back);
-  }
-  if (last && !lastMoveOfItem(doc, next)) keepMove(doc, next, last);
-  return inverse;
-}
-
-/**
- * The run right before the piece of `run` that hangs from the same place, if
- * any.
- */
-function siblingBefore(doc: Doc, run: Run) {
-  const parent = parentOf(doc, run);
-  if (parent && run.before) {
-    const befores = parent.befores!;
-    return befores[befores.indexOf(run) - 1];
-  }
-  let at = runBefore(run.owner.tree, firstOfPiece(run));
-  while (at && at !== parent && (isBefore(at) || !isAfter(at, parent)))
-    at = parentOf(doc, at);
-  return at === parent ? undefined : at;
-}
-
-/**
- * `run` after the ones of its slot that go before it at its place, as their
- * stamps say (an item that stays takes the slot of the one that leaves, see
- * `linksOf`): in order, as the links that keep them there.
- */
-function tieOf(doc: Doc, run: Run) {
-  const { slot, low } = rankOf(run);
-  const tie = [linkOf(doc, run, true, 1)];
-  for (
-    let at = siblingBefore(doc, run);
-    at && rankOf(at).low === low && isSame(rankOf(at).slot, slot);
-    at = siblingBefore(doc, at)
-  )
-    tie.unshift(linkOf(doc, at, true, 1));
-  return tie;
-}
-
-/** The ties of the runs that `rows` move (see `tieOf`). */
-function tiesOf(doc: Doc, rows: readonly ItemLink[]) {
-  const ties: ItemLink[][] = [];
-  for (const { item, length } of rows)
-    for (let k = 0; k < length; ) {
-      const { run, offset } = find(doc, idAfter(item, k))!;
-      k += sizeOf(run) - offset;
-      // One without a slot has its own id: nothing else has that one, but
-      // what took its place, which goes before it.
-      if (offset > 0) continue;
-      const tie = tieOf(doc, run);
-      if (tie.length > 1) ties.push(tie);
+  const kept = stays.map(([id, place]) => {
+    const run = headOrTail(placeIn(doc, id)!, true);
+    stayAt(doc, run, nameIn(doc, place));
+    return run;
+  });
+  const taken = makePlaces(
+    doc,
+    {
+      items: own,
+      to: { left, next },
+      isBack,
+      isLow,
+      first,
+      seq: first.c - crdt.edit.c,
+    },
+    kept,
+  );
+  doc["_operations"][0].push([
+    9,
+    items,
+    left,
+    next,
+    isLow,
+    stays,
+    idAt(doc, first),
+  ]);
+  const back: CrdtBack = [11, [], []];
+  /** Adds `length` items from `item` on, which left the ones from `place` on. */
+  const push = (item: string, length: number, place: string | 0) => {
+    const [, runs, places] = back;
+    const last = runs.at(-1);
+    const from = places.at(-1);
+    const isNext =
+      last &&
+      idAfter(...last) === item &&
+      (from && place ? idAfter(from, last[1]) === place : from === place);
+    if (isNext) last[1] += length;
+    else {
+      runs.push([item, length]);
+      places.push(place);
     }
-  return ties;
-}
-
-/**
- * The links `inverse`, which put back what a move took, with the ones of `tie`
- * in their order: the newest stamp goes first (see `goesFirst`), and the last
- * link has it. The ones that did not move are linked again.
- */
-function withTie(inverse: ItemLink[], tie: readonly ItemLink[]) {
-  const isTied = ({ item }: ItemLink) => tie.some((link) => link.item === item);
-  const moved = new Map(inverse.map((link) => [link.item, link]));
-  return [
-    ...inverse.filter((link) => !isTied(link)),
-    ...tie.map((link) => moved.get(link.item) ?? link).reverse(),
-  ];
-}
-
-/**
- * Hangs `run` where `row` says, if the move wins: what puts it back, if it was
- * there before the edit, else `true`; `false` if the move loses. `isPart`: it
- * is not the first part of its row; `isAfterTaken`: the move took the part
- * right before it.
- */
-function movePart(
-  doc: Doc,
-  run: Run,
-  row: ItemLink,
-  move: LinkStamp,
-  isPart: boolean,
-  isAfterTaken: boolean,
-): ItemLink | boolean {
-  // The newest link wins: the same one again changes nothing.
-  const current = lastMoveOf(doc, run, 0)?.link;
-  if (current && !isNewer(doc, stampOf(move), stampOf(current))) return false;
-  const from = run.owner;
-  if (row.parent !== 0) headOrTail(find(doc, row.parent)!, row.before);
-  const wasInNew = isInNew(from);
-  const size = Math.min(sizeOf(run), row.length);
-  const back = linkOf(doc, run, move.pin !== undefined, size);
-  const link: Link = {
-    // Its own place: by its own clock (not the tick of its edit), so it goes
-    // before what was put there earlier in its edit. A part that is not the
-    // first of its row is as typed, as where the move took the part before it
-    // (see below): it ranks so in any order.
-    slot: isPart
-      ? undefined
-      : row.slot !== 0
-        ? nameIn(doc, row.slot)
-        : (move.pin ?? move.real),
-    low: row.low,
-    ...move,
-    to: row.to,
-    cut: 0,
-    length: row.length,
   };
-  const parent = row.parent === 0 ? undefined : nameIn(doc, row.parent);
-  // Items that go on right after the ones before them, as typed, keep no link
-  // if the move took those: the link of those, which names them too (see
-  // `lastMoveOf`), is theirs. So they are as where no other link was.
-  connect(doc, run, link, parent, row.before, isPart && isAfterTaken);
-  const to = run.owner;
-  addUpdated(from);
+  const all = itemsOf(doc);
+  /** Whether `run` is in one of the new places. */
+  const isMade = ({ at }: Run) =>
+    at?.s === first.s && at.c >= first.c && at.c < first.c + count;
+  const to = all.placeAt(first.s, first.c)!.run.owner;
   addUpdated(to);
-  if (!isNew(doc, run)) {
-    if (isInNew(to)) doc["_crdt"]!.mixed.add(to);
-    return back;
+  /** `run` left `owner`, where its items were in the places from `place` on. */
+  const leave = (
+    run: Run,
+    owner: Seq,
+    item: Name = run,
+    size = sizeOf(run),
+    place?: Name,
+  ) => {
+    if (!isNew(doc, item)) {
+      if (isInNew(to)) crdt.mixed.add(to);
+    } else if (isInNew(owner)) {
+      // New items that leave a new node are as inserted where they go. An undo
+      // deletes them last, after what the edit moved into them is out.
+      if (isInNew(to) || !run.text) return;
+      const deletes: DocOperation[] = [];
+      pushDeletes(doc, [run], deletes);
+      doc["_inverseOperations"][0].unshift(...deletes);
+      return;
+    }
+    push(idAt(doc, item), size, place ? idAt(doc, place) : 0);
+  };
+  let from = 0;
+  for (const { owner, item, place, size } of taken) {
+    addUpdated(owner);
+    // What came with them can have cut the run of their new places.
+    for (let k = 0; k < size; ) {
+      const { run } = all.placeAt(first.s, first.c + from + k)!;
+      const length = sizeOf(run);
+      /** What went with it. */
+      const leaveAll = (piece: readonly Run[]) => {
+        for (const each of piece) if (!each.isLeft) leave(each, owner);
+      };
+      if (!run.isLeft)
+        for (const kid of run.befores ?? []) leaveAll(pieceOf(doc, kid));
+      leave(run, owner, { s: item.s, c: item.c + k }, length, {
+        s: place.s,
+        c: place.c + k,
+      });
+      k += length;
+      const { tree } = run.owner;
+      for (let last = run; !run.isLeft; ) {
+        const kid = topAfter(doc, tree, last);
+        if (!kid || parentOf(doc, kid) !== run || isMade(kid)) break;
+        const piece = pieceOf(doc, kid);
+        leaveAll(piece);
+        last = piece.at(-1)!;
+      }
+    }
+    from += size;
   }
-  // New items that leave a new node are as inserted where they go.
-  if (wasInNew && !isInNew(to))
-    pushDeletes(
-      doc,
-      pieceOf(doc, run).filter((each) => each.text && isNew(doc, each)),
-      doc["_inverseOperations"][0],
-    );
-  return wasInNew || back;
+  if (back[1].length > 0) doc["_inverseOperations"][0].push(back);
 }
 
-/**
- * The link of the last move of the item at `offset` of `run`: its own, or the
- * one of the items it still follows as typed (a move took them together, and
- * `run` was cut from them later); and the clock after the last item that its
- * move named.
- */
-function lastMoveOf(doc: Doc, run: Run, offset: number) {
-  let at: Run | undefined = run;
-  while (at && !at.link && !at.before && at.ps === at.s && at.pc === at.c - 1)
-    at = linkedTo(doc, at);
-  if (!at?.link) return undefined;
-  // Only if its move named the item (see `Link`): else the order the moves
-  // come in would decide.
-  const { link } = at;
-  const end = at.c + link.length;
-  return run.c + offset < end ? { link, end } : undefined;
-}
+/** Items that an undo of a move puts back. */
+type Part = {
+  runs: () => Run[];
+  /** The place that they left, and how many they are. */
+  at: Name | undefined;
+  size: number;
+};
 
-/** The last move of the item `id` (see `lastMoveOf`), if it is here. */
-function lastMoveOfItem(doc: Doc, id: string) {
-  const item = find(doc, id);
-  return item && lastMoveOf(doc, item.run, item.offset);
-}
-
-/**
- * The item `id` keeps `move`, the last move that named it, as a link of its
- * own: another move took only the items before it, which named it too (see
- * `lastMoveOf`). Else a move older than that one would win on it where it
- * comes later. It ranks as typed, as it did.
- */
-function keepMove(
-  doc: Doc,
-  id: string,
-  { link, end }: { link: Link; end: number },
-) {
-  const run = headOrTail(find(doc, id)!, true);
-  const length = end - run.c;
-  keep(run);
-  setLink(run, { ...link, slot: undefined, low: false, cut: 0, length });
+/** Applies what undoes a move (see `CrdtBack`). */
+export function applyBack(doc: Doc, [, items, places]: CrdtBack) {
+  const all = itemsOf(doc);
+  /** The items to put back, by the runs of the places that they left. */
+  const parts = items.flatMap(([id, length], i) => {
+    const { s, c } = nameIn(doc, id);
+    const from = places[i]!;
+    const place = from ? nameIn(doc, from) : undefined;
+    const out: Part[] = [];
+    for (let k = 0; k < length; ) {
+      const start = c + k;
+      const at = place && { s: place.s, c: place.c + k };
+      let size = length - k;
+      if (at) {
+        const { run, offset } = all.placeAt(at.s, at.c)!;
+        size = Math.min(size, sizeOf(run) - offset);
+      }
+      const runs = () =>
+        [...all.within(s, start, start + size - 1)].map(([run, a, b]) =>
+          partOf(run, a, b),
+        );
+      out.push({ runs, at, size });
+      k += size;
+    }
+    return out;
+  });
+  for (let i = 0; i < parts.length; ) {
+    let left: Run | undefined;
+    const taken: Run[] = [];
+    // The ones that left a row of places go back as a row, and what went with
+    // one of them (without a place that it left) after it.
+    for (; parts[i]; i++) {
+      const { runs, at, size } = parts[i]!;
+      if (at) {
+        const next = left && runAfter(left.owner.tree, left);
+        if (left && !(next && isSame(placeOf(next), at))) break;
+        left = headOrTail(all.placeAt(at.s, at.c + size - 1)!, false);
+      }
+      taken.push(...runs());
+    }
+    moveTo(doc, taken, left!.owner, left, { isUndo: true });
+  }
 }

@@ -1,5 +1,5 @@
 import type { Doc, DocNode } from "../../main.js";
-import type { JsonNodeLinks, SeqRef } from "./types.js";
+import type { JsonNodeLinks } from "./types.js";
 import type { Json } from "../../types.js";
 import {
   MAX_STORED_NODES,
@@ -12,32 +12,40 @@ import { MAX_CLOCK } from "../../idGenerator.js";
 import { sizeOf, textOf } from "../../text/runs.js";
 import { invalidStored, nextIn } from "../../utils.js";
 import {
+  Items,
   byName,
   idAt,
   idsOf,
+  itemsOf,
   isHidden,
   mapIn,
   nameIn,
   nameOf,
   readValues,
+  runsOf,
   stateOf,
 } from "./items.js";
 import {
   NODE,
   Run,
   Seq,
+  endPlaceOf,
   firstRun,
+  hangAgain,
   isNewer,
+  leftIn,
   isRestOf,
+  isBefore,
   isSame,
-  linkedTo,
-  refOf,
+  noteApart,
+  parentOf,
+  placeOf,
   tailOf,
-  type Link,
   type Name,
+  type Place,
   type Stamp,
 } from "./seq.js";
-import { isInverse, isSameRef, tickOf } from "./wire.js";
+import { isInverse, tickOf } from "./wire.js";
 
 // What `crdt()` adds to a stored document (see `JsonNodeLinks`): rows of
 // numbers, written by columns (see `writeColumns`). An id or a stamp is two of
@@ -57,9 +65,23 @@ import { isInverse, isSameRef, tickOf } from "./wire.js";
 // "Which run" is always a number that counts them all.
 
 /** The rows of `links`: see `linkRow`. */
-const LINK_COLUMNS = 11;
-/** Each `cut` of a link, by its bits in the flags. */
-const CUTS: readonly Link["cut"][] = [0, 1, 2];
+const LINK_COLUMNS = 7;
+/** What the flags of a row of `links` say. It has places that a move made. */
+const MOVED = 1;
+/** It hangs from where it seems to. */
+const INFERRED = 2;
+const BEFORE = 4;
+/** Its items left. Not for the first place of an item: a newer one says it. */
+const LEFT = 8;
+/** It stays next to the place that its item left. */
+const STAYS = 16;
+const LOW = 32;
+/** The next one of `names` is the place that it was put after. */
+const HAS_LEFT = 64;
+const VOID = 128;
+/** The next one of `names` is where it stays. */
+const HAS_STAY = 256;
+const STUCK = 512;
 
 export const invalidLinks = () => invalidStored("its links are not valid");
 
@@ -97,6 +119,30 @@ function readName(
   return name;
 }
 
+/** What the places of a move go on with: the next place, and the next item. */
+type Chain = Omit<Place, "isVoid"> & { item: Name };
+
+/** Whether the same edit made both places: they are as far from its tick. */
+const isSameEdit = (a: Omit<Place, "isVoid">, b: Omit<Place, "isVoid">) =>
+  a.s === b.s && a.c - a.seq === b.c - b.seq;
+
+const noChain: Chain = {
+  s: -1,
+  c: 0,
+  seq: 0,
+  isLow: false,
+  item: { s: -1, c: 0 },
+};
+
+/** What goes on after `run`, whose first place is `place`. */
+const chainAfter = (run: Run, { s, c, seq, isLow }: Place): Chain => ({
+  s,
+  c: c + sizeOf(run),
+  seq: seq + sizeOf(run),
+  isLow,
+  item: { s: run.s, c: run.c + sizeOf(run) },
+});
+
 /** The rows of `width` numbers in `numbers`, by columns, or "" without rows. */
 const writeRows = (numbers: readonly number[], width: number) =>
   numbers.length > 0 ? writeColumns(numbers, width) : "";
@@ -110,25 +156,102 @@ const readRows = (text: unknown, width: number) =>
     ? new Array<number[]>(width).fill([])
     : must(readColumns(text, width, MAX_STORED_NODES));
 
+/** The place that a run seems to hang from (see `parentIn`). */
+type Inferred = {
+  place: Name;
+  /** Whether the run goes with the item of that place, if that left it. */
+  follows: boolean;
+};
+
 /**
- * The run of `open` that `run`, the next one of its sequence, hangs from if
- * nobody moved it: the last one older than it. The newer ones are done:
- * `open` loses them.
+ * The place that `run`, the next one of its sequence, hangs from mostly: the
+ * last one older than it of `open`, which loses the newer ones, as they are
+ * done. Or the first one of an item that a move brought here after `run` was
+ * put next to it: `run` came with that. And what a move made hangs from the
+ * one that the same move made before (see `Chain`).
  */
-function parentIn(doc: Doc, open: Run[], run: Run) {
+function parentIn(
+  doc: Doc,
+  open: Run[],
+  run: Run,
+  next: Chain,
+): Inferred | undefined {
+  if (run.at && isSame(run.at, next) && isSameEdit(run.at, next))
+    return { place: { s: next.s, c: next.c - 1 }, follows: false };
+  let last = open.at(-1);
+  while (last) {
+    const own = placeOf(run);
+    const place = endPlaceOf(last);
+    if (isNewer(doc, own, place)) return { place, follows: false };
+    const item = tailOf(last);
+    if (last.at && isNewer(doc, own, item))
+      return { place: item, follows: true };
+    open.pop();
+    last = open.at(-1);
+  }
+  return undefined;
+}
+
+/**
+ * Whether `run`, the next one of its sequence, hangs from where it seems to, in
+ * a document where nothing moved, as mostly: `parentIn` without a name for each
+ * run, for the speed of a save. With `isRead`, it does from now on.
+ */
+function isUsual(doc: Doc, open: Run[], run: Run, isRead = false) {
   let last = open.at(-1);
   while (last && !isNewer(doc, run, tailOf(last))) {
     open.pop();
     last = open.at(-1);
   }
-  return last;
+  const s = last ? last.s : -1;
+  const c = last ? last.c + sizeOf(last) - 1 : -1;
+  if (isRead) {
+    run.ps = run.ls = s;
+    run.pc = run.lc = c;
+  }
+  return !run.before && run.ps === s && (s < 0 || run.pc === c);
 }
 
-/** Whether `run` hangs from the last item of `parent`, or from the start. */
-const hangsFrom = (run: Run, parent: Run | undefined) =>
-  parent
-    ? run.ps === parent.s && run.pc === parent.c + sizeOf(parent) - 1
+/**
+ * The nodes of `runs`, all of a sequence, that were put before another one if
+ * no two were put there at the same time, with that one: the next one older
+ * than it, if that is after the last one older than it, and so newer than that
+ * (see `nextTo` in `seq.ts`).
+ */
+function beforesIn(doc: Doc, runs: readonly Run[]) {
+  const found = new Map<Run, Run>();
+  /** The runs until now with none older after them, from the oldest one. */
+  const open: Run[] = [];
+  for (const run of runs) {
+    const own = placeOf(run);
+    let top = open.at(-1);
+    while (top && isNewer(doc, placeOf(top), own)) {
+      open.pop();
+      const last = open.at(-1);
+      if (!last || isNewer(doc, own, placeOf(last))) found.set(top, run);
+      top = last;
+    }
+    open.push(run);
+  }
+  return found;
+}
+
+/** Whether `run` was put after `inferred`, or at the start without it. */
+const hangsFrom = (run: Run, inferred: Inferred | undefined) =>
+  inferred
+    ? !run.before && isSame({ s: run.ps, c: run.pc }, inferred.place)
     : run.ps < 0;
+
+/**
+ * The place that `run`, put before the next one, is after mostly: the one that
+ * that was put after. A letter goes with that next one.
+ */
+function leftOfNext(doc: Doc, { owner, ps, pc, target }: Run): Name {
+  if (owner.key !== undefined) return { s: ps, c: pc };
+  if (target) return { s: target.ls, c: target.lc };
+  const { run, offset } = must(itemsOf(doc).placeAt(ps, pc));
+  return leftIn(run, offset);
+}
 
 /** The values of a ghost, by key: every replica must store the same. */
 function sortedValues(ghost: DocNode) {
@@ -149,8 +272,9 @@ export function seqWriter(sessionIndex: (session: number) => number) {
   /** How many runs are written: the number of the next one. */
   let at = 0;
   const links: number[] = [];
-  const refs: SeqRef[] = [];
   let lastLink = 0;
+  let chain = noChain;
+  const names: number[] = [];
   const lives: number[] = [];
   let lastLife = 0;
   const marks: number[] = [];
@@ -166,37 +290,91 @@ export function seqWriter(sessionIndex: (session: number) => number) {
     lastLife = at;
   };
   const writeName = nameWriter(sessionIndex);
-  const linkRow = (doc: Doc, run: Run, inferred: Run | undefined) => {
-    const { link } = run;
-    // The ones that go before the first item of the next run older than them,
+  const linkRow = (
+    doc: Doc,
+    run: Run,
+    open: Run[],
+    next?: Run,
+    hasRow = false,
+  ) => {
+    const { isMoved } = doc["_crdt"]!;
+    // The ones that go before the first place of the next run older than them,
     // as they mostly do (the newer ones after them hang from them), do not say
     // it (`0, 0`), and the reader finds it so. The others wait.
     if (befores.length > 0)
-      befores = befores.filter((before) => {
-        if (isNewer(doc, run, before.run)) return true;
-        if (before.run.ps === run.s && before.run.pc === run.c)
-          links[before.row + 3] = links[before.row + 4] = 0;
+      befores = befores.filter((other) => {
+        const own = placeOf(run);
+        if (isNewer(doc, own, placeOf(other.run))) return true;
+        if (isSame({ s: other.run.ps, c: other.run.pc }, own))
+          links[other.row + 5] = links[other.row + 6] = 0;
         return false;
       });
-    let flags = run.before ? 1 : 0;
-    let slot = link?.slot;
-    if (link) {
-      flags += 2 + (link.low ? 4 : 0) + link.cut * 16 + link.seq * 128;
-      if (!isSameRef(link.to, refOf(run.owner))) {
-        flags += 8;
-        refs.push(link.to);
+    if (!isMoved && !hasRow && !next && isUsual(doc, open, run)) return;
+    const inferred = parentIn(doc, open, run, chain);
+    const { at: place, before, isLeft, isStuck, stay, ps: s, pc: c } = run;
+    const left = { s: run.ls, c: run.lc };
+    const isInferred = hangsFrom(run, inferred);
+    const stays = stay !== undefined && isSame(stay, left);
+    const hasStay = stay !== undefined && !stays;
+    // The next item of the last ones that moved, in their next place.
+    const isNext = isSame(run, chain.item);
+    if (
+      !hasRow &&
+      isNext &&
+      place &&
+      isInferred &&
+      isSame(place, chain) &&
+      isSameEdit(place, chain) &&
+      place.isLow === chain.isLow &&
+      !(isLeft || place.isVoid || isStuck || stay)
+    ) {
+      chain = chainAfter(run, place);
+      return;
+    }
+    if (!hasRow && !isNext && !place && !isStuck && !hasStay) {
+      const isThere = next
+        ? before &&
+          isSame({ s, c }, placeOf(next)) &&
+          isSame(left, { s: next.ls, c: next.lc })
+        : isInferred;
+      // One that was put after a place that was left, and has no row, stays.
+      if (isThere) {
+        const isAfterLeft =
+          isMoved &&
+          left.s >= 0 &&
+          itemsOf(doc).placeAt(left.s, left.c)!.run.isLeft;
+        if (
+          stays === (isAfterLeft && (next !== undefined || !inferred!.follows))
+        )
+          return;
       }
-      // Its own place, its clock (see `movePart`): written as a flag.
-      if (slot && link.real && isSame(slot, link.real)) {
-        flags += 64;
-        slot = undefined;
-      }
-    } else if (run.before) befores.push({ row: links.length, run });
-    else if (hangsFrom(run, inferred)) return;
-    links.push(at - lastLink, flags, link?.length ?? 0);
-    const from = { s: run.ps, c: run.pc };
-    for (const name of [from, link?.real, link?.pin, slot])
-      writeName(links, name, run.c);
+    }
+    if (before) befores.push({ row: links.length, run });
+    // Mostly the place that the next one was put after. Letters go with the
+    // one that they hang from.
+    const hasLeft =
+      before &&
+      run.owner.key === undefined &&
+      !isSame(left, leftOfNext(doc, run));
+    // The next place of a move is mostly the one after the last one.
+    links.push(
+      at - lastLink,
+      (place ? MOVED + (isLeft ? LEFT : 0) : 0) +
+        (place?.isLow ? LOW : 0) +
+        (place?.isVoid ? VOID : 0) +
+        (isInferred && inferred ? INFERRED : 0) +
+        (before ? BEFORE : 0) +
+        (stays ? STAYS : 0) +
+        (hasLeft ? HAS_LEFT : 0) +
+        (hasStay ? HAS_STAY : 0) +
+        (isStuck ? STUCK : 0),
+    );
+    links.push(!place || isSameEdit(place, chain) ? 0 : place.seq + 1);
+    writeName(links, place, chain.c);
+    if (place) chain = chainAfter(run, place);
+    writeName(links, isInferred ? undefined : { s, c }, run.c);
+    if (hasLeft) writeName(names, left, run.c);
+    if (hasStay) writeName(names, stay, run.c);
     lastLink = at;
   };
 
@@ -212,6 +390,8 @@ export function seqWriter(sessionIndex: (session: number) => number) {
     let length = 0;
     let last: Run | undefined;
     const open: Run[] = [];
+    const isNode = seq.key === undefined;
+    const nexts = isNode ? beforesIn(doc, [...seq.tree.runs()]) : undefined;
     // One loop, not a call per run: a save runs it for every run.
     for (const run of seq.tree.runs()) {
       const more = run.gone === 0 ? run.text.length : -run.gone;
@@ -220,8 +400,9 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         length += more;
         runs[runs.length - 1] = length;
         open[open.length - 1] = run;
+        if (run.at) chain = chainAfter(run, run.at);
       } else {
-        linkRow(doc, run, parentIn(doc, open, run));
+        linkRow(doc, run, open, nexts?.get(run));
         if (run.life > 0) lifeRow(run.life);
         open.push(run);
         let next = end;
@@ -262,11 +443,20 @@ export function seqWriter(sessionIndex: (session: number) => number) {
       const seq = seqs.get(node.id);
       let last: Run | undefined;
       const open: Run[] = [];
-      for (const run of seq?.tree.runs() ?? []) {
+      const all = seq ? [...seq.tree.runs()] : [];
+      const nexts = beforesIn(doc, all);
+      for (const run of all) {
         const { s, c, gone, life, text } = run;
         const isRest = last && !last.gone === !gone && isRestOf(run, last);
-        if (isRest) open.pop();
-        else linkRow(doc, run, parentIn(doc, open, run));
+        if (isRest) {
+          open.pop();
+          if (run.at) chain = chainAfter(run, run.at);
+        } else {
+          // One that seems to be the rest of the one before says that it is not.
+          const isNext =
+            !gone && last?.s === s && last.c + last.text.length === c;
+          linkRow(doc, run, open, nexts.get(run), isNext);
+        }
         open.push(run);
         last = run;
         if (!gone) {
@@ -359,7 +549,7 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         writeRows(hidden, 3),
         writeRows(others.runs, 3),
         hiddenTexts,
-        refs,
+        writeRows(names, 2),
         ghosts,
         pending,
         held,
@@ -373,7 +563,6 @@ export function seqWriter(sessionIndex: (session: number) => number) {
 
 const listOf = (value: unknown): unknown[] =>
   Array.isArray(value) ? value : [];
-const isRef = (ref: unknown): ref is SeqRef => Array.isArray(ref);
 
 /**
  * Reads what `seqWriter` wrote (see `TextEngine.lettersReader`), with the last
@@ -387,7 +576,7 @@ export function seqReader(
   // Not a list before the format changed (see `CrdtDoc.read`).
   const stored: Partial<JsonNodeLinks> = Array.isArray(last) ? last : [];
   const [, linkRows, marks, , keys, lifeRows, hiddenRows, runRows] = stored;
-  const [, , , , , , , , more, refs, ghosts] = stored;
+  const [, , , , , , , , more, nameRows, ghosts] = stored;
   const links = readRows(linkRows, LINK_COLUMNS);
   const lives = readRows(lifeRows, 2);
   // The next row of each, and the run it is of, if any.
@@ -395,68 +584,112 @@ export function seqReader(
   let rowRun = links[0]![0] ?? NaN;
   let lifeRow = 0;
   let lifeRun = lives[0]![0] ?? NaN;
-  let ref = 0;
+  let chain = noChain;
+  const names = readRows(nameRows, 2);
+  let nameRow = 0;
   /** The number of the next run. */
   let at = 0;
   const befores: Run[] = [];
-  const cuts: Run[] = [];
+  /** The runs that a move made, and all the ones that have a row. */
+  const placed: Run[] = [];
+  const rowed = new Set<Run>();
+  /** The ones without a row that go with the item that they were put after. */
+  const following = new Set<Run>();
+  /** Runs put before one, after the place that that was put after. */
+  const lefts: Run[] = [];
+  /** The runs that hang from the place after their item. */
+  const staying: Run[] = [];
+  const setLeft = (run: Run) => {
+    run.ls = run.ps;
+    run.lc = run.pc;
+  };
   /** Runs that go before the first next run older than them. */
   let beforeNext: Run[] = [];
   /** The runs that the next one can hang from (see `parentIn`). */
   const open: Run[] = [];
+  /** Finds the nodes of `runs` that go before others: also without a row. */
+  const readBefores = (doc: Doc, runs: readonly Run[]) => {
+    const nexts = beforesIn(doc, runs);
+    for (const run of runs) {
+      const next = nexts.get(run);
+      if (next && !rowed.has(run)) {
+        ({ s: run.ps, c: run.pc } = placeOf(next));
+        run.before = true;
+        run.target = next;
+        lefts.push(run);
+      }
+      if (run.before) befores.push(run);
+    }
+  };
 
   /** What the run `at` hangs from: its row, or else what its place says. */
   const hang = (doc: Doc, run: Run) => {
-    if (beforeNext.length > 0)
-      beforeNext = beforeNext.filter((before) => {
-        if (isNewer(doc, run, before)) return true;
-        before.ps = run.s;
-        before.pc = run.c;
-        return false;
-      });
     if (at === lifeRun) {
       run.life = lives[1]![lifeRow++]!;
       lifeRun = at + (lives[0]![lifeRow] ?? NaN);
     }
-    const inferred = parentIn(doc, open, run);
-    if (at !== rowRun) {
-      if (inferred) {
-        run.ps = inferred.s;
-        run.pc = inferred.c + sizeOf(inferred) - 1;
+    if (at !== rowRun && placed.length === 0) isUsual(doc, open, run, true);
+    else if (at !== rowRun) {
+      if (isSame(run, chain.item)) {
+        const { s, c, seq, isLow } = chain;
+        run.at = { s, c, seq, isLow, isVoid: false };
+        placed.push(run);
+        rowed.add(run);
       }
-      return;
+      const inferred = parentIn(doc, open, run, chain);
+      if (run.at) chain = chainAfter(run, run.at);
+      if (inferred) {
+        ({ s: run.ps, c: run.pc } = inferred.place);
+        if (inferred.follows) following.add(run);
+      }
+    } else {
+      const flags = links[1]![row]!;
+      const has = (flag: number) => Math.floor(flags / flag) % 2 === 1;
+      if (has(MOVED)) {
+        const name = must(readName(doc, sessions, links, row, 3, chain.c));
+        const own = links[2]![row]!;
+        const seq = own > 0 ? own - 1 : chain.seq + name.c - chain.c;
+        run.at = { ...name, seq, isLow: has(LOW), isVoid: has(VOID) };
+        if (has(LEFT)) run.isLeft = true;
+        placed.push(run);
+        doc["_crdt"]!.isMoved = true;
+      }
+      rowed.add(run);
+      run.before = has(BEFORE);
+      if (has(STUCK)) run.isStuck = true;
+      const inferred = parentIn(doc, open, run, chain);
+      if (run.at) chain = chainAfter(run, run.at);
+      const parent = has(INFERRED)
+        ? must(inferred).place
+        : readName(doc, sessions, links, row, 5, run.c);
+      if (parent) {
+        run.ps = parent.s;
+        run.pc = parent.c;
+      }
+      const name = () => readName(doc, sessions, names, nameRow++, 0, run.c);
+      if (run.before) {
+        if (run.owner.key !== undefined) befores.push(run);
+        if (has(HAS_LEFT)) {
+          const left = must(name());
+          run.ls = left.s;
+          run.lc = left.c;
+        } else lefts.push(run);
+      }
+      if (has(HAS_STAY)) run.stay = must(name());
+      // Its place is known when all of them are.
+      if (has(STAYS)) staying.push(run);
+      rowRun = at + (links[0]![++row] ?? NaN);
     }
-    const name = (column: number) =>
-      readName(doc, sessions, links, row, column, run.c);
-    const flags = links[1]![row]!;
-    const parent = name(3);
-    if (parent) {
-      run.ps = parent.s;
-      run.pc = parent.c;
-    }
-    run.before = (flags & 1) > 0;
-    if (run.before) befores.push(run);
-    if (run.before && !parent && (flags & 2) === 0) beforeNext.push(run);
-    if ((flags & 2) > 0) {
-      const real = name(5);
-      const pin = name(7);
-      const to = (flags & 8) > 0 ? refs?.[ref++] : refOf(run.owner);
-      const cut = CUTS[(flags >> 4) & 3];
-      must(real ?? pin);
-      if (!isRef(to) || cut === undefined) throw invalidLinks();
-      if (cut > 0) cuts.push(run);
-      run.link = {
-        slot: (flags & 64) > 0 ? real : name(9),
-        real,
-        pin,
-        seq: Math.floor(flags / 128),
-        low: (flags & 4) > 0,
-        cut,
-        to,
-        length: links[2]![row]!,
-      };
-    }
-    rowRun = at + (links[0]![++row] ?? NaN);
+    if (beforeNext.length > 0)
+      beforeNext = beforeNext.filter((before) => {
+        const own = placeOf(run);
+        if (isNewer(doc, own, placeOf(before))) return true;
+        before.ps = own.s;
+        before.pc = own.c;
+        return false;
+      });
+    if (run.before && run.ps < 0) beforeNext.push(run);
+    if (!run.before) setLeft(run);
   };
 
   // The runs, by column and not by row, for a faster load: the step of its
@@ -515,7 +748,26 @@ export function seqReader(
       node.doc["_crdt"]!.ids.saw(end);
     }
     if (beforeNext.length > 0) throw invalidLinks();
+    if (key === undefined) readBefores(node.doc, runs);
     return seq;
+  };
+  /** Finds what the rows do not say of the runs of `doc`, if one moved. */
+  const placeAll = (doc: Doc) => {
+    const { voids, stuck } = doc["_crdt"]!;
+    const all = [...runsOf(doc)];
+    for (const run of placed) if (run.at!.isVoid) voids.add(run);
+    const items = itemsOf(doc);
+    const isLeftAt = (s: number, c: number) =>
+      s >= 0 && must(items.placeAt(s, c)).run.isLeft;
+    const moved: Run[] = [];
+    for (const run of all) {
+      if (run.isStuck) stuck.add(run);
+      const isAfterLeft = isLeftAt(run.ls, run.lc);
+      if (isAfterLeft || run.before) moved.push(run);
+      if (isAfterLeft && !rowed.has(run) && (run.before || !following.has(run)))
+        run.stay = { s: run.ls, c: run.lc };
+    }
+    for (const run of moved) hangAgain(doc, run);
   };
   const finish = (doc: Doc) => {
     const crdt = doc["_crdt"]!;
@@ -595,6 +847,7 @@ export function seqReader(
               last.life === life
             ) {
               last.text += NODE;
+              if (last.at) chain = chainAfter(last, last.at);
               if (life > 0) lifeRun = at + (lives[0]![++lifeRow] ?? NaN);
               continue;
             }
@@ -607,24 +860,45 @@ export function seqReader(
         // The end of the box.
         at++;
         if (!last) continue;
+        readBefores(doc, runs);
         // Now that it has its runs.
         seq.tree["_rootOf"]();
         crdt.seqs.set(box.id, seq);
       }
       if (mark !== skips!.length || !Number.isNaN(rowRun)) throw invalidLinks();
-      for (const run of cuts) crdt.cuts.add(run);
+      if (nameRow !== names[0]!.length) throw invalidLinks();
+      // The first places that their items left.
+      if (placed.length > 0) {
+        const live = new Items(placed.filter((run) => !run.isLeft));
+        for (const run of runsOf(doc))
+          if (!run.at && run.gone && live.find(run.s, run.c)) run.isLeft = true;
+      }
+      // From the oldest one: the next one of each is older.
+      for (const run of lefts.sort((a, b) =>
+        isNewer(doc, placeOf(a), placeOf(b)) ? 1 : -1,
+      )) {
+        const left = leftOfNext(doc, run);
+        run.ls = left.s;
+        run.lc = left.c;
+      }
+      for (const run of staying) run.stay = { s: run.ls, c: run.lc };
+      if (placed.length > 0) placeAll(doc);
       // They are in the order of the texts.
       for (const run of befores) {
-        const parent = run.link?.cut ? undefined : linkedTo(doc, run);
-        if (parent) {
-          (parent.befores ??= []).push(run);
-          run.target = parent;
-        }
+        const parent = isBefore(run) ? must(parentOf(doc, run)) : undefined;
+        if (parent) (parent.befores ??= []).push(run);
+        if (run.target !== parent) run.target = parent;
+        noteApart(doc, run);
       }
     };
     // Mostly they say nothing that the tree does not: then only when they are
     // needed, as a load that is only read never needs them.
-    const isPlain = !marks && Number.isNaN(rowRun) && Number.isNaN(lifeRun);
+    const isPlain =
+      !marks &&
+      placed.length === 0 &&
+      !nameRows &&
+      Number.isNaN(rowRun) &&
+      Number.isNaN(lifeRun);
     if (isPlain) crdt.later = readTree;
     else readTree();
     return !!column;
@@ -659,6 +933,8 @@ function writeStamps(
   const rows: number[] = [];
   const held: Json[] = [];
   let last = 0;
+  // Each stamp from the one before: many values set at once have the same.
+  let lastStamp = 0;
   // The root first, without an id: its own need not be session.clock.
   const named = [...new Set([...stamps.keys(), ...births.keys()])]
     .filter((id) => id !== root)
@@ -671,7 +947,8 @@ function writeStamps(
       write(rows, own, last);
       last = own.c;
       rows.push(index);
-      write(rows, stamp, own.c);
+      write(rows, stamp, lastStamp);
+      lastStamp = stamp.c;
     };
     // What brought it back first, then the values set after it.
     const birth = births.get(own.id);
@@ -726,15 +1003,17 @@ export function readLinks(
   const held = stored[12] ?? [];
   let heldAt = 0;
   let last = 0;
+  let lastStamp = 0;
   for (let row = 0; row < rows[0]!.length; row++) {
     const own = readName(doc, sessions, rows, row, 0, last);
     last = own?.c ?? 0;
     const id = own ? idAt(doc, own) : doc.root.id;
     let index = rows[2]![row]!;
     const stamp: Stamp = {
-      ...must(readName(doc, sessions, rows, row, 3, last)),
+      ...must(readName(doc, sessions, rows, row, 3, lastStamp)),
       q: 0,
     };
+    lastStamp = stamp.c;
     if (index === -1) births.set(id, stamp);
     else {
       if (index < 0) {

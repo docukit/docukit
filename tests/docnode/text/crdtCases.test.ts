@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import {
   type ChangeEvent,
   Doc,
@@ -274,14 +273,13 @@ describe("crdt(), a long row of nodes, each one after the one before", () => {
 });
 
 describe("crdt(), circles of moves", () => {
-  test("two boxes put into each other at once: the newest move is cut", () => {
+  test("two boxes put into each other at once: the newest move does not count", () => {
     const [a, b] = atOnce(
       twoBoxes,
       (doc) => boxOf(doc, "x").move(boxOf(doc, "y"), "append"),
       (doc) => boxOf(doc, "y").move(boxOf(doc, "x"), "append"),
     );
-    // "z" hangs right after the box of "x", where B put it.
-    expect(treeOf(a)).toStrictEqual([["y", ["x"], "z"]]);
+    expect(treeOf(a)).toStrictEqual([["y", ["x"]], "z"]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 
@@ -304,18 +302,17 @@ describe("crdt(), circles of moves", () => {
       boxOf(doc, "y").move(paragraphOf(doc, "v"), "after"),
     );
     exchange([a, byB], [b, byA]);
-    // The cut goes to the start of the root, as the newest there.
-    expect(treeOf(a)).toStrictEqual([["w", ["y", ["x"]]], "v", "z"]);
+    // The newest move does not count: "w" stays.
+    expect(treeOf(a)).toStrictEqual(["v", "z", ["w", ["y", ["x"]]]]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
-    // C's move ends the circle: the box of "w" goes back where B moved it.
-    // C put "z" right after the box of "x", and it goes with it.
+    // C's move ends the circle: the box of "w" goes where B moved it.
     exchange([a, byC], [b, byC], [c, [...byA, ...byB]]);
-    expect(treeOf(a)).toStrictEqual(["v", ["y", ["x", ["w"]], "z"]]);
+    expect(treeOf(a)).toStrictEqual(["v", ["y", ["x", ["w"]]], "z"]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
     expect(a.toJSON()).toStrictEqual(c.toJSON());
   });
 
-  test("a move of a node of a circle of boxes keeps the cut where it is", () => {
+  test("a move of a node of a circle of boxes keeps the others where they are", () => {
     const { replica, edit } = orderedServer(twoBoxes, true);
     const [a, b] = [replica(), replica()];
     const byA = edit(a, (doc) =>
@@ -325,22 +322,22 @@ describe("crdt(), circles of moves", () => {
       boxOf(doc, "y").move(boxOf(doc, "x"), "append"),
     );
     exchange([a, byB], [b, byA]);
-    // The box of "x" moves in the box of "y", which the cut put in the root.
+    // The box of "x" moves in the box of "y", which stayed in the root.
     const later = edit(a, (doc) =>
       boxOf(doc, "x").move(paragraphOf(doc, "y"), "before"),
     );
-    expect(treeOf(a)).toStrictEqual([[["x"], "y", "z"]]);
+    expect(treeOf(a)).toStrictEqual([[["x"], "y"], "z"]);
     exchange([b, later]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 
-  test("a move of a node of a circle of places keeps the cut where it is", () => {
+  test("a move of one of two nodes put after each other keeps the other where it is", () => {
     const setup = (doc: Doc) => {
       for (const text of ["p", "q", "r", "s"]) paragraph(doc, text);
     };
     const { replica, edit } = orderedServer(setup, true);
     const [a, b] = [replica(), replica()];
-    // "p" right after "s", and "s" right after "p": a circle.
+    // "p" right after "s", and "s" right after "p".
     const byA = edit(a, (doc) =>
       byText(doc, "p").move(byText(doc, "s"), "after"),
     );
@@ -348,7 +345,6 @@ describe("crdt(), circles of moves", () => {
       byText(doc, "s").move(byText(doc, "p"), "after"),
     );
     exchange([a, byB], [b, byA]);
-    // The cut "s" goes to the start, as the newest there.
     expect(texts(a)).toStrictEqual(["s", "p", "q", "r"]);
     const later = edit(a, (doc) =>
       byText(doc, "p").move(byText(doc, "r"), "after"),
@@ -358,19 +354,18 @@ describe("crdt(), circles of moves", () => {
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 
-  test("a move where a circle of places and one of boxes cross keeps both cuts where they are", () => {
+  test("a move with a node that goes with one of a circle of boxes keeps them where they are", () => {
     const setup = (doc: Doc) => {
       for (const text of ["p", "q", "r", "s"]) paragraph(doc, text);
     };
     const { server, replica, edit } = orderedServer(setup, true);
     const doc = replica();
     const [p, q, r] = nodesOf(doc).map((node) => node.id);
-    // "r" after "p", and "p" after "r" in "q": a circle of places, cut at "p".
-    // "q" goes in "p", which is in "q": one of boxes, cut at "q".
+    // "r" after "p", "p" in "q" and "q" in "p".
     const moves: Operations[] = [
       ["zz.A,", 9, r!, p!],
-      ["zz.B", 9, p!, r!, q!],
-      ["zz.C", 9, q!, 0, p!],
+      ["zz.B", 9, p!, [q!]],
+      ["zz.C", 9, q!, [p!]],
     ];
     exchange([doc, moves]);
     const later = edit(doc, (doc) =>
@@ -381,7 +376,7 @@ describe("crdt(), circles of moves", () => {
     ]);
   });
 
-  test("a move with two circles of boxes keeps both cuts where they are", () => {
+  test("a move with two circles of boxes keeps the others where they are", () => {
     const setup = (doc: Doc) => {
       for (const text of ["p", "q", "r", "s", "t"]) paragraph(doc, text);
     };
@@ -394,16 +389,15 @@ describe("crdt(), circles of moves", () => {
     exchange([a, byB]);
     const before = namesOf(a, server);
     const later = edit(a, into("t", "p"));
-    // B's move of "s" left "t" after "r".
     expect([before, namesOf(a, server)]).toStrictEqual([
-      "s(r t) q(p)",
-      "s(r) q(p(t))",
+      "q(p) s(r) t",
+      "q(p(t)) s(r)",
     ]);
     const byBoth = [...byA, ...byB, ...later];
     expect(inEveryOrder(server, byBoth)).toStrictEqual([a.toJSON()]);
   });
 
-  test("a cut with a newer node before it keeps its place when another moves", () => {
+  test("a node put before two that moved after each other keeps its place when another moves", () => {
     const setup = (doc: Doc) => {
       for (const text of ["p", "q", "r", "s"]) paragraph(doc, text);
     };
@@ -416,7 +410,6 @@ describe("crdt(), circles of moves", () => {
       byText(doc, "s").move(byText(doc, "p"), "after"),
     );
     exchange([a, byB], [b, byA]);
-    // "n" goes to the start, before the cut "s".
     const later = [
       ...edit(a, (doc) => doc.root.prepend(detached(doc, "n"))),
       ...edit(a, (doc) => byText(doc, "q").move(byText(doc, "r"), "after")),
@@ -426,26 +419,23 @@ describe("crdt(), circles of moves", () => {
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 
-  test("a cut with a node of its slot before it keeps its place when letters move", () => {
+  test("a node put in one that goes with it keeps its place when letters move", () => {
     const setup = (doc: Doc) => {
       for (const text of ["p", "q", "r"]) paragraph(doc, text);
       byText(doc, "r").append(detached(doc, "xyz"));
     };
     const { replica, edit } = orderedServer(setup, true);
     const [a, b] = [replica(), replica()];
-    const [p, q, r] = nodesOf(a).map((node) => node.id);
-    // "q" goes in "r", which hangs from it: a circle, cut at "q". Then an undo
-    // puts "p" at the start, with the slot that the move gave to "q".
+    // "q" goes in "r", which was put after it.
     const moves: Operations[] = [
-      ["zz.A,", 9, q!, byText(a, "xyz").id, r!],
-      ["yy.B,", 9, p!, 0, 0, -5, "zz.A", "zz.A"],
+      ["zz.A,", 9, byText(a, "q").id, byText(a, "xyz").id],
     ];
     exchange([a, moves], [b, moves]);
     const later = edit(a, (doc) => {
       const { body } = byText(doc, "xyz").state;
       body.moveTo(0, 1, body, 2);
     });
-    expect(texts(a)).toStrictEqual(["p", "q", "r", "yzx"]);
+    expect(texts(a)).toStrictEqual(["p", "r", "yzx", "q"]);
     exchange([b, later]);
     expect(texts(b)).toStrictEqual(texts(a));
     expect(texts(reloaded(a))).toStrictEqual(texts(a));
@@ -465,8 +455,8 @@ describe("crdt(), circles of moves", () => {
       },
       (doc) => byText(doc, "y").move(boxOf(doc, "x"), "append"),
     );
-    // The box hangs in "y" and "y" in the box. The circle is cut at "y",
-    // which stays in the document: nothing typed is lost.
+    // The box goes in "y" and "y" in the box: the move of "y" does not count,
+    // and it stays in the document. Nothing typed is lost.
     expect(treeOf(a)).toStrictEqual(["y"]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
@@ -493,9 +483,7 @@ describe("crdt(), places in one transaction", () => {
     };
     const { replica, edit } = orderedServer(setup, true);
     const [a, b] = [replica(), replica()];
-    // Each moves "x" after "l", and then puts a node right after "l": it
-    // hangs before "x", which the transaction linked there. A takes an id
-    // first, so "n" is newer than the move of "p", made after its own.
+    // Each moves "x" after "l", and then puts a node right before it.
     const byA = edit(a, (doc) => {
       byText(doc, "l").insertAfter(detached(doc, "j"));
       byText(doc, "x").move(byText(doc, "l"), "after");
@@ -507,7 +495,7 @@ describe("crdt(), places in one transaction", () => {
       byText(doc, "p").insertBefore(detached(doc, "q"));
     });
     exchange([a, byB], [b, byA]);
-    expect(texts(b)).toStrictEqual(["l", "n", "q", "p", "x", "j"]);
+    expect(texts(b)).toStrictEqual(["l", "n", "j", "q", "p", "x"]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 });
@@ -2273,7 +2261,7 @@ describe("crdt(), what a change listener saves", () => {
 });
 
 describe("crdt(), a load", () => {
-  test("of a node in one that hangs from it by a node that did not move", () => {
+  test("of a node in one that was put after it", () => {
     const { replica } = orderedServer((doc) => {
       for (let i = 0; i < 4; i++) doc.root.append(doc.createNode(Box));
     }, true);
@@ -2284,8 +2272,8 @@ describe("crdt(), a load", () => {
     exchange([
       doc,
       [
-        ["zz.A,", 9, p!, 0, box!, 4],
-        ["yy.B,", -3, p!, 0, [r!], r!, 0, [box!, 0, "zz.A"]],
+        ["zz.A,", 9, [p!, 3], [box!]],
+        ["yy.B,", 9, [p!, 2], [r!]],
       ],
     ]);
     expect(treeOf(doc)).toStrictEqual([[[[], []]]]);
@@ -3356,41 +3344,6 @@ describe("crdt(), a text key with a ^", () => {
   });
 });
 
-type Session = {
-  rootId: string;
-  start: JsonDoc;
-  batches: Operations[];
-  orders: number[][];
-};
-
-describe("crdt(), a random session of replicas", () => {
-  // A repair in a move names a letter that is gone on some replicas: the
-  // move goes on without it.
-  test("ends the same in the order each replica got the batches", () => {
-    const file = new URL("fixtures/crdtFuzz27871.json", import.meta.url);
-    const session = JSON.parse(readFileSync(file, "utf8")) as Session;
-    const load = (json: JsonDoc) => {
-      const doc = Doc.fromJSON(
-        { ...config, mode: crdt(), id: session.rootId },
-        json,
-      );
-      doc.forceCommit();
-      return doc;
-    };
-    const ends = session.orders.map((order) => {
-      let doc = load(session.start);
-      for (const at of order)
-        if (at < 0) doc = load(doc.toJSON());
-        else {
-          doc.applyOperations(session.batches[at]!);
-          doc.forceCommit();
-        }
-      return doc.toJSON();
-    });
-    for (const end of ends) expect(end).toStrictEqual(ends[0]);
-  });
-});
-
 describe("crdt(), an operation that names an item as what it is not", () => {
   // Written by hand: the API never makes one. "a" is deleted and comes back
   // meanwhile, and "e" is empty, and the id after its own is of an edit.
@@ -3417,7 +3370,7 @@ describe("crdt(), an operation that names an item as what it is not", () => {
   test.each<[string, (ids: Ids) => [error: string, ...row: Json[]]]>([
     [
       "a letter as the box of a node that moves",
-      ({ b, inA }) => [`'${inA}' is not a node`, 9, b, 0, inA],
+      ({ b, inA }) => [`'${inA}' is not a node`, 9, b, [inA]],
     ],
     [
       "a letter as the box of a new node",
@@ -3425,7 +3378,7 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "a letter as the node of a text",
-      ({ inA, inB }) => [`'${inA}' is not a node`, 9, inB, 0, inA, "body"],
+      ({ inA, inB }) => [`'${inA}' is not a node`, 9, inB, [inA, "body"]],
     ],
     [
       "a letter as the one before a node that moves",
@@ -3444,8 +3397,8 @@ describe("crdt(), an operation that names an item as what it is not", () => {
       ({ b }) => ["'s.9' is not an id of its batch", `s.9>@${b},body|x`],
     ],
     [
-      "no stamp of a move, which each replica would give its own",
-      ({ b }) => ["'' is not an id of its batch", -20, "", b],
+      "an id of another batch as a new place",
+      ({ b, inA }) => [`'${inA}' is not an id of its batch`, -4, inA, b, [0]],
     ],
     [
       "a letter as the node of a value",
@@ -3465,19 +3418,27 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "a node as the one before a letter that moves",
-      ({ a, inB }) => [`'${a}' is not a letter`, 9, inB, a, a, "body"],
+      ({ a, inB }) => [`'${a}' is not a letter`, 9, inB, a],
+    ],
+    [
+      "a letter that moves next to nodes",
+      ({ a, inB }) => [`'${inB}' is not a node`, 9, inB, [a]],
+    ],
+    [
+      "a node that moves into a text",
+      ({ a, b }) => [`'${b}' is not a letter`, 9, b, [a, "body"]],
     ],
     [
       "a value as a text",
-      ({ a, inB }) => ["'title' is not a text", 9, inB, 0, a, "title"],
+      ({ a, inB }) => ["'title' is not a text", 9, inB, [a, "title"]],
     ],
     [
       "a text that the root does not have",
-      ({ inB }) => ["'body' is not a text", 9, inB, 0, 0, "body"],
+      ({ inB }) => ["'body' is not a text", 9, inB, [0, "body"]],
     ],
     [
       "an edit as a node, after one in a range",
-      ({ e }) => [`'${e}' is not a node`, 9, e, 0, 0, 2],
+      ({ e }) => [`'${e}' is not a node`, 9, [e, 2], [0]],
     ],
   ])("%s, throws and changes nothing in any order", (_, of) => {
     const { server, doc, meanwhile, ids } = setup();
@@ -3654,12 +3615,12 @@ describe("crdt(), an operation that names an item as what it is not", () => {
   test("a text of another type hides its letters, as in a deleted node, until they move", () => {
     const { server, replica, meanwhile, ids } = setup();
     // "a" is a `p`, and only a `pair` has a text `b`.
-    const bad: Operations = ["zz.9,", 9, ids.inB, 0, ids.a, "b"];
+    const bad: Operations = ["zz.9,", 9, ids.inB, [ids.a, "b"]];
     expect(inEveryOrder(server, [...meanwhile, bad])).toHaveLength(1);
     const doc = replica();
     exchange([doc, [bad]]);
     expect(texts(reloaded(doc))).toStrictEqual(["a", "", ""]);
-    exchange([doc, [["zz.A", 9, ids.inB, 0, ids.b, "body"]]]);
+    exchange([doc, [["zz.A", 9, ids.inB, [ids.b, "body"]]]]);
     expect(texts(doc)).toStrictEqual(["a", "b", ""]);
   });
 });

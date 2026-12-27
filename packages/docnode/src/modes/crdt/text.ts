@@ -10,22 +10,24 @@ import {
   type TextParts,
 } from "../../text/methods.js";
 import {
-  applyMove,
   deleteItems,
   insertLetters,
-  linksOf,
+  moveTo,
   takeRange,
+  withoutTyped,
 } from "./edit.js";
 import { isHidden, isSeq, stateOf } from "./items.js";
 import {
   find,
   firstOfPiece,
+  headOrTail,
   isAfter,
-  isBefore,
   isRestOf,
+  placeOf,
   runAfter,
   runBefore,
   type Origin,
+  type Run,
   type Seq,
 } from "./seq.js";
 import { seqReader, seqWriter } from "./stored.js";
@@ -37,6 +39,24 @@ import { attachTexts } from "./tree.js";
 
 /** Where letters typed at `index` go: after the letter before it, or before the next one. */
 function originAt(seq: Seq, index: number): Origin {
+  /** After the item `c` of session `s`, or before it, which is in `target`. */
+  const originNextTo = (
+    left: Run | undefined,
+    s: number,
+    c: number,
+    target?: Run,
+  ) => ({
+    seq,
+    left,
+    target,
+    ps: s,
+    pc: c,
+    before: target !== undefined,
+    ls: s,
+    lc: c,
+    via: undefined,
+    isCarried: false,
+  });
   const { tree } = seq;
   if (index > 0) {
     const run = seek(seq, index - 1);
@@ -47,19 +67,21 @@ function originAt(seq: Seq, index: number): Origin {
     const next = offset === run.text.length ? runAfter(tree, run) : undefined;
     if (
       next &&
+      !next.isLeft &&
       !next.befores?.length &&
-      (isBefore(next) ||
-        (!next.link && isAfter(next, run) && !isRestOf(next, run)))
-    )
-      return { seq, left: run, ps: next.s, pc: next.c, before: next };
-    const pc = run.c + offset - 1;
-    return { seq, left: run, ps: run.s, pc, before: undefined };
+      (next.before || (!next.at && isAfter(next, run) && !isRestOf(next, run)))
+    ) {
+      const { s, c } = placeOf(next);
+      return originNextTo(run, s, c, next);
+    }
+    const { s, c } = placeOf(run);
+    return originNextTo(run, s, c + offset - 1);
   }
-  if (seq.length === 0)
-    return { seq, left: undefined, ps: -1, pc: -1, before: undefined };
+  if (seq.length === 0) return originNextTo(undefined, -1, -1);
   const before = seek(seq, 0);
   const left = runBefore(tree, firstOfPiece(before));
-  return { seq, left, ps: before.s, pc: before.c, before };
+  const { s, c } = placeOf(before);
+  return originNextTo(left, s, c, before);
 }
 
 /** The most letters times letters that `diffOf` compares letter by letter. */
@@ -137,10 +159,12 @@ const parts: TextParts<Seq> = {
   delete: deleteItems,
   move: (source, index, length, seq, targetIndex, at) => {
     const { doc } = source.node;
-    const target = at > 0 ? letterAt(seq, at - 1) : 0;
+    const target = at > 0 ? letterAt(seq, at - 1) : "";
     const size = seq.length - (seq === source ? length : 0);
     const taken = takeRange(source, index, length);
-    applyMove(doc, linksOf(doc, taken, seq, target, targetIndex === size));
+    const left = target ? headOrTail(find(doc, target)!, false) : undefined;
+    const named = withoutTyped(doc, taken);
+    moveTo(doc, named, seq, left, { isLow: targetIndex === size, all: taken });
   },
   diff: diffOf,
 };

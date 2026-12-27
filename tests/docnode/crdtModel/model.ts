@@ -4,11 +4,15 @@
 //
 // Every edit adds facts with a unique key to a set that only grows, so
 // repeats and order cannot matter. The document is a fixed function of that
-// set: the newest link wins, the newest life wins, a cycle is cut at its
-// newest link. Nodes and letters are items of the same kind of sequence: the
-// letters of a text node, or the nodes of a box. They move by the same rule,
-// and die and come back by the same one: a delete names the life it ends, an
-// undo gives the next one.
+// set. Nodes and letters are items of the same kind of sequence: the letters of
+// a text node, or the nodes of a box. They move by the same rule, and die and
+// come back by the same one: a delete names the life it ends, an undo gives the
+// next one.
+//
+// An item is not its place. An insert makes the item and its first place, a
+// move makes one more place, and the newest one is where the item is. The
+// places left behind stay for ever and hold nothing, but others can be next to
+// them: so who did not move stays where it was, whatever its neighbours do.
 //
 // Only the 7 operations exist: insert, delete and move nodes, set a state
 // value, insert, delete and move letters. Paragraphs live in the root, text
@@ -25,22 +29,30 @@ const cmp = (a: St, b: St) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 type Ref = { peer: number; n: number };
 const rk = (r: Ref) => `${r.peer}:${r.n}`;
 
-// `anchor` "" is the start of `box`. A link with an anchor follows the
-// anchor: its box only says where the author saw it.
-type Link = {
-  t: "link";
+/**
+ * A place of the item `child`: next to the place `anchor`, or at the start of
+ * `box` if it is "". The insert of an item makes the one with its own id.
+ */
+type Place = {
+  t: "place";
   op: Ref;
+  id: string;
   child: string;
   anchor: string;
   before: boolean;
   box: string;
   st: St;
-  /** Where an insert put the item: any move is newer. */
-  ins?: true;
-  /** The link of a move: its place among the items that hang from the same one. Without it the item is as typed. */
-  slot?: Slot;
-  low?: boolean;
+  /**
+   * The place of the item that it goes with if that leaves, unless the move saw
+   * it (see `Stay`): the one that it was put after, also if it is next to the
+   * one after that.
+   */
+  left: string;
+  /** Made by a move to the end: after what others put there at the same time. */
+  low: boolean;
 };
+/** The place `id` does not go with the item that leaves the place `at`. */
+type Stay = { t: "stay"; op: Ref; id: string; at: string };
 /** A letter, or a node without `ch`: `c` is its clock, `p` its person. */
 type Char = {
   t: "char";
@@ -59,8 +71,6 @@ type Life = {
   alive: boolean;
   st: St;
 };
-/** An item's place among those that hang from the same one: (clock, person). */
-type Slot = readonly [number, number];
 type State = {
   t: "state";
   op: Ref;
@@ -71,10 +81,11 @@ type State = {
   life: number;
   st: St;
 };
-type Fact = Link | Char | Life | State;
+type Fact = Place | Stay | Char | Life | State;
 
 const fkey = (f: Fact) => {
-  if (f.t === "link") return `l|${f.child}|${f.ins ? "i" : sk(f.st)}`;
+  if (f.t === "place") return `p|${f.id}`;
+  if (f.t === "stay") return `y|${f.id}|${f.at}`;
   if (f.t === "char") return `c|${f.id}`;
   if (f.t === "life") return `f|${f.id}|${f.life}|${f.alive}`;
   return `s|${f.node}|${f.key}|${sk(f.st)}`;
@@ -83,7 +94,7 @@ const fkey = (f: Fact) => {
 type UndoEntry =
   | { kind: "del"; op: string; id: string; snapshot: Snapshot }
   | { kind: "delL"; op: string; ids: string[] }
-  | { kind: "move"; op: string; rows: Row[] };
+  | { kind: "move"; op: string; back: Back[] };
 /** The text nodes of a deleted paragraph: their letters that were seen. */
 type Snapshot = { node: string; bold: boolean; letters: string[] }[];
 /** What an edit did to letters and nodes, for the loss check (see `lossesOf`). */
@@ -115,175 +126,341 @@ export type Op = {
   meta: Meta;
 };
 
-type Pos = { anchor: string; before: boolean; box: string };
-
-/** A link of a move. */
-type Row = Pos & {
-  child: string;
-  slot: Slot;
-  low: boolean;
-  /** The items that it moves: `child` and the ones typed right after it. */
-  named?: string[] | undefined;
-};
+type Pos = { anchor: string; before: boolean; box: string; left: string };
+/** Where an undo of a move puts an item back: at the place it left. */
+type Back = { child: string; place: string };
 
 /** The id of the item of person `p` with clock `c`. */
 const itemId = (c: number, p: number) => `${c}.${p}`;
 
-/** What says where an item goes among the ones that hang from the same one. */
-type Rank = { slot: Slot; stamp: St; low: boolean };
+/** Which of two places was made first: by its clock, then its person. */
+const older = (a: Place, b: Place) => {
+  const [x, y] = [a.id.split(".").map(Number), b.id.split(".").map(Number)];
+  return x[0]! - y[0]! || x[1]! - y[1]!;
+};
 
-/** Whether `a` goes first: not low, then the newest slot, then the newest stamp (`goesFirst` in `seq.ts`). */
-const goesFirst = (a: Rank, b: Rank) =>
-  a.low !== b.low
-    ? b.low
-    : (a.slot[0] - b.slot[0] ||
-        a.slot[1] - b.slot[1] ||
-        cmp(a.stamp, b.stamp)) > 0;
-
-/**
- * The items, as DocNode places them: each hangs after an item, before one, or
- * from the start of its box; the newest link wins (any move beats the insert);
- * a circle is cut at its newest link, which goes to the start of its box.
- */
+/** The items at their places, and the places that they left. */
 class Items {
-  eff = new Map<string, Link>();
-  cut = new Set<string>();
+  /** Where each item is. */
+  private _live = new Map<string, Place>();
+  /** The places that do not count: they would close a circle. */
+  voids = new Set<string>();
+  /** The places that do not go with their item: they would close a circle. */
+  stuck = new Set<string>();
+  /** All the places of each box, in order. */
+  places = new Map<string, Place[]>();
+  /** The items of each box, in order, deleted ones too. */
   lists = new Map<string, string[]>();
   boxOf = new Map<string, string>();
-  private _kids = new Map<string, string[]>();
-  /** Items whose run ends before them (see `endsBefore`). */
-  private _splits = new Set<string>();
+  private _byId = new Map<string, Place>();
+  /** The places of each item, the newest one first. */
+  private _of = new Map<string, Place[]>();
+  private _stays = new Map<string, Place[]>();
+  private _kids = new Map<string, Place[]>();
   constructor(
-    links: Iterable<Link>,
+    places: readonly Place[],
+    stays: readonly Stay[],
     readonly chars: Map<string, Char>,
   ) {
-    const all: Link[] = [];
-    for (const l of links) {
-      all.push(l);
-      const o = this.eff.get(l.child);
-      const isNewer = !o || (o.ins ? !l.ins : !l.ins && cmp(o.st, l.st) < 0);
-      if (isNewer) this.eff.set(l.child, l);
+    for (const p of places) {
+      this._byId.set(p.id, p);
+      const own = this._of.get(p.child);
+      if (own) own.push(p);
+      else this._of.set(p.child, [p]);
     }
-    // The runs DocNode keeps: an item hung before one, or after one but the
-    // next as typed, or a move's first item, ends a run.
-    for (const l of all) {
-      if (l.slot) this._splits.add(l.child);
-      if (!l.anchor) continue;
-      if (l.before) this._splits.add(l.anchor);
-      else {
-        const a = this.chars.get(l.anchor);
-        const next = a && itemId(a.c + 1, a.p);
-        if (next !== l.child) this._splits.add(`>${l.anchor}`);
-      }
+    for (const own of this._of.values())
+      // An insert is older than any move of its item.
+      own.sort((a, b) =>
+        a.id === a.child ? 1 : b.id === b.child ? -1 : cmp(b.st, a.st),
+      );
+    for (const { id, at } of stays) {
+      const own = this._stays.get(id) ?? [];
+      own.push(this._byId.get(at)!);
+      this._stays.set(id, own);
     }
-    // A circle is cut at its newest link.
-    const mark = new Map<string, number>();
-    for (const id of [...this.eff.keys()].sort()) {
-      const path: string[] = [];
-      let at = id;
-      while (at && this.eff.has(at) && !mark.has(at)) {
-        mark.set(at, 1);
-        path.push(at);
-        at = this.eff.get(at)!.anchor;
-      }
-      if (at && mark.get(at) === 1) {
-        const circle = path
-          .slice(path.indexOf(at))
-          .map((x) => this.eff.get(x)!);
-        const linked = circle.filter((l) => l.slot);
-        const cut = (linked.length ? linked : circle).reduce((a, b) =>
+    this._settle();
+    // In a circle, the newest place that goes with an item does not. If none
+    // does, the newest one does not count: its item is where it was.
+    for (;;) {
+      const found = this._circles();
+      if (found.length === 0) break;
+      for (const path of found) {
+        const carried = path.filter((p) => this._isCarried(p));
+        const moved = path.filter((p) => isMove(p) && this.isLive(p));
+        const newest = (carried.length > 0 ? carried : moved).reduce((a, b) =>
           cmp(a.st, b.st) > 0 ? a : b,
         );
-        this.cut.add(cut.child);
-        this.eff.set(cut.child, { ...cut, anchor: "", before: false });
+        (carried.length > 0 ? this.stuck : this.voids).add(newest.id);
       }
-      for (const p of path) mark.set(p, 2);
+      this._settle();
     }
-    for (const l of this.eff.values()) {
-      // Its anchor has no place (yet): not placed.
-      if (l.anchor && !this.eff.has(l.anchor)) continue;
-      const k = l.anchor ? `${l.anchor}|${l.before ? "b" : "a"}` : `^${l.box}`;
+    const ranks = new Map<Place, number>();
+    for (const p of places) {
+      const { at, before, isCarried } = this.linkOf(p);
+      // What came with the item goes before the next one of its move, which
+      // was right after it.
+      ranks.set(p, p.low ? 3 : isNextOf(p) ? 2 : isCarried ? 1 : 0);
+      const k = at ? `${at.id}|${before ? "b" : "a"}` : `^${p.box}`;
       const s = this._kids.get(k);
-      if (s) s.push(l.child);
-      else this._kids.set(k, [l.child]);
+      if (s) s.push(p);
+      else this._kids.set(k, [p]);
     }
     for (const s of this._kids.values())
-      s.sort((a, b) => {
-        const [ra, rb] = [this.rank(a), this.rank(b)];
-        return goesFirst(ra, rb) ? -1 : goesFirst(rb, ra) ? 1 : 0;
-      });
-    const boxes = [
-      ...new Set(
-        [...this.eff.values()].filter((l) => !l.anchor).map((l) => l.box),
-      ),
-    ].sort();
-    for (const box of boxes) {
-      const out: string[] = [];
-      const walk = (id: string) => {
-        for (const x of this.kids(id, true)) walk(x);
-        out.push(id);
-        this.boxOf.set(id, box);
-        for (const x of this.kids(id, false)) walk(x);
+      s.sort(
+        (a, b) =>
+          ranks.get(a)! - ranks.get(b)! ||
+          // Nodes: the oldest first. All of them were made at the same time.
+          (this.isNode(a) ? older(a, b) : older(b, a)),
+      );
+    for (const key of this._kids.keys()) {
+      if (!key.startsWith("^")) continue;
+      const box = key.slice(1);
+      const out: Place[] = [];
+      const walk = (p: Place) => {
+        for (const x of this.kids(p, true)) walk(x);
+        out.push(p);
+        for (const x of this.kids(p, false)) walk(x);
       };
-      for (const x of this._kids.get(`^${box}`) ?? []) walk(x);
-      this.lists.set(box, out);
+      for (const p of this._kids.get(key)!) walk(p);
+      this.places.set(box, out);
+      const items = out.filter((p) => this.isLive(p)).map((p) => p.child);
+      this.lists.set(box, items);
+      for (const x of items) this.boxOf.set(x, box);
     }
+  }
+  private _settle() {
+    for (const [x, own] of this._of)
+      this._live.set(
+        x,
+        own.find((p) => !this.voids.has(p.id)),
+      );
+  }
+  /** The places of each circle, by what is next to what, or in what. */
+  private _circles() {
+    const found: Place[][] = [];
+    const mark = new Map<string, number>();
+    for (const id of [...this._byId.keys()].sort()) {
+      const path: Place[] = [];
+      let at: Place | undefined = this._byId.get(id);
+      if (this.voids.has(id)) continue;
+      for (; at && !mark.has(at.id); at = this.parentOf(at) ?? this._box(at)) {
+        mark.set(at.id, 1);
+        path.push(at);
+      }
+      if (at && mark.get(at.id) === 1) found.push(path.slice(path.indexOf(at)));
+      for (const p of path) mark.set(p.id, 2);
+    }
+    return found;
+  }
+  private _box({ box }: Place) {
+    return this._live.get(box);
+  }
+  /** The place that `p` is next to: none at the start of its box. */
+  parentOf(p: Place) {
+    return this.linkOf(p).at;
+  }
+  /** Where `p` is: before or after the place `at`, and if it came with an item. */
+  linkOf(p: Place): { at?: Place; before: boolean; isCarried?: boolean } {
+    const { before } = p;
+    if (!p.anchor) return { before };
+    const next = this._byId.get(p.anchor)!;
+    const isMoved = this._isCarried(p);
+    const left = isMoved ? this.leftOf(p) : this._byId.get(p.left);
+    if (p.left === p.anchor || !left)
+      return { at: left ?? next, before, isCarried: isMoved };
+    // Before the next one only if that is where the left one is.
+    const isThere =
+      next.left === p.left ? this.leftOf(next) === left : !isMoved;
+    return isThere
+      ? { at: next, before }
+      : { at: left, before: false, isCarried: true };
+  }
+  /** Whether `p` is not after the place that it was put after. */
+  private _isCarried(p: Place) {
+    return !!p.left && !this.stuck.has(p.id) && this.leftOf(p)!.id !== p.left;
+  }
+  /**
+   * The place that `p` is after, if it was inserted after one: where that item
+   * is now, or where a move said that it stays.
+   */
+  leftOf(p: Place) {
+    if (!p.left) return undefined;
+    const stay = this.stayOf(p);
+    if (stay) return stay;
+    const left = this._byId.get(p.left)!;
+    return this.goesWith(p) ? this._live.get(left.child)! : left;
+  }
+  /**
+   * Whether `p` goes with the item that it was put after: not if its item left,
+   * or a move said that it stays.
+   */
+  goesWith(p: Place) {
+    return (
+      p.left !== "" &&
+      this.isLive(p) &&
+      !this._stays.has(p.id) &&
+      !this.stuck.has(p.id)
+    );
+  }
+  /** The places that go with the item at `p`. */
+  followersOf(p: Place) {
+    return [...this._byId.values()].filter(
+      (y) => this.goesWith(y) && this.leftOf(y) === p,
+    );
+  }
+  /**
+   * The items `taken`, a range, without the letters that a move does not have to
+   * name: the ones typed after another one of them, as they go with it.
+   */
+  withoutTyped(taken: string[]) {
+    const row = this.places.get(this.boxOf.get(taken[0]!)!)!;
+    const at = (x: string) => row.indexOf(this._live.get(x)!);
+    const [from, to] = [at(taken[0]!), at(taken.at(-1)!)];
+    /** What something that does not go with it hangs from: the move names it. */
+    const holders = new Set<Place>();
+    const hold = (p: Place | undefined) => {
+      for (let up = p && this.parentOf(p); up; up = this.parentOf(up))
+        holders.add(up);
+    };
+    // The empty places at both ends and in between, and the letters next to
+    // them.
+    const start = row.slice(0, from).findLastIndex((p) => this.isLive(p));
+    for (const p of row.slice(Math.max(start, 0), from)) hold(p);
+    for (const p of row.slice(from, to)) if (!this.isLive(p)) hold(p);
+    for (const p of row.slice(to + 1)) {
+      hold(p);
+      if (this.isLive(p)) break;
+    }
+    for (;;) {
+      const { size } = holders;
+      const named = this._namedIn(taken, row, holders);
+      // The places that they leave stay.
+      for (const x of named) hold(this._live.get(x));
+      if (holders.size === size) return named;
+    }
+  }
+  private _namedIn(taken: string[], row: Place[], holders: Set<Place>) {
+    const named: string[] = [];
+    /** The last one named, and the ones after it that are not. */
+    let near = new Set<string>();
+    // What came with an item goes after what did not. All of them come with
+    // it now, so they are in the same order only if they were the same.
+    let isFirst = false;
+    for (const [i, x] of taken.entries()) {
+      const p = this._live.get(x)!;
+      const { ch, c, p: peer } = this.chars.get(x)!;
+      const last = this.chars.get(named.at(-1) ?? "");
+      const isNext = last?.p === peer && last.c + 1 === c;
+      const isTyped = ch !== "" && !isMove(p) && !p.before && this.goesWith(p);
+      const isCarried = this._isCarried(p);
+      if (
+        isTyped &&
+        !isNext &&
+        // Not after a place that something left there.
+        i > 0 &&
+        row[row.indexOf(p) - 1] === this._live.get(taken[i - 1]!) &&
+        near.has(this.leftOf(p)!.child) &&
+        !(isFirst && isCarried) &&
+        !holders.has(p)
+      ) {
+        near.add(x);
+        isFirst ||= !isCarried;
+        continue;
+      }
+      named.push(x);
+      near = new Set([x]);
+      isFirst = false;
+    }
+    return named;
+  }
+  /**
+   * Where `p` stays: next to the place that it was put after if a move said
+   * that, or else at the newest one of that item.
+   */
+  stayOf(p: Place) {
+    const said = this._stays.get(p.id);
+    return (
+      said?.find((at) => at.id === p.left) ??
+      said?.reduce((a, b) =>
+        this._of.get(a.child)!.indexOf(a) < this._of.get(b.child)!.indexOf(b)
+          ? a
+          : b,
+      )
+    );
+  }
+  isNode(p: Place) {
+    return this.chars.get(p.child)?.ch === "";
+  }
+  isLive(p: Place) {
+    return this._live.get(p.child) === p;
+  }
+  /** The place of the item `x`. */
+  liveOf(x: string) {
+    return this._live.get(x);
+  }
+  placeOf(id: string) {
+    return this._byId.get(id)!;
   }
   list(box: string) {
     return this.lists.get(box) ?? [];
   }
-  /** The items that hang from `id` (or from the start of box `id` if `root`), in order. */
-  kids(id: string, before: boolean, root = false) {
-    return (
-      this._kids.get(root ? `^${id}` : `${id}|${before ? "b" : "a"}`) ?? []
-    );
+  boxOfPlace(p: Place) {
+    return [...this.places].find(([, all]) => all.includes(p))![0];
   }
-  rank(x: string): Rank {
-    const l = this.eff.get(x)!;
-    if (l.slot) return { slot: l.slot, stamp: l.st, low: l.low ?? false };
-    const { c, p } = this.chars.get(x)!;
-    return { slot: [c, p], stamp: [c, p, 0], low: false };
+  lastItem(box: string) {
+    return this.list(box).at(-1) ?? "";
   }
-  /** The item `x` hangs from, if not from the start of its box. */
-  parent(x: string) {
-    return this.eff.get(x)!.anchor || undefined;
+  kids(p: Place, before: boolean) {
+    return this._kids.get(`${p.id}|${before ? "b" : "a"}`) ?? [];
   }
-  isBefore(x: string) {
-    return this.eff.get(x)!.before;
+  /** The item that `x` is next to, or "". */
+  parentItem(x: string) {
+    const p = this._live.get(x);
+    return (p && this.parentOf(p)?.child) ?? "";
   }
-  /** Whether `x` hangs after `parent` (from the start of its box without it). */
-  isAfter(x: string, parent: string | undefined) {
-    const l = this.eff.get(x)!;
-    return !l.before && l.anchor === (parent ?? "");
+  /**
+   * Where a new place right after `p` goes (at the start of `box` without it).
+   * Letters go after it. Nodes too, or before the next place if there is one
+   * after it already, as in Fugue: so all the ones next to the same place, on
+   * the same side, were put there at the same time.
+   */
+  after(p: Place | undefined, box: string, isNode: boolean): Pos {
+    const next = this.next(p, box);
+    const isTaken = p ? this.kids(p, false).length > 0 : next !== undefined;
+    const left = p?.id ?? "";
+    return isNode && isTaken
+      ? { anchor: next!.id, before: true, box, left }
+      : { anchor: left, before: false, box, left };
   }
-  /** The last item of what hangs from `x`. */
-  lastOf(x: string): string {
-    const after = this.kids(x, false);
-    return after.length ? this.lastOf(after.at(-1)!) : x;
+  /** The place right after `p`, or the first one of `box` without it. */
+  next(p: Place | undefined, box: string) {
+    const all = this.places.get(box) ?? [];
+    return all[p ? all.indexOf(p) + 1 : 0];
   }
-  /** The first item of what hangs from `x`. */
-  firstOf(x: string): string {
-    const before = this.kids(x, true);
-    return before.length ? this.firstOf(before[0]!) : x;
-  }
-  /** Whether `y` goes on right after `x` as typed (`isRestOf`), with the same life. */
-  isRestOf(y: string, x: string, life: (id: string) => number) {
-    const [a, b] = [this.chars.get(x)!, this.chars.get(y)!];
-    const l = this.eff.get(y)!;
-    return (
-      a.p === b.p &&
-      b.c === a.c + 1 &&
-      life(x) === life(y) &&
-      l.anchor === x &&
-      !l.before &&
-      !l.slot
-    );
-  }
-  /** Whether DocNode keeps `y`, the next item after `x`, out of the run of `x`. */
-  endsBefore(y: string, x: string) {
-    return this._splits.has(y) || this._splits.has(`>${x}`);
+  /** Whether letters typed right after `x` go before `y`, the next place. */
+  isTypedBefore(y: Place | undefined, x: Place, life: (id: string) => number) {
+    if (!y || !this.isLive(y) || this.kids(y, true).length > 0) return false;
+    if (y.before) return true;
+    const isRest = isRestOf(y, x) && life(y.child) === life(x.child);
+    return !isMove(y) && this.parentOf(y) === x && !isRest;
   }
 }
+
+const isMove = (p: Place) => p.id !== p.child;
+
+/** Whether a move put `p` after the one that it moved before it. */
+const isNextOf = (p: Place) => {
+  const [a, b] = [p.anchor.split("."), p.id.split(".")];
+  return isMove(p) && a[1] === b[1] && Number(a[0]) + 1 === Number(b[0]);
+};
+
+/** Whether `y` was typed right after `x`: the next clock of the same person. */
+const isRestOf = (y: Place, x: Place) => {
+  const [a, b] = [x.id.split("."), y.id.split(".")];
+  return (
+    a[1] === b[1] && Number(a[0]) + 1 === Number(b[0]) && y.anchor === x.id
+  );
+};
 
 class View {
   lives = new Map<string, { life: number; dead: Set<number> }>();
@@ -292,9 +469,11 @@ class View {
   items: Items;
   private _vis = new Map<string, boolean>();
   constructor(facts: Iterable<Fact>) {
-    const links: Link[] = [];
+    const places: Place[] = [];
+    const stays: Stay[] = [];
     for (const f of facts) {
-      if (f.t === "link") links.push(f);
+      if (f.t === "place") places.push(f);
+      else if (f.t === "stay") stays.push(f);
       else if (f.t === "char") this.chars.set(f.id, f);
       else if (f.t === "life") {
         let o = this.lives.get(f.id);
@@ -308,7 +487,7 @@ class View {
           this.states.set(k, f);
       }
     }
-    this.items = new Items(links, this.chars);
+    this.items = new Items(places, stays, this.chars);
   }
   /** The life of `id`: how many times it came back. */
   life(id: string) {
@@ -474,240 +653,150 @@ export class Replica {
     return op;
   }
   private _insertNode(box: string, left: string) {
-    return this._insert({ anchor: left, before: false, box }, "");
+    const L = this.view().items;
+    return this._insert(L.after(L.liveOf(left), box, true), "");
   }
   /** A new item at `at`: it takes the next clock of the edit. */
   private _insert(at: Pos, ch: string) {
     const c = this._cur!.clock + this._cur!.ids++;
     const id = itemId(c, this.peer);
     const st: St = [c, this.peer, 0];
-    this._put({ t: "link", op: this._ref, child: id, ...at, st, ins: true });
+    const op = this._ref;
+    this._put({ t: "place", op, id, child: id, ...at, st, low: false });
     this._put({ t: "char", op: this._ref, id, ch, c, p: this.peer });
     return id;
   }
-  /** Where letters typed at `k` go, as DocNode's `originAt`. */
+  /** Letters typed at `k`: after the letter before, or before the first one. */
   private _typeAt(t: string, k: number, text: string) {
     const v = this.view();
     const L = v.items;
     const ids = v.ids(t);
-    let at: Pos;
-    if (ids.length === 0) at = { anchor: "", before: false, box: t };
-    else if (k === 0) at = { anchor: ids[0]!, before: true, box: t };
-    else {
-      // After the letter before, or before the next one if somebody typed
-      // there already (not the rest of what was typed with it).
-      const x = ids[k - 1]!;
-      const all = L.list(t);
-      const y = all[all.indexOf(x) + 1];
-      const isBefore =
-        y !== undefined &&
-        L.kids(y, true).length === 0 &&
-        (L.isBefore(y) ||
-          (!L.eff.get(y)!.slot &&
-            L.isAfter(y, x) &&
-            !L.isRestOf(y, x, (id) => v.life(id))));
-      at = isBefore
-        ? { anchor: y, before: true, box: t }
-        : { anchor: x, before: false, box: t };
-    }
+    const first = L.liveOf(ids[0] ?? "");
+    const left = L.liveOf(ids[k - 1] ?? "");
+    // Before the next letter if somebody typed there already.
+    const next = left && L.next(left, t);
+    const isBefore = left && L.isTypedBefore(next, left, (id) => v.life(id));
+    const right = left ? (isBefore ? next : undefined) : first;
+    let at: Pos = right
+      ? { anchor: right.id, before: true, box: t, left: right.id }
+      : L.after(left, t, false);
     for (const ch of text) {
       const id = this._insert(at, ch);
       this._notes.inserts.push(id);
-      at = { anchor: id, before: false, box: t };
+      at = { anchor: id, before: false, box: t, left: id };
     }
   }
   /** Visible letters [from, to) of `t` to the end of `u`. */
   private _moveLetters(t: string, from: number, to: number, u: string) {
     if (from >= to) return;
     const v = this.view();
-    const L = v.items;
     const ids = v.ids(t);
-    const all = L.list(t);
+    const all = v.items.list(t);
     const isWhole = from === 0 && to === ids.length;
     const a = isWhole ? 0 : all.indexOf(ids[from]!);
     const b = to === ids.length ? all.length : all.indexOf(ids[to - 1]!) + 1;
-    const target = v.ids(u).at(-1);
-    // At the end of a text, after what others type there at the same time.
-    let low = target !== undefined;
-    if (target !== undefined) {
-      const next = L.kids(target, false)[0];
-      if (next) low = L.rank(next).low;
-    }
-    this._links(this._rowsOf(t, a, b, u, target, low));
+    this._move(all.slice(a, b), v.ids(u).at(-1) ?? "", u, true);
   }
   /** The nodes from `n` to `last` after the item `left` of `box` (at its end without it). */
   private _moveNodes(n: string, last: string, box: string, left?: string) {
     const L = this.view().items;
-    const from = L.boxOf.get(n)!;
-    const all = L.list(from);
-    const [a, b] = [all.indexOf(n), all.indexOf(last) + 1];
-    const taken = all.slice(a, b);
+    const all = L.list(L.boxOf.get(n)!);
+    const taken = all.slice(all.indexOf(n), all.indexOf(last) + 1);
     const end = L.list(box).filter((x) => !taken.includes(x));
-    const target = left ?? end.at(-1);
-    return this._links(this._rowsOf(from, a, b, box, target, false));
+    return this._move(taken, left ?? end.at(-1) ?? "", box, false);
+  }
+  /** The items `taken` to right after the item `target` of `box`. */
+  private _move(taken: string[], target: string, box: string, low: boolean) {
+    const L = this.view().items;
+    const at = L.after(L.liveOf(target), box, !low);
+    const isLow = low && at.anchor !== "";
+    return this._places(taken, at, isLow, L.withoutTyped(taken));
   }
   /**
-   * The move of the items from `a` to `b` of `t`, deleted ones too, to right
-   * after the item `target` of `u`, or to its start: as DocNode's `linksOf`.
+   * New places for `named`, in a row from `at` on: the rest of `taken` goes with
+   * them. Returns the places that they had.
    */
-  private _rowsOf(
-    t: string,
-    a: number,
-    b: number,
-    u: string,
-    target: string | undefined,
-    low: boolean,
+  private _places(
+    taken: string[],
+    at: Pos,
+    low = false,
+    named = taken,
+    isUndo = false,
   ) {
-    const v = this.view();
-    const L = v.items;
-    const all = L.list(t);
-    const taken = new Set(all.slice(a, b));
-    const tops = [...taken].filter((x) => {
-      const parent = L.parent(x);
-      return !parent || !taken.has(parent);
-    });
-    // What hangs from them and stays: before them, then after them.
-    const befores = new Set<string>();
-    const starts = new Set<string>();
-    for (const x of taken)
-      for (const y of L.kids(x, true))
-        if (!taken.has(y)) {
-          befores.add(y);
-          starts.add(L.firstOf(y));
-        }
-    const stays: string[] = [];
-    let hole = a - 1;
-    while (hole >= 0 && starts.size > 0) {
-      const x = all[hole]!;
-      if (befores.has(x)) stays.unshift(x);
-      starts.delete(x);
-      hole--;
-    }
-    for (let i = b; i < all.length; ) {
-      let x = all[i]!;
-      for (;;) {
-        const parent = L.parent(x);
-        if (parent && taken.has(parent)) break;
-        if (!parent || !L.isBefore(x)) {
-          x = "";
-          break;
-        }
-        x = parent;
-      }
-      if (!x) break;
-      stays.push(x);
-      i = all.indexOf(L.lastOf(x)) + 1;
-    }
-    const old = all[hole];
-    // They take the place among the others of the last top, if it is there.
-    const top = tops.at(-1)!;
-    const place = L.rank(top);
-    let inherits = stays.length > 0 && L.isAfter(top, old);
-    if (inherits)
-      for (const y of old ? L.kids(old, false) : L.kids(t, false, true)) {
-        const { slot } = L.rank(y);
-        if (y !== top && slot[0] === place.slot[0] && slot[1] === place.slot[1])
-          inherits = false;
-        if ((place.slot[0] - slot[0] || place.slot[1] - slot[1]) > 0) break;
-      }
-    const own: Slot = [this._cur!.clock, this.peer];
-    const rows: Row[] = [];
-    for (const x of stays.reverse())
-      rows.push({
-        child: x,
-        anchor: old ?? "",
-        before: false,
-        box: t,
-        slot: inherits ? place.slot : own,
-        low: inherits && place.low,
-      });
-    for (const x of tops.reverse()) {
-      // Its run: the letters typed right after it, that DocNode keeps with it.
-      const named = [x];
-      for (let i = all.indexOf(x) + 1; i < b; i++) {
-        const [prev, y] = [named.at(-1)!, all[i]!];
-        if (
-          !L.isRestOf(y, prev, (id) => v.life(id)) ||
-          v.alive(y) !== v.alive(prev) ||
-          L.endsBefore(y, prev)
-        )
-          break;
-        named.push(y);
-      }
-      rows.push({
-        child: x,
-        anchor: target ?? "",
-        before: false,
-        box: u,
-        slot: own,
-        low,
-        named,
-      });
-    }
-    return rows;
-  }
-  /** Makes the links `rows`. Returns the ones that put back what they move. */
-  private _links(rows: Row[]) {
     const L = this.view().items;
-    const own = (slot: Slot) =>
-      slot[0] === this._cur!.clock && slot[1] === this.peer;
-    // What is cut now stays so, also when the circle goes away.
-    for (const x of [...L.cut].sort())
-      if (!rows.some((row) => row.child === x)) {
-        const l = L.eff.get(x)!;
-        rows.push({
-          child: x,
-          anchor: "",
-          before: false,
-          box: l.box,
-          slot: l.slot!,
-          low: l.low ?? false,
-        });
-      }
-    // Where each is now, after the ones that share its slot: the newest link
-    // goes first, so the last one is of the first.
-    const rowOf = (child: string): Row => {
-      const { anchor, before, box } = L.eff.get(child)!;
-      const { slot, low } = L.rank(child);
-      return { child, anchor, before, box, slot, low };
+    const moved = new Set(taken);
+    const facts: Fact[] = [];
+    const op = this._ref;
+    const back: Back[] = [];
+    // Next to a place that one of them left, as an undo: it stays there.
+    const start = at.left;
+    const isBack = start !== "" && named.includes(L.placeOf(start).child);
+    /** What the item at `from` leaves where it is. */
+    const stayAll = (from: Place) => {
+      // It went with the item it was typed after: the place it leaves is here.
+      const left = L.goesWith(from) ? L.leftOf(from)! : undefined;
+      if (left && left.id !== from.left)
+        facts.push({ t: "stay", op, id: from.id, at: left.id });
+      for (const y of L.followersOf(from))
+        // What came with it goes back with it in an undo.
+        if (!moved.has(y.child) && !(isUndo && y.left !== from.id))
+          facts.push({ t: "stay", op, id: y.id, at: from.id });
     };
-    let back = rows
-      .map((row): Row => ({ ...rowOf(row.child), named: row.named }))
-      .reverse();
-    for (const { child } of rows) {
-      const { anchor, before, box, slot, low } = rowOf(child);
-      const all = L.kids(anchor || box, before, !anchor);
-      const tie = all.slice(0, all.indexOf(child) + 1).filter((x) => {
-        const other = L.rank(x);
-        return other.low === low && String(other.slot) === String(slot);
-      });
-      if (tie.length < 2) continue;
-      const tied = tie.map(
-        (x) => back.find((row) => row.child === x) ?? rowOf(x),
-      );
-      back = back.filter((row) => !tie.includes(row.child));
-      back.push(...tied.reverse());
+    for (const id of [...L.stuck].sort()) {
+      const { left } = L.placeOf(id);
+      facts.push({ t: "stay", op, id, at: left });
     }
-    for (const { named, ...row } of rows) {
-      const st: St = [this._cur!.clock, this.peer, this._cur!.ids++];
-      // Its own clock in the edit (`slot` in `text.ts`), unless it keeps
-      // the place of another.
-      if (own(row.slot)) row.slot = [st[0] + st[2], this.peer];
-      for (const x of named ?? [row.child]) this._notes.moves.push(x);
-      this._put({ t: "link", op: this._ref, st, ...row });
-      // The rest of its run goes on after it, as typed.
-      for (let i = 1; i < (named?.length ?? 0); i++)
-        this._put({
-          t: "link",
-          op: this._ref,
-          child: named![i]!,
-          anchor: named![i - 1]!,
-          before: false,
-          box: row.box,
-          st,
-        });
+    // What does not count now stays so, also when the circle goes away.
+    for (const id of [...L.voids].sort()) {
+      const { child } = L.placeOf(id);
+      if (moved.has(child)) continue;
+      const live = L.liveOf(child)!;
+      moved.add(child);
+      const at = L.after(live, L.boxOf.get(child)!, L.isNode(live));
+      stayAll(live);
+      facts.push(...this._place(child, at));
+      const last = facts.at(-1);
+      if (last?.t !== "place") throw new Error("no place");
+      facts.push({ t: "stay", op, id: last.id, at: live.id });
     }
+    for (const x of named) {
+      const from = L.liveOf(x)!;
+      back.push({ child: x, place: from.id });
+      stayAll(from);
+      facts.push(...this._place(x, at, low));
+      const last = facts.at(-1);
+      if (last?.t !== "place") throw new Error("no place");
+      if (isBack && x === taken[0])
+        facts.push({ t: "stay", op, id: last.id, at: start });
+      at = { anchor: last.id, before: false, box: at.box, left: last.id };
+      this._notes.moves.push(x);
+    }
+    for (const f of facts) this._put(f);
     return back;
+  }
+  private _place(child: string, at: Pos, low = false): Fact[] {
+    const seq = this._cur!.ids++;
+    const id = itemId(this._cur!.clock + seq, this.peer);
+    // The stamp of its edit: an edit wins or loses as a whole.
+    const st: St = [this._cur!.clock, this.peer, seq];
+    return [{ t: "place", op: this._ref, id, child, ...at, st, low }];
+  }
+  /** The items of `back` to right after the places that they left. */
+  private _putBack(back: Back[]) {
+    for (let i = 0; i < back.length; ) {
+      const L = this.view().items;
+      const taken = [back[i]!.child];
+      let at = L.placeOf(back[i]!.place);
+      const box = L.boxOfPlace(at);
+      // The ones that left a row of places go back as a row.
+      for (i++; back[i]; i++) {
+        const next = L.next(at, box);
+        if (next?.id !== back[i]!.place) break;
+        at = next;
+        taken.push(back[i]!.child);
+      }
+      this._places(taken, L.after(at, box, L.isNode(at)), false, taken, true);
+    }
   }
   private _setBold(t: string, val: boolean) {
     this._put({
@@ -836,14 +925,14 @@ export class Replica {
   }
   moveParagraph(p: string, left: string) {
     return this._edit(() => {
-      const rows = this._moveNodes(p, p, ROOT, left);
-      this._cur!.meta.undo = { kind: "move", op: rk(this._ref), rows };
+      const back = this._moveNodes(p, p, ROOT, left);
+      this._cur!.meta.undo = { kind: "move", op: rk(this._ref), back };
     });
   }
   pasteReplace(paras: string[]) {
     return this._edit(() => {
       for (const p of this.view().paras()) this._deleteNode(p, false);
-      let left = this.view().items.list(ROOT).at(-1) ?? "";
+      let left = this.view().items.lastItem(ROOT);
       for (const s of paras) {
         left = this._insertNode(ROOT, left);
         this._typeAt(this._insertNode(left, ""), 0, s);
@@ -856,8 +945,8 @@ export class Replica {
     return this._edit(() => {
       this._cur!.meta.undoes = u.op;
       if (u.kind === "move") {
-        // Back to the links they had: with what hangs from them now.
-        this._links(u.rows);
+        // Back to right after the places they left.
+        this._putBack(u.back);
         return;
       }
       if (u.kind === "del") {
@@ -1066,11 +1155,7 @@ export function lossesOf(ops: Op[]) {
       // that hangs from, and its paragraph.
       const chain: string[] = [];
       const follow = (from: string) => {
-        for (
-          let x = from;
-          x && !chain.includes(x);
-          x = v.items.eff.get(x)?.anchor ?? ""
-        )
+        for (let x = from; x && !chain.includes(x); x = v.items.parentItem(x))
           chain.push(x);
       };
       follow(id);
