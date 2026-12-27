@@ -70,13 +70,13 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", [8, 1, 0, 0.5], [8, 1]), "its row 1 is not an operation"],
     // A move of nothing, and two with new places that no edit has.
     [batch("s.0", 9), "names '', not a session.clock"],
-    [batch("s.0", -4, 0, 1, 2), "names '', not a session.clock"],
-    [batch("s.0", -4, "x", 1, 2), "names 'x', not a session.clock"],
+    [batch("s.0", 9, 1, 2, 0, 0), "names '', not a session.clock"],
+    [batch("s.0", 9, 1, 2, 0, "x"), "names 'x', not a session.clock"],
     [batch("s.0", 9, [], 1), "its row 1 is not an operation"],
     [batch("s.0", 9, [2, 0], 1), "its row 1 is not an operation"],
-    [batch("s.0", -4, "a.zzzzzzzz", 1, 2), "its row 1 is not an operation"],
+    [batch("s.0", 9, 1, 2, 0, "a.zzzzzzzz"), "its row 1 is not an operation"],
     // Numbers that are not of a move.
-    [batch("s.0", -8, 1, 2), "its row 1 is not an operation"],
+    [batch("s.0", -4, 1, 2, 3), "its row 1 is not an operation"],
     [batch("s.0", -0.5, 1, 2), "its row 1 is not an operation"],
     // Nowhere, and before nothing.
     [batch("s.0", 9, 1), "names '', not a session.clock"],
@@ -89,7 +89,8 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", 9, 1, [2, 0.5]), "its row 1 is not an operation"],
     [batch("s.0", 9, 1, [2, "body", 3]), "its row 1 is not an operation"],
     [batch("s.0", -2, 1, [2]), "its row 1 is not an operation"],
-    [batch("s.0", 9, 1, 2, 3, 4), "its row 1 is not an operation"],
+    [batch("s.0", 9, 1, 2, 0), "names '', not a session.clock"],
+    [batch("s.0", 9, 1, 2, 3, 4, 5), "its row 1 is not an operation"],
     // What stays is no id, or does not say where.
     [batch("s.0", 9, 1, 2, "x"), "names 'x', not a session.clock"],
     [batch("s.0", 9, 1, 2, false), "false is not a node of the head's"],

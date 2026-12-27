@@ -87,9 +87,9 @@ import { isList } from "../../utils.js";
 //     mostly, or a list with where each one stays, `0` for that: `[B, 0, D, E]`.
 //   - Instead of `9`, `-1` is a move to before `place` as an insert with
 //     `next`, `-3` one that has both `place` and `next`, and `-2` one to the end,
-//     after what others put there at the same time. `-4`, `-5`, `-7` and `-6`
-//     are the same as `9`, `-1`, `-3` and `-2`, with new places whose ids are
-//     not the next ones: the first one goes before `items`.
+//     after what others put there at the same time.
+//   - If the ids of its new places are not the next ones, the first one goes at
+//     the end, with `0` for no `stays`: `[9, A, C, 0, ".7"]`.
 //   - An id leaves out its session if it is the one that the row named last:
 //     `[9, "Zk7qXv2Lp.4", ".3"]` puts the item 4 of one after its item 3.
 // - What undoes a move is `[11, items, places]`: the places that they left, as
@@ -234,11 +234,8 @@ function moveRowOf(
   const ref = refWriter(batch);
   const isStamped = stamp !== nextId(batch);
   const kind = next ? (place ? 3 : 1) : isLow ? 2 : 0;
-  const tag = kind + (isStamped ? 4 : 0);
-  const row: [number, ...Json[]] = [-tag || 9];
-  if (isStamped) row.push(ref(stamp));
   batch.next = idAfter(stamp, lengthOf(items));
-  row.push(itemsRowOf(items, ref));
+  const row: [number, ...Json[]] = [-kind || 9, itemsRowOf(items, ref)];
   if (typeof place === "string") row.push(ref(place));
   else if (place) {
     const [node, key] = place;
@@ -255,6 +252,8 @@ function moveRowOf(
   ]);
   if (list.length === 2 && list[1] === 0) row.push(list[0]!);
   else if (list.length > 0) row.push(list);
+  else if (isStamped) row.push(0);
+  if (isStamped) row.push(ref(stamp));
   return row;
 }
 
@@ -450,11 +449,9 @@ function readRow(
     return [11, items, a.map((id) => (id === 0 ? 0 : read(id)))];
   }
   // A move (see the format above): 9, or less than 0.
-  const flags = tag === 9 ? 0 : -count(tag, -7);
-  if (tag === 0 || flags < 0) throw bad();
-  const kind = flags & 3;
+  const kind = tag === 9 ? 0 : -count(tag, -3);
+  if (tag === 0 || kind < 0) throw bad();
   const rest = row.slice(1);
-  const stamp = flags & 4 ? read(rest.shift()) : nextId(batch);
   const items = readItems(rest.shift());
   let place: CrdtMove[2] = 0;
   if (kind !== 1) {
@@ -470,7 +467,7 @@ function readRow(
   }
   const next = kind & 1 ? read(rest.shift()) : 0;
   const staying = rest.shift();
-  if (rest.length > 0) throw bad();
+  const isStamped = rest.length > 0;
   const usual = usualPlace(items);
   const stays: CrdtMove[5] = [];
   if (isList(staying))
@@ -478,7 +475,10 @@ function readRow(
       const at = staying[i + 1];
       stays.push([read(staying[i]), at === 0 ? usual : read(at)]);
     }
-  else if (staying !== undefined) stays.push([read(staying), usual]);
+  else if (staying !== undefined && !(staying === 0 && isStamped))
+    stays.push([read(staying), usual]);
+  const stamp = isStamped ? read(rest.shift()) : nextId(batch);
+  if (rest.length > 0) throw bad();
   batch.next = idAfter(own(stamp), lengthOf(items));
   if (clockOf(batch.next) < 0) throw bad();
   batch.counted = undefined;

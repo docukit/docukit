@@ -3476,7 +3476,7 @@ describe("crdt(), an operation that names an item as what it is not", () => {
     ],
     [
       "an id of another batch as a new place",
-      ({ b, inA }) => [`'${inA}' is not an id of its batch`, -4, inA, b, [0]],
+      ({ b, inA }) => [`'${inA}' is not an id of its batch`, 9, b, [0], 0, inA],
     ],
     [
       "a letter as the node of a value",
