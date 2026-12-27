@@ -237,10 +237,7 @@ class Items {
   }
   private _settle() {
     for (const [x, own] of this._of)
-      this._live.set(
-        x,
-        own.find((p) => !this.voids.has(p.id)),
-      );
+      this._live.set(x, own.find((p) => !this.voids.has(p.id))!);
   }
   /** The places of each circle, by what is next to what, or in what. */
   private _circles() {
