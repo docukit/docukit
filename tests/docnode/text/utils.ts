@@ -237,7 +237,7 @@ export const errorsOf = (doc: Doc, batches: Operations[]) =>
 function storedOf(doc: Doc) {
   const [type, state, ...columns] = doc.toJSON();
   const links = columns.splice(10).flat();
-  const parts = [...columns, ...links.toSpliced(11, 1)];
+  const parts = [...columns, ...links.toSpliced(9, 1)];
   const full = parts.filter((part) => /[^-,"[\]]/.test(JSON.stringify(part)));
   return JSON.stringify([type, state, ...full]);
 }

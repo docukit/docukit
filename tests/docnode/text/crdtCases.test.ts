@@ -1774,7 +1774,7 @@ describe("crdt(), a batch that waits and is ready", () => {
     const { own, batches } = makeAnd(setBold, setTitle);
     const doc = new Doc(own);
     exchange([doc, batches.toReversed()]);
-    expect(doc.toJSON()[12]?.[11]).toStrictEqual(batches);
+    expect(doc.toJSON()[12]?.[9]).toStrictEqual(batches);
   });
 
   test("waits for the ones before it of its session, also saved", () => {
@@ -3618,6 +3618,39 @@ describe("crdt(), an operation that names an item as what it is not", () => {
       expect(JSON.stringify(ends)).toContain(JSON.stringify(title));
     },
   );
+
+  test("a node in a deleted one, letters typed in another, and a value that its type does not have are each read as what they are", () => {
+    const { replica, edit, meanwhile, ids } = setup();
+    const [ana, bob, end] = [replica(), replica(), replica()];
+    const byAna = edit(ana, (doc) => {
+      const [, b, empty] = paragraphs(doc);
+      b!.state.body.insert(1, "typed");
+      const node = doc.createNode(Paragraph);
+      node.state.title.set("in it");
+      empty!.append(node);
+    });
+    const byBob = edit(bob, (doc) => {
+      for (const node of paragraphs(doc).slice(1)) node.delete();
+    });
+    const asBox: Operations = ["zz.9,", 7, 2, [[ids.a, "box"]]];
+    const titled = titledAs("yy.B,", ids.a, 7);
+    exchange([end, [...meanwhile, ...byAna, ...byBob, asBox, titled]]);
+    const json = end.toJSON();
+    expect(json[12]?.[7]).toStrictEqual([
+      ["p", { title: "in it" }],
+      // The letters of the paragraph that is a box now.
+      "a",
+      "typed",
+      7,
+    ]);
+    const loaded = reloaded(end);
+    expect(loaded.toJSON()).toStrictEqual(json);
+    // As a paragraph again, with its letters.
+    const back: Operations[] = [["zz.C,", 7, 3, [[ids.a, "p"]]]];
+    exchange([end, back], [loaded, back]);
+    expect(texts(loaded)).toStrictEqual(["a"]);
+    expect(loaded.toJSON()).toStrictEqual(end.toJSON());
+  });
 
   test("a value that its type cannot read stops nothing else, deleted meanwhile or not", () => {
     const { server, meanwhile, ids } = setup();

@@ -53,7 +53,7 @@ import {
 import { Batches, applyLocal, commit, type Waiting } from "./batch.js";
 import { merge, readRuns } from "./merge.js";
 import type { Run, Seq, Stamp } from "./seq.js";
-import { invalidLinks, readLinks, seqReader, seqWriter } from "./stored.js";
+import { invalidLinks, seqReader, seqWriter, writeRows } from "./stored.js";
 import { crdtTexts, valueOf } from "./text.js";
 import { invalid } from "../../wire.js";
 
@@ -713,12 +713,13 @@ export class CrdtDoc {
   ) {
     this.ready();
     const index = (session: number) => ids.index(session);
-    const links = (letters ?? seqWriter(index)).links!(this._doc);
+    const writer = letters ?? seqWriter(index);
+    const links = writer.links!(this._doc);
     return (json: LongJson) => {
       // The columns before it that are not there, empty. Always: a stored
       // document with nodes or letters and no links is of another mode (see
       // `read`).
-      const empty: ("" | [])[] = ["", [], ""];
+      const empty = ["", [], letters ? "" : writeRows(writer.runs, 3)];
       json.push(...empty.slice(json.length - 9), links);
     };
   }
@@ -756,7 +757,7 @@ export class CrdtDoc {
       if (node === doc.root) continue;
       if (node["_session"] < 0) throw needsClocks();
     }
-    const reader = letters ?? seqReader("", sessions, stored);
+    const reader = letters ?? seqReader(json?.[11], sessions, stored);
     const hasLetters = reader.finish!(doc);
     // Nodes or letters without links: a document of another mode, whose ids
     // no batch of crdt() covers.
@@ -764,7 +765,6 @@ export class CrdtDoc {
       throw new Error(
         "A stored document of ordered() does not load in crdt().",
       );
-    readLinks(doc, sessions, stored);
     // What normalize changes after the load is an edit, newer than what it
     // loaded, stamps included.
     this._begin();

@@ -109,9 +109,8 @@ export type LongJson = Exclude<JsonDoc, { length: 2 }>;
  * What a stored document of `crdt()` has besides its nodes and letters, as rows
  * of numbers (see `stored.ts`), the parts at the end that are empty left out:
  *
- * - `covered`: up to where the batches of each session were applied, two
- *   numbers: the index of the session in `sessions`, from the one after the
- *   session before, and the clock after the last one.
+ * - `covered`: up to where the batches of each session of `sessions` were
+ *   applied: the clock after the last one, or 0 without any.
  * - `links`: a row for each run that does not hang from where it seems to, or
  *   that a move put there.
  * - `marks`: the deleted nodes in the boxes of the tree: how many runs after
@@ -122,15 +121,15 @@ export type LongJson = Exclude<JsonDoc, { length: 2 }>;
  * - `lives`: the runs that came back: how many runs after the row before, and
  *   their life.
  * - `hidden`: the sequences of the nodes that are out of the tree: the node's
- *   id, and 2 times the index of the key in `keys`, plus 1 if its text, the
- *   next one of `texts`, is not empty; or minus how many runs its children are.
- * - `runs`: their runs, as the ones of the `letters` column.
+ *   id, and 2 times the index of the key in `keys`, plus 1 if its text is not
+ *   empty; or minus how many runs its children are. Their runs are the last
+ *   ones of the `letters` column.
+ * - `values`: each of those texts, and the type and values of each of those
+ *   children, in their order. Then the values that the type of their node does
+ *   not have (see `setValueStamp` in `tree.ts`): the index of their keys in
+ *   `stamps` is -2 minus it.
  * - `names`: more of the rows of `links`, the ids that few of them have.
- * - `ghosts`: the type and values of each node in `hidden`.
  * - `pending`: the batches that wait.
- * - `held`: the values that the type of their node does not have (see
- *   `setValueStamp` in `tree.ts`): the index of their keys in `stamps` is
- *   -2 minus it.
  */
 export type JsonNodeLinks = [
   covered: string,
@@ -140,10 +139,7 @@ export type JsonNodeLinks = [
   keys?: string[],
   lives?: string,
   hidden?: string,
-  runs?: string,
-  texts?: string[],
+  values?: Json[],
   names?: string,
-  ghosts?: [type: string, state: Record<string, Json>][],
   pending?: Operations[],
-  held?: Json[],
 ];

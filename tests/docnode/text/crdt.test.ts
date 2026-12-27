@@ -717,17 +717,15 @@ describe("crdt(), saved and loaded", () => {
   const row = (...numbers: number[]) =>
     numbers.map((number) => signedColumn([number])).join(",");
   // A clock of the first session.
-  const own = column([0, 0, 0]);
+  const own = column([9]);
 
   test.each([
     // The clocks it has of a session that is not there.
-    [[column([9, 0, 0])]],
-    // The clocks as they were written before (session, ranges, start, length).
-    [[column([1, 1, 0, 0])]],
-    // A row of a link: not 11 columns.
+    [[column([9, 9])]],
+    // A row of a link: not 6 columns.
     [[own, "-,-"]],
-    // A link that goes to another sequence if it is cut, without its name.
-    [[own, row(3, 2 + 8, 1, 0, 0, 1, 0, 0, 0, 0, 0)]],
+    // The link of a run past the last one.
+    [[own, row(9, 2, 0, 0, 0, 0)]],
     // The stamp of a value whose key is not there.
     [[own, "", "", row(1, 0, 3, 1, 0), []]],
   ])("node links %j that do not fit throw", (links) => {

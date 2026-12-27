@@ -60,14 +60,14 @@ import { isInverse, tickOf } from "./wire.js";
 // the last older one before it (see `parentIn`). They go in this order:
 //
 // 1. The texts of the tree, with their runs in the `letters` column.
-// 2. The sequences of the nodes that are out of the tree, in one of their own.
+// 2. The sequences of the nodes that are out of the tree, in the same column.
 // 3. The children of the nodes of the tree. Their ids are in the document
 //    already, so only their marks are written.
 //
 // "Which run" is always a number that counts them all.
 
 /** The rows of `links`: see `linkRow`. */
-const LINK_COLUMNS = 8;
+const LINK_COLUMNS = 6;
 /** What the flags of a row of `links` say. It has places that a move made. */
 const MOVED = 1;
 /** It hangs from where it seems to. */
@@ -84,6 +84,11 @@ const VOID = 128;
 /** The next one of `names` is where it stays. */
 const HAS_STAY = 256;
 const STUCK = 512;
+/**
+ * The next one of `names` is what it was put after: a move made its place, whose
+ * name is in the row.
+ */
+const HAS_PARENT = 1024;
 
 export const invalidLinks = () => invalidStored("its links are not valid");
 
@@ -145,17 +150,17 @@ const chainAfter = (run: Run, { s, c, seq, p, isLow }: Place): Chain => ({
 });
 
 /** The rows of `width` numbers in `numbers`, by columns, or "" without rows. */
-const writeRows = (numbers: readonly number[], width: number) =>
+export const writeRows = (numbers: readonly number[], width: number) =>
   numbers.length > 0 ? writeColumns(numbers, width) : "";
 
 /**
  * The rows of `width` numbers that `writeRows` wrote as `text`, by columns: an
  * array for each row would take a fifth of the load of an edited text.
  */
-const readRows = (text: unknown, width: number) =>
+const readRows = (text: unknown, width: number, max = MAX_STORED_NODES) =>
   text === undefined || text === ""
     ? new Array<number[]>(width).fill([])
-    : must(readColumns(text, width, MAX_STORED_NODES));
+    : must(readColumns(text, width, max));
 
 /** The place that a run seems to hang from (see `parentIn`). */
 type Inferred = {
@@ -313,14 +318,13 @@ function sortedValues(ghost: DocNode) {
   return sorted;
 }
 
-/** The runs of some sequences, as they are written (see `writeIdColumns`). */
-type Column = { runs: number[]; nextClocks: number[]; session: number };
-
 /** Writes the sequences of a document (see `TextEngine.lettersWriter`). */
 export function seqWriter(sessionIndex: (session: number) => number) {
-  const letters: Column = { runs: [], nextClocks: [], session: 0 };
-  /** The runs of the sequences that are out of the tree. */
-  const others: Column = { runs: [], nextClocks: [], session: 0 };
+  /** The runs of the `letters` column (see `writeIdColumns`). */
+  const runs: number[] = [];
+  /** The clock after the last run of each session, and the last session. */
+  const nextClocks: number[] = [];
+  let lastSession = 0;
   /** How many runs are written: the number of the next one. */
   let at = 0;
   const links: number[] = [];
@@ -332,8 +336,7 @@ export function seqWriter(sessionIndex: (session: number) => number) {
   const marks: number[] = [];
   const hidden: number[] = [];
   const keys: string[] = [];
-  const hiddenTexts: string[] = [];
-  const ghosts: [string, Record<string, Json>][] = [];
+  const values: Json[] = [];
 
   const lifeRow = (life: number) => {
     lives.push(at - lastLife, life);
@@ -391,6 +394,8 @@ export function seqWriter(sessionIndex: (session: number) => number) {
     const end = ends[index];
     /** The reader finds it: the one that `beforesIn` says. */
     const isEnd = before && !!end && isSame({ s, c }, placeOf(end));
+    const parent = isInferred || isEnd || s < 0 ? undefined : { s, c };
+    const hasParent = place !== undefined && parent !== undefined;
     const isSameTurn = !place || isSameEdit(place, chain);
     // Mostly its tick.
     const turn = isSameTurn ? 0 : place.p - (place.c - place.seq);
@@ -405,23 +410,23 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         (stays ? STAYS : 0) +
         (hasLeft ? HAS_LEFT : 0) +
         (hasStay ? HAS_STAY : 0) +
-        (isStuck ? STUCK : 0),
+        (isStuck ? STUCK : 0) +
+        (hasParent ? HAS_PARENT : 0),
+      isSameTurn ? 0 : place.seq + 1,
     );
-    links.push(isSameTurn ? 0 : place.seq + 1);
-    writeName(links, place, chain.c);
-    if (place) chain = chainAfter(run, place);
-    const isKnown = isInferred || isEnd;
-    writeName(links, isKnown ? undefined : { s, c }, run.c);
+    if (place) writeName(links, place, chain.c);
+    else writeName(links, parent, run.c);
     links.push(turn);
+    if (place) chain = chainAfter(run, place);
+    if (hasParent) writeName(names, parent, run.c);
     if (hasLeft) writeName(names, left, run.c);
     if (hasStay) writeName(names, stay, run.c);
     lastLink = at;
   };
 
-  /** Writes a sequence with its runs, in `column`. Returns how many. */
-  const writeSeq = (seq: Seq, column: Column) => {
+  /** Writes a sequence with its runs. Returns how many. */
+  const writeSeq = (seq: Seq) => {
     const { doc } = seq.node;
-    const { runs, nextClocks } = column;
     const start = at;
     let s = -1;
     let session = 0;
@@ -454,8 +459,8 @@ export function seqWriter(sessionIndex: (session: number) => number) {
           next = nextClocks[session] ?? 0;
         }
         length = more;
-        runs.push(session - column.session, run.c - next, length);
-        column.session = session;
+        runs.push(session - lastSession, run.c - next, length);
+        lastSession = session;
         at++;
       }
       last = run;
@@ -525,11 +530,11 @@ export function seqWriter(sessionIndex: (session: number) => number) {
   };
 
   return {
-    runs: letters.runs,
+    runs,
     write: (node: DocNode, key: string) => {
       // What a load left for later says what they hang from.
       node.doc["_crdt"]!.ready();
-      writeSeq(stateOf(node, key), letters);
+      writeSeq(stateOf(node, key));
     },
     keeps: (value: unknown) =>
       value instanceof Seq && firstRun(value.tree) !== undefined,
@@ -556,15 +561,15 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         const own = nameIn(doc, seq.node.id);
         // It counts from the last run, and its first run from it.
         const session = sessionIndex(own.s);
-        writeName(hidden, own, others.nextClocks[session] ?? 0);
-        others.nextClocks[session] = own.c + 1;
+        writeName(hidden, own, nextClocks[session] ?? 0);
+        nextClocks[session] = own.c + 1;
         const { key } = seq;
         if (key === undefined) {
-          hidden.push(-writeSeq(seq, others));
+          hidden.push(-writeSeq(seq));
           for (const run of seq.tree.runs())
             for (const id of idsOf(doc, run)) {
               const ghost = crdt.ghosts.get(id)!;
-              ghosts.push([ghost.type, sortedValues(ghost)]);
+              values.push([ghost.type, sortedValues(ghost)]);
             }
           continue;
         }
@@ -572,13 +577,14 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         if (index < 0) index = keys.push(key) - 1;
         const text = textOf(seq);
         hidden.push(2 * index + (text ? 1 : 0));
-        if (text) hiddenTexts.push(text);
-        writeSeq(seq, others);
+        if (text) values.push(text);
+        writeSeq(seq);
       }
       writeTree(doc);
-      const [covered, stamps, pending, held] = writeStamps(
+      const [covered, stamps, pending] = writeStamps(
         doc,
         keys,
+        values,
         sessionIndex,
       );
       const stored: JsonNodeLinks = [
@@ -589,12 +595,9 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         keys,
         writeRows(lives, 2),
         writeRows(hidden, 3),
-        writeRows(others.runs, 3),
-        hiddenTexts,
+        values,
         writeRows(names, 2),
-        ghosts,
         pending,
-        held,
       ];
       // Without the parts at the end that are empty.
       while (stored.at(-1)?.length === 0) stored.pop();
@@ -605,6 +608,12 @@ export function seqWriter(sessionIndex: (session: number) => number) {
 
 const listOf = (value: unknown): unknown[] =>
   Array.isArray(value) ? value : [];
+
+/** Whether `value` is the type and the values of a ghost. */
+const isGhost = (value: unknown): value is [string, Record<string, Json>] =>
+  Array.isArray(value) &&
+  typeof value[0] === "string" &&
+  typeof value[1] === "object";
 
 /**
  * Reads what `seqWriter` wrote (see `TextEngine.lettersReader`), with the last
@@ -617,8 +626,8 @@ export function seqReader(
 ) {
   // Not a list before the format changed (see `CrdtDoc.read`).
   const stored: Partial<JsonNodeLinks> = Array.isArray(last) ? last : [];
-  const [, linkRows, marks, , keys, lifeRows, hiddenRows, runRows] = stored;
-  const [, , , , , , , , more, nameRows, ghosts] = stored;
+  const [, linkRows, marks, , keys, lifeRows, hiddenRows, values, nameRows] =
+    stored;
   const links = readRows(linkRows, LINK_COLUMNS);
   const lives = readRows(lifeRows, 2);
   // The next row of each, and the run it is of, if any.
@@ -704,7 +713,7 @@ export function seqReader(
         const name = must(readName(sessions, links, row, 3, chain.c));
         const own = links[2]![row]!;
         const seq = own > 0 ? own - 1 : chain.seq + name.c - chain.c;
-        const p = own > 0 ? name.c - seq + links[7]![row]! : chain.p;
+        const p = own > 0 ? name.c - seq + links[5]![row]! : chain.p;
         run.at = { ...name, seq, p, isLow: has(LOW), isVoid: has(VOID) };
         doc["_crdt"]!.ids.saw(p);
         if (has(LEFT)) run.isLeft = true;
@@ -716,22 +725,23 @@ export function seqReader(
       if (has(STUCK)) run.isStuck = true;
       const inferred = parentIn(doc, open, run, chain);
       if (run.at) chain = chainAfter(run, run.at);
-      const parent = has(INFERRED)
-        ? must(inferred).place
-        : readName(sessions, links, row, 5, run.c);
+      const name = () => must(readName(sessions, names, nameRow++, 0, run.c));
+      let parent: Name | undefined;
+      if (has(INFERRED)) parent = must(inferred).place;
+      else if (has(HAS_PARENT)) parent = name();
+      else if (!run.at) parent = readName(sessions, links, row, 3, run.c);
       if (parent) {
         run.ps = parent.s;
         run.pc = parent.c;
       }
-      const name = () => readName(sessions, names, nameRow++, 0, run.c);
       if (run.before) {
         if (has(HAS_LEFT)) {
-          const left = must(name());
+          const left = name();
           run.ls = left.s;
           run.lc = left.c;
         } else lefts.push(run);
       }
-      if (has(HAS_STAY)) run.stay = must(name());
+      if (has(HAS_STAY)) run.stay = name();
       // Its place is known when all of them are.
       if (has(STAYS)) staying.push(run);
       rowRun = at + (links[0]![++row] ?? NaN);
@@ -740,12 +750,11 @@ export function seqReader(
   };
 
   // The runs, by column and not by row, for a faster load: the step of its
-  // session, of its clock, and its length.
-  let [steps, skips, lengths] = readRows(column, 3);
-  let nextClocks = sessions.map(() => 0);
+  // session, of its clock, and its length. Room for the most that the texts of
+  // the tree can have, and for as many out of it.
+  const [steps, skips, lengths] = readRows(column, 3, 2 * MAX_STORED_NODES);
+  const nextClocks = sessions.map(() => 0);
   let session = 0;
-  /** The number of the first run of the column. */
-  let from = 0;
   /** Reads a sequence with its runs: `count`, or as many as `text` needs. */
   const read = (
     node: DocNode,
@@ -760,10 +769,10 @@ export function seqReader(
     if (open.length > 0) open.length = 0;
     let index = 0;
     for (let start = 0, isLast = false; !isLast; at++) {
-      session += must(steps![at - from]);
-      const length = lengths![at - from]!;
+      session += must(steps![at]);
+      const length = lengths![at]!;
       const s = must(sessions[session]);
-      const c = nextClocks[session]! + skips![at - from]!;
+      const c = nextClocks[session]! + skips![at]!;
       const left = text.length - start;
       // A mark: a negative length, or a positive one after all the letters,
       // in the mark that ends its text.
@@ -820,14 +829,8 @@ export function seqReader(
   };
   const finish = (doc: Doc) => {
     const crdt = doc["_crdt"]!;
-    if (at !== steps!.length) throw invalidLinks();
-    [steps, skips, lengths] = readRows(runRows, 3);
-    nextClocks = sessions.map(() => 0);
-    session = 0;
-    from = at;
-
-    let textAt = 0;
-    let ghostAt = 0;
+    // The next one of `values`.
+    let valueAt = 0;
     const hidden = readRows(hiddenRows, 3);
     for (const [i, session] of hidden[0]!.entries()) {
       const last = nextClocks[session - 1]!;
@@ -840,7 +843,7 @@ export function seqReader(
       if (code < 0) seq = read(node, undefined, "", -code);
       else {
         const key = listOf(keys)[code >> 1];
-        const text = code & 1 ? listOf(more)[textAt++] : "";
+        const text = code & 1 ? listOf(values)[valueAt++] : "";
         if (typeof key !== "string" || typeof text !== "string")
           throw invalidLinks();
         seq = read(node, key, text);
@@ -849,13 +852,15 @@ export function seqReader(
       if (code < 0)
         for (const run of seq.tree.runs())
           for (const id of idsOf(doc, run)) {
-            const [type, state] = must(ghosts?.[ghostAt++]);
+            const value = listOf(values)[valueAt++];
+            if (!isGhost(value)) throw invalidLinks();
+            const [type, state] = value;
             const ghost = doc["_insertedNode"](id, type);
             readValues(ghost, state);
             crdt.ghosts.set(id, ghost);
           }
     }
-    if (at - from !== steps!.length) throw invalidLinks();
+    if (at !== steps!.length) throw invalidLinks();
     // The children of the nodes of the tree.
     const readTree = () => {
       for (const runs of edited) readBefores(doc, runs);
@@ -957,6 +962,7 @@ export function seqReader(
       Number.isNaN(lifeRun);
     if (isPlain) crdt.later = readTree;
     else readTree();
+    readStamps(doc, sessions, stored, valueAt);
     return !!column;
   };
   return {
@@ -975,19 +981,19 @@ const STAMP_WIDTH = 5;
 
 /**
  * What the batches applied cover, the stamps of the values, whose keys go in
- * `keys`, the batches that wait, and the values that wait (see
- * `JsonNodeLinks`).
+ * `keys`, and the batches that wait. The values that the type of their node
+ * does not have go in `values` (see `JsonNodeLinks`).
  */
 function writeStamps(
   doc: Doc,
   keys: string[],
+  values: Json[],
   sessionIndex: (session: number) => number,
 ) {
   const { batches, births, ids, stamps } = doc["_crdt"]!;
   const root = doc.root.id;
   const write = nameWriter(sessionIndex);
   const rows: number[] = [];
-  const held: Json[] = [];
   let last = 0;
   // Each stamp from the one before: many values set at once have the same.
   let lastStamp = 0;
@@ -1017,21 +1023,18 @@ function writeStamps(
       if (stamp.held === undefined) row(index, stamp);
       else {
         row(-2 - index, stamp);
-        held.push(stamp.held);
+        values.push(stamp.held);
       }
     }
   }
   const covered: number[] = [];
   // The ones that no node or letter has get their index by name.
-  const sessions = [...batches.clocks]
-    .sort(([a], [b]) => (ids.session(a) < ids.session(b) ? -1 : 1))
-    .map(([s, end]) => ({ at: sessionIndex(s), end }))
-    .sort((a, b) => a.at - b.at);
-  let next = 0;
-  for (const { at, end } of sessions) {
-    covered.push(at - next, end);
-    next = at + 1;
-  }
+  for (const [s, end] of [...batches.clocks].sort(([a], [b]) =>
+    ids.session(a) < ids.session(b) ? -1 : 1,
+  ))
+    covered[sessionIndex(s)] = end;
+  // The ones with no batch applied, as what waits can name others.
+  for (let i = 0; i < covered.length; i++) covered[i] ??= 0;
   // In the order that they were made in, as far as their clocks say.
   const pending = [...batches.pending.values()]
     .map(({ key, batch }) => ({ key, batch, ...nameIn(doc, tickOf(batch[0])) }))
@@ -1039,25 +1042,22 @@ function writeStamps(
       isLater(doc, a, b) || (!isLater(doc, b, a) && a.key > b.key) ? 1 : -1,
     )
     .map(({ batch }) => batch);
-  return [
-    writeColumn(covered),
-    writeRows(rows, STAMP_WIDTH),
-    pending,
-    held,
-  ] as const;
+  return [writeColumn(covered), writeRows(rows, STAMP_WIDTH), pending] as const;
 }
 
-/** Reads the batches and stamps that `writeStamps` wrote. */
-export function readLinks(
+/**
+ * Reads the batches and stamps that `writeStamps` wrote, with its values from
+ * `valueAt` on.
+ */
+function readStamps(
   doc: Doc,
   sessions: number[],
-  stored: Partial<JsonNodeLinks> = [],
+  stored: Partial<JsonNodeLinks>,
+  valueAt: number,
 ) {
   const { batches, births, ids, stamps } = doc["_crdt"]!;
-  const [covered = "", , , stampRows, keys = []] = stored;
+  const [covered = "", , , stampRows, keys = [], , , values = []] = stored;
   const rows = readRows(stampRows, STAMP_WIDTH);
-  const held = stored[12] ?? [];
-  let heldAt = 0;
   let last = 0;
   let lastStamp = 0;
   for (let row = 0; row < rows[0]!.length; row++) {
@@ -1074,22 +1074,18 @@ export function readLinks(
     if (index === -1) births.set(id, stamp);
     else {
       if (index < 0) {
-        stamp.held = must(held[heldAt++]);
+        stamp.held = must(values[valueAt++]);
         index = -2 - index;
       }
       mapIn(stamps, id).set(must(keys[index]), stamp);
     }
   }
-  const numbers = readColumn(covered, MAX_STORED_NODES);
-  for (let i = 0, next = 0; i < numbers.length; i += 2) {
-    const at = next + numbers[i]!;
-    const end = must(numbers[i + 1]);
+  for (const [at, end] of readColumn(covered, MAX_STORED_NODES).entries()) {
     if (end > MAX_CLOCK) throw invalidLinks();
-    batches.clocks.set(must(sessions[at]), end);
-    next = at + 1;
+    if (end > 0) batches.clocks.set(must(sessions[at]), end);
   }
   // All of them are read now: a load with one that is not valid throws.
-  for (const batch of stored[11] ?? []) {
+  for (const batch of stored[9] ?? []) {
     if (!Array.isArray(batch) || isInverse(batch)) throw invalidLinks();
     batches.receive(batch, undefined, true);
   }

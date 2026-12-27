@@ -209,7 +209,9 @@ describe("rows of letters of crdt()", () => {
       edit(doc, (doc) => write(first(doc).state.body)),
     );
     const session = server.root.first!.id.split(".")[0]!;
-    const rows = JSON.stringify(batches.flatMap(([, ...rows]) => rows));
+    const rows = JSON.stringify(
+      batches.flatMap(([, ...rest]): unknown[] => rest),
+    );
     expect(rows.replaceAll(`${session}.`, ".")).toBe(`[${expected}]`);
     exchange([other, batches]);
     expect(other.toJSON()).toStrictEqual(doc.toJSON());
@@ -421,7 +423,7 @@ describe("a stored document of crdt() that is not valid", () => {
     ["a link to no session", links(([, , , session]) => (session![0]! -= 50))],
     [
       "a run before a next one it does not have",
-      links(([, flags, , , , sessions, clocks]) => {
+      links(([, flags, , sessions, clocks]) => {
         flags!.splice(-1, 1, 4);
         sessions!.splice(-1, 1, 0);
         clocks!.splice(-1, 1, 0);
@@ -431,17 +433,17 @@ describe("a stored document of crdt() that is not valid", () => {
       "a run before one, and after none that it says",
       (json) => {
         links(([, flags]) => (flags![flags!.length - 1]! += 4 + 64))(json);
-        part(9, write([[0], [0]]))(json);
+        part(8, write([[0], [0]]))(json);
       },
     ],
-    ["one more name", (json) => part(9, write([[1], [0]]))(json)],
+    ["one more name", (json) => part(8, write([[1], [0]]))(json)],
     ["hidden texts without keys", part(4, "body")],
     ["a hidden text with a key that is not text", part(4, [5])],
-    ["no hidden texts", part(8, "")],
+    ["no hidden texts", part(7, [])],
     ["a hidden text of no session", column(6)(([s]) => (s![0]! += 50))],
     [
-      "one more run of a hidden text",
-      column(7)((c) => c.forEach((column) => column.push(0))),
+      "a deleted node without its type and values",
+      column(6)(([, , codes]) => (codes![0] = -4)),
     ],
     ["a deleted node past the last one", column(2)(([at]) => (at![0]! += 50))],
   ])("%s throws", (_, edit) => {
@@ -455,7 +457,7 @@ describe("a stored document of crdt() that is not valid", () => {
 
   /** Changes the clock of what the first letter that no move put hangs from. */
   const parent = (by: number) =>
-    links(([, flags, , , , sessions, clocks]) => {
+    links(([, flags, , sessions, clocks]) => {
       const at = flags!.findIndex(
         (flag, i) => !(flag & 1) && sessions![i]! > 0,
       );
@@ -465,8 +467,8 @@ describe("a stored document of crdt() that is not valid", () => {
   /** With a batch that waits, `batch`. */
   const waits = (batch: unknown) => (json: unknown[]) => {
     const parts = partsOf(json);
-    while (parts.length < 11) parts.push("");
-    parts[11] = [batch];
+    while (parts.length < 9) parts.push("");
+    parts[9] = [batch];
   };
 
   // It throws where what it names is too, as where it is not.
@@ -474,25 +476,33 @@ describe("a stored document of crdt() that is not valid", () => {
     [
       "a move next to no letter",
       "its links are not valid",
-      links(([, flags, , , , sessions, clocks]) => {
-        const at = flags!.findIndex((flag) => flag & 1);
-        // Its row says where it is, and not that it is where it seems to be.
-        flags![at]! &= ~2;
-        sessions![at] = 1;
-        clocks![at] = 50;
-      }),
+      (json) => {
+        links(([, flags]) => {
+          const at = flags!.findIndex((flag) => flag & 1);
+          // Its row says where it is, and not that it is where it seems to be.
+          flags![at] = (flags![at]! & ~2) + 1024;
+        })(json);
+        part(8, write([[1], [50]]))(json);
+      },
     ],
     ["a letter after a newer one", "its links are not valid", parent(50)],
     ["a letter after none", "is not a letter", parent(-1)],
     [
       "a letter after itself",
       "its links are not valid",
-      links((columns) => (columns[6]![3]! += 1)),
+      links((columns) => (columns[4]![3]! += 1)),
     ],
     [
       "a move of letters that no one put anywhere",
       "its links are not valid",
-      runs(([sessions]) => (sessions![0]! -= 1)),
+      (json) => {
+        // Only the five runs of the tree: the hidden ones stay as they were.
+        runs(([sessions]) => {
+          sessions![0]! -= 1;
+          sessions![5]! += 1;
+        })(json);
+        column(6)(([, clocks]) => (clocks![0]! += 5))(json);
+      },
     ],
     [
       "a move with an id that it does not cover",
@@ -548,17 +558,22 @@ describe("a stored document of crdt() that is not valid", () => {
     expect(texts(a)).toStrictEqual(["bcdafe"]);
     const json = structuredClone(a.toJSON());
     // "a" is after the new place of "f", and that one after the one of "a".
-    links(([, flags, , moves, ids, sessions, clocks]) => {
-      expect([flags, moves, ids]).toStrictEqual([
+    links(([, flags, , sessions, clocks]) => {
+      expect([flags, sessions, clocks]).toStrictEqual([
         [3, 3, 0],
-        [2, 3, 0],
-        [6, -4, 0],
+        [2, 3, 1],
+        [6, -4, -1],
       ]);
       // Their rows say it, and not that they are where they seem to be.
-      flags!.splice(0, 2, 1, 1);
-      sessions!.splice(0, 2, 3, 2);
-      clocks!.splice(0, 2, 2, 0);
+      flags!.splice(0, 2, 1 + 1024, 1 + 1024);
     })(json);
+    part(
+      8,
+      write([
+        [3, 2],
+        [2, 0],
+      ]),
+    )(json);
     const before = other.toJSON();
     expect(() => other.applyOperations(batch("=", 10, json))).toThrow(
       "its links are not valid",
