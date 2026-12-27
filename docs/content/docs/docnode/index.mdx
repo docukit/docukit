@@ -176,9 +176,9 @@ If you need P2P, that is a price worth paying: use `crdt()`.
 
 </Callout>
 
-## Why another CRDT / OT library?
+## Why another library for collaboration?
 
-- **Operational Transformation (OT)**: DocNode is the only actively maintained OT framework. Since it relies on a server, documents avoid soft-deletes and tombstones like CRDTs, keeping them compact. For P2P collaboration, use the `crdt()` mode.
+- **Two modes, one API**: If your app has a server, `ordered()` keeps documents compact, with no tombstones. For P2P collaboration, use `crdt()`. Your nodes and your code are the same in both: only [`mode`](/docnode/overview#mode) changes.
 - **Type-safety**: TypeScript is a first-class citizen. You define the shape of your nodes, and DocNode ensures correct parsing and validation.
 - **Performance**: DocNode is incredibly fast. Updates are batched automatically, there's no double-buffering/virtual DOM, the event system is designed for fine-grained updates, and serialization is extremely small.
 - **Simplicity**: You don't need to worry about which data type to use, since there's only one (DocNode). This makes modeling your document a near-obvious task.
