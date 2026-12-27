@@ -61,7 +61,11 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", "a.1+2>@b.3,body|x"), "its row 1 is not an operation"],
     [batch("s.0", "@|x"), "its row 1 is not an operation"],
     [batch("s.0", "a.1@a.2,body|x"), "its row 1 is not an operation"],
-    [batch("s.0", "a.1+2>b.3@|x"), "its row 1 is not an operation"],
+    [batch("s.0", "a.1+2>b.3^x"), "its row 1 is not an operation"],
+    [batch("s.0", "a.1+2>^x"), "its row 1 is not an operation"],
+    [batch("s.0", "a.1+2>@|x"), "its row 1 is not an operation"],
+    [batch("s.0", "^x"), "its row 1 is not an operation"],
+    [batch("s.0", "b.3@|x"), "its row 1 is not an operation"],
     [batch("s.0", [7, []], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0.5], [8, 1]), "its row 1 is not an operation"],
     // A move of nothing, and two with new places that no edit has.
@@ -169,27 +173,32 @@ describe("rows of letters of crdt()", () => {
   type Body = ReturnType<typeof first>["state"]["body"];
   test.each<[string, ((body: Body) => void)[], rows: string]>([
     ["after the last one", [(t) => t.insert(4, "x")], '".3|x"'],
-    ["at the start of the text", [(t) => t.insert(0, "x")], '".0@|x"'],
-    ["between two", [(t) => t.insert(2, "x")], '".2@|x"'],
+    ["at the start of the text", [(t) => t.insert(0, "x")], '".0^x"'],
+    ["between two", [(t) => t.insert(2, "x")], '".2^x"'],
     [
       "at the end of new ones",
       [(t) => t.insert(2, "x"), (t) => t.insert(3, "y")],
-      '".2@|x","-1|y"',
+      '".2^x","-1|y"',
     ],
     [
       "at the start of new ones",
       [(t) => t.insert(2, "x"), (t) => t.insert(2, "y")],
-      '".2@|x","-1@|y"',
+      '".2^x","-1^y"',
     ],
     [
       "in new ones",
       [(t) => t.insert(2, "xz"), (t) => t.insert(3, "y")],
-      '".2@|xz","-1@|y"',
+      '".2^xz","-1^y"',
     ],
     [
       "at the start of a text without its first one, which go with the next one",
       [(t) => t.delete(0, 1), (t) => t.insert(0, "x")],
       '".1@.1|x"',
+    ],
+    [
+      "with the marks of the format in them",
+      [(t) => t.insert(2, "^|@"), (t) => t.insert(5, "|^@")],
+      '".2^^|@","-1||^@"',
     ],
   ])("new ones %s", (_, edits, expected) => {
     const setup = (doc: Doc) => paragraph(doc, "abcd");
@@ -226,6 +235,31 @@ test("a crdt() document stores no row for letters typed in any order", () => {
   const [, , , , , , , , , , , , links] = doc.toJSON();
   // Only the last clock of each session.
   expect(links).toHaveLength(1);
+});
+
+test("a crdt() document stores no row for a letter typed in a paragraph that Enter cut later", () => {
+  /** The rows of "abcdef" cut after "ab", with what `type` typed before. */
+  const rowsWith = (expected: string[], type?: (doc: Doc) => void) => {
+    const { replica } = orderedServer((doc) => paragraph(doc, "abcdef"), true);
+    const doc = replica();
+    type?.(doc);
+    doc.forceCommit();
+    const { body } = first(doc).state;
+    const node = paragraph(doc);
+    const at = body.get().indexOf("c");
+    body.moveTo(at, body.length - at, node.state.body, 0);
+    doc.forceCommit();
+    expect(texts(doc)).toStrictEqual(expected);
+    expect(reloaded(doc).toJSON()).toStrictEqual(doc.toJSON());
+    const [, links] = doc.toJSON()[12]!;
+    return readSignedColumn(links!.split(",")[0]!).length;
+  };
+  const typed = rowsWith(["a1b", "c2d3ef"], (doc) => {
+    first(doc).state.body.insert(4, "3");
+    first(doc).state.body.insert(3, "2");
+    first(doc).state.body.insert(1, "1");
+  });
+  expect(typed).toBe(rowsWith(["ab", "cdef"]));
 });
 
 test("a crdt() document says that a letter goes with the next one, which moved away and back", () => {

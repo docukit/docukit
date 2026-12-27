@@ -68,7 +68,7 @@ import { isList } from "../../utils.js";
 //   only the letter that its letters hang from: `"prev|text"` after it, or
 //   `"@node,key|text"` in an empty text. If letters are there already, they go
 //   before the first one, and after the one that it was put after:
-//   `"next@|text"`, or `"next@prev|text"` if that is another one.
+//   `"next^text"`, or `"next@prev|text"` if that is another one.
 // - What comes back (an undo) says which life it is, not where: it is where it
 //   was. Nodes are `[7, life, nodes]`, with `nodes` as `[node, type]` (their
 //   values are in the state patch), and letters `"N+life>|text"`.
@@ -179,12 +179,12 @@ function letterRowOf(op: CrdtInsertLetters, batch: Batch) {
     const [node, key = ""] = left;
     row += `@${textRefOf([node, key], batch).join()}`;
   } else {
-    if (next) row += `${refOf(next, batch)}@`;
+    if (next) row += `${refOf(next, batch)}${left ? "@" : ""}`;
     if (left) row += refOf(left, batch);
   }
   // Else they come back where their marks are.
   batch.next = idAfter(start, text.length);
-  return `${row}|${text}`;
+  return `${row}${next && !left ? "^" : "|"}${text}`;
 }
 
 /** Writes the ids of a row, without the session that it named last. */
@@ -337,7 +337,12 @@ function readRow(
   if (typeof row === "string") {
     // Split by hand, not by a regular expression, which takes twice as long:
     // most batches are one of these rows. A key has no ">" nor "," (see `Doc`).
-    const bar = row.indexOf("|");
+    const caret = row.indexOf("^");
+    let bar = row.indexOf("|");
+    // Not one of the text, nor of a key.
+    const isBefore =
+      caret > 0 && (bar < 0 || caret < bar) && row.lastIndexOf("@", caret) < 0;
+    if (isBefore) bar = caret;
     const text = row.slice(bar + 1);
     const mark = row.lastIndexOf(">", bar);
     if (bar < 0 || text === "" || mark === 0) throw bad();
@@ -355,11 +360,12 @@ function readRow(
     let next: string | 0 = 0;
     if (letter) {
       const id = own(refIn(letter, batch, index));
-      if (at < 0) left = id;
+      if (isBefore) next = id;
+      else if (at < 0) left = id;
       else {
+        if (!node || key !== undefined) throw bad();
         next = id;
-        if (key !== undefined) throw bad();
-        if (node) left = own(refIn(node, batch, index));
+        left = own(refIn(node, batch, index));
       }
     } else if (node)
       left = [
@@ -368,7 +374,7 @@ function readRow(
       ];
     // New letters say where they go, and the ones that come back do not: they
     // are where their marks are.
-    if (letter || at >= 0 ? n > 0 || !(letter || node) : n === 0) throw bad();
+    if (letter || node ? n > 0 : n === 0 || at >= 0 || isBefore) throw bad();
     return [7, first, text, n, left, next];
   }
   // A boolean: `Array.isArray` would make the items `any`.

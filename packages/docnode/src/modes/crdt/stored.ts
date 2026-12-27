@@ -217,19 +217,33 @@ function isUsual(doc: Doc, open: Run[], run: Run, isRead = false) {
  * The ones of `runs`, all of a sequence, that were put before another one if no
  * two were put there at the same time, with that one: the next one older than
  * it, if that is newer than the last one older than it, and so after that (see
- * `nextTo` in `seq.ts`).
+ * `nextTo` in `seq.ts`). Or what is between two items that moved here together:
+ * it came with them, and was put before the second one (see `cameWith`).
  */
 function beforesIn(doc: Doc, runs: readonly Run[], isRead = false) {
   // By the index of each run: a map takes half of the save of an edited text.
   const found = new Array<Run | undefined>(runs.length).fill(undefined);
   /** The runs until now with none older after them, from the oldest one. */
   const open: number[] = [];
+  /** The last run that a move made. */
+  let moved = -1;
   for (let at = 0; at < runs.length; at++) {
     const run = runs[at]!;
     const prev = isRead ? undefined : runs[at - 1];
     // As it is written, whatever pieces it is in here. Not while it is read, as
     // what it hangs from is a guess until then.
-    if (prev && !prev.gone === !run.gone && isRestOf(run, prev)) continue;
+    const isRest = prev && !prev.gone === !run.gone && isRestOf(run, prev);
+    if (run.at) {
+      const last = moved < at - 1 ? runs[moved] : undefined;
+      if (last && isAfterInBoth(run, last)) {
+        // There is one at least: the one before `run` is always open.
+        let first = at;
+        while (open.at(-1)! > moved) first = open.pop()!;
+        found[first] = run;
+      }
+      moved = at;
+    }
+    if (isRest) continue;
     const own = placeOf(run);
     let top = open.at(-1);
     while (top !== undefined && isNewer(doc, placeOf(runs[top]!), own)) {
@@ -250,11 +264,36 @@ const hangsFrom = (run: Run, inferred: Inferred | undefined) =>
     ? !run.before && isSame({ s: run.ps, c: run.pc }, inferred.place)
     : run.ps < 0;
 
+/**
+ * Whether `run` is right after `last` where it is, and was where it was put.
+ * A move made both.
+ */
+const isAfterInBoth = (run: Run, last: Run) => {
+  const { at, s, c } = run;
+  const size = sizeOf(last);
+  return (
+    isSame({ s, c }, { s: last.s, c: last.c + size }) &&
+    isSame(at!, { s: last.at!.s, c: last.at!.c + size })
+  );
+};
+
+/**
+ * Whether `run`, put before the item of `next` (see `beforesIn`), was there
+ * before the move that brought that one: it came with the item before it.
+ */
+const cameWith = (doc: Doc, run: Run, next: Run) =>
+  next.at !== undefined && isNewer(doc, next.at, run);
+
 /** Whether `run` was put before `next`, and goes with what it mostly does. */
-const isRightBefore = (run: Run, next: Run) =>
-  run.before &&
-  isSame({ s: run.ps, c: run.pc }, placeOf(next)) &&
-  isSame({ s: run.ls, c: run.lc }, usualLeft(next, 0));
+function isRightBefore(doc: Doc, run: Run, next: Run) {
+  const isOld = cameWith(doc, run, next);
+  const left = isOld ? { s: next.s, c: next.c - 1 } : usualLeft(next, 0);
+  return (
+    run.before &&
+    isSame({ s: run.ps, c: run.pc }, isOld ? next : placeOf(next)) &&
+    isSame({ s: run.ls, c: run.lc }, left)
+  );
+}
 
 /** The place that `run`, put before the next one, goes with mostly. */
 function leftOfNext(doc: Doc, { ps, pc, target, via }: Run): Name {
@@ -321,7 +360,8 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         return false;
       });
     if (!isMoved && !hasRow)
-      if (next ? isRightBefore(run, next) : isUsual(doc, open, run)) return;
+      if (next ? isRightBefore(doc, run, next) : isUsual(doc, open, run))
+        return;
     const inferred = parentIn(doc, open, run, chain);
     const { at: place, before, isLeft, isStuck, stay, ps: s, pc: c } = run;
     const left = { s: run.ls, c: run.lc };
@@ -344,17 +384,15 @@ export function seqWriter(sessionIndex: (session: number) => number) {
       return;
     }
     if (!hasRow && !isNext && !place && !isStuck && !hasStay) {
-      const isThere = next ? isRightBefore(run, next) : isInferred;
+      const isThere = next ? isRightBefore(doc, run, next) : isInferred;
       // One that was put after a place that was left, and has no row, stays.
       if (isThere) {
         const isAfterLeft =
           isMoved &&
           left.s >= 0 &&
           itemsOf(doc).placeAt(left.s, left.c)!.run.isLeft;
-        if (
-          stays === (isAfterLeft && (next !== undefined || !inferred!.follows))
-        )
-          return;
+        const follows = next ? cameWith(doc, run, next) : inferred?.follows;
+        if (stays === (isAfterLeft && !follows)) return;
       }
     }
     if (before) befores.push({ row: links.length, run });
@@ -622,10 +660,18 @@ export function seqReader(
     for (const [i, run] of runs.entries()) {
       const next = nexts[i];
       if (next && !rowed.has(run)) {
-        ({ s: run.ps, c: run.pc } = placeOf(next));
         run.before = true;
-        run.target = next;
-        lefts.push(run);
+        if (cameWith(doc, run, next)) {
+          run.ps = run.ls = next.s;
+          run.pc = next.c;
+          run.lc = next.c - 1;
+          following.add(run);
+        } else {
+          ({ s: run.ps, c: run.pc } = placeOf(next));
+          run.target = next;
+          lefts.push(run);
+          following.delete(run);
+        }
       }
       if (run.before) befores.push(run);
     }
@@ -776,7 +822,7 @@ export function seqReader(
         isAfterLeft &&
         !rowed.has(run) &&
         !isNextOf(run) &&
-        (run.before || !following.has(run))
+        !following.has(run)
       )
         run.stay = { s: run.ls, c: run.lc };
     }
