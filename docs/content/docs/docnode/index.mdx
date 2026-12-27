@@ -81,7 +81,7 @@ For the story behind DocNode and acknowledgements, see [About](/about).
           <BundleSizeFeature />
         </td>
         <td>20.6 kb</td>
-        <td>42.9 kb</td>
+        <td>42.8 kb</td>
         <td>25.5 kb</td>
       </tr>
       <tr>
@@ -170,7 +170,7 @@ With `ordered()`, DocNode uses the server to decide the order of the changes, so
 
 DocNode grows a little at first. It keeps a short tag for each piece of text written in a different change, so that changes made offline still land in the right place. Once the text is cut into small pieces, it stops growing.
 
-You can see it in real documents too. Writing [an academic paper](https://github.com/automerge/automerge-perf) of 105 KB took 260,000 edits. At the end, the saved file is 133 KB with `ordered()`, 156 KB with `crdt()` and 206 KB with Yjs. If you then delete all the text, the `ordered()` file drops to 11 bytes, while the `crdt()` file stays at 44 KB and the Yjs file at 61 KB.
+You can see it in real documents too. Writing [an academic paper](https://github.com/automerge/automerge-perf) of 105 KB took 260,000 edits. At the end, the saved file is 133 KB with `ordered()`, 156 KB with `crdt()` and 206 KB with Yjs. If you then delete all the text, the `ordered()` file drops to 11 bytes, while the `crdt()` file stays at 43 KB and the Yjs file at 61 KB.
 
 If you need P2P, that is a price worth paying: use `crdt()`.
 
