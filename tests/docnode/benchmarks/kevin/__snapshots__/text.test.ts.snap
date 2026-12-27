@@ -152,30 +152,30 @@ exports[`text rows, DocNode crdt() > B1.2 1`] = `
 
 exports[`text rows, DocNode crdt() > B1.3 1`] = `
 {
-  "bytes": 145841,
-  "bytesPerUpdate": 24.31,
-  "docGzip": 3746,
-  "docRaw": 6126,
+  "bytes": 139842,
+  "bytesPerUpdate": 23.31,
+  "docGzip": 3728,
+  "docRaw": 6088,
   "updates": 6000,
 }
 `;
 
 exports[`text rows, DocNode crdt() > B1.4 1`] = `
 {
-  "bytes": 156107,
-  "bytesPerUpdate": 26.02,
-  "docGzip": 17937,
-  "docRaw": 26235,
+  "bytes": 153119,
+  "bytesPerUpdate": 25.52,
+  "docGzip": 16521,
+  "docRaw": 23535,
   "updates": 6000,
 }
 `;
 
 exports[`text rows, DocNode crdt() > B1.5 1`] = `
 {
-  "bytes": 193541,
-  "bytesPerUpdate": 32.26,
-  "docGzip": 52475,
-  "docRaw": 84055,
+  "bytes": 192676,
+  "bytesPerUpdate": 32.11,
+  "docGzip": 51596,
+  "docRaw": 82701,
   "updates": 6000,
 }
 `;
@@ -192,50 +192,50 @@ exports[`text rows, DocNode crdt() > B1.6 1`] = `
 
 exports[`text rows, DocNode crdt() > B1.7 1`] = `
 {
-  "bytes": 205338,
-  "bytesPerUpdate": 34.22,
-  "docGzip": 17164,
-  "docRaw": 25435,
+  "bytes": 204923,
+  "bytesPerUpdate": 34.15,
+  "docGzip": 16746,
+  "docRaw": 24808,
   "updates": 6000,
 }
 `;
 
 exports[`text rows, DocNode crdt() > B2.1 1`] = `
 {
-  "bytes": 12183,
-  "bytesPerUpdate": 4061,
-  "docGzip": 7429,
-  "docRaw": 12225,
+  "bytes": 12181,
+  "bytesPerUpdate": 4060.33,
+  "docGzip": 7414,
+  "docRaw": 12202,
   "updates": 3,
 }
 `;
 
 exports[`text rows, DocNode crdt() > B2.2 1`] = `
 {
-  "bytes": 110806,
-  "bytesPerUpdate": 36935.33,
-  "docGzip": 35656,
-  "docRaw": 53323,
+  "bytes": 104851,
+  "bytesPerUpdate": 34950.33,
+  "docGzip": 32919,
+  "docRaw": 47933,
   "updates": 3,
 }
 `;
 
 exports[`text rows, DocNode crdt() > B2.3 1`] = `
 {
-  "bytes": 173800,
-  "bytesPerUpdate": 57933.33,
-  "docGzip": 105522,
-  "docRaw": 167631,
+  "bytes": 172110,
+  "bytesPerUpdate": 57370,
+  "docGzip": 104049,
+  "docRaw": 164978,
   "updates": 3,
 }
 `;
 
 exports[`text rows, DocNode crdt() > B2.4 1`] = `
 {
-  "bytes": 394870,
-  "bytesPerUpdate": 131623.33,
-  "docGzip": 131491,
-  "docRaw": 209870,
+  "bytes": 387368,
+  "bytesPerUpdate": 129122.67,
+  "docGzip": 127241,
+  "docRaw": 201449,
   "updates": 3,
 }
 `;
@@ -244,18 +244,18 @@ exports[`text rows, DocNode crdt() > B3.5 1`] = `
 {
   "bytes": 40470,
   "bytesPerUpdate": 26.28,
-  "docGzip": 14758,
-  "docRaw": 23221,
+  "docGzip": 14772,
+  "docRaw": 23259,
   "updates": 1540,
 }
 `;
 
 exports[`text rows, DocNode crdt() > B4, smaller than Yjs 13 and 14 1`] = `
 {
-  "bytes": 5702362,
+  "bytes": 5701488,
   "bytesPerUpdate": 21.95,
-  "docGzip": 58194,
-  "docRaw": 154822,
+  "docGzip": 57413,
+  "docRaw": 153536,
   "updates": 259778,
 }
 `;
