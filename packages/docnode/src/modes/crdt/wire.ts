@@ -95,12 +95,16 @@ import { isList } from "../../utils.js";
 // - What undoes a move is `[11, items, places]`: the places that they left, as
 //   the first one of each entry of `items`, `0` for what only went with the
 //   one before it. It is only in inverses.
-// - The clocks of a session are one after the other, but for the ones that its
-//   replica left out: a new id is newer than all that it has (see `CrdtIds`).
-//   A head after some says how many, for the batch to wait for the one before
+// - The clocks of a session go on from its last one, or from the ones next to
+//   where the edit starts, if they are higher (see `CrdtDoc.goAbove`), or from
+//   the ones that its replica took and did not send, of an edit that it aborted.
+//   A head after some that nobody has says how many, for the batch to wait for the one before
 //   it of its session: `"P9EkhUALr.5,2"` comes after the one that ends at clock
 //   2, and `"P9EkhUALr.5,"` is the first one. A batch that only deletes has no
 //   tick, and says nothing.
+// - An edit that moves, sets values or brings nodes back has a turn, higher than
+//   all that its replica saw (see `Stamp` in `seq.ts`): its tick, or what goes at
+//   the end of its head if it is another one: `"P9EkhUALr.5:7"`.
 // - A batch of one row that is not a state patch is written without the row's
 //   brackets. A delete of the head's item alone is `[head]`.
 // - The inverse of a transaction (`ChangeEvent.inverseOperations`) is no
@@ -114,8 +118,13 @@ import { isList } from "../../utils.js";
 
 /** The id of the tick of `head`. */
 export function tickOf(head: string) {
-  const comma = head.indexOf(",");
-  return comma < 0 ? head : head.slice(0, comma);
+  return wholeOf(head).split(",")[0]!;
+}
+
+/** `head` without its turn. */
+export function wholeOf(head: string) {
+  const at = head.indexOf(":");
+  return at < 0 ? head : head.slice(0, at);
 }
 
 /** What the head of an inverse starts with (see the format above). */

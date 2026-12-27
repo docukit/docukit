@@ -20,12 +20,12 @@ import { isHidden, isSeq, stateOf } from "./items.js";
 import {
   endPlaceOf,
   find,
-  firstOfPiece,
+  firstRun,
   headOrTail,
   isAfter,
+  leftFor,
   placeOf,
   runAfter,
-  runBefore,
   split,
   topAfter,
   type Name,
@@ -45,7 +45,7 @@ import { attachTexts } from "./tree.js";
  * next place if something is after that letter already (see `seq.ts`), so that
  * what two people type at the same place does not mix.
  */
-function originAt(seq: Seq, index: number): Origin {
+function originAt(seq: Seq, index: number, name: Name): Origin {
   const { tree } = seq;
   const { doc } = seq.node;
   /** After the place `own`, or before `target`. */
@@ -78,10 +78,12 @@ function originAt(seq: Seq, index: number): Origin {
     }
     return originNextTo(run, endPlaceOf(run), next);
   }
-  if (seq.length === 0) return originNextTo(undefined, { s: -1, c: -1 });
-  const first = seek(seq, 0);
-  const left = runBefore(tree, firstOfPiece(first));
-  return originNextTo(left, placeOf(first), first);
+  // What is there already is not seen, but every replica needs the same order.
+  const first = seq.length === 0 ? undefined : seek(seq, 0);
+  const own = first ? placeOf(first) : { s: -1, c: -1 };
+  const origin = originNextTo(undefined, own, first);
+  const rank = { ...name, ...origin, at: undefined };
+  return { ...origin, left: leftFor(doc, seq, first, !!first, rank) };
 }
 
 /** The most letters times letters that `diffOf` compares letter by letter. */
@@ -153,8 +155,13 @@ const parts: TextParts<Seq> = {
   insert: (seq, index, text) => {
     if (text === "") return;
     const { ids } = seq.node.doc["_crdt"]!;
-    const name = { s: ids["_index"], c: ids.take(text.length) };
-    insertLetters(originAt(seq, index), index, text, name);
+    const s = ids["_index"];
+    const origin = originAt(seq, index, { s, c: ids["_made"] });
+    const { left } = origin;
+    const next = left ? runAfter(seq.tree, left) : firstRun(seq.tree);
+    const { c } = left ? endPlaceOf(left) : { c: -1 };
+    seq.node.doc["_crdt"]!.goAbove(Math.max(c, next ? placeOf(next).c : -1));
+    insertLetters(origin, index, text, { s, c: ids.take(text.length) });
   },
   delete: deleteItems,
   move: (source, index, length, seq, targetIndex, at) => {

@@ -1743,19 +1743,37 @@ describe("crdt(), a batch that waits and is ready", () => {
     const one = edit(a, (doc) => first(doc).state.body.insert(1, "bcd"));
     exchange([b, one]);
     const other = edit(b, (doc) => first(doc).state.body.insert(4, "efg"));
-    // The clocks of the next one are past the ones of "efg".
+    // The clock of the next letter is past the ones of "efg", next to it.
     exchange([a, other]);
-    const two = edit(a, (doc) => first(doc).state.bold.set(true));
+    const two = edit(a, (doc) => {
+      first(doc).state.body.insert(7, "h");
+      first(doc).state.bold.set(true);
+    });
     const three = edit(a, (doc) => first(doc).state.title.set("T"));
     const batches = [...one, ...other, ...two, ...three];
     expect(batches.map(([head]) => head.split(",")[1])).toStrictEqual([
-      ...["", "", "2", undefined],
+      ...["", "", "2:4", undefined],
     ]);
     const late = replica();
     exchange([late, [...three, ...two, ...other]]);
     expect(first(late).state.bold.get()).toBe(false);
     expect(first(late).state.title.get()).toBe("");
     expect(inEveryOrder(server, batches)).toStrictEqual([a.toJSON()]);
+  });
+
+  // Each letter is put before the last one: the first one needs all the others.
+  test("is of a long text that two people wrote in turns at its start, in a state for another one", () => {
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"), true);
+    const [ana, bob, late] = [replica(), replica(), replica()];
+    const type = (doc: Doc, other: Doc, text: string) =>
+      exchange([other, edit(doc, () => first(doc).state.body.insert(0, text))]);
+    for (let i = 0; i < 8_000; i++) {
+      type(ana, bob, "b");
+      type(bob, ana, "c");
+    }
+    exchange([late, loading(ana).sent]);
+    expect(texts(late)).toStrictEqual(texts(bob));
+    expect(saved(late)).toBe(saved(ana));
   });
 
   test("does not wait for the ones that a load had", () => {

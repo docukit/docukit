@@ -262,6 +262,35 @@ test("a crdt() document stores no row for a letter typed in a paragraph that Ent
   expect(typed).toBe(rowsWith(["ab", "cdef"]));
 });
 
+test("a crdt() document stores the letters of two people that write in turns, each in a paragraph, as two runs", () => {
+  const { replica, edit } = orderedServer((doc) => {
+    for (const text of ["a", "b"]) paragraph(doc, text);
+  }, true);
+  const [ana, bob] = [replica(), replica()];
+  for (let i = 1; i <= 20; i++) {
+    const [byAna, byBob] = [ana, bob].map((doc, at) =>
+      edit(doc, () => paragraphs(doc)[at]!.state.body.insert(i, "x")),
+    );
+    exchange([ana, byBob!], [bob, byAna!]);
+  }
+  expect(texts(ana)).toStrictEqual([
+    `a${"x".repeat(20)}`,
+    `b${"x".repeat(20)}`,
+  ]);
+  // Each one is the letter that was there and the 20 letters after it.
+  const lengths = ana.toJSON()[11]!.split(",").map(readSignedColumn)[2];
+  expect(lengths).toStrictEqual([1, 0, 1, 0]);
+  expect(bob.toJSON()).toStrictEqual(ana.toJSON());
+});
+
+test("a crdt() edit that only inserts letters has no turn", () => {
+  const { replica } = orderedServer((doc) => paragraph(doc, "ab"), true);
+  const doc = replica();
+  const node = first(doc).id;
+  const next = batch("q.3:9", `@${node},body|x`);
+  expect(() => doc.applyOperations(next)).toThrow("is not the id of an edit");
+});
+
 test("a crdt() document says that a letter goes with the next one, which moved away and back", () => {
   const { replica, edit } = orderedServer((doc) => {
     for (const text of ["ab", "c"]) paragraph(doc, text);
@@ -501,6 +530,38 @@ describe("a stored document of crdt() that is not valid", () => {
     expect(texts(other)).toContain("own");
   });
 
+  test("with two moves next to each other, from another replica, throws and changes nothing", () => {
+    const { replica, edit } = orderedServer(
+      (doc) => paragraph(doc, "abcdef"),
+      true,
+    );
+    const [a, b, other] = [replica(), replica(), replica()];
+    const moveIn =
+      (...[from, to]: [number, number]) =>
+      (doc: Doc) => {
+        const { body } = first(doc).state;
+        body.moveTo(from, 1, body, to);
+      };
+    edit(a, moveIn(0, 3));
+    exchange([a, edit(b, moveIn(5, 1))]);
+    expect(texts(a)).toStrictEqual(["bcdafe"]);
+    const json = structuredClone(a.toJSON());
+    // "a" is after the new place of "f", and that one after the one of "a".
+    links(([, , , , , sessions, clocks]) => {
+      expect([sessions, clocks]).toStrictEqual([
+        [0, 1, 1, 1],
+        [0, 3, -5, -1],
+      ]);
+      [sessions![1], clocks![1]] = [3, 0];
+      [sessions![2], clocks![2]] = [2, -5];
+    })(json);
+    const before = other.toJSON();
+    expect(() => other.applyOperations(batch("=", 10, json))).toThrow(
+      "its links are not valid",
+    );
+    expect(other.toJSON()).toStrictEqual(before);
+  });
+
   test("a load with a waiting batch that nobody can apply opens, and the next batch drops it", () => {
     const { doc, json } = stored();
     const broken = structuredClone(json);
@@ -516,7 +577,8 @@ describe("a stored document of crdt() that is not valid", () => {
     expect(next).not.toThrow();
   });
 
-  test.each(["oops", "", "q.3,>r.3"])(
+  // With the turn that it has already, and with one that is no number.
+  test.each(["oops", "", "q.3,>r.3", "q.3:3", "q.3,:", "q.3:x.1"])(
     "a batch with the head '%s' throws",
     (head) => {
       const { doc } = stored();

@@ -24,7 +24,10 @@ const PEERS = 8;
 /** A total order with no limits: (clock, peer, seq). */
 type St = readonly [number, number, number];
 const sk = (s: St) => `${s[0]}.${s[1]}.${s[2]}`;
-const cmp = (a: St, b: St) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+const cmp = (a: St, b: St) =>
+  a[0] - b[0] || rankOf(a[1]) - rankOf(b[1]) || a[2] - b[2];
+/** The order of the sessions: the one of the base is the last (see `engine.ts`). */
+const rankOf = (peer: number) => peer || 100;
 
 type Ref = { peer: number; n: number };
 const rk = (r: Ref) => `${r.peer}:${r.n}`;
@@ -50,6 +53,8 @@ type Place = {
   left: string;
   /** Made by a move to the end: after what others put there at the same time. */
   low: boolean;
+  /** The turn of its edit, if that moves something after it. */
+  turn: number;
 };
 /** The place `id` does not go with the item that leaves the place `at`. */
 type Stay = { t: "stay"; op: Ref; id: string; at: string };
@@ -122,6 +127,8 @@ export type Op = {
   deps: number[];
   clock: number;
   ticks: number;
+  /** Its turn: higher than all that its author saw, or 0. */
+  turn: number;
   facts: Fact[];
   meta: Meta;
 };
@@ -136,7 +143,7 @@ const itemId = (c: number, p: number) => `${c}.${p}`;
 /** Which of two places was made first: by its clock, then its person. */
 const older = (a: Place, b: Place) => {
   const [x, y] = [a.id.split(".").map(Number), b.id.split(".").map(Number)];
-  return x[0]! - y[0]! || x[1]! - y[1]!;
+  return a.turn - b.turn || rankOf(x[1]!) - rankOf(y[1]!) || x[0]! - y[0]!;
 };
 
 /** The items at their places, and the places that they left. */
@@ -539,6 +546,7 @@ export class Replica {
   seen: number[] = new Array<number>(PEERS).fill(0);
   buffer: Op[] = [];
   clock = 1;
+  turn = 0;
   undoStack: UndoEntry[] = [];
   private _view: View | undefined;
   private _cur:
@@ -587,7 +595,9 @@ export class Replica {
   private _apply(op: Op) {
     for (const f of op.facts) this._add(f);
     this.seen[op.peer] = op.n;
-    this.clock = Math.max(this.clock, op.clock + op.ticks);
+    if (op.peer === this.peer)
+      this.clock = Math.max(this.clock, op.clock + op.ticks);
+    this.turn = Math.max(this.turn, op.turn);
     if (op.peer === this.peer) this._track(op.meta);
   }
   private _track(m: Meta) {
@@ -604,7 +614,7 @@ export class Replica {
 
   // Authoring.
   private _stamp(): St {
-    return [this._cur!.clock, this.peer, this._seq++];
+    return [this.turn + 1, this.peer, this._seq++];
   }
   private _put(f: Fact) {
     this._cur!.facts.push(f);
@@ -633,7 +643,28 @@ export class Replica {
     f();
     const c = this._cur;
     this._cur = undefined;
+    const isOwn = (id: string) =>
+      c.facts.some((f) => f.t === "char" && f.id === id);
+    const isTurn = c.facts.some(
+      (f) =>
+        (f.t === "place" && isMove(f)) ||
+        (f.t === "life" &&
+          f.alive &&
+          this.view().items.chars.get(f.id)?.ch === "") ||
+        (f.t === "state" && !isOwn(f.node)),
+    );
+    const turn = isTurn ? this.turn + 1 : 0;
+    let isBeforeMove = false;
+    for (const f of [...c.facts].reverse())
+      if (f.t === "place") {
+        isBeforeMove ||= isMove(f);
+        const isNode = this.view().items.chars.get(f.child)?.ch === "";
+        f.turn = isMove(f) || (isBeforeMove && isNode) ? turn : 0;
+      }
+    this._view = undefined;
+    this.turn = Math.max(this.turn, turn);
     const op: Op = {
+      turn,
       peer: this.peer,
       n: ref.n,
       deps: c.deps,
@@ -657,9 +688,18 @@ export class Replica {
   private _insert(at: Pos, ch: string) {
     const c = this._cur!.clock + this._cur!.ids++;
     const id = itemId(c, this.peer);
-    const st: St = [c, this.peer, 0];
+    const st: St = [0, this.peer, c];
     const op = this._ref;
-    this._put({ t: "place", op, id, child: id, ...at, st, low: false });
+    this._put({
+      t: "place",
+      op,
+      id,
+      child: id,
+      ...at,
+      st,
+      low: false,
+      turn: 0,
+    });
     this._put({ t: "char", op: this._ref, id, ch, c, p: this.peer });
     return id;
   }
@@ -780,8 +820,19 @@ export class Replica {
     const seq = this._cur!.ids++;
     const id = itemId(this._cur!.clock + seq, this.peer);
     // The stamp of its edit: an edit wins or loses as a whole.
-    const st: St = [this._cur!.clock, this.peer, seq];
-    return [{ t: "place", op: this._ref, id, child, ...at, st, low }];
+    const st: St = [this.turn + 1, this.peer, seq];
+    return [
+      {
+        t: "place",
+        op: this._ref,
+        id,
+        child,
+        ...at,
+        st,
+        low,
+        turn: this.turn + 1,
+      },
+    ];
   }
   /** The items of `back` to right after the places that they left. */
   private _putBack(back: Back[]) {
@@ -808,7 +859,10 @@ export class Replica {
       key: "bold",
       val,
       life: this.view().life(t),
-      st: this._stamp(),
+      // The values of a new node are older than any that is set later.
+      st: this._cur!.facts.some((f) => f.t === "char" && f.id === t)
+        ? [0, this.peer, this._seq++]
+        : this._stamp(),
     });
   }
   /** `ids` get a life, or end the one they have. */

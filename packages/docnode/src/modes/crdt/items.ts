@@ -105,6 +105,14 @@ export class Items {
     return run && !run.at ? { run, offset: c - run.c } : undefined;
   }
 
+  /** The first place that a move of session `s` made at clock `c` or after it. */
+  placeAfter(s: number, c: number) {
+    const own = this._places.get(s) ?? [];
+    for (let i = lowerBound(own, c); i < own.length; i++)
+      if (own[i]!.run.at) return own[i]!.run.at;
+    return undefined;
+  }
+
   /** Adds a run whose items are not here yet. */
   add(run: Run) {
     if (run.isLeft || run.at) this._addPlace(run);

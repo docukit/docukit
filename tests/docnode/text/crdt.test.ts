@@ -597,6 +597,11 @@ describe("crdt(), letters that a move names after the first one", () => {
         (a) => a.undoManager.undo(),
         (b) => {
           const [, to, , from] = bodiesOf(b);
+          // So that its move is the newest one.
+          for (const title of "12345678") {
+            first(b).state.title.set(title);
+            b.forceCommit();
+          }
           from!.moveTo(0, from!.length, to!, 1);
         },
       ],
@@ -1885,9 +1890,13 @@ describe("crdt(), ids of the session of the replica, which it did not make", () 
       true,
     );
     const now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    // Not the session of `server`, which is of zeros: a load avoids that one.
     const random = vi
       .spyOn(crypto, "getRandomValues")
-      .mockImplementation((array) => array);
+      .mockImplementation((array) => {
+        if (array instanceof Uint32Array) array.fill(1);
+        return array;
+      });
     const replica = () => {
       const doc = Doc.fromJSON(
         { ...config, mode: crdt(), id: server.root.id },

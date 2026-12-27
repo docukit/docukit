@@ -52,7 +52,7 @@ import {
 } from "../../utils.js";
 import { Batches, applyLocal, commit, type Waiting } from "./batch.js";
 import { merge, readRuns } from "./merge.js";
-import type { Name, Run, Seq, Stamp } from "./seq.js";
+import type { Run, Seq, Stamp } from "./seq.js";
 import { invalidLinks, readLinks, seqReader, seqWriter } from "./stored.js";
 import { crdtTexts, valueOf } from "./text.js";
 import { invalid } from "../../wire.js";
@@ -63,9 +63,10 @@ import { invalid } from "../../wire.js";
 // does not bundle them, and one of `crdt()` does not bundle `../ordered/`.
 
 /**
- * The ids of a document of `crdt()`: a new id is newer than every id that its
- * replica saw (Lamport's clock, as Automerge's op ids), also after a new
- * session.
+ * The ids of a document of `crdt()`: a session counts only its own, as Yjs's
+ * clients, but for `CrdtDoc.goAbove`. So a clock does not say what an edit saw:
+ * its turn does, which only the ones that move, set values or bring nodes back
+ * have.
  */
 export class CrdtIds extends NodeIds {
   /** Whether what is read is the state of another replica (see `CrdtDoc.apply`). */
@@ -98,19 +99,12 @@ export class CrdtIds extends NodeIds {
     if (!this.isState) super.avoid(sessions);
   }
 
-  /**
-   * The document has ids up to clock `clock` (not included): the next ones
-   * of this session come after it.
-   */
-  saw(clock: number) {
-    this._made = Math.max(this._made, clock);
-  }
+  /** The highest turn that this replica saw (see `Stamp`). */
+  turn = -1;
 
-  /** A new session, whose clocks go on from the ones of the last. */
-  override renew() {
-    const made = this._made;
-    super.renew();
-    this._made = made;
+  /** The edits of this replica from now on are newer than `turn`. */
+  saw(turn: number) {
+    this.turn = Math.max(this.turn, turn);
   }
 }
 
@@ -177,10 +171,14 @@ export class CrdtDoc {
   batches: Batches;
 
   /**
-   * The edit that is made or applied: its session and its tick. The items of
-   * its session from there on are new.
+   * The edit that is made or applied: its session, its tick and its turn `p`
+   * (see `Stamp`). The items of its session from its tick on are new.
    */
-  edit: Name = { s: 0, c: 0 };
+  edit: { s: number; c: number; p: number } = { s: 0, c: 0, p: 0 };
+  /** The clock of the last move of the edit (see `turnAt` in `seq.ts`). */
+  lastMove = 0;
+  /** The items of the state that is merged. */
+  theirs: Items | undefined;
   /** The nodes that may have to change in the tree (see `sync`). */
   readonly touched = new Set<string>();
   /** The ones of the whole transaction, for an abort. */
@@ -394,7 +392,24 @@ export class CrdtDoc {
 
   /** The next edit is of this replica, from the next id on. */
   private _begin() {
-    this.edit = { s: this.ids["_index"], c: this.ids["_made"] };
+    const { ids } = this;
+    this.edit = {
+      s: ids["_index"],
+      c: ids["_made"],
+      p: Math.max(ids.turn + 1, ids["_made"]),
+    };
+    this.lastMove = 0;
+  }
+
+  /**
+   * The clocks of an edit go on from the last one of its session, or from the
+   * places next to its first item, if they are higher: then a stored document
+   * mostly need not say what it was put after (see `parentIn`).
+   */
+  goAbove(clock: number) {
+    const { edit, ids } = this;
+    if (ids["_made"] !== edit.c) return;
+    edit.c = ids["_made"] = Math.max(edit.c, clock + 1);
   }
 
   /**
@@ -620,7 +635,7 @@ export class CrdtDoc {
     ids.isState = true;
     try {
       doc["_readJson"](json);
-      return { crdt, nodes: doc["_nodeMap"], runs: readRuns(doc) };
+      return { crdt, nodes: doc["_nodeMap"], ...readRuns(doc) };
     } finally {
       doc["_crdt"] = this;
       doc["_nodeMap"] = nodes;
@@ -740,7 +755,7 @@ export class CrdtDoc {
     for (const node of doc["_nodeMap"].values()) {
       if (node === doc.root) continue;
       if (node["_session"] < 0) throw needsClocks();
-      this.ids.saw(node["_clock"] + 1);
+      this.ids.saw(node["_clock"]);
     }
     const reader = letters ?? seqReader("", sessions, stored);
     const hasLetters = reader.finish!(doc);

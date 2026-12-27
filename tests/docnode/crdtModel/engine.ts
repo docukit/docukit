@@ -252,10 +252,22 @@ function compare({ base, shape, descs }: History) {
     doc.forceCommit();
     const where = `step ${step}, before ${JSON.stringify(descs[step])}`;
     expectSame(show(doc), model.view().show(), where);
+    const made = batchesOf(doc, () => edit(doc, descs[step]!));
+    batches.push(made);
+    // The rule only asks a clock to be new, and a turn to be higher than the ones
+    // that its author saw: the model takes the ones that DocNode chose.
+    const seen = model.turn;
+    for (const [head] of made)
+      if (head !== "") {
+        model.clock = Math.max(model.clock, clockOf(head.split(/[,:]/)[0]!));
+        model.turn = clockOf(head.split(":")[1] ?? head.split(",")[0]!) - 1;
+      }
     const op = resolve(model, descs[step]!);
     if (!op) throw new Error(`The model cannot make step ${step}`);
+    if (op.turn === 0) model.turn = seen;
+    else if (op.turn <= seen)
+      throw new Error(`Step ${step} has turn ${op.turn}, and saw ${seen}`);
     ops.push(op);
-    batches.push(batchesOf(doc, () => edit(doc, descs[step]!)));
   });
   const want = new Replica(7);
   for (const op of [baseOp, ...ops]) want.receive(op);
@@ -305,6 +317,17 @@ function compare({ base, shape, descs }: History) {
   }
   return [baseOp, ...ops];
 }
+
+/** The digits of the clocks of ids. */
+const DIGITS =
+  "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
+
+/** The clock of the id `id`, or the number `id`. */
+const clockOf = (id: string) =>
+  [...id.slice(id.indexOf(".") + 1)].reduce(
+    (sum, x) => sum * 64 + DIGITS.indexOf(x),
+    0,
+  );
 
 function expectSame(got: string[][], want: string[][], where: string) {
   const [a, b] = [JSON.stringify(got), JSON.stringify(want)];

@@ -25,7 +25,7 @@ import {
   setValues,
   sync,
 } from "./tree.js";
-import { decodeCrdtOperations, lengthOf, tickOf } from "./wire.js";
+import { decodeCrdtOperations, lengthOf, tickOf, wholeOf } from "./wire.js";
 
 // The batches of others and of this replica.
 //
@@ -178,12 +178,31 @@ export class Batches {
 const isTickless = ([ordered, patch]: DocDraft) =>
   patch.size === 0 && ordered.every((op) => op[0] === 8);
 
+/**
+ * Whether a batch changes something that another one can change too, so that the
+ * newest one wins: it has a turn (see `Stamp` in `seq.ts`).
+ */
+function needsTurn(doc: Doc, [ordered, patch]: DocDraft, s: number, t: number) {
+  const { ids } = doc["_crdt"]!;
+  for (const op of ordered)
+    if (op[0] === 9 || op[0] === 3 || (op[0] === 0 && op[5])) return true;
+  // Not the values of the nodes that it inserts.
+  for (const id of patch.keys())
+    if (ids.split(id) !== s || ids.splitClock < t) return true;
+  return false;
+}
+
+/** Whether it inserts nodes: new ones go after them (see `goAbove`). */
+const hasNodes = ([ordered]: DocDraft) => ordered.some((op) => op[0] === 0);
+
 /** What the head of a batch says (see `headOf`). */
 type Head = {
   s: number;
   t: number;
   /** The clock after the last one of the batch before it of its session. */
   from: number;
+  /** Its turn: mostly its tick (see `needsTurn`). */
+  p: number;
 };
 
 /**
@@ -192,21 +211,29 @@ type Head = {
  * event of a replica that applies batches of others.
  */
 function headOf(doc: Doc, operations: Operations, draft: CrdtDraft): Head {
-  if (isTickless(draft)) return { s: -1, t: 0, from: 0 };
+  if (isTickless(draft)) return { s: -1, t: 0, from: 0, p: 0 };
   const { ids } = doc["_crdt"]!;
   const [head] = operations;
   const tick = tickOf(head);
   const s = ids.split(tick);
   const t = ids.splitClock;
   let from = t;
-  if (tick !== head) {
+  const whole = wholeOf(head);
+  if (tick !== whole) {
     // With a comma alone, there is none before it: up to the start.
     const at = tick.length;
-    from = at === head.length - 1 ? 0 : t - clockAt(head, at);
+    from = at === whole.length - 1 ? 0 : t - clockAt(whole, at);
   }
-  if (s < 0 || from < 0 || from > t)
+  const p = whole === head ? t : clockAt(head, whole.length);
+  if (
+    s < 0 ||
+    from < 0 ||
+    from > t ||
+    p < 0 ||
+    (whole !== head && (p === t || !needsTurn(doc, draft, s, t)))
+  )
     throw invalid(`'${head}' is not the id of an edit`);
-  return { s, t, from };
+  return { s, t, from, p };
 }
 
 /**
@@ -348,12 +375,16 @@ function checkRow(doc: Doc, op: CrdtDraft[0][number]) {
  * Applies a batch of another replica: its rows change the sequences, and then
  * the tree takes what they say (`sync`).
  */
-function applyRemote(doc: Doc, draft: CrdtDraft, { s, t }: Head) {
+function applyRemote(doc: Doc, draft: CrdtDraft, { s, t, p }: Head) {
   const crdt = doc["_crdt"]!;
   const root = doc.root.id;
   const [ordered, patch] = draft;
-  crdt.edit = { s, c: t };
-  const stamp = { s, c: t, q: 0 };
+  crdt.edit = { s, c: t, p };
+  if (s >= 0 && needsTurn(doc, draft, s, t)) crdt.ids.saw(p);
+  crdt.lastMove = 0;
+  for (const op of ordered)
+    if (op[0] === 9) crdt.lastMove = nameIn(doc, op[6]).c;
+  const stamp = { s, c: p, q: 0 };
   /** The lives that its values name, if not 0: made if there is one. */
   let lives: Map<string, number> | undefined;
   for (const op of ordered) {
@@ -394,7 +425,7 @@ function applyRemote(doc: Doc, draft: CrdtDraft, { s, t }: Head) {
   if (s < 0) return;
   const last = lastClock(doc, draft, s, t);
   crdt.batches.cover(s, last);
-  crdt.ids.saw(last + 1);
+  if (hasNodes(draft)) crdt.ids.saw(last);
 }
 
 /**
@@ -458,7 +489,9 @@ export function commit(doc: Doc) {
   const operations = doc["_operations"];
   if (isTickless(operations)) return undefined;
   const { batches, births, edit, ids, revived } = doc["_crdt"]!;
-  const { s, c } = edit;
+  // What only sets values takes no id.
+  if (operations[1].size > 0) doc["_crdt"]!.goAbove(edit.p - 1);
+  const { s, c, p } = edit;
   if (ids["_made"] === c) ids.take(1);
   // The values it sends take its tick: not one set back to what it was in the
   // transaction, which it does not send. Also in a transaction of others: what
@@ -467,7 +500,7 @@ export function commit(doc: Doc) {
   for (const [id, patch] of operations[1]) {
     const own = ids.split(id) === s && ids.splitClock >= c;
     if (own || revived.has(id)) continue;
-    for (const key in patch) setStamp(doc, id, key, { s, c, q: 0 });
+    for (const key in patch) setStamp(doc, id, key, { s, c: p, q: 0 });
     // Most nodes have the first one: they are not looked up.
     if (births.has(id)) lives.push([id, find(doc, id)!.run.life]);
   }
@@ -475,7 +508,13 @@ export function commit(doc: Doc) {
   const from = batches.clocks.get(s);
   let head = idAt(doc, edit);
   if (c !== (from ?? 0)) head += `,${from ? numberToBase64(c - from) : ""}`;
+  if (needsTurn(doc, operations, s, c)) {
+    if (p !== c) head += `:${numberToBase64(p)}`;
+    ids.saw(p);
+  }
   // What the others will cover when they apply the batch.
-  batches.cover(s, lastClock(doc, operations, s, c));
+  const last = lastClock(doc, operations, s, c);
+  batches.cover(s, last);
+  if (hasNodes(operations)) ids.saw(last);
   return head;
 }

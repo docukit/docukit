@@ -32,6 +32,7 @@ import {
   endPlaceOf,
   firstRun,
   hangAgain,
+  isLater,
   isNewer,
   isNextOf,
   isRestOf,
@@ -66,7 +67,7 @@ import { isInverse, tickOf } from "./wire.js";
 // "Which run" is always a number that counts them all.
 
 /** The rows of `links`: see `linkRow`. */
-const LINK_COLUMNS = 7;
+const LINK_COLUMNS = 8;
 /** What the flags of a row of `links` say. It has places that a move made. */
 const MOVED = 1;
 /** It hangs from where it seems to. */
@@ -102,10 +103,9 @@ const nameWriter =
 
 /**
  * The name in the columns `at` and `at + 1` of the row `row`, if any (see
- * `nameWriter`). New ids and stamps come after it (see `CrdtIds`).
+ * `nameWriter`).
  */
 function readName(
-  doc: Doc,
   sessions: number[],
   columns: number[][],
   row: number,
@@ -115,9 +115,7 @@ function readName(
   const index = columns[at]![row]!;
   if (index === 0) return undefined;
   const c = columns[at + 1]![row]! + from;
-  const name = { s: must(sessions[index - 1]), c };
-  doc["_crdt"]!.ids.saw(c + 1);
-  return name;
+  return { s: must(sessions[index - 1]), c };
 }
 
 /** What the places of a move go on with: the next place, and the next item. */
@@ -131,12 +129,14 @@ const noChain: Chain = {
   s: -1,
   c: 0,
   seq: 0,
+  p: 0,
   isLow: false,
   item: { s: -1, c: 0 },
 };
 
 /** What goes on after `run`, whose first place is `place`. */
-const chainAfter = (run: Run, { s, c, seq, isLow }: Place): Chain => ({
+const chainAfter = (run: Run, { s, c, seq, p, isLow }: Place): Chain => ({
+  p,
   s,
   c: c + sizeOf(run),
   seq: seq + sizeOf(run),
@@ -165,9 +165,8 @@ type Inferred = {
 };
 
 /**
- * The place that `run`, the next one of its sequence, hangs from mostly: the
- * last one older than it of `open`, which loses the newer ones, as they are
- * done. Or the first one of an item that a move brought here after `run` was
+ * The place that `run`, the next one of its sequence, hangs from mostly (see
+ * `Open`). Or the first one of an item that a move brought here after `run` was
  * put next to it: `run` came with that. And what a move made hangs from the
  * one that the same move made before (see `Chain`).
  */
@@ -219,10 +218,12 @@ function isUsual(doc: Doc, open: Run[], run: Run, isRead = false) {
  * it, if that is newer than the last one older than it, and so after that (see
  * `nextTo` in `seq.ts`). Or what is between two items that moved here together:
  * it came with them, and was put before the second one (see `cameWith`).
+ * `ends` has the next one older than each.
  */
 function beforesIn(doc: Doc, runs: readonly Run[], isRead = false) {
   // By the index of each run: a map takes half of the save of an edited text.
   const found = new Array<Run | undefined>(runs.length).fill(undefined);
+  const ends = new Array<Run | undefined>(runs.length).fill(undefined);
   /** The runs until now with none older after them, from the oldest one. */
   const open: number[] = [];
   /** The last run that a move made. */
@@ -248,6 +249,7 @@ function beforesIn(doc: Doc, runs: readonly Run[], isRead = false) {
     let top = open.at(-1);
     while (top !== undefined && isNewer(doc, placeOf(runs[top]!), own)) {
       open.pop();
+      ends[top] = run;
       const last = open.at(-1);
       if (last === undefined || isNewer(doc, own, placeOf(runs[last]!)))
         found[top] = run;
@@ -255,7 +257,7 @@ function beforesIn(doc: Doc, runs: readonly Run[], isRead = false) {
     }
     open.push(at);
   }
-  return found;
+  return { found, ends };
 }
 
 /** Whether `run` was put after `inferred`, or at the start without it. */
@@ -332,8 +334,6 @@ export function seqWriter(sessionIndex: (session: number) => number) {
   const keys: string[] = [];
   const hiddenTexts: string[] = [];
   const ghosts: [string, Record<string, Json>][] = [];
-  /** The rows of runs that go before an item, until a run older comes. */
-  let befores: { row: number; run: Run }[] = [];
 
   const lifeRow = (life: number) => {
     lives.push(at - lastLife, life);
@@ -344,21 +344,12 @@ export function seqWriter(sessionIndex: (session: number) => number) {
     doc: Doc,
     run: Run,
     open: Run[],
-    next?: Run,
+    index: number,
+    { found, ends }: ReturnType<typeof beforesIn>,
     hasRow = false,
   ) => {
     const { isMoved } = doc["_crdt"]!;
-    // The ones that go before the first place of the next run older than them,
-    // as they mostly do (the newer ones after them hang from them), do not say
-    // it (`0, 0`), and the reader finds it so. The others wait.
-    if (befores.length > 0)
-      befores = befores.filter((other) => {
-        const own = placeOf(run);
-        if (isNewer(doc, own, placeOf(other.run))) return true;
-        if (isSame({ s: other.run.ps, c: other.run.pc }, own))
-          links[other.row + 5] = links[other.row + 6] = 0;
-        return false;
-      });
+    const next = found[index];
     if (!isMoved && !hasRow)
       if (next ? isRightBefore(doc, run, next) : isUsual(doc, open, run))
         return;
@@ -395,9 +386,14 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         if (stays === (isAfterLeft && !follows)) return;
       }
     }
-    if (before) befores.push({ row: links.length, run });
     // Mostly the place that the next one was put after.
     const hasLeft = before && !isSame(left, leftOfNext(doc, run));
+    const end = ends[index];
+    /** The reader finds it: the one that `beforesIn` says. */
+    const isEnd = before && !!end && isSame({ s, c }, placeOf(end));
+    const isSameTurn = !place || isSameEdit(place, chain);
+    // Mostly its tick.
+    const turn = isSameTurn ? 0 : place.p - (place.c - place.seq);
     // The next place of a move is mostly the one after the last one.
     links.push(
       at - lastLink,
@@ -411,10 +407,12 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         (hasStay ? HAS_STAY : 0) +
         (isStuck ? STUCK : 0),
     );
-    links.push(!place || isSameEdit(place, chain) ? 0 : place.seq + 1);
+    links.push(isSameTurn ? 0 : place.seq + 1);
     writeName(links, place, chain.c);
     if (place) chain = chainAfter(run, place);
-    writeName(links, isInferred ? undefined : { s, c }, run.c);
+    const isKnown = isInferred || isEnd;
+    writeName(links, isKnown ? undefined : { s, c }, run.c);
+    links.push(turn);
     if (hasLeft) writeName(names, left, run.c);
     if (hasStay) writeName(names, stay, run.c);
     lastLink = at;
@@ -445,7 +443,7 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         open[open.length - 1] = run;
         if (run.at) chain = chainAfter(run, run.at);
       } else {
-        linkRow(doc, run, open, nexts[i]);
+        linkRow(doc, run, open, i, nexts);
         if (run.life > 0) lifeRow(run.life);
         open.push(run);
         let next = end;
@@ -465,7 +463,6 @@ export function seqWriter(sessionIndex: (session: number) => number) {
     }
     // What is written has a run at least (see `keeps`).
     nextClocks[session] = end;
-    befores = [];
     // The run that ends a text has length 0 (the rest of the string), or its
     // length as positive if it is a mark (after all the letters).
     if (seq.key !== undefined) runs[runs.length - 1] = length < 0 ? -length : 0;
@@ -492,15 +489,15 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         const { s, c, gone, life, text } = run;
         const isRest = last && !last.gone === !gone && isRestOf(run, last);
         if (isRest) {
-          open.pop();
+          open[open.length - 1] = run;
           if (run.at) chain = chainAfter(run, run.at);
         } else {
           // One that seems to be the rest of the one before says that it is not.
           const isNext =
             !gone && last?.s === s && last.c + last.text.length === c;
-          linkRow(doc, run, open, nexts[i], isNext);
+          linkRow(doc, run, open, i, nexts, isNext);
+          open.push(run);
         }
-        open.push(run);
         last = run;
         if (!gone) {
           if (life === 0) at += text.length;
@@ -648,17 +645,15 @@ export function seqReader(
     run.ls = run.ps;
     run.lc = run.pc;
   };
-  /** Runs that go before the first next run older than them. */
-  let beforeNext: Run[] = [];
   /** The runs that the next one can hang from (see `parentIn`). */
   const open: Run[] = [];
   /** The runs of each text (or sequence out of the tree) with more than one. */
   const edited: Run[][] = [];
   /** Finds the ones of `runs` that go before others: also without a row. */
   const readBefores = (doc: Doc, runs: readonly Run[]) => {
-    const nexts = beforesIn(doc, runs, true);
+    const { found, ends } = beforesIn(doc, runs, true);
     for (const [i, run] of runs.entries()) {
-      const next = nexts[i];
+      const next = found[i];
       if (next && !rowed.has(run)) {
         run.before = true;
         if (cameWith(doc, run, next)) {
@@ -673,6 +668,11 @@ export function seqReader(
           following.delete(run);
         }
       }
+      if (run.before && run.ps < 0) {
+        const { s, c } = placeOf(must(ends[i]));
+        run.ps = s;
+        run.pc = c;
+      }
       if (run.before) befores.push(run);
     }
   };
@@ -686,8 +686,8 @@ export function seqReader(
     if (at !== rowRun && placed.length === 0) isUsual(doc, open, run, true);
     else if (at !== rowRun) {
       if (isSame(run, chain.item)) {
-        const { s, c, seq, isLow } = chain;
-        run.at = { s, c, seq, isLow, isVoid: false };
+        const { s, c, seq, p, isLow } = chain;
+        run.at = { s, c, seq, p, isLow, isVoid: false };
         placed.push(run);
         rowed.add(run);
       }
@@ -701,10 +701,12 @@ export function seqReader(
       const flags = links[1]![row]!;
       const has = (flag: number) => Math.floor(flags / flag) % 2 === 1;
       if (has(MOVED)) {
-        const name = must(readName(doc, sessions, links, row, 3, chain.c));
+        const name = must(readName(sessions, links, row, 3, chain.c));
         const own = links[2]![row]!;
         const seq = own > 0 ? own - 1 : chain.seq + name.c - chain.c;
-        run.at = { ...name, seq, isLow: has(LOW), isVoid: has(VOID) };
+        const p = own > 0 ? name.c - seq + links[7]![row]! : chain.p;
+        run.at = { ...name, seq, p, isLow: has(LOW), isVoid: has(VOID) };
+        doc["_crdt"]!.ids.saw(p);
         if (has(LEFT)) run.isLeft = true;
         placed.push(run);
         doc["_crdt"]!.isMoved = true;
@@ -716,12 +718,12 @@ export function seqReader(
       if (run.at) chain = chainAfter(run, run.at);
       const parent = has(INFERRED)
         ? must(inferred).place
-        : readName(doc, sessions, links, row, 5, run.c);
+        : readName(sessions, links, row, 5, run.c);
       if (parent) {
         run.ps = parent.s;
         run.pc = parent.c;
       }
-      const name = () => readName(doc, sessions, names, nameRow++, 0, run.c);
+      const name = () => readName(sessions, names, nameRow++, 0, run.c);
       if (run.before) {
         if (has(HAS_LEFT)) {
           const left = must(name());
@@ -734,15 +736,6 @@ export function seqReader(
       if (has(STAYS)) staying.push(run);
       rowRun = at + (links[0]![++row] ?? NaN);
     }
-    if (beforeNext.length > 0)
-      beforeNext = beforeNext.filter((before) => {
-        const own = placeOf(run);
-        if (isNewer(doc, own, placeOf(before))) return true;
-        before.ps = own.s;
-        before.pc = own.c;
-        return false;
-      });
-    if (run.before && run.ps < 0) beforeNext.push(run);
     if (!run.before) setLeft(run);
   };
 
@@ -798,10 +791,7 @@ export function seqReader(
       hang(node.doc, run);
       if (!isLast) open.push(run);
       runs[index++] = run;
-      // New items come after all of these (see `CrdtIds.saw`).
-      node.doc["_crdt"]!.ids.saw(end);
     }
-    if (beforeNext.length > 0) throw invalidLinks();
     if (runs.length > 1) edited.push(runs);
     return seq;
   };
@@ -841,7 +831,7 @@ export function seqReader(
     const hidden = readRows(hiddenRows, 3);
     for (const [i, session] of hidden[0]!.entries()) {
       const last = nextClocks[session - 1]!;
-      const own = must(readName(doc, sessions, hidden, i, 0, last));
+      const own = must(readName(sessions, hidden, i, 0, last));
       nextClocks[session - 1] = own.c + 1;
       const id = idAt(doc, own);
       const code = hidden[2]![i]!;
@@ -890,7 +880,6 @@ export function seqReader(
             last = new Run(s, c, "", seq);
             last.gone = sizes![mark]!;
             nextClocks[session] = c + last.gone;
-            crdt.ids.saw(c + last.gone);
             markAt = at + (skips![++mark] ?? NaN);
           } else {
             const s = must(node)["_session"];
@@ -933,13 +922,20 @@ export function seqReader(
         for (const run of runsOf(doc))
           if (!run.at && run.gone && live.find(run.s, run.c)) run.isLeft = true;
       }
-      // From the oldest one: the next one of each is older.
-      for (const run of lefts.sort((a, b) =>
-        isNewer(doc, placeOf(a), placeOf(b)) ? 1 : -1,
-      )) {
-        const left = leftOfNext(doc, run);
-        run.ls = left.s;
-        run.lc = left.c;
+      // Each one after the one that it was put before.
+      const waiting = new Set(lefts);
+      for (const own of lefts) {
+        const path: Run[] = [];
+        for (let run: Run | undefined = own; run && waiting.has(run); ) {
+          waiting.delete(run);
+          path.push(run);
+          run = run.target ?? itemsOf(doc).placeAt(run.ps, run.pc)?.run;
+        }
+        for (const run of path.reverse()) {
+          const left = leftOfNext(doc, run);
+          run.ls = left.s;
+          run.lc = left.c;
+        }
       }
       for (const run of staying) run.stay = { s: run.ls, c: run.lc };
       if (placed.length > 0) placeAll(doc);
@@ -1040,7 +1036,7 @@ function writeStamps(
   const pending = [...batches.pending.values()]
     .map(({ key, batch }) => ({ key, batch, ...nameIn(doc, tickOf(batch[0])) }))
     .sort((a, b) =>
-      isNewer(doc, a, b) || (!isNewer(doc, b, a) && a.key > b.key) ? 1 : -1,
+      isLater(doc, a, b) || (!isLater(doc, b, a) && a.key > b.key) ? 1 : -1,
     )
     .map(({ batch }) => batch);
   return [
@@ -1065,15 +1061,16 @@ export function readLinks(
   let last = 0;
   let lastStamp = 0;
   for (let row = 0; row < rows[0]!.length; row++) {
-    const own = readName(doc, sessions, rows, row, 0, last);
+    const own = readName(sessions, rows, row, 0, last);
     last = own?.c ?? 0;
     const id = own ? idAt(doc, own) : doc.root.id;
     let index = rows[2]![row]!;
     const stamp: Stamp = {
-      ...must(readName(doc, sessions, rows, row, 3, lastStamp)),
+      ...must(readName(sessions, rows, row, 3, lastStamp)),
       q: 0,
     };
     lastStamp = stamp.c;
+    ids.saw(stamp.c);
     if (index === -1) births.set(id, stamp);
     else {
       if (index < 0) {
@@ -1089,7 +1086,6 @@ export function readLinks(
     const end = must(numbers[i + 1]);
     if (end > MAX_CLOCK) throw invalidLinks();
     batches.clocks.set(must(sessions[at]), end);
-    ids.saw(end);
     next = at + 1;
   }
   // All of them are read now: a load with one that is not valid throws.

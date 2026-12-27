@@ -19,7 +19,6 @@ import {
   endOf,
   hang,
   headOrTail,
-  isNewer,
   isSame,
   makePlaces,
   originFor,
@@ -47,6 +46,8 @@ export type State = {
   crdt: CrdtDoc;
   nodes: ReadonlyMap<string, DocNode>;
   runs: Run[];
+  /** The runs, each one after what it needs (see `inOrder`). */
+  sorted: Run[];
 };
 
 const isNodes = ({ owner }: Run) => owner.key === undefined;
@@ -64,8 +65,6 @@ export function readRuns(doc: Doc) {
     const { ps, pc, ls, lc, stay, isLeft, at } = run;
     for (const { s, c } of [run, placeOf(run)])
       if (!batches.has(s, c + sizeOf(run) - 1)) throw invalidLinks();
-    // What it was put next to was there before.
-    if (Math.max(pc, lc) >= placeOf(run).c) throw invalidLinks();
     for (const name of [{ s: ps, c: pc }, { s: ls, c: lc }, stay])
       if (name && name.s >= 0) checkPlace(doc, idAt(doc, name), isNodes(run));
     // Each item is somewhere, and has a first place.
@@ -74,7 +73,45 @@ export function readRuns(doc: Doc) {
       if (!items.placeAt(run.s, run.c)) throw invalidLinks();
     }
   }
-  return runs;
+  return { runs, sorted: inOrder(items, runs) };
+}
+
+/**
+ * `runs`, each one after the ones that it was put next to, and after the first
+ * places of its items if a move made it. It throws if there is no such order.
+ */
+function inOrder(items: Items, runs: readonly Run[]) {
+  const sorted = new Set<Run>();
+  const asked = new Set<Run>();
+  /** What `run` needs before it, that is not yet. */
+  const missingOf = ({ s, c, at, ps, pc, ls, lc }: Run, size: number) => {
+    const all: Run[] = [];
+    for (let k = 0; at && k < size; ) {
+      const { run: first, offset } = must(items.placeAt(s, c + k));
+      all.push(first);
+      k += sizeOf(first) - offset;
+    }
+    if (ls >= 0) all.push(items.placeAt(ls, lc)!.run);
+    if (ps >= 0) all.push(items.placeAt(ps, pc)!.run);
+    return all.filter((other) => !sorted.has(other));
+  };
+  // Not by calls to itself: a text that two people wrote in turns is one chain.
+  const path: Run[] = [];
+  const add = (last: Run) => {
+    path.push(last);
+    for (let run = path.at(-1); run; run = path.at(-1)) {
+      const missing = asked.has(run) ? [] : missingOf(run, sizeOf(run));
+      asked.add(run);
+      // One that is asked for already needs this one.
+      if (missing.some((other) => asked.has(other))) throw invalidLinks();
+      if (missing.length > 0) path.push(...missing);
+      else sorted.add(path.pop()!);
+    }
+  };
+  // What stays next to a place says so before its item leaves.
+  for (const run of runs) if (!run.at) add(run);
+  for (const run of runs) add(run);
+  return [...sorted];
 }
 
 /** Where `run` was put. */
@@ -130,52 +167,29 @@ function addItems(
  * are or none: an edit is applied whole.
  */
 function addPlaces(doc: Doc, run: Run) {
-  const { s, c, seq, isLow } = run.at!;
+  const { s, c, seq, p, isLow } = run.at!;
   if (itemsOf(doc).placeAt(s, c)) return;
   const { ls, lc, stay } = run;
   const isBack = stay !== undefined && isSame(stay, { s: ls, c: lc });
   const items = [[{ s: run.s, c: run.c }, sizeOf(run)] as const];
   const to = nextOf(doc, run);
-  makePlaces(doc, { items, to, isBack, isLow, first: { s, c }, seq }, []);
+  makePlaces(doc, { items, to, isBack, isLow, first: { s, c }, seq, p }, []);
 }
 
 /** Merges `state` into `doc`. */
-export function merge(doc: Doc, { crdt: theirs, nodes, runs }: State) {
+export function merge(doc: Doc, { crdt: theirs, nodes, runs, sorted }: State) {
   const crdt = doc["_crdt"]!;
   const { touched } = crdt;
   const nodeOf = (id: string) => must(nodes.get(id) ?? theirs.ghosts.get(id));
   // Nothing in it is of one edit (see `isNew`).
-  crdt.edit = { s: -2, c: 0 };
+  crdt.edit = { s: -2, c: 0, p: 0 };
+  crdt.theirs = theirs.items;
   for (const [s, end] of theirs.batches.clocks) takeId(doc, { s, c: end - 1 });
 
-  // First the places, each after the one that it hangs from and the first one
-  // of its item. What stays next to a place says so before its item leaves.
   const items = must(theirs.items);
-  const done = new Set<Run>();
-  const add = (run: Run | undefined) => {
-    if (!run || done.has(run)) return;
-    done.add(run);
-    const { ps, pc, ls, lc } = run;
-    for (const { s, c } of [
-      { s: ps, c: pc },
-      { s: ls, c: lc },
-    ])
-      if (s >= 0) add(items.placeAt(s, c)!.run);
-    if (!run.at) addItems(doc, run, items, nodeOf);
-    else {
-      for (let k = 0; k < sizeOf(run); ) {
-        const { run: first, offset } = must(items.placeAt(run.s, run.c + k));
-        add(first);
-        k += sizeOf(first) - offset;
-      }
-      addPlaces(doc, run);
-    }
-  };
-  const sorted = [...runs].sort((a, b) =>
-    isNewer(doc, placeOf(a), placeOf(b)) ? 1 : -1,
-  );
-  for (const run of sorted) if (!run.at) add(run);
-  for (const run of sorted) add(run);
+  for (const run of sorted)
+    if (run.at) addPlaces(doc, run);
+    else addItems(doc, run, items, nodeOf);
   // What stays, once all the places are here.
   const kept: Run[] = [];
   for (const run of runs) {
@@ -184,6 +198,8 @@ export function merge(doc: Doc, { crdt: theirs, nodes, runs }: State) {
     if (stay(doc, own, run.stay)) kept.push(own);
   }
   if (kept.length > 0) hang(doc, kept);
+
+  crdt.theirs = undefined;
 
   // Then which ones are there, in which life.
   for (const run of runs) {

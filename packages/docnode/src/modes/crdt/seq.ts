@@ -89,6 +89,8 @@ export type Name = { readonly s: number; readonly c: number };
 export type Place = Name & {
   /** Its index in its edit: its clock minus it is the tick of that. */
   seq: number;
+  /** The turn of its edit (see `Stamp`). */
+  p: number;
   /** After all the others next to the same one, those newer than it too. */
   isLow: boolean;
   /** It does not count, as it closes a circle. */
@@ -374,6 +376,7 @@ export function isRestOf(run: Run, prev: Run) {
     at.s === before.s &&
     at.c === before.c + size &&
     at.seq === before.seq + size &&
+    at.p === before.p &&
     at.isLow === before.isLow &&
     at.isVoid === before.isVoid &&
     run.ps === at.s &&
@@ -458,8 +461,10 @@ export function changed(seq: Seq, splice: Splice, runs: readonly Run[]) {
 // ### The order of the items at the same place
 
 /**
- * Which of two edits is newer: the clock of its tick, its session, and `q`,
- * the place of a change in its edit. The one of a value has it in `held` if the
+ * Which of two edits is newer: its turn `c`, its session, and `q`, the place of
+ * a change in its edit. The turn of an edit is higher than all that its replica
+ * saw (Lamport's clock), so what somebody changes after seeing another change
+ * wins. An insert has none: 0. The one of a value has it in `held` if the
  * type of its node does not have its key (see `setValueStamp` in `tree.ts`).
  */
 export type Stamp = {
@@ -472,9 +477,15 @@ export type Stamp = {
 export const isSame = (a: Name, b: Name) => a.s === b.s && a.c === b.c;
 
 /**
- * Whether item or stamp `a` is newer than `b`: by clock, then session, then
- * its place in its edit.
+ * Whether item `a` goes after `b` in the order of the ids: its session, and then
+ * its clock. Of one session, it is the later one.
  */
+export const isLater = (doc: Doc, a: Name, b: Name) =>
+  a.s === b.s
+    ? a.c > b.c
+    : doc["_crdt"]!.ids.session(a.s) > doc["_crdt"]!.ids.session(b.s);
+
+/** Whether stamp `a` is newer than `b`. */
 export function isNewer(
   doc: Doc,
   a: Name & { q?: number },
@@ -496,7 +507,7 @@ export const isNewerPlace = (doc: Doc, a: Run, b: Run) =>
 
 /** The tick of the edit that made the place of `run`, or its insert. */
 const tickOf = ({ at, s, c }: Run): Stamp =>
-  at ? { s: at.s, c: at.c - at.seq, q: at.seq } : { s, c, q: 0 };
+  at ? { s: at.s, c: at.p, q: at.c } : { s, c: 0, q: c };
 
 /** What says where a run goes among the ones next to the same place. */
 type Rank = Pick<Run, "at" | "s" | "c" | "ps" | "pc" | "before" | "isCarried">;
@@ -521,11 +532,32 @@ export const isNextOf = ({
 }: Pick<Run, "at" | "ps" | "pc" | "before">) =>
   at !== undefined && !before && at.s === ps && at.c === pc + 1;
 
+/**
+ * The turn of the edit that put something there. One that inserts nodes and then
+ * moves something, as an Enter, has the one of its move: the text goes to the
+ * newest one of two paragraphs that it could go to, and so that has to be the
+ * last one.
+ */
+function turnAt(doc: Doc, { at, s, c }: Rank, isNode: boolean) {
+  if (at) return at.p;
+  if (!isNode) return 0;
+  const { edit, lastMove, theirs } = doc["_crdt"]!;
+  if (s === edit.s && c >= edit.c) return c < lastMove ? edit.p : 0;
+  // The nodes of a state that is merged come before its moves.
+  for (const items of [itemsOf(doc), theirs]) {
+    const next = items?.placeAfter(s, c);
+    if (next && next.c - next.seq <= c) return next.p;
+  }
+  return 0;
+}
+
 /** Whether `a` goes before `b`, both next to the same place of a sequence. */
 function goesFirst(doc: Doc, a: Rank, b: Rank, isNode: boolean) {
   const order = rankOf(a) - rankOf(b);
   if (order !== 0) return order < 0;
-  return isNewer(doc, a.at ?? a, b.at ?? b) !== isNode;
+  const [x, y] = [turnAt(doc, a, isNode), turnAt(doc, b, isNode)];
+  if (x !== y) return x > y !== isNode;
+  return isLater(doc, a.at ?? a, b.at ?? b) !== isNode;
 }
 
 // ### What hangs from what
@@ -618,7 +650,7 @@ export function topAfter(doc: Doc, tree: TextTree<Run>, left: Run | undefined) {
  * The run that places of `rank` go after if they hang from `parent` (from the
  * start of `seq` without it), or first if undefined.
  */
-function leftFor(
+export function leftFor(
   doc: Doc,
   { tree, key }: Seq,
   parent: Run | undefined,
@@ -1094,6 +1126,7 @@ export type Places = {
   isLow: boolean;
   first: Name;
   seq: number;
+  p: number;
 };
 
 /**
@@ -1103,12 +1136,13 @@ export type Places = {
  */
 export function makePlaces(
   doc: Doc,
-  { items, to, isBack, isLow, first, seq }: Places,
+  { items, to, isBack, isLow, first, seq, p }: Places,
   stays: readonly Run[],
 ) {
   const crdt = doc["_crdt"]!;
   const { voids, stuck } = crdt;
   crdt.isMoved = true;
+  crdt.ids.saw(p);
   const all = itemsOf(doc);
   const made: Run[] = [];
   const old: Run[] = [];
@@ -1122,7 +1156,7 @@ export function makePlaces(
       const run = new Run(s, c + k, "", from.owner);
       run.gone = size;
       run.isLeft = true;
-      const at = { s: first.s, c: first.c + count, seq: seq + count };
+      const at = { s: first.s, c: first.c + count, seq: seq + count, p };
       run.at = { ...at, isLow, isVoid: false };
       const left = made.at(-1);
       let target: Run | undefined;

@@ -152,7 +152,6 @@ export function takeId(doc: Doc, name: Name) {
   const { ids } = doc["_crdt"]!;
   // One of this session past what it made: another replica has the session.
   if (name.s === ids["_index"] && name.c >= ids["_made"]) ids.renew();
-  ids.saw(name.c + 1);
 }
 
 /** Puts new letters where the operation says. */
@@ -628,11 +627,13 @@ export function applyMove(doc: Doc, move: CrdtMove) {
   let count = 0;
   for (const [, length] of items) count += length;
   let first: Name;
+  if (stamp === "") crdt.goAbove(crdt.edit.p - 1);
   if (stamp === "") first = { s: crdt.ids["_index"], c: crdt.ids.take(count) };
   else {
     first = nameIn(doc, stamp);
     takeId(doc, { s: first.s, c: first.c + count - 1 });
   }
+  crdt.lastMove = Math.max(crdt.lastMove, first.c);
   const own = items.map(([id, length]) => [nameIn(doc, id), length] as const);
   // Next to a place that one of them left, as an undo: it stays there.
   const at = leftAt(doc, { left, next });
@@ -654,6 +655,7 @@ export function applyMove(doc: Doc, move: CrdtMove) {
       isLow,
       first,
       seq: first.c - crdt.edit.c,
+      p: crdt.edit.p,
     },
     kept,
   );

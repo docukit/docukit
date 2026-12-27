@@ -215,6 +215,8 @@ function insertAfter(
       )
         end++;
       const written: [string, string][] = [];
+      const crdt = doc["_crdt"]!;
+      crdt.goAbove(crdt.edit.p - 1);
       for (let k = start; k <= end; k++) {
         const node = nodes[k]!;
         node["_takeId"]();
@@ -313,7 +315,7 @@ function giveBack(doc: Doc, run: Run, { id, type }: DocNode) {
   const life = run.life + 1;
   if (last?.[0] === 0 && last[5] === life) last[1].push([id, type]);
   else rows.push([0, [[id, type]], 0, 0, 0, life]);
-  bear(doc, id, run, life, { ...crdt.edit, q: 0 });
+  bear(doc, id, run, life, { s: crdt.edit.s, c: crdt.edit.p, q: 0 });
 }
 
 /** Node `id`, of `run`, has the life `life`: with no values set after it. */
@@ -735,8 +737,9 @@ export function setValues(
   // Of a life that ended.
   if (!node || (run && (run.gone || life < run.life))) return;
   // The ones of its insert, or of its life (see `giveLife`), have no stamp.
-  const name = run ? nameIn(doc, id) : { s: -1, c: 0 };
-  const isStamped = !run || !isNew(doc, name);
+  const isStamped = !run || !isNew(doc, nameIn(doc, id));
+  // Older than any stamp.
+  const name = { s: run ? run.s : -1, c: 0 };
   for (const key in state) {
     const set = stamps.get(id)?.get(key);
     const own = set ?? births.get(id) ?? name;
