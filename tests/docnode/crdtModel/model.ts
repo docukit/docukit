@@ -292,12 +292,13 @@ class Items {
   }
   /**
    * Whether `p` goes with the item that it was put after: not if its item left,
-   * or a move said that it stays.
+   * or a move said that it stays, or put it there after the one before it.
    */
   goesWith(p: Place) {
     return (
       p.left !== "" &&
       this.isLive(p) &&
+      !isNextOf(p) &&
       !this._stays.has(p.id) &&
       !this.stuck.has(p.id)
     );
@@ -432,6 +433,12 @@ class Items {
       ? { anchor: next!.id, before: true, box, left }
       : { anchor: left, before: false, box, left };
   }
+  /** The place that a move made after `p` for its next item, if that is there. */
+  nextOfMove({ id }: Place) {
+    const [c, peer] = id.split(".").map(Number);
+    const next = this._byId.get(itemId(c! + 1, peer!));
+    return next && isNextOf(next) && this.isLive(next) ? next : undefined;
+  }
   /** The place right after `p`, or the first one of `box` without it. */
   next(p: Place | undefined, box: string) {
     const all = this.places.get(box) ?? [];
@@ -451,7 +458,8 @@ const isMove = (p: Place) => p.id !== p.child;
 /** Whether a move put `p` after the one that it moved before it. */
 const isNextOf = (p: Place) => {
   const [a, b] = [p.anchor.split("."), p.id.split(".")];
-  return isMove(p) && a[1] === b[1] && Number(a[0]) + 1 === Number(b[0]);
+  const isNext = a[1] === b[1] && Number(a[0]) + 1 === Number(b[0]);
+  return isMove(p) && !p.before && isNext;
 };
 
 /** Whether `y` was typed right after `x`: the next clock of the same person. */
@@ -737,10 +745,15 @@ export class Replica {
       const left = L.goesWith(from) ? L.leftOf(from)! : undefined;
       if (left && left.id !== from.left)
         facts.push({ t: "stay", op, id: from.id, at: left.id });
-      for (const y of L.followersOf(from))
-        // What came with it goes back with it in an undo.
-        if (!moved.has(y.child) && !(isUndo && y.left !== from.id))
+      const next = L.nextOfMove(from);
+      const isInside = next !== undefined && moved.has(next.child);
+      for (const y of L.followersOf(from)) {
+        // What came with it goes back in an undo, and what is between them.
+        const goes =
+          y.left !== from.id || (isInside && this.view().alive(y.child));
+        if (!moved.has(y.child) && !(isUndo && goes))
           facts.push({ t: "stay", op, id: y.id, at: from.id });
+      }
     };
     for (const id of [...L.stuck].sort()) {
       const { left } = L.placeOf(id);

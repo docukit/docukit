@@ -30,6 +30,7 @@ import {
   firstRun,
   followersOf,
   goesWith,
+  isNextOf,
   headOrTail,
   isRestOf,
   leftAt,
@@ -537,7 +538,10 @@ const isTyped = (run: Run) => !run.at && !run.before && goesWith(run);
 type MoveOptions = {
   /** After what others put there at the same time. */
   isLow?: boolean;
-  /** An undo: what came with the items goes back with them. */
+  /**
+   * An undo: what came with the items goes back with them, and what is between
+   * them now. What was deleted there stays: a redo finds it where it was.
+   */
   isUndo?: boolean;
   /** The ones that go with them too (see `withoutTyped`). */
   all?: readonly Run[];
@@ -571,6 +575,11 @@ export function moveTo(
   const stays: [string, string][] = [];
   const stay = (run: Run, at: Name) =>
     stays.push([idAt(doc, placeOf(run)), idAt(doc, at)]);
+  /** Whether the item after the place `at` of its move is taken too. */
+  const isInside = (at: Name) => {
+    const next = itemsOf(doc).placeAt(at.s, at.c + 1)?.run;
+    return next !== undefined && isNextOf(next) && isTaken.has(next);
+  };
   /** What `runs` leave where they are: their places, and what goes with them. */
   const stayAll = (runs: readonly Run[]) => {
     for (const run of runs) {
@@ -580,7 +589,9 @@ export function moveTo(
     for (const [run, at] of followersOf(doc, runs))
       if (
         !isTaken.has(run) &&
-        (!isUndo || isSame(at, { s: run.ls, c: run.lc }))
+        (!isUndo ||
+          (isSame(at, { s: run.ls, c: run.lc }) &&
+            (run.gone > 0 || !isInside(at))))
       )
         stay(run, at);
   };

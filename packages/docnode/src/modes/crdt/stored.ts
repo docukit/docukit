@@ -34,6 +34,7 @@ import {
   hangAgain,
   isNewer,
   leftIn,
+  isNextOf,
   isRestOf,
   isBefore,
   isSame,
@@ -764,7 +765,12 @@ export function seqReader(
       if (run.isStuck) stuck.add(run);
       const isAfterLeft = isLeftAt(run.ls, run.lc);
       if (isAfterLeft || run.before) moved.push(run);
-      if (isAfterLeft && !rowed.has(run) && (run.before || !following.has(run)))
+      if (
+        isAfterLeft &&
+        !rowed.has(run) &&
+        !isNextOf(run) &&
+        (run.before || !following.has(run))
+      )
         run.stay = { s: run.ls, c: run.lc };
     }
     for (const run of moved) hangAgain(doc, run);

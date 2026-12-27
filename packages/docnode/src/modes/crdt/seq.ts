@@ -55,6 +55,9 @@ import { sizeOf, startOf } from "../../text/runs.js";
 //   "hola mundo", Enter before "m":   new places for "mundo", in the new text
 //   "!" typed after "o" meanwhile:    it goes with the "o"
 //
+// The items of a move are put there one by one: if somebody else takes one of
+// them at the same time, the ones after it stay.
+//
 // So what a sequence is depends on which operations came, and not on their
 // order: nothing is undone and done again.
 //
@@ -503,9 +506,18 @@ type Rank = Pick<Run, "at" | "s" | "c" | "ps" | "pc" | "before" | "isCarried">;
  */
 function rankOf({ at, ps, pc, before, isCarried }: Rank) {
   if (at?.isLow) return 3;
-  if (at && !before && at.s === ps && at.c === pc + 1) return 2;
+  if (isNextOf({ at, ps, pc, before })) return 2;
   return isCarried ? 1 : 0;
 }
+
+/** Whether a move put `run` after the one that it moved before it. */
+export const isNextOf = ({
+  at,
+  ps,
+  pc,
+  before,
+}: Pick<Run, "at" | "ps" | "pc" | "before">) =>
+  at !== undefined && !before && at.s === ps && at.c === pc + 1;
 
 /** Whether `a` goes before `b`, both next to the same place of a sequence. */
 function goesFirst(doc: Doc, a: Rank, b: Rank, isNode: boolean) {
@@ -837,9 +849,12 @@ export function find(doc: Doc, id: string) {
 
 // ### Places that change
 
-/** Whether `run` goes with the item that it was put after. */
-export const goesWith = ({ ls, isLeft, stay, isStuck }: Run) =>
-  ls >= 0 && !isLeft && !stay && !isStuck;
+/**
+ * Whether `run` goes with the item that it was put after. Not the next one of a
+ * move: somebody put it there too, whatever happens with the one before it.
+ */
+export const goesWith = (run: Run) =>
+  run.ls >= 0 && !run.isLeft && !run.stay && !run.isStuck && !isNextOf(run);
 
 /**
  * The place that `run` is after, if it was put after one: where that item is

@@ -573,10 +573,10 @@ describe("crdt()", () => {
   });
 });
 
-// A move puts its letters one after the other: where the newest move of a
-// letter takes it, the ones that another move put after it go too.
+// Each letter goes where the newest move of it put it, and the ones that
+// another move put after it stay there.
 describe("crdt(), letters that a move names after the first one", () => {
-  test("go together, also where the move lost on the ones before them", () => {
+  test("stay where the move lost on the ones before them", () => {
     const texts = exchangeRounds(
       paragraphsOf("bcdefg", "g", "fg", ""),
       [
@@ -601,7 +601,7 @@ describe("crdt(), letters that a move names after the first one", () => {
         },
       ],
     );
-    expect(texts).toStrictEqual(["b", "gcdefxyzg", "fg", ""]);
+    expect(texts).toStrictEqual(["befxyz", "gcdg", "fg", ""]);
   });
 
   test("are not where a circle is cut, but the first one", () => {
@@ -647,8 +647,8 @@ describe("crdt(), letters that a move names after the first one", () => {
     expect(texts).toStrictEqual(["ffg", "fg", "dge"]);
   });
 
-  test("go with the ones before them where another move takes those", () => {
-    // "a" goes where B wants, and "bc" after it.
+  test("stay when another move takes the ones before them", () => {
+    // "a" goes where B wants, and "bc" where A does.
     const texts = exchangeRounds(paragraphsOf("abc", "de"), [
       (a) => {
         const [from, to] = bodiesOf(a);
@@ -659,10 +659,10 @@ describe("crdt(), letters that a move names after the first one", () => {
         from!.moveTo(0, 1, to!, 0);
       },
     ]);
-    expect(texts).toStrictEqual(["", "abcde"]);
+    expect(texts).toStrictEqual(["", "adebc"]);
   });
 
-  test("go with the one right before them where another move takes it", () => {
+  test("stay when another move takes the one right before them", () => {
     const texts = exchangeRounds(paragraphsOf("defg", "defg", ""), [
       (a) => {
         const [to, from] = bodiesOf(a);
@@ -673,7 +673,37 @@ describe("crdt(), letters that a move names after the first one", () => {
         from!.moveTo(0, 2, to!, 0);
       },
     ]);
-    expect(texts).toStrictEqual(["defg", "", "defg"]);
+    expect(texts).toStrictEqual(["defgfg", "", "de"]);
+  });
+
+  test("of two ranges that overlap are all where a move put them", () => {
+    const setup = paragraphsOf("abcdefgh", "", "");
+    const toFirst = (doc: Doc) => {
+      const [from, to] = bodiesOf(doc);
+      from!.moveTo(0, 5, to!, 0);
+    };
+    const toSecond = (doc: Doc) => {
+      const [from, , to] = bodiesOf(doc);
+      from!.moveTo(3, 5, to!, 0);
+    };
+    // Whoever wins "de", "fgh" goes where B put it, and "abc" where A did.
+    expect(["abc,defgh", "abcde,fgh"]).toContain(
+      exchangeRounds(setup, [toFirst, toSecond]).slice(1).join(),
+    );
+  });
+
+  test("go back in an undo with what another typed between them", () => {
+    const { replica, edit } = orderedServer(paragraphsOf("ab", ""), true);
+    const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
+    const [a, b] = [replica({ undoManager }), replica()];
+    const byA = edit(a, (a) => {
+      const [from, to] = bodiesOf(a);
+      from!.moveTo(0, 2, to!, 0);
+    });
+    exchange([b, byA]);
+    exchange([a, edit(b, (b) => bodiesOf(b)[1]!.insert(1, "xyz"))]);
+    a.undoManager.undo();
+    expect(texts(a)).toStrictEqual(["axyzb", ""]);
   });
 });
 
@@ -762,7 +792,7 @@ describe("crdt(), saved and loaded", () => {
     expect(a).toStrictEqual([]);
   });
 
-  test("letters that an undo put back before another, which moves after them, come after a reload", () => {
+  test("letters that an undo puts back, and one that another put after them, come after a reload", () => {
     const { replica, edit } = orderedServer((doc) => {
       const body = paragraph(doc, "a").state.body;
       paragraph(doc, "z");
@@ -785,7 +815,7 @@ describe("crdt(), saved and loaded", () => {
       from!.state.body.moveTo(1, 1, to!.state.body, 2);
     });
     exchange([a, byB], [b, byA]);
-    expect(texts(a)).toStrictEqual(["abc", "z"]);
+    expect(texts(a)).toStrictEqual(["ab", "zc"]);
     expect(b.toJSON()).toStrictEqual(a.toJSON());
     expect(reloaded(a).toJSON()).toStrictEqual(a.toJSON());
   });
