@@ -161,12 +161,12 @@ export default defineConfig({
         "**/*.spec.ts",
       ],
     },
-    // Each mode has its own snapshots.
+    // Each mode has its own snapshots: the ones of `crdt()` in a folder.
     resolveSnapshotPath: (path, extension, context) =>
       join(
         dirname(path),
         "__snapshots__",
-        context.config.name?.endsWith("-crdt") ? "crdt" : "ordered",
+        context.config.name?.endsWith("-crdt") ? "crdt" : "",
         basename(path) + extension,
       ),
     projects: [
