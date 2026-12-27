@@ -100,7 +100,7 @@ export function must<T>(value: T | undefined): T {
 }
 
 /** Adds `name` to the numbers `rows`, its clock from the clock `from`. */
-const nameWriter =
+export const nameWriter =
   (sessionIndex: (session: number) => number) =>
   (rows: number[], name: Name | undefined, from: number) => {
     if (name && name.s >= 0) rows.push(sessionIndex(name.s) + 1, name.c - from);
@@ -111,7 +111,7 @@ const nameWriter =
  * The name in the columns `at` and `at + 1` of the row `row`, if any (see
  * `nameWriter`).
  */
-function readName(
+export function readName(
   sessions: number[],
   columns: number[][],
   row: number,
@@ -158,7 +158,11 @@ export const writeRows = (numbers: readonly number[], width: number) =>
  * The rows of `width` numbers that `writeRows` wrote as `text`, by columns: an
  * array for each row would take a fifth of the load of an edited text.
  */
-const readRows = (text: unknown, width: number, max = MAX_STORED_NODES) =>
+export const readRows = (
+  text: unknown,
+  width: number,
+  max = MAX_STORED_NODES,
+) =>
   text === undefined || text === ""
     ? new Array<number[]>(width).fill([])
     : must(readColumns(text, width, max));

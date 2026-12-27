@@ -55,5 +55,6 @@
   "You can't trigger an update inside a ${stage} stage",
   "Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass.",
   "Invalid operations: ${why}.",
-  "These operations are in the previous format: convert them with `upgradeOperations` from `@docukit/compat/docnode`."
+  "These operations are in the previous format: convert them with `upgradeOperations` from `@docukit/compat/docnode`.",
+  "versionOf and operationsSince need a document of crdt()."
 ]

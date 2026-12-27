@@ -1268,16 +1268,16 @@ export class Doc {
    * so do not change them in place. Use `set` to change a value.
    */
   toJSON(options?: { unsafe?: boolean }): JsonDoc {
-    if (
-      !options?.unsafe &&
-      this._lifeCycleStage !== "idle" &&
-      this._lifeCycleStage !== "change"
-    ) {
+    if (!options?.unsafe) this._checkSettled();
+    return this._writeJson();
+  }
+
+  /** Throws while a transaction is open: what it changed can still be undone. */
+  private _checkSettled() {
+    if (this._lifeCycleStage !== "idle" && this._lifeCycleStage !== "change")
       throw new Error(
         "Cannot serialize a document during an active transaction. Its state may still change or be rolled back, so the output is not reliable for persistence. Prefer calling toJSON when the document is idle or in a change stage. Alternatively, use `toJSON({ unsafe: true })` for debugging.",
       );
-    }
-    return this._writeJson();
   }
 
   /**

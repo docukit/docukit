@@ -185,6 +185,19 @@ applies the changes of the others in any order, even twice, and all copies
 end the same. It works with a server or without one (peer to peer, or
 offline for a long time).
 
+Two copies that were apart send each other only what the other one does not
+have: `versionOf` says what a copy has, and `operationsSince` gives the rest.
+
+```ts
+import { operationsSince, versionOf } from "@docukit/docnode";
+
+a.applyOperations(operationsSince(b, versionOf(a)));
+b.applyOperations(operationsSince(a, versionOf(b)));
+```
+
+Both are plain JSON, to send them over any network. Operations that a copy
+missed, deletes too, come the next time that they sync this way.
+
 Pick `crdt()` when there is no central server, or when copies may stay apart
 for long. Pick `ordered()` when a server orders the changes: its stored
 documents and its download are smaller.

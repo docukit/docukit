@@ -6,6 +6,8 @@ import {
   type JsonDoc,
   type Operations,
   crdt,
+  operationsSince,
+  versionOf,
 } from "@docukit/docnode";
 import { expect } from "vitest";
 import { seedCount } from "../../utils/seeds.js";
@@ -392,6 +394,71 @@ export function loads(seed: number) {
   const ends = new Set(docs.map((doc) => JSON.stringify(doc.toJSON())));
   expect(ends.size, `seed ${seed}`).toBe(1);
   expect(docs.map(treeOf)).toStrictEqual(docs.map(() => treeOf(docs[0]!)));
+}
+
+/**
+ * Throws unless people who edit apart from `seed`, and then sync by pairs with
+ * `operationsSince`, save the same document. Some of the batches come too, in any
+ * order, and some versions are old: what somebody has already changes nothing.
+ */
+export function syncs(seed: number) {
+  const random = randomBelow(seed);
+  // In half of them, each one changes something after what it gets.
+  const listeners = seed % 2 === 0 ? [] : [emptyIsNotBold];
+  const { replica } = orderedServer((doc) => plant(doc, random), true);
+  const undoManager = { maxUndoSteps: 50, mergeInterval: 0 };
+  const docs = [0, 1, 2].map(() =>
+    checkingEvents(replica({ undoManager, ...normalizing(...listeners) })),
+  );
+  const all: Operations[] = [];
+  for (const doc of docs)
+    doc.onChange(({ operations }) => {
+      if (operations[0] !== "") all.push(operations);
+    });
+  const versions = docs.map((doc) => [versionOf(doc)]);
+  const pull = (i: number, from: Doc) => {
+    const own = versions[i]!;
+    own.push(versionOf(docs[i]!));
+    const version = random(3) === 0 ? own[random(own.length)] : own.at(-1);
+    receiveSaving(docs[i]!, operationsSince(from, version!));
+    docs[i]!.forceCommit();
+  };
+  const syncPair = (i: number, j: number) => {
+    pull(i, docs[j]!);
+    pull(j, docs[i]!);
+    if (listeners.length > 0) return;
+    const [one, other] = [docs[i]!.toJSON(), docs[j]!.toJSON()];
+    expect(JSON.stringify(one), `seed ${seed}`).toBe(JSON.stringify(other));
+  };
+  for (let round = 0; round < 5; round++) {
+    for (const doc of docs) {
+      for (let count = 1 + random(5); count > 0; count--) {
+        edit(doc, random, true);
+        if (random(3) === 0) doc.forceCommit();
+      }
+      doc.forceCommit();
+      if (random(2) === 0)
+        for (const batch of shuffled(all, random).slice(0, random(4)))
+          receiveSaving(doc, batch);
+      doc.forceCommit();
+    }
+    const i = random(3);
+    if (random(3) > 0) syncPair(i, (i + 1 + random(2)) % 3);
+  }
+  // Until normalize has nothing to change.
+  for (let sent = -1; sent !== all.length; ) {
+    sent = all.length;
+    for (const [i, j] of [
+      [0, 1],
+      [1, 2],
+      [0, 1],
+    ] as const)
+      syncPair(i, j);
+  }
+  const ends = new Set(docs.map((doc) => JSON.stringify(doc.toJSON())));
+  expect(ends.size, `seed ${seed}`).toBe(1);
+  const [first, ...others] = docs.map(treeOf);
+  for (const other of others) expect(other).toStrictEqual(first);
 }
 
 /**
