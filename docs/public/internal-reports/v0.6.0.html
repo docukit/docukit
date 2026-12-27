@@ -848,6 +848,23 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
   <p class="note">Each row starts from the new document. A document saved in one mode does not open in the other.</p>
 </section>
 
+<section>
+  <h2>Two copies that were apart</h2>
+  <pre class="ex">a.applyOperations(operationsSince(b, versionOf(a)));
+b.applyOperations(operationsSince(a, versionOf(b)));</pre>
+  <p><code>versionOf</code> says what a copy has: for each person, up to which number. <code>operationsSince</code> gives only the rest, and always all the deletes, as Yjs: a delete that was lost comes the next time.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>What the other copy missed, in a document of 1,000 paragraphs</th><th><code>crdt()</code>, raw / gzip</th><th>Yjs 13, raw / gzip</th></tr></thead>
+    <tbody>
+<tr><td>300 letters in one place</td><td>385 / 83 B</td><td>328 / 46 B</td></tr>
+<tr><td>5 letters in each of 100 paragraphs</td><td>1,448 / 614 B</td><td>2,417 / 825 B</td></tr>
+<tr><td>3 letters deleted in each of 100 paragraphs</td><td>113 / 89 B</td><td>308 / 274 B</td></tr>
+<tr><td>A value in each of 100 paragraphs</td><td>1,437 / 773 B</td><td>2,403 / 699 B</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">After the first row, each one also has the deletes of the ones before it, in both.</p>
+</section>
+
 <details>
   <summary>More: repeated or early changes, and undo</summary>
   <div class="inner">
@@ -898,7 +915,7 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
     <tbody>
 <tr><td>B4, saved (Kevin)</td><td>132.5 KB</td><td>153.5 KB</td></tr>
 <tr><td>B4, bytes for each edit</td><td>25.9 B</td><td>21.9 B</td></tr>
-<tr><td>Bundle, Doc + mode + text()</td><td>20.6 kB</td><td>42.9 kB</td></tr>
+<tr><td>Bundle, Doc + mode + text()</td><td>20.6 kB</td><td>44.3 kB</td></tr>
     </tbody>
   </table></div>
   <p class="note">An app downloads only its mode. The extra bytes of <code>crdt()</code> are what lets it work without a server.</p>
@@ -984,7 +1001,7 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
   <div class="scroll"><table>
     <thead><tr><th></th><th><code>ordered()</code></th><th><code>crdt()</code> before</th><th><code>crdt()</code> now</th><th></th></tr></thead>
     <tbody>
-<tr><td>Bundle, <code>Doc</code> + mode + <code>text()</code></td><td>20.6 kB</td><td>38.2 kB</td><td><b>42.9 kB</b></td><td class="pc bad">+4.7 kB</td></tr>
+<tr><td>Bundle, <code>Doc</code> + mode + <code>text()</code></td><td>20.6 kB</td><td>38.2 kB</td><td><b>44.3 kB</b></td><td class="pc bad">+6.1 kB</td></tr>
 <tr><td>B4, saved</td><td>132.5 KB</td><td>154.8 KB</td><td>153.5 KB</td><td class="pc good">−0.8 %</td></tr>
 <tr><td>Lexical, 10,000 edits: messages</td><td>358.8 KB</td><td>350.3 KB</td><td>362.2 KB</td><td class="pc bad">+3.3 %</td></tr>
 <tr><td>Lexical, 10,000 edits: saved</td><td>360.0 KB</td><td>399.5 KB</td><td>400.7 KB</td><td class="pc eq">+0.3 %</td></tr>
