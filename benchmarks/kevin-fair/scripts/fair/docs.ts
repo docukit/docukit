@@ -8,7 +8,7 @@
 //  - Rounds 2k and 2k+1 form a paired block; machine.ts's fixed rule may replace a whole block, up to +25 % of the
 //    planned blocks. Reaching the cap stops the run, keeps `meta.repeat` (its cells give no verdict) and exits with 3.
 // env: W (work folder, default: benchmarks/kevin-fair), OUT, SUBJECTS (required: yjs13, yjs14 and DocNode trees in
-//      $W/trees/<name>), KINDS (explorer,lexical), ROUNDS (15),
+//      $W/trees/<name>; <name>-crdt is the same tree with `mode: crdt()`), KINDS (explorer,lexical), ROUNDS (15),
 //      FAIR_IC (0/1: instructions, DocNode libraries only), REBUILD (1 = rebuild the probe bundles; they are also
 //      rebuilt when docs-entry.ts is newer than the bundle)
 import { spawnSync } from "node:child_process";
@@ -58,7 +58,12 @@ for (const s of SUBJECTS)
     )
       spawnSync(
         process.execPath,
-        [`${W}/scripts/fair/build-docs.ts`, `${W}/trees/${s}`, bundle],
+        [
+          `${W}/scripts/fair/build-docs.ts`,
+          `${W}/trees/${s.replace(/-crdt$/, "")}`,
+          bundle,
+          ...(s.endsWith("-crdt") ? ["--crdt"] : []),
+        ],
         { stdio: "inherit" },
       );
   }

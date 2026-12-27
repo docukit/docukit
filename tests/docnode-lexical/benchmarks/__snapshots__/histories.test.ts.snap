@@ -79,3 +79,83 @@ exports[`random histories, DocNode > seed 38 1`] = `"ok"`;
 exports[`random histories, DocNode > seed 39 1`] = `"ok"`;
 
 exports[`random histories, DocNode > seed 40 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 1 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 2 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 3 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 4 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 5 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 6 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 7 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 8 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 9 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 10 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 11 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 12 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 13 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 14 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 15 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 16 1`] = `"lost Ta5_"`;
+
+exports[`random histories, DocNode crdt() > seed 17 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 18 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 19 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 20 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 21 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 22 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 23 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 24 1`] = `"lost Ta9_"`;
+
+exports[`random histories, DocNode crdt() > seed 25 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 26 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 27 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 28 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 29 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 30 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 31 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 32 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 33 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 34 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 35 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 36 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 37 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 38 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 39 1`] = `"ok"`;
+
+exports[`random histories, DocNode crdt() > seed 40 1`] = `"ok"`;

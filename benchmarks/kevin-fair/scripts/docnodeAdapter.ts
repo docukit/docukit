@@ -1,4 +1,5 @@
-// crdt-benchmarks adapter (AbstractCrdt) for one DocNode tree. Base mode only.
+// crdt-benchmarks adapter (AbstractCrdt) for one DocNode tree, in the mode the bundle was built with (build.ts):
+// `ordered()`, or `crdt()` with --crdt.
 //
 // The harness is the network. The "server" is the module-level counter below:
 // every update gets the next number when it is emitted (that is the server
@@ -10,6 +11,9 @@
 // foreign one, and then its own pending batches again. That cost is part of the
 // time of B2/B3.
 //
+// With `crdt()` there is no server: a replica applies each update of another one as it arrives, as Yjs does, and nothing
+// is numbered, kept pending or rebased. It skips its own updates, as `ordered()` does.
+//
 // Array = children of the root (state `v` of each item). Map = root state `b`.
 // Text = root state `t`: `text()` (milestone 2) or the older `defineText()`, only where the tree exports one.
 import * as DN from "@docukit/docnode";
@@ -18,6 +22,8 @@ const { Doc, defineNode, defineState } = DN as any;
 const defineText = ((DN as any).text ?? (DN as any).defineText) as
   | undefined
   | (() => unknown);
+// build.ts replaces it with a literal.
+const CRDT = process.env.DOCNODE_MODE === "crdt";
 const ROOT_ID = "01kc52hq510g6y44jhq0wqrjb3";
 
 const value = defineState({
@@ -33,7 +39,7 @@ const config = () => ({
   type: "root",
   id: ROOT_ID,
   // `?.`: a tree from before `mode` has no `ordered`, and ignores the key.
-  mode: DN.ordered?.(),
+  mode: CRDT ? (DN as any).crdt() : DN.ordered?.(),
   extensions: [{ nodes: [Root, Item] }],
 });
 
@@ -94,6 +100,13 @@ export class DocNodeCrdt {
     this.doc.onChange((event: any) => {
       if (this.applying || event.flags?.skipUndo) return;
       const update = enc.encode(JSON.stringify(event.operations));
+      if (CRDT) {
+        // No number: only the author, to skip its own updates (`META`).
+        const own: Meta = { seq: -1, author: this };
+        Reflect.set(update, META, own);
+        this.updateHandler(update);
+        return;
+      }
       const seq = this.server.seq++;
       const numbered: Meta = { seq, author: this };
       Reflect.set(update, META, numbered);
@@ -126,6 +139,10 @@ export class DocNodeCrdt {
     this.itemsCache = undefined;
     const m: Meta | undefined = Reflect.get(update, META);
     if (m === undefined) throw new Error("unknown update");
+    if (CRDT) {
+      if (m.author !== this) this.applyRemote(JSON.parse(dec.decode(update)));
+      return;
+    }
     // In-order delivery: everything this client sent before m.seq is acked.
     while (this.pending.length && this.pending[0]!.seq < m.seq)
       this.pending.shift();

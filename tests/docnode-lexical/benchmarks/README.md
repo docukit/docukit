@@ -2,13 +2,14 @@
 
 The deterministic part of the Lexical benchmark of `bench/kevin-fair`: DocNode's Lexical
 binding next to [`@lexical/y`](https://github.com/facebook/lexical/tree/main/packages/lexical-y) (Yjs 14), in Base
-mode: one central server (`server.ts`) orders every batch. The cases, the seeded random sessions and the sizes do not
+mode: one central server (`server.ts`) orders every batch. DocNode runs in each mode: with `crdt()` a client applies
+every batch as it arrives and never rebases. The cases, the seeded random sessions and the sizes do not
 depend on the machine, so they run in CI. The timings are in
 [`benchmarks/lexical-fair`](../../../benchmarks/lexical-fair/README.md), which never runs in CI.
 
 | Test                  | What                                                                                                                                                                                                                                                                                                                                |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `races.test.ts`       | The 26 races of the comparison page, in both server orders                                                                                                                                                                                                                                                                          |
+| `races.test.ts`       | In each mode, as every test below with DocNode: the 26 races of the comparison page, in both server orders                                                                                                                                                                                                                          |
 | `battery.test.ts`     | The 39 cases of the research battery, in every server order (6 orders for the 3-peer cases)                                                                                                                                                                                                                                         |
 | `peritext.test.ts`    | 21 concurrent-formatting cases of the Peritext suite, in both orders. Reference only: they never decide                                                                                                                                                                                                                             |
 | `sizes.test.ts`       | In each mode (`ordered()` and `crdt()`): bytes per keystroke and per move, stored documents, the 10,000-edit session, the March document, bundle                                                                                                                                                                                    |

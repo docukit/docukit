@@ -208,24 +208,30 @@ const FAILS_TODAY = [
   "battery/unbold-and-italic-overlap",
   "battery/two-overlapping-bolds",
 ];
+/** Of those, the ones that `crdt()` passes: each letter is in one of the bolds. */
+const PASSES_IN_CRDT = ["battery/two-overlapping-bolds"];
 
 const named = (cases: CaseDefinition[]) =>
   cases.map((definition): [string, CaseDefinition] => [
     definition.id,
     definition,
   ]);
-const kindOf = ({ id }: CaseDefinition) =>
+const kindOf = ({ id }: CaseDefinition, isCrdt = false) =>
   id in SHOWN_ONLY
     ? "shown only"
-    : FAILS_TODAY.includes(id)
+    : FAILS_TODAY.includes(id) && !(isCrdt && PASSES_IN_CRDT.includes(id))
       ? "fails today"
       : "objective";
 /** The cases that decide, and DocNode passes: the expected result in every order. */
-export const objective = (cases: CaseDefinition[]) =>
-  named(cases.filter((definition) => kindOf(definition) === "objective"));
+export const objective = (cases: CaseDefinition[], isCrdt = false) =>
+  named(
+    cases.filter((definition) => kindOf(definition, isCrdt) === "objective"),
+  );
 /** See `FAILS_TODAY`. */
-export const failsToday = (cases: CaseDefinition[]) =>
-  named(cases.filter((definition) => kindOf(definition) === "fails today"));
+export const failsToday = (cases: CaseDefinition[], isCrdt = false) =>
+  named(
+    cases.filter((definition) => kindOf(definition, isCrdt) === "fails today"),
+  );
 /** Every case with only one reasonable result, also the rare ones. */
 export const oneResult = (cases: CaseDefinition[]) =>
   cases.filter(({ id }) => !(id in SHOWN_ONLY) || RARE.includes(id));
