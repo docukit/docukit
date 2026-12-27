@@ -546,7 +546,8 @@ type MoveOptions = {
   isLow?: boolean;
   /**
    * An undo: what came with the items goes back with them, and what is between
-   * them now. What was deleted there stays: a redo finds it where it was.
+   * them now. What was deleted there stays, for a redo to find it where it was,
+   * unless it is before something that goes.
    */
   isUndo?: boolean;
   /** The ones that go with them too (see `withoutTyped`). */
@@ -592,14 +593,16 @@ export function moveTo(
       const at = movedLeft(doc, run);
       if (at) stay(run, at);
     }
-    for (const [run, at] of followersOf(doc, runs))
-      if (
-        !isTaken.has(run) &&
-        (!isUndo ||
-          (isSame(at, { s: run.ls, c: run.lc }) &&
-            (run.gone > 0 || !isInside(at))))
-      )
-        stay(run, at);
+    const going = new Set<Run | undefined>();
+    for (const [run, at] of followersOf(doc, runs)) {
+      if (isTaken.has(run)) continue;
+      const isStaying =
+        !isUndo ||
+        (isSame(at, { s: run.ls, c: run.lc }) &&
+          (run.gone > 0 ? !going.has(run.target) : !isInside(at)));
+      if (isStaying) stay(run, at);
+      else going.add(run);
+    }
   };
   // The circles that there are can go away with this: what goes with nothing
   // because of one stays so, and then what does not count.

@@ -1429,6 +1429,33 @@ describe("crdt(), nodes deleted and inserted again", () => {
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 
+  test("a redo puts a node back before one that was inserted with a move", () => {
+    const { a, b, box } = makeDocs();
+    const titled = (title: string) => {
+      const node = a.createNode(Paragraph);
+      node.state.title.set(title);
+      return node;
+    };
+    const [first, last, inserted] = ["1", "4", "3"].map(titled);
+    a.root.prepend(first!, last!);
+    a.forceCommit();
+    first!.to(last!).move(box, "append");
+    last!.insertBefore(inserted!);
+    a.forceCommit();
+    inserted!.insertBefore(titled("2"));
+    a.forceCommit();
+    a.undoManager.undo();
+    a.undoManager.undo();
+    a.undoManager.redo();
+    a.undoManager.redo();
+    const titles: string[] = [];
+    box.children().forEach((node) => {
+      if (node.is(Paragraph)) titles.push(node.state.title.get());
+    });
+    expect(titles.slice(-4)).toStrictEqual(["1", "2", "3", "4"]);
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
+  });
+
   test("a redo that takes a box out of a deleted one keeps what is in it", () => {
     const { a, b, box } = makeDocs();
     const outer = a.createNode(Box);
