@@ -178,7 +178,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <tbody>
 <tr><td><a href="https://github.com/docukit/docukit/pull/261">#261</a></td><td class="wrapok">The mode <code>crdt()</code></td><td class="wrapok">Its code is reorganized, and it does the same: equal messages, stored documents, events and errors as main in 20,000 random histories, at the same speed. With <code>text()</code>, 0.4 kB less; without it, 2.3 kB more</td></tr>
 <tr><td><a href="https://github.com/docukit/docukit/pull/263">#263</a></td><td class="wrapok">Tests and docs: both modes next to Yjs</td><td class="wrapok">Nothing: no code of the library</td></tr>
-<tr><td><a href="https://github.com/docukit/docukit/pull/282">#282</a></td><td class="wrapok">Production builds throw a code instead of a message (<code>/docnode/errors</code> lists them)</td><td class="wrapok">1.6 kB less. Only the text of its errors in production</td></tr>
+<tr><td><a href="https://github.com/docukit/docukit/pull/282">#282</a></td><td class="wrapok">Production builds throw a code instead of a message (<code>/docnode/errors</code> lists them)</td><td class="wrapok">1.5 kB less. Only the text of its errors in production</td></tr>
 <tr><td><a href="https://github.com/docukit/docukit/pull/287">#287</a></td><td class="wrapok"><code>versionOf</code> and <code>operationsSince</code>: two <code>crdt()</code> copies that were apart send each other only what is missing</td><td class="wrapok">Nothing: a few bytes, a check of <code>toJSON</code> that is now a method</td></tr>
 <tr><td>Release</td><td class="wrapok">0.6.0, with <code>/release</code></td><td></td></tr>
     </tbody>
@@ -396,7 +396,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <tbody><tr class="grp"><th colspan="6">Medium or low priority measures</th></tr></tbody>
     <tbody class="x"><tr><td><button class="tw" aria-expanded="false">Move a paragraph</button></td><td>Gerard</td><td>35 B</td><td><b>38 B</b></td><td>317 B</td><td class="pc good">wins</td></tr>
       <tr class="more why"><td colspan="6">Medium priority.</td></tr></tbody>
-    <tbody class="x"><tr><td><button class="tw" aria-expanded="false">Bundle (gzip)</button></td><td>Gerard</td><td>32 KB</td><td><b>50 KB</b></td><td>161 KB</td><td class="pc good">wins</td></tr>
+    <tbody class="x"><tr><td><button class="tw" aria-expanded="false">Bundle (gzip)</button></td><td>Gerard</td><td>30 KB</td><td><b>54 KB</b></td><td>161 KB</td><td class="pc good">wins</td></tr>
       <tr class="more why"><td colspan="6">Low priority. How much code the user downloads, with the Lexical binding and without Lexical.</td></tr></tbody>
     <tbody class="x"><tr><td><button class="tw" aria-expanded="false">Save after the session</button></td><td>Us</td><td>2.12 ms</td><td><b>11.2 ms</b></td><td>22.6 ms</td><td class="pc good" data-tip="crdt() against @lexical/y, paired: −51 % · 95 % interval [−54 %, −48 %] · 15 rounds" tabindex="0">wins</td></tr>
       <tr class="more why"><td colspan="6">Low priority.</td></tr></tbody>
@@ -417,7 +417,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
   <div class="scroll"><table>
     <thead><tr><th>min + gzip</th><th>v0.5.1</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>Yjs 13</th><th>Yjs 14</th></tr></thead>
     <tbody>
-      <tr><td><code>Doc</code> + mode + <code>text()</code></td><td>23.3 kB</td><td>20.6 kB</td><td>44.2 kB</td><td>25.5 kB</td><td>37.1 kB</td></tr>
+      <tr><td><code>Doc</code> + mode + <code>text()</code></td><td>23.3 kB</td><td>20.7 kB</td><td>44.3 kB</td><td>25.5 kB</td><td>37.1 kB</td></tr>
       <tr><td><code>Doc</code> + mode</td><td>18.3 kB</td><td>18.2 kB</td><td>43.9 kB</td><td>–</td><td>–</td></tr>
     </tbody>
   </table></div>
@@ -753,7 +753,7 @@ b.applyOperations(operationsSince(a, versionOf(b)));</pre>
     <tbody>
 <tr><td>300 letters in one place</td><td>385 / 83 B</td><td>328 / 46 B</td></tr>
 <tr><td>5 letters in each of 100 paragraphs</td><td>1,448 / 614 B</td><td>2,417 / 825 B</td></tr>
-<tr><td>3 letters deleted in each of 100 paragraphs</td><td>113 / 89 B</td><td>308 / 274 B</td></tr>
+<tr><td>3 letters deleted in each of 100 paragraphs</td><td>121 / 97 B</td><td>308 / 274 B</td></tr>
 <tr><td>A value in each of 100 paragraphs</td><td>1,437 / 773 B</td><td>2,403 / 699 B</td></tr>
     </tbody>
   </table></div>
@@ -889,7 +889,7 @@ b.applyOperations(operationsSince(a, versionOf(b)));</pre>
   <div class="scroll"><table>
     <thead><tr><th></th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>Yjs 14</th></tr></thead>
     <tbody>
-<tr><td>Bundle, <code>Doc</code> + mode + <code>text()</code></td><td>20.6 kB</td><td>44.2 kB</td><td>37.1 kB</td></tr>
+<tr><td>Bundle, <code>Doc</code> + mode + <code>text()</code></td><td>20.7 kB</td><td>44.3 kB</td><td>37.1 kB</td></tr>
 <tr><td>A real paper (B4), saved</td><td>132.5 KB</td><td>153.5 KB</td><td>159.9 KB</td></tr>
 <tr><td>Lexical, 10,000 edits: messages</td><td>358.8 KB</td><td>362.2 KB</td><td>365.7 KB</td></tr>
 <tr><td>Lexical, 10,000 edits: saved</td><td>360.0 KB</td><td>400.7 KB</td><td>674.3 KB</td></tr>
@@ -988,7 +988,7 @@ b.applyOperations(operationsSince(a, versionOf(b)));</pre>
   <div class="scroll"><table>
     <thead><tr><th></th><th><code>ordered()</code></th><th><code>crdt()</code> before</th><th><code>crdt()</code> now</th><th></th></tr></thead>
     <tbody>
-<tr><td>Bundle, <code>Doc</code> + mode + <code>text()</code></td><td>20.6 kB</td><td>38.2 kB</td><td><b>44.2 kB</b></td><td class="pc bad">+6.0 kB</td></tr>
+<tr><td>Bundle, <code>Doc</code> + mode + <code>text()</code></td><td>20.7 kB</td><td>38.2 kB</td><td><b>44.3 kB</b></td><td class="pc bad">+6.1 kB</td></tr>
 <tr><td>B4, saved</td><td>132.5 KB</td><td>154.8 KB</td><td>153.5 KB</td><td class="pc good">−0.8 %</td></tr>
 <tr><td>Lexical, 10,000 edits: messages</td><td>358.8 KB</td><td>350.3 KB</td><td>362.2 KB</td><td class="pc bad">+3.3 %</td></tr>
 <tr><td>Lexical, 10,000 edits: saved</td><td>360.0 KB</td><td>399.5 KB</td><td>400.7 KB</td><td class="pc eq">+0.3 %</td></tr>
