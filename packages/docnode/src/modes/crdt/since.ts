@@ -49,6 +49,8 @@ import { decodeCrdtOperations, encodeLoad, isInverse } from "./wire.js";
  * `versionOf`): the clock after its last id, and the turn of its last value, or
  * 0. The turns of a session only grow, so what has a higher one is not there. It
  * is plain JSON.
+ *
+ * @experimental As `crdt()`.
  */
 export type Version = Readonly<
   Record<string, readonly [clock: number, turn: number]>
@@ -104,6 +106,8 @@ function crdtOf(doc: Doc) {
  * What `doc`, of `mode: crdt()`, has: send it to another copy, for it to
  * answer with `operationsSince`.
  *
+ * @experimental As `crdt()`.
+ *
  * @example
  * ```ts
  * // Two copies that were apart:
@@ -127,6 +131,8 @@ export function versionOf(doc: Doc): Version {
  * The operations that a copy with `version` needs to have all that `doc`, of
  * `mode: crdt()`, has. That copy applies them with `applyOperations`: what it has
  * already changes nothing.
+ *
+ * @experimental As `crdt()`.
  */
 export function operationsSince(doc: Doc, version: Version): Operations {
   const crdt = crdtOf(doc);
