@@ -18,14 +18,17 @@ import {
 } from "./edit.js";
 import { isHidden, isSeq, stateOf } from "./items.js";
 import {
+  endPlaceOf,
   find,
   firstOfPiece,
   headOrTail,
   isAfter,
-  isRestOf,
   placeOf,
   runAfter,
   runBefore,
+  split,
+  topAfter,
+  type Name,
   type Origin,
   type Run,
   type Seq,
@@ -37,51 +40,48 @@ import { attachTexts } from "./tree.js";
 // `crdt()`. It names letters by their index, and nodes are named by a node
 // next to them: so where an insert goes is each one's own.
 
-/** Where letters typed at `index` go: after the letter before it, or before the next one. */
+/**
+ * Where letters typed at `index` go: after the letter before it, or before the
+ * next place if something is after that letter already (see `seq.ts`), so that
+ * what two people type at the same place does not mix.
+ */
 function originAt(seq: Seq, index: number): Origin {
-  /** After the item `c` of session `s`, or before it, which is in `target`. */
+  const { tree } = seq;
+  const { doc } = seq.node;
+  /** After the place `own`, or before `target`. */
   const originNextTo = (
     left: Run | undefined,
-    s: number,
-    c: number,
+    own: Name,
     target?: Run,
-  ) => ({
-    seq,
-    left,
-    target,
-    ps: s,
-    pc: c,
-    before: target !== undefined,
-    ls: s,
-    lc: c,
-    via: undefined,
-    isCarried: false,
-  });
-  const { tree } = seq;
+  ): Origin => {
+    const { s, c } = target ? placeOf(target) : own;
+    const to = { ps: s, pc: c, ls: own.s, lc: own.c };
+    const before = target !== undefined;
+    return {
+      seq,
+      left,
+      target,
+      before,
+      via: undefined,
+      isCarried: false,
+      ...to,
+    };
+  };
   if (index > 0) {
     const run = seek(seq, index - 1);
     const offset = index - seq.before;
-    // If somebody typed there already, before that: as in Fugue, so that what
-    // two people type backwards at the same place does not mix. Not if it is
-    // the rest of what was typed with that letter: as inside a run.
-    const next = offset === run.text.length ? runAfter(tree, run) : undefined;
-    if (
-      next &&
-      !next.isLeft &&
-      !next.befores?.length &&
-      (next.before || (!next.at && isAfter(next, run) && !isRestOf(next, run)))
-    ) {
-      const { s, c } = placeOf(next);
-      return originNextTo(run, s, c, next);
+    let next: Run | undefined;
+    if (offset < run.text.length) next = split(run, offset);
+    else {
+      const top = topAfter(doc, tree, run);
+      if (top && isAfter(top, run)) next = runAfter(tree, run);
     }
-    const { s, c } = placeOf(run);
-    return originNextTo(run, s, c + offset - 1);
+    return originNextTo(run, endPlaceOf(run), next);
   }
-  if (seq.length === 0) return originNextTo(undefined, -1, -1);
-  const before = seek(seq, 0);
-  const left = runBefore(tree, firstOfPiece(before));
-  const { s, c } = placeOf(before);
-  return originNextTo(left, s, c, before);
+  if (seq.length === 0) return originNextTo(undefined, { s: -1, c: -1 });
+  const first = seek(seq, 0);
+  const left = runBefore(tree, firstOfPiece(first));
+  return originNextTo(left, placeOf(first), first);
 }
 
 /** The most letters times letters that `diffOf` compares letter by letter. */

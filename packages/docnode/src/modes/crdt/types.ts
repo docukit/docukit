@@ -13,17 +13,18 @@ export type SeqRef = readonly [node: string | 0, key?: string | undefined];
 
 /**
  * An insert of `text`, whose letters take the clocks from `start` on, in their
- * life `life`: at `place`, right after a letter, or right before it with
- * `isBefore`, or at the start of a text that has none. Letters with a `life`
- * over 0 were deleted, and come back where their marks are: a `place` of `0`.
+ * life `life`: right after the letter `left`, or at the start of a text that
+ * has none. With `next`, right before that letter: `left` is 0 if it is the one
+ * that they go with mostly (see `usualLeft`). Letters with a `life` over 0 were
+ * deleted, and come back where their marks are: both are 0.
  */
 export type CrdtInsertLetters = [
   operation: 7,
   start: string,
   text: string,
   life: number,
-  place: SeqRef | string | 0,
-  isBefore: boolean,
+  left: SeqRef | string | 0,
+  next: string | 0,
 ];
 
 /**

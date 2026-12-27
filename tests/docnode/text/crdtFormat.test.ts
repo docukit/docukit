@@ -15,6 +15,7 @@ import {
   byText,
   config,
   exchange,
+  first,
   normalizing,
   orderedServer,
   paragraph,
@@ -60,6 +61,7 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("s.0", "a.1+2>@b.3,body|x"), "its row 1 is not an operation"],
     [batch("s.0", "@|x"), "its row 1 is not an operation"],
     [batch("s.0", "a.1@a.2,body|x"), "its row 1 is not an operation"],
+    [batch("s.0", "a.1+2>b.3@|x"), "its row 1 is not an operation"],
     [batch("s.0", [7, []], [8, 1]), "its row 1 is not an operation"],
     [batch("s.0", [8, 1, 0, 0.5], [8, 1]), "its row 1 is not an operation"],
     // A move of nothing, and two with new places that no edit has.
@@ -160,8 +162,70 @@ describe("a crdt() batch that does not follow the format", () => {
 describe("rows of letters of crdt()", () => {
   test("a text of the root is the node 0", () => {
     const [[insert]] = decode(["s.0", "@0,title|x"]);
-    expect(insert).toStrictEqual([7, "s.0", "x", 0, [0, "title"], false]);
+    expect(insert).toStrictEqual([7, "s.0", "x", 0, [0, "title"], 0]);
   });
+
+  // The setup made "s.-" (the paragraph) and "s.0" to "s.3" ("abcd").
+  type Body = ReturnType<typeof first>["state"]["body"];
+  test.each<[string, ((body: Body) => void)[], rows: string]>([
+    ["after the last one", [(t) => t.insert(4, "x")], '".3|x"'],
+    ["at the start of the text", [(t) => t.insert(0, "x")], '".0@|x"'],
+    ["between two", [(t) => t.insert(2, "x")], '".2@|x"'],
+    [
+      "at the end of new ones",
+      [(t) => t.insert(2, "x"), (t) => t.insert(3, "y")],
+      '".2@|x","-1|y"',
+    ],
+    [
+      "at the start of new ones",
+      [(t) => t.insert(2, "x"), (t) => t.insert(2, "y")],
+      '".2@|x","-1@|y"',
+    ],
+    [
+      "in new ones",
+      [(t) => t.insert(2, "xz"), (t) => t.insert(3, "y")],
+      '".2@|xz","-1@|y"',
+    ],
+    [
+      "at the start of a text without its first one, which go with the next one",
+      [(t) => t.delete(0, 1), (t) => t.insert(0, "x")],
+      '".1@.1|x"',
+    ],
+  ])("new ones %s", (_, edits, expected) => {
+    const setup = (doc: Doc) => paragraph(doc, "abcd");
+    const { server, replica, edit } = orderedServer(setup, true);
+    const [doc, other] = [replica(), replica()];
+    const batches = edits.flatMap((write) =>
+      edit(doc, (doc) => write(first(doc).state.body)),
+    );
+    const session = server.root.first!.id.split(".")[0]!;
+    const rows = JSON.stringify(batches.flatMap(([, ...rows]) => rows));
+    expect(rows.replaceAll(`${session}.`, ".")).toBe(`[${expected}]`);
+    exchange([other, batches]);
+    expect(other.toJSON()).toStrictEqual(doc.toJSON());
+    expect(reloaded(doc).toJSON()).toStrictEqual(doc.toJSON());
+  });
+});
+
+test("a crdt() document stores no row for letters typed in any order", () => {
+  const { replica } = orderedServer((doc) => paragraph(doc, "abcd"), true);
+  const doc = replica();
+  // At the end of a word, before it, in it, and at both ends of the text.
+  for (const [at, text] of [
+    [2, "xz"],
+    [2, "y"],
+    [4, "w"],
+    [0, "v"],
+    [0, "u"],
+    [10, "."],
+  ] as const) {
+    first(doc).state.body.insert(at, text);
+    doc.forceCommit();
+  }
+  expect(texts(doc)).toStrictEqual(["uvabyxwzcd."]);
+  const [, , , , , , , , , , , , links] = doc.toJSON();
+  // Only the last clock of each session.
+  expect(links).toHaveLength(1);
 });
 
 test("a crdt() document with letters moved in the root saves the same after a load", () => {

@@ -33,7 +33,6 @@ import {
   firstRun,
   hangAgain,
   isNewer,
-  leftIn,
   isNextOf,
   isRestOf,
   isBefore,
@@ -42,6 +41,7 @@ import {
   parentOf,
   placeOf,
   tailOf,
+  usualLeft,
   type Name,
   type Place,
   type Stamp,
@@ -214,13 +214,14 @@ function isUsual(doc: Doc, open: Run[], run: Run, isRead = false) {
 }
 
 /**
- * The nodes of `runs`, all of a sequence, that were put before another one if
- * no two were put there at the same time, with that one: the next one older
- * than it, if that is after the last one older than it, and so newer than that
- * (see `nextTo` in `seq.ts`).
+ * The ones of `runs`, all of a sequence, that were put before another one if no
+ * two were put there at the same time, with that one: the next one older than
+ * it, if that is newer than the last one older than it, and so after that (see
+ * `nextTo` in `seq.ts`).
  */
 function beforesIn(doc: Doc, runs: readonly Run[]) {
   const found = new Map<Run, Run>();
+  if (runs.length < 2) return found;
   /** The runs until now with none older after them, from the oldest one. */
   const open: Run[] = [];
   for (const run of runs) {
@@ -243,15 +244,11 @@ const hangsFrom = (run: Run, inferred: Inferred | undefined) =>
     ? !run.before && isSame({ s: run.ps, c: run.pc }, inferred.place)
     : run.ps < 0;
 
-/**
- * The place that `run`, put before the next one, is after mostly: the one that
- * that was put after. A letter goes with that next one.
- */
-function leftOfNext(doc: Doc, { owner, ps, pc, target }: Run): Name {
-  if (owner.key !== undefined) return { s: ps, c: pc };
-  if (target) return { s: target.ls, c: target.lc };
+/** The place that `run`, put before the next one, goes with mostly. */
+function leftOfNext(doc: Doc, { ps, pc, target }: Run): Name {
+  if (target) return usualLeft(target, 0);
   const { run, offset } = must(itemsOf(doc).placeAt(ps, pc));
-  return leftIn(run, offset);
+  return usualLeft(run, offset);
 }
 
 /** The values of a ghost, by key: every replica must store the same. */
@@ -336,7 +333,7 @@ export function seqWriter(sessionIndex: (session: number) => number) {
       const isThere = next
         ? before &&
           isSame({ s, c }, placeOf(next)) &&
-          isSame(left, { s: next.ls, c: next.lc })
+          isSame(left, usualLeft(next, 0))
         : isInferred;
       // One that was put after a place that was left, and has no row, stays.
       if (isThere) {
@@ -351,12 +348,8 @@ export function seqWriter(sessionIndex: (session: number) => number) {
       }
     }
     if (before) befores.push({ row: links.length, run });
-    // Mostly the place that the next one was put after. Letters go with the
-    // one that they hang from.
-    const hasLeft =
-      before &&
-      run.owner.key === undefined &&
-      !isSame(left, leftOfNext(doc, run));
+    // Mostly the place that the next one was put after.
+    const hasLeft = before && !isSame(left, leftOfNext(doc, run));
     // The next place of a move is mostly the one after the last one.
     links.push(
       at - lastLink,
@@ -391,10 +384,10 @@ export function seqWriter(sessionIndex: (session: number) => number) {
     let length = 0;
     let last: Run | undefined;
     const open: Run[] = [];
-    const isNode = seq.key === undefined;
-    const nexts = isNode ? beforesIn(doc, [...seq.tree.runs()]) : undefined;
+    const all = [...seq.tree.runs()];
+    const nexts = beforesIn(doc, all);
     // One loop, not a call per run: a save runs it for every run.
-    for (const run of seq.tree.runs()) {
+    for (const run of all) {
       const more = run.gone === 0 ? run.text.length : -run.gone;
       // Runs that follow in clock are written as one.
       if (last && more < 0 === length < 0 && isRestOf(run, last)) {
@@ -403,7 +396,7 @@ export function seqWriter(sessionIndex: (session: number) => number) {
         open[open.length - 1] = run;
         if (run.at) chain = chainAfter(run, run.at);
       } else {
-        linkRow(doc, run, open, nexts?.get(run));
+        linkRow(doc, run, open, nexts.get(run));
         if (run.life > 0) lifeRow(run.life);
         open.push(run);
         let next = end;
@@ -488,6 +481,8 @@ export function seqWriter(sessionIndex: (session: number) => number) {
   return {
     runs: letters.runs,
     write: (node: DocNode, key: string) => {
+      // What a load left for later says what they hang from.
+      node.doc["_crdt"]!.ready();
       writeSeq(stateOf(node, key), letters);
     },
     keeps: (value: unknown) =>
@@ -608,7 +603,9 @@ export function seqReader(
   let beforeNext: Run[] = [];
   /** The runs that the next one can hang from (see `parentIn`). */
   const open: Run[] = [];
-  /** Finds the nodes of `runs` that go before others: also without a row. */
+  /** The runs of each text (or sequence out of the tree) with more than one. */
+  const edited: Run[][] = [];
+  /** Finds the ones of `runs` that go before others: also without a row. */
   const readBefores = (doc: Doc, runs: readonly Run[]) => {
     const nexts = beforesIn(doc, runs);
     for (const run of runs) {
@@ -669,7 +666,6 @@ export function seqReader(
       }
       const name = () => readName(doc, sessions, names, nameRow++, 0, run.c);
       if (run.before) {
-        if (run.owner.key !== undefined) befores.push(run);
         if (has(HAS_LEFT)) {
           const left = must(name());
           run.ls = left.s;
@@ -749,7 +745,7 @@ export function seqReader(
       node.doc["_crdt"]!.ids.saw(end);
     }
     if (beforeNext.length > 0) throw invalidLinks();
-    if (key === undefined) readBefores(node.doc, runs);
+    if (runs.length > 1) edited.push(runs);
     return seq;
   };
   /** Finds what the rows do not say of the runs of `doc`, if one moved. */
@@ -815,6 +811,7 @@ export function seqReader(
     if (at - from !== steps!.length) throw invalidLinks();
     // The children of the nodes of the tree.
     const readTree = () => {
+      for (const runs of edited) readBefores(doc, runs);
       const [skips, steps, clocks, sizes] = readRows(marks, 4);
       const nextClocks = sessions.map(() => 0);
       let mark = 0;

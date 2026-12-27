@@ -192,7 +192,7 @@ export function merge(doc: Doc, { crdt: theirs, nodes, runs }: State) {
     const id = idAt(doc, run);
     if (gone) deleteRow(doc, [8, id, idAfter(id, gone - 1), life]);
     else if (life > 0 && !isNodes(run))
-      insertRow(doc, [7, id, text, life, 0, false]);
+      insertRow(doc, [7, id, text, life, 0, 0]);
     else if (life > 0)
       for (const own of idsOf(doc, run)) {
         const node = nodeOf(own);

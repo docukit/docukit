@@ -352,7 +352,11 @@ class Items {
       const { ch, c, p: peer } = this.chars.get(x)!;
       const last = this.chars.get(named.at(-1) ?? "");
       const isNext = last?.p === peer && last.c + 1 === c;
-      const isTyped = ch !== "" && !isMove(p) && !p.before && this.goesWith(p);
+      const isTyped =
+        ch !== "" &&
+        !isMove(p) &&
+        !(p.before && p.left === p.anchor) &&
+        this.goesWith(p);
       const isCarried = this._isCarried(p);
       if (
         isTyped &&
@@ -421,15 +425,15 @@ class Items {
   }
   /**
    * Where a new place right after `p` goes (at the start of `box` without it).
-   * Letters go after it. Nodes too, or before the next place if there is one
-   * after it already, as in Fugue: so all the ones next to the same place, on
-   * the same side, were put there at the same time.
+   * After it, or before the next place if there is one after it already, as in
+   * Fugue: so all the ones next to the same place, on the same side, were put
+   * there at the same time. Letters that move only go after it.
    */
-  after(p: Place | undefined, box: string, isNode: boolean): Pos {
+  after(p: Place | undefined, box: string, isFugue: boolean): Pos {
     const next = this.next(p, box);
     const isTaken = p ? this.kids(p, false).length > 0 : next !== undefined;
     const left = p?.id ?? "";
-    return isNode && isTaken
+    return isFugue && isTaken
       ? { anchor: next!.id, before: true, box, left }
       : { anchor: left, before: false, box, left };
   }
@@ -444,13 +448,6 @@ class Items {
     const all = this.places.get(box) ?? [];
     return all[p ? all.indexOf(p) + 1 : 0];
   }
-  /** Whether letters typed right after `x` go before `y`, the next place. */
-  isTypedBefore(y: Place | undefined, x: Place, life: (id: string) => number) {
-    if (!y || !this.isLive(y) || this.kids(y, true).length > 0) return false;
-    if (y.before) return true;
-    const isRest = isRestOf(y, x) && life(y.child) === life(x.child);
-    return !isMove(y) && this.parentOf(y) === x && !isRest;
-  }
 }
 
 const isMove = (p: Place) => p.id !== p.child;
@@ -460,14 +457,6 @@ const isNextOf = (p: Place) => {
   const [a, b] = [p.anchor.split("."), p.id.split(".")];
   const isNext = a[1] === b[1] && Number(a[0]) + 1 === Number(b[0]);
   return isMove(p) && !p.before && isNext;
-};
-
-/** Whether `y` was typed right after `x`: the next clock of the same person. */
-const isRestOf = (y: Place, x: Place) => {
-  const [a, b] = [x.id.split("."), y.id.split(".")];
-  return (
-    a[1] === b[1] && Number(a[0]) + 1 === Number(b[0]) && y.anchor === x.id
-  );
 };
 
 class View {
@@ -674,20 +663,20 @@ export class Replica {
     this._put({ t: "char", op: this._ref, id, ch, c, p: this.peer });
     return id;
   }
-  /** Letters typed at `k`: after the letter before, or before the first one. */
+  /**
+   * Letters typed at `k`: next to the letter before, or before the first one. At
+   * the start of a text that shows none: what is there is deleted.
+   */
   private _typeAt(t: string, k: number, text: string) {
     const v = this.view();
     const L = v.items;
     const ids = v.ids(t);
     const first = L.liveOf(ids[0] ?? "");
     const left = L.liveOf(ids[k - 1] ?? "");
-    // Before the next letter if somebody typed there already.
-    const next = left && L.next(left, t);
-    const isBefore = left && L.isTypedBefore(next, left, (id) => v.life(id));
-    const right = left ? (isBefore ? next : undefined) : first;
-    let at: Pos = right
-      ? { anchor: right.id, before: true, box: t, left: right.id }
-      : L.after(left, t, false);
+    let at: Pos =
+      first && !left
+        ? { anchor: first.id, before: true, box: t, left: first.id }
+        : L.after(left, t, left !== undefined);
     for (const ch of text) {
       const id = this._insert(at, ch);
       this._notes.inserts.push(id);

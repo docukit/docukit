@@ -246,9 +246,10 @@ function missingOf(doc: Doc, [ordered, patch]: CrdtDraft, { s, from }: Head) {
         }
         break;
       case 7: {
-        const [, start, text, life, place] = op;
+        const [, start, text, life, left, next] = op;
         if (life > 0) name(start, text.length);
-        name(typeof place === "object" ? place[0] : place);
+        name(typeof left === "object" ? left[0] : left);
+        name(next);
         break;
       }
       case 8:
@@ -322,9 +323,10 @@ function checkRow(doc: Doc, op: CrdtDraft[0][number]) {
     for (const id of [op[3], op[4]]) if (id) checkPlace(doc, id, true);
   } else if (op[0] === 3) for (const [id] of op[1]) check(doc, id, true);
   else if (op[0] === 7) {
-    // Its letters, and the one that new ones go next to, as they are looked
-    // up (see `insertRow`): most batches are one of these.
+    // Its letters, and the one that new ones hang from, as they are looked up
+    // (see `insertRow`): most batches are one of these.
     if (typeof op[4] === "object") checkSeq(op[4]);
+    else if (op[4] && op[5]) checkPlace(doc, op[4], false);
   } else if (op[0] === 9) {
     const [, items, left, next, , stays, stamp] = op;
     checkOwn(stamp);

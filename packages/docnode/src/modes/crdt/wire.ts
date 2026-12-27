@@ -65,8 +65,10 @@ import { isList } from "../../utils.js";
 //   after the one that it was put after: `[7, nodes, [next]]`, or
 //   `[7, nodes, [next, prev]]` if that is another one.
 // - An insert of letters is a string row, as in `../../wire.ts`, but it names
-//   only the letter that its letters hang from: `"prev|text"` after it,
-//   `"next@|text"` before it, or `"@node,key|text"` in an empty text.
+//   only the letter that its letters hang from: `"prev|text"` after it, or
+//   `"@node,key|text"` in an empty text. If letters are there already, they go
+//   before the first one, and after the one that it was put after:
+//   `"next@|text"`, or `"next@prev|text"` if that is another one.
 // - What comes back (an undo) says which life it is, not where: it is where it
 //   was. Nodes are `[7, life, nodes]`, with `nodes` as `[node, type]` (their
 //   values are in the state patch), and letters `"N+life>|text"`.
@@ -166,17 +168,20 @@ function headOf([ordered, patch]: CrdtDraft) {
 
 /** An insert of letters as a row (see the format above). */
 function letterRowOf(op: CrdtInsertLetters, batch: Batch) {
-  const [, start, text, life, place, isBefore] = op;
+  const [, start, text, life, left, next] = op;
   // Where its letters start, if not where expected, and which life it is.
   let row =
     start === nextId(batch) && life === 0
       ? ""
       : `${refOf(start, batch)}${life > 0 ? `+${life}` : ""}>`;
-  if (typeof place === "object") {
+  if (typeof left === "object") {
     // A key is left out when it is the last one that the batch named.
-    const [node, key = ""] = place;
+    const [node, key = ""] = left;
     row += `@${textRefOf([node, key], batch).join()}`;
-  } else if (place !== 0) row += `${refOf(place, batch)}${isBefore ? "@" : ""}`;
+  } else {
+    if (next) row += `${refOf(next, batch)}@`;
+    if (left) row += refOf(left, batch);
+  }
   // Else they come back where their marks are.
   batch.next = idAfter(start, text.length);
   return `${row}|${text}`;
@@ -346,17 +351,25 @@ function readRow(
     const at = where.indexOf("@");
     const letter = at < 0 ? where : where.slice(0, at);
     const [node, key] = at < 0 ? [] : where.slice(at + 1).split(",");
-    let place: CrdtInsertLetters[4] = 0;
-    if (letter) place = own(refIn(letter, batch, index));
-    else if (node)
-      place = [
+    let left: CrdtInsertLetters[4] = 0;
+    let next: string | 0 = 0;
+    if (letter) {
+      const id = own(refIn(letter, batch, index));
+      if (at < 0) left = id;
+      else {
+        next = id;
+        if (key !== undefined) throw bad();
+        if (node) left = own(refIn(node, batch, index));
+      }
+    } else if (node)
+      left = [
         node === "0" ? 0 : refIn(node, batch, index),
         keyIn(key, batch, index),
       ];
     // New letters say where they go, and the ones that come back do not: they
     // are where their marks are.
-    if (letter ? node || n > 0 : at < 0 ? n === 0 : !node || n > 0) throw bad();
-    return [7, first, text, n, place, letter !== "" && at >= 0];
+    if (letter || at >= 0 ? n > 0 || !(letter || node) : n === 0) throw bad();
+    return [7, first, text, n, left, next];
   }
   // A boolean: `Array.isArray` would make the items `any`.
   const isArray: boolean = Array.isArray(row);

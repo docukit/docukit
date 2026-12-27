@@ -30,6 +30,7 @@ import {
   firstRun,
   followersOf,
   goesWith,
+  goesWithNext,
   isNextOf,
   headOrTail,
   isRestOf,
@@ -53,6 +54,7 @@ import {
   split,
   stay as stayAt,
   topAfter,
+  usualLeft,
   type Name,
   type Origin,
   type Seq,
@@ -72,7 +74,7 @@ export const insertOf = (
   run: Run,
   life: number,
   at: CrdtInsertLetters[4],
-): CrdtInsertLetters => [7, idAt(doc, run), run.text, life, at, false];
+): CrdtInsertLetters => [7, idAt(doc, run), run.text, life, at, 0];
 
 /** Inserts the letters `text`, from the id `name` on, at `index`. */
 export function insertLetters(
@@ -81,26 +83,34 @@ export function insertLetters(
   text: string,
   name: Name,
 ) {
-  const { seq, ps, pc, before } = origin;
+  const { seq, target, ps, pc, ls, lc } = origin;
   const { doc } = seq.node;
+  let left: CrdtInsertLetters[4] = refOf(seq);
+  let next: string | 0 = 0;
   // The rows of a batch of others are not kept.
-  const at =
-    ps < 0 || doc["_crdt"]!.isRemote ? refOf(seq) : idAt(doc, { s: ps, c: pc });
-  recordInsert(seq, index, [7, idAt(doc, name), text, 0, at, before]);
+  if (ps >= 0 && !doc["_crdt"]!.isRemote) {
+    const at = idAt(doc, { s: ps, c: pc });
+    if (target) {
+      const own = { s: ls, c: lc };
+      left = isSame(own, usualLeft(target, 0)) ? 0 : idAt(doc, own);
+      next = at;
+    } else left = at;
+  }
+  recordInsert(seq, index, [7, idAt(doc, name), text, 0, left, next]);
   place(origin, index, text, name);
 }
 
 /** Adds an insert of letters to `rows`. */
 function pushInsert(rows: DocOperation[], operation: CrdtInsertLetters) {
-  const [, start, text, life, at] = operation;
+  const [, start, text, life] = operation;
   const last = rows.at(-1);
-  if (at !== 0 || last?.[0] !== 7 || last[4] !== 0 || last[3] !== life)
-    rows.push(operation);
+  // New letters have the life 0, and say where they go.
+  if (life === 0 || last?.[0] !== 7 || last[3] !== life) rows.push(operation);
   // Letters that come back next to the ones before: one insert for them all.
   else if (idAfter(last[1], last[2].length) === start)
-    rows[rows.length - 1] = [7, last[1], last[2] + text, life, 0, false];
+    rows[rows.length - 1] = [7, last[1], last[2] + text, life, 0, 0];
   else if (idAfter(start, text.length) === last[1])
-    rows[rows.length - 1] = [7, start, text + last[2], life, 0, false];
+    rows[rows.length - 1] = [7, start, text + last[2], life, 0, 0];
   else rows.push(operation);
 }
 
@@ -148,17 +158,14 @@ export function takeId(doc: Doc, name: Name) {
 /** Puts new letters where the operation says. */
 function insertAt(
   doc: Doc,
-  [, , , , at, before]: CrdtInsertLetters,
+  [, , , , left, next]: CrdtInsertLetters,
   text: string,
   name: Name,
 ) {
   // Letters to bring back that never were here.
-  if (at === 0) return;
-  const to = {
-    left: at,
-    next: before && typeof at === "string" ? at : 0,
-  } as const;
-  const origin = originFor(doc, to, { ...name, at: undefined }, false);
+  if (!left && !next) return;
+  const rank = { ...name, at: undefined };
+  const origin = originFor(doc, { left, next }, rank, false);
   const index = endOf(origin.left);
   insertLetters(origin, index, text, name);
 }
@@ -176,7 +183,7 @@ function insertMissing(
   here: Run,
   { s, c }: Name,
 ) {
-  const [, , text, life, where] = operation;
+  const [, , text, life, prev, next] = operation;
   const end = c + text.length;
   let at = c;
   let run: Run | undefined = here;
@@ -186,7 +193,7 @@ function insertMissing(
       const left = at > c && life === 0 && idAt(doc, { s, c: at - 1 });
       insertAt(
         doc,
-        left ? [7, "", "", 0, left, false] : operation,
+        left ? [7, "", "", 0, left, 0] : operation,
         text.slice(at - c, from - c),
         { s, c: at },
       );
@@ -194,13 +201,13 @@ function insertMissing(
     if (!run || from === end) return;
     const to = Math.min(end, run.c + sizeOf(run));
     // An undo made here restores the letters from the life that they have now.
-    const isBack = where === 0 && !doc["_crdt"]!.isRemote;
+    const isBack = !prev && !next && !doc["_crdt"]!.isRemote;
     const given = isBack ? run.life + Math.min(run.gone, 1) : life;
     const old = run.text.slice(from - run.c, to - run.c);
-    const next = text.slice(from - c, to - c);
-    if (old !== "" && old !== next)
-      replaceOld(doc, { s, c: from }, old, next, given);
-    else if (given > run.life) revive(partOf(run, from, to), next, given);
+    const now = text.slice(from - c, to - c);
+    if (old !== "" && old !== now)
+      replaceOld(doc, { s, c: from }, old, now, given);
+    else if (given > run.life) revive(partOf(run, from, to), now, given);
     at = to;
     run = at < end ? items.from(s, at) : undefined;
   }
@@ -239,7 +246,7 @@ export function revive(run: Run, text: string, life: number) {
   if (!run.gone) return;
   if (seq.key !== undefined) {
     const start = idAt(seq.node.doc, run);
-    recordInsert(seq, startOf(seq, run), [7, start, text, life, 0, false]);
+    recordInsert(seq, startOf(seq, run), [7, start, text, life, 0, 0]);
   }
   run.text = text;
   run.gone = 0;
@@ -533,7 +540,7 @@ function namedIn(doc: Doc, taken: readonly Run[], holders: ReadonlySet<Run>) {
 }
 
 /** Whether the letters of `run` are where they were typed, after another one. */
-const isTyped = (run: Run) => !run.at && !run.before && goesWith(run);
+const isTyped = (run: Run) => !run.at && !goesWithNext(run) && goesWith(run);
 
 type MoveOptions = {
   /** After what others put there at the same time. */

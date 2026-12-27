@@ -69,12 +69,14 @@ import { sizeOf, startOf } from "../../text/runs.js";
 //
 // ## The ones next to the same place
 //
-// - Letters: the newest first (RGA, as Automerge). They go after the letter
-//   before them, or before the next one if somebody typed there already.
-// - Nodes: after the one before them, or before the next place if one hangs
-//   there already (Fugue). So the ones next to the same place were put there at
-//   the same time, and any order is right: the oldest first. Two people who
-//   press Enter in the same text then have its parts in order.
+// - What is inserted goes after the one before it, or before the next place if
+//   one hangs there already (Fugue). So the ones next to the same place were
+//   put there at the same time, any order is right, and what two people write
+//   there does not mix.
+// - Nodes: the oldest first. Two people who press Enter in the same text then
+//   have its parts in order.
+// - Letters: the newest first (RGA). A move of letters only says the one before
+//   them.
 // - What came with an item goes before the next one of its move (see `rankOf`).
 
 /** What the text of a run has for each node. */
@@ -532,10 +534,17 @@ function goesFirst(doc: Doc, a: Rank, b: Rank, isNode: boolean) {
 export const linkOf = ({ via, ps, pc }: Run): Name | undefined =>
   via ?? (ps < 0 ? undefined : { s: ps, c: pc });
 
+/**
+ * Whether `run` goes with the one that it was put before: letters at the start
+ * of a text do, as there is none before them.
+ */
+export const goesWithNext = ({ before, ps, pc, ls, lc }: Run) =>
+  before && ps === ls && pc === lc;
+
 /** Whether `run` is before the place that it hangs from now. */
-export const isBefore = ({ before, isCarried, owner }: Run) =>
-  // A node was put before the one after its item, and comes after that.
-  before && !(isCarried && owner.key === undefined);
+export const isBefore = (run: Run) =>
+  // What was put before the one after its item comes after that.
+  run.before && (!run.isCarried || goesWithNext(run));
 
 /** The run with the place that `run` hangs from, if any. */
 export function parentOf(doc: Doc, run: Run) {
@@ -645,12 +654,12 @@ function addBefore(doc: Doc, parent: Run, run: Run) {
 }
 
 /**
- * Keeps `run` in `CrdtDoc.apart` if it is a node that was put before another
- * one, and is not there now, or that was not put after the same place.
+ * Keeps `run` in `CrdtDoc.apart` if it was put before another one, and is not
+ * there now, or was not put after the same place.
  */
 export function noteApart(doc: Doc, run: Run) {
   const { target, ls, lc, owner, before } = run;
-  if (!before || owner.key !== undefined) return;
+  if (!before || goesWithNext(run)) return;
   if (target && isSame({ s: target.ls, c: target.lc }, { s: ls, c: lc }))
     return;
   const { apart } = doc["_crdt"]!;
@@ -679,15 +688,26 @@ export type Next = {
    * after.
    */
   left: SeqRef | string | 0;
-  /** Right before it, and it goes with `left` if it is a node. */
+  /** Right before it, and it goes with `left`. */
   next: string | 0;
 };
 
 /** The place that the one at `offset` of `run` was put after: -1 without it. */
-export const leftIn = (run: Run, offset: number): Name =>
+const leftIn = (run: Run, offset: number): Name =>
   offset > 0
     ? { s: placeOf(run).s, c: placeOf(run).c + offset - 1 }
     : { s: run.ls, c: run.lc };
+
+/**
+ * The place that something put before the item at `offset` of `run` goes with
+ * mostly: the one that that was put after. Letters go with that item if it is
+ * at the start of its text.
+ */
+export function usualLeft(run: Run, offset: number): Name {
+  const left = leftIn(run, offset);
+  if (run.owner.key === undefined || offset > 0) return left;
+  return left.s < 0 || goesWithNext(run) ? placeOf(run) : left;
+}
 
 /** The place that `next` says that something goes after, if any. */
 export function leftAt(doc: Doc, { left, next }: Next) {
@@ -720,18 +740,15 @@ export function originFor(
   const last = endPlaceOf(found.run, true);
   run.ps = last.s;
   run.pc = last.c + found.offset;
-  // Letters that go before one go with it.
-  if (typeof left !== "object") {
-    const own = left && isNode ? nameIn(doc, left) : undefined;
-    const { run: parent, offset } = found;
-    ({ s: run.ls, c: run.lc } =
-      own ?? (isNode ? leftIn(parent, offset) : { s: run.ps, c: run.pc }));
-  }
+  if (typeof left !== "object")
+    ({ s: run.ls, c: run.lc } = left
+      ? nameIn(doc, left)
+      : usualLeft(found.run, found.offset));
   // Next to an item that moved meanwhile. Not a new place of a move: it is
   // where its items are only after this.
   run.isLeft = rank.at !== undefined;
   const parent = headOrTail(found, before);
-  if (parent.isLeft || (isNode && before)) hangAgain(doc, run);
+  if (parent.isLeft || before) hangAgain(doc, run);
   return originOf(doc, run, parent);
 }
 
@@ -758,8 +775,9 @@ function originOf(doc: Doc, run: Run, parent: Run | undefined): Origin {
 }
 
 /**
- * Where something is put to be right after the run `left`, or at the start of
- * `seq`: after it, but nodes before the next place if one hangs there already.
+ * Where something that moves, or a new node, is put to be right after the run
+ * `left`, or at the start of `seq`: after it, but nodes before the next place
+ * if one hangs there already.
  */
 export function nextTo(doc: Doc, seq: Seq, left: Run | undefined): Next {
   const at = left ? idAt(doc, endPlaceOf(left)) : refOf(seq);
@@ -781,8 +799,7 @@ export function nextTo(doc: Doc, seq: Seq, left: Run | undefined): Next {
 
 /**
  * Puts `text`, items of session `s` from clock `c`, where `origin` says:
- * they start at `index`. Its `left` is cut after the item they hang from, if
- * that is in it. Without a `text`, a mark of `gone` items.
+ * they start at `index`. Without a `text`, a mark of `gone` items.
  */
 export function place(
   { seq, left, target, ps, pc, before, ls, lc, via, isCarried }: Origin,
@@ -792,18 +809,16 @@ export function place(
   gone = 0,
 ) {
   const { doc } = seq.node;
-  const at = left && placeOf(left);
-  const offset =
-    at && !before && !via && at.s === ps && pc >= at.c ? pc - at.c + 1 : 0;
   let run = left;
   if (
     run?.life === 0 &&
     !run.at &&
     gone === 0 &&
+    !before &&
     ps === s &&
     pc === c - 1 &&
-    offset > 0 &&
-    offset === run.text.length
+    run.s === s &&
+    run.c + run.text.length === c
   ) {
     // Typing after the letter typed before, the most common edit: the cursor
     // stays on the run.
@@ -816,9 +831,8 @@ export function place(
     });
     run.text += text;
     seq.tree.resize(run, text.length);
-    index -= offset;
+    index -= old.length;
   } else {
-    if (left && offset > 0 && offset < sizeOf(left)) split(left, offset);
     run = new Run(s, c, text, seq);
     run.ps = ps;
     run.pc = pc;
@@ -913,8 +927,8 @@ export function followersOf(doc: Doc, runs: readonly Run[]) {
   const items = itemsOf(doc);
   const from = new Set(runs);
   const found = new Map<Run, Name>();
-  // The nodes that were put before the next one hang from that, which mostly
-  // goes with the same one.
+  // What was put before the next one hangs from that, which mostly goes with
+  // the same one.
   const near = new Set(doc["_crdt"]!.apart);
   for (const run of runs) for (const kid of kidsOf(doc, run)) near.add(kid);
   for (const run of near) {
@@ -1004,7 +1018,7 @@ export function hang(doc: Doc, runs: Iterable<Run>) {
   const before = (run: Run) => ({ s: run.ps, c: run.pc });
   for (const run of all) {
     for (const other of run.befores ?? []) all.add(other);
-    if (run.owner.key !== undefined || run.ls < 0) continue;
+    if (run.ls < 0) continue;
     // What was put before it, where it goes: they can be together again.
     for (const other of apart)
       if (isSame(before(other), placeOf(run))) all.add(other);

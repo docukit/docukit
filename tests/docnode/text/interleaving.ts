@@ -1,6 +1,7 @@
 import type { Doc, Operations } from "@docukit/docnode";
 import {
   Paragraph,
+  exchange,
   first,
   ordersOf,
   orderedServer,
@@ -65,27 +66,42 @@ const inTurns = (sent: Operations[][]) =>
     sent.flatMap((own) => own.slice(i, i + 1)),
   ).flat();
 
+/** How a person writes a word. */
+export type Person = [way: Way, word: string];
+
+type Options = {
+  /** The first person wrote `start`: else it is of none of them. */
+  isOwn?: boolean;
+  /** Also one edit of each person in turns. */
+  isLive?: boolean;
+};
+
 /**
  * People write a word each at the same time, all in the middle of `start`, and
- * a replica gets the edits: those of each person together, in every order, and
- * with `isLive` one of each person in turns. Without a server also with each
- * person's clock ahead of the others. Returns the texts that it can end with.
+ * a replica gets the edits: those of each person together, in every order.
+ * Without a server also with each person's clock ahead of the others. Returns
+ * the texts that it can end with.
  */
 export function atTheSamePlace(
   isCrdt: boolean,
   kind: Kind,
   start: string,
-  people: [way: Way, word: string][],
-  isLive = isCrdt,
+  people: Person[],
+  { isOwn = false, isLive = isCrdt }: Options = {},
 ) {
   const ends = new Set<string>();
   for (const ahead of isCrdt ? [-1, ...people.keys()] : [-1]) {
     const { replica, edit } = orderedServer((doc) => {
-      if (kind === "letters") paragraph(doc, start);
-      else for (const letter of start) paragraph(doc, letter);
+      if (kind === "letters") paragraph(doc, isOwn ? "" : start);
+      else if (!isOwn) for (const letter of start) paragraph(doc, letter);
     }, isCrdt);
+    const docs = people.map(() => replica());
+    const before = isOwn
+      ? edit(docs[0]!, (doc) => forwards(doc, kind, 0, start))
+      : [];
+    for (const doc of docs.slice(1)) exchange([doc, before]);
     const sent = people.map(([way, word], person) =>
-      edit(replica(), (doc) => {
+      edit(docs[person]!, (doc) => {
         for (let i = 0; person === ahead && i < 10; i++) {
           first(doc).state.title.set(`${i}`);
           doc.forceCommit();
@@ -98,7 +114,7 @@ export function atTheSamePlace(
         ? [order.flat(), inTurns(order)]
         : [order.flat()]) {
         const doc = replica();
-        for (const batch of batches) doc.applyOperations(batch);
+        for (const batch of [...before, ...batches]) doc.applyOperations(batch);
         doc.forceCommit();
         ends.add(texts(doc).join(""));
       }

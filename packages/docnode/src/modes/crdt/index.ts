@@ -165,7 +165,7 @@ export class CrdtDoc {
   readonly voids = new Set<Run>();
   /** The runs that do not go with their item, as they would close a circle. */
   readonly stuck = new Set<Run>();
-  /** The nodes put before one that they are not next to (see `noteApart`). */
+  /** The ones put before one that they are not next to (see `noteApart`). */
   readonly apart = new Set<Run>();
   /** The nodes that are out of the tree and not deleted (see `tree.ts`). */
   readonly ghosts = new Map<string, DocNode>();
