@@ -480,7 +480,7 @@ describe("a stored document of crdt() that is not valid", () => {
         links(([, flags]) => {
           const at = flags!.findIndex((flag) => flag & 1);
           // Its row says where it is, and not that it is where it seems to be.
-          flags![at] = (flags![at]! & ~2) + 1024;
+          flags![at] = (flags![at]! & ~2) + 128;
         })(json);
         part(8, write([[1], [50]]))(json);
       },
@@ -565,7 +565,7 @@ describe("a stored document of crdt() that is not valid", () => {
         [6, -4, -1],
       ]);
       // Their rows say it, and not that they are where they seem to be.
-      flags!.splice(0, 2, 1 + 1024, 1 + 1024);
+      flags!.splice(0, 2, 1 + 128, 1 + 128);
     })(json);
     part(
       8,

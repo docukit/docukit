@@ -80,15 +80,16 @@ const STAYS = 16;
 const LOW = 32;
 /** The next one of `names` is the place that it was put after. */
 const HAS_LEFT = 64;
-const VOID = 128;
+/**
+ * The next one of `names` is what it was put after: a move made its place, whose
+ * name is in the row. Of the first eight flags, which take fewer digits.
+ */
+const HAS_PARENT = 128;
 /** The next one of `names` is where it stays. */
 const HAS_STAY = 256;
 const STUCK = 512;
-/**
- * The next one of `names` is what it was put after: a move made its place, whose
- * name is in the row.
- */
-const HAS_PARENT = 1024;
+/** Its place does not count (see `Place`): the least common one. */
+const VOID = 1024;
 
 export const invalidLinks = () => invalidStored("its links are not valid");
 
