@@ -380,6 +380,7 @@ export type DocConfig = {
    *   order, and each replica applies them in that order.
    * - `crdt()`: each replica applies the operations of the others in any
    *   order, with a server or without one, and all end the same.
+   *   Experimental.
    *
    * @example
    * ```ts

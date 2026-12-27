@@ -950,5 +950,8 @@ const engine = {
  * Every replica of a document must use the same mode: a document saved with
  * `crdt()` is loaded with it. Its node ids must be of the form
  * `session.clock` (see `NodeIdGenerator.allNodes`).
+ *
+ * @experimental Its API, its operations and its stored documents can change
+ * in a minor version. `ordered()` is the stable mode.
  */
 export const crdt = () => new Mode(engine);
