@@ -66,6 +66,6 @@ doc.applyOperations(operations);
 doc.applyOperations(operations, { skipUndo: true });
 ```
 
-In OT mode, the set of operations must be ordered. For all clients to converge on the same document, they must apply the same operations in the same order. Therefore, a central server is required as the source of truth.
+In [`ordered()`](/docnode/overview#ordered), all clients must apply the same operations in the same order to end with the same document. Therefore, a central server is required as the source of truth.
 
-In CRDT mode, the operations will be commutative. This means that operations can be applied in any order or multiple times, and the resulting document will be the same. At the cost of higher metadata, CRDTs are suitable for P2P.
+In [`crdt()`](/docnode/overview#crdt), operations can be applied in any order or multiple times, and the resulting document will be the same. At the cost of a larger document, it is suitable for P2P.
