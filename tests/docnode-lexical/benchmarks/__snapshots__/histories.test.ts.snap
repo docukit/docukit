@@ -110,7 +110,7 @@ exports[`random histories, DocNode crdt() > seed 14 1`] = `"ok"`;
 
 exports[`random histories, DocNode crdt() > seed 15 1`] = `"ok"`;
 
-exports[`random histories, DocNode crdt() > seed 16 1`] = `"lost Ta5_"`;
+exports[`random histories, DocNode crdt() > seed 16 1`] = `"ok"`;
 
 exports[`random histories, DocNode crdt() > seed 17 1`] = `"ok"`;
 

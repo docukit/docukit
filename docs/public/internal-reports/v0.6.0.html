@@ -682,8 +682,8 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <thead><tr><th>Header</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>What it is for in <code>crdt()</code></th></tr></thead>
     <tbody>
 <tr class="op"><td><b>Who</b></td><td>The session of the author</td><td>The same</td><td>To know whose message it is.</td></tr>
-<tr class="op"><td><b>Number</b></td><td>The first id of the message</td><td>The same</td><td>Each person counts only their own, so what somebody types in a row takes almost no bytes when it is saved. It jumps over the numbers of the letters next to it, or over the last turn if it is not typing.</td></tr>
-<tr class="op"><td><b>Turn</b></td><td>–</td><td>Higher than any turn that its author saw. Only in moves, values, and nodes that an undo brings back</td><td><b>If two changes compete, the higher turn wins.</b> It is mostly the same as the number, and then it is not sent. In <code>ordered()</code> the server decides.</td></tr>
+<tr class="op"><td><b>Number</b></td><td>The first id of the message</td><td>The same</td><td>Each person counts only their own, so what somebody types in a row takes almost no bytes when it is saved. What gets a new place jumps over the numbers of its two neighbors. It is one rule for nodes and letters, inserted or moved.</td></tr>
+<tr class="op"><td><b>Turn</b></td><td>–</td><td>Higher than any turn that its author saw. Only in moves, values, and nodes that an undo brings back</td><td><b>If two changes compete, the higher turn wins.</b> If it is the same as the number, it is not sent. In <code>ordered()</code> the server decides.</td></tr>
 <tr class="op"><td><b>Gap</b></td><td>–</td><td>How many numbers its author skipped since their last message</td><td>To know if a message is missing. Then this one waits for it.</td></tr>
 <tr class="fmt"><td><span class="pill lo">example</span></td><td><code>"Bea.O"</code></td><td><code>"Bea.O,8"</code></td><td>Bea, number 25 (<code>O</code>), 9 skipped (<code>8</code>). Numbers are written with 64 characters, from <code>-</code> = 0. With another turn, 30: <code>"Bea.O,8:T"</code>.</td></tr>
     </tbody>
@@ -705,17 +705,18 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 
 <section>
   <h2>The 7 operations</h2>
-  <p>Four for nodes and three for letters. The first number says which operation it is. <b>An id</b> names a node or a letter. <b>A place</b> says where something goes:</p>
+  <p>Four for nodes and three for letters. The first number says which operation it is. <b>An id</b> names a node or a letter. <b>A place</b> says where something goes: a neighbor and a side. <code>X</code> is “after X”, and <code>[X]</code> is “before X”.</p>
+  <p>Insert, delete and move have another number in each mode because they carry other data: a message of one mode fails in the other, and is not read wrong. <code>crdt()</code> has one delete and one move for nodes and letters, because an id there is only of one of them. In <code>ordered()</code> an app can choose the ids of its nodes, so the number has to say which.</p>
   <div class="scroll"><table class="ops flat modes">
     <thead><tr><th>Operation</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>What is different in <code>crdt()</code></th></tr></thead>
     <tbody>
 <tr class="grp"><th colspan="4">Nodes: 4</th></tr>
 <tr class="op"><td><b>Insert</b></td><td><code>[0, nodes, parent, prev, next]</code></td><td><code>[7, nodes, place]</code></td><td>One neighbor is enough: a deleted node keeps its place, so the neighbor is always there.</td></tr>
-<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[0, "p", 0, A, B]</code></td><td><code>[7, "p", [B]]</code></td><td>a paragraph between A and B · 51 → 38 B</td></tr>
+<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[0, "p", 0, A, B]</code></td><td><code>[7, "p", [B]]</code></td><td>a node between A and B · 51 → 38 B</td></tr>
 <tr class="op"><td><b>Delete</b></td><td><code>[1, from, to]</code></td><td><code>[8, from, to]</code></td><td>It takes only what its author saw. It names the letters in the node too.</td></tr>
 <tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[1, B]</code></td><td><code>[8, B, "d"]</code></td><td>B and its letters, up to the “d” · 17 → 21 B</td></tr>
 <tr class="op"><td><b>Move</b></td><td><code>[2, from, to, parent, prev, next]</code></td><td><code>[9, items, place, stays]</code></td><td><code>stays</code>: what was next to them and does not go with them. See “How a move works”.</td></tr>
-<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[2, A, 0, 0, C]</code></td><td><code>[9, A, C, B]</code></td><td>A goes after C, and B stays · 26 → 42 B</td></tr>
+<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[2, A, 0, 0, C]</code></td><td><code>[9, A, C, B]</code></td><td>A goes after C, and B stays · 26 → 44 B</td></tr>
 <tr class="op"><td><b>setState</b></td><td><code>[3, node, key, value]</code></td><td><code>[3, node, key, value]</code></td><td>The same.</td></tr>
 <tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[3, A, "bold", 1]</code></td><td><code>[3, A, "bold", 1]</code></td><td>A in bold · 28 → 43 B</td></tr>
 <tr class="grp"><th colspan="4">Letters: 3</th></tr>
@@ -724,7 +725,7 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
 <tr class="op"><td><b>Delete</b></td><td><code>[5, from, to]</code></td><td><code>[8, from, to]</code></td><td>The same operation as for nodes.</td></tr>
 <tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[5, "i", "s"]</code></td><td><code>[8, "i", "s"]</code></td><td>“is” · 21 → 21 B</td></tr>
 <tr class="op"><td><b>Move</b></td><td><code>[6, old text, from, to, text, prev, next]</code></td><td><code>[9, items, place, stays]</code></td><td>The same operation as for nodes.</td></tr>
-<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[6, [A, "body"], "s", 0, [C], "t"]</code></td><td><code>[-2, ["s", 2], "t"]</code></td><td>2 letters from the “s”, after the “t” of C · 40 → 42 B</td></tr>
+<tr class="fmt"><td><span class="pill lo">example</span></td><td><code>[6, [A, "body"], "s", 0, [C], "t"]</code></td><td><code>[-2, ["s", 2], "t"]</code></td><td>2 letters from the “s”, after the “t” of C · 40 → 44 B</td></tr>
     </tbody>
   </table></div>
   <p class="note">The examples start from A fish, B bird, C cat, and another person makes each edit. The names (<code>A</code>, <code>"s"</code>) are ids in the real message. Bytes: the whole message, <code>ordered()</code> → <code>crdt()</code>.</p>
@@ -783,9 +784,9 @@ h3 .sub { color: var(--muted); font: 400 13px var(--font-body); }
     <thead><tr><th>One</th><th>The other</th><th><code>ordered()</code></th><th><code>crdt()</code></th></tr></thead>
     <tbody>
 <tr><td class="wrapok">Deletes “is” in <code>fish</code></td><td>Types X between the “i” and the “s”</td><td><code>fh</code>: the X is lost</td><td><code>fXh</code></td></tr>
-<tr><td class="wrapok">Deletes “is” in <code>fish</code></td><td>Presses Enter between the “i” and the “s”</td><td>Delete first: <code>fh</code> and an empty paragraph. Enter first: nothing is deleted, <code>fi / sh</code></td><td><code>f / h</code></td></tr>
-<tr><td class="wrapok">Deletes paragraphs A to C</td><td>Moves C before A</td><td>Delete first: all deleted. Move first: nothing deleted</td><td>All deleted</td></tr>
-<tr><td class="wrapok">Deletes paragraph A</td><td>Drags its text to B</td><td>Delete first: the text is deleted. Move first: it stays in B</td><td>The text is deleted, also in B</td></tr>
+<tr><td class="wrapok">Deletes “is” in <code>fish</code></td><td>Presses Enter between the “i” and the “s”</td><td>Delete first: <code>fh</code> and an empty node. Enter first: nothing is deleted, <code>fi / sh</code></td><td><code>f / h</code></td></tr>
+<tr><td class="wrapok">Deletes nodes A to C</td><td>Moves C before A</td><td>Delete first: all deleted. Move first: nothing deleted</td><td>All deleted</td></tr>
+<tr><td class="wrapok">Deletes node A</td><td>Drags its text to B</td><td>Delete first: the text is deleted. Move first: it stays in B</td><td>The text is deleted, also in B</td></tr>
 <tr><td class="wrapok">Moves A after B</td><td>Moves A after C</td><td>The last to reach the server</td><td>The newest</td></tr>
 <tr><td class="wrapok">Moves A after C</td><td>Types in A</td><td>What was typed goes with A</td><td>The same</td></tr>
 <tr><td class="wrapok">Moves A after C</td><td>Moves B after C</td><td>Both move</td><td>Both move</td></tr>
@@ -832,11 +833,11 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
   <div class="scroll"><table>
     <thead><tr><th>Size of the saved JSON</th><th><code>ordered()</code></th><th><code>crdt()</code></th><th>Lists</th></tr></thead>
     <tbody>
-<tr><td>The three paragraphs, new</td><td>114 B</td><td>121 B</td><td>1</td></tr>
+<tr><td>The three nodes, new</td><td>114 B</td><td>121 B</td><td>1</td></tr>
 <tr><td>… and delete “is”</td><td>115 B</td><td>124 B</td><td>1</td></tr>
-<tr><td>… and delete paragraph B</td><td>107 B</td><td>158 B</td><td>1, 3, 5, 7, 8</td></tr>
-<tr><td>… and put A in bold</td><td>120 B</td><td>167 B</td><td>1, 4, 5</td></tr>
-<tr><td>… and move A after C</td><td>117 B</td><td>165 B</td><td>1, 2, 3</td></tr>
+<tr><td>… and delete node B</td><td>107 B</td><td>158 B</td><td>1, 3, 5, 7, 8</td></tr>
+<tr><td>… and put A in bold</td><td>120 B</td><td>166 B</td><td>1, 4, 5</td></tr>
+<tr><td>… and move A after C</td><td>117 B</td><td>166 B</td><td>1, 2, 3</td></tr>
 <tr><td>… and 1,000 random moves</td><td>117 B</td><td>4.6 KB</td><td>1, 2, 3</td></tr>
     </tbody>
   </table></div>
@@ -865,21 +866,21 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
   <div class="scroll"><table>
     <thead><tr><th>Edit</th><th><code>ordered()</code></th><th></th><th><code>crdt()</code></th><th></th></tr></thead>
     <tbody>
-<tr><td class="wrapok">A new paragraph between A and B</td><td><code>[&quot;S.-&quot;,0,&quot;p&quot;,0,&quot;T.-&quot;,&quot;T.4&quot;]</code></td><td>51 B</td><td><code>[&quot;S.A,&quot;,7,&quot;p&quot;,[&quot;T.4&quot;]]</code></td><td>38 B</td></tr>
-<tr><td class="wrapok">A new paragraph at the start</td><td><code>[&quot;S.-&quot;,0,&quot;p&quot;,0,0,&quot;T.-&quot;]</code></td><td>39 B</td><td><code>[&quot;S.A,&quot;,7,&quot;p&quot;,[&quot;T.-&quot;]]</code></td><td>38 B</td></tr>
-<tr><td class="wrapok">A new paragraph after C</td><td><code>[&quot;S.-&quot;,0,&quot;p&quot;,0,&quot;T.9&quot;]</code></td><td>37 B</td><td><code>[&quot;S.A,&quot;,7,&quot;p&quot;,&quot;T.9&quot;]</code></td><td>36 B</td></tr>
+<tr><td class="wrapok">A new node between A and B</td><td><code>[&quot;S.-&quot;,0,&quot;p&quot;,0,&quot;T.-&quot;,&quot;T.4&quot;]</code></td><td>51 B</td><td><code>[&quot;S.5,&quot;,7,&quot;p&quot;,[&quot;T.4&quot;]]</code></td><td>38 B</td></tr>
+<tr><td class="wrapok">A new node at the start</td><td><code>[&quot;S.-&quot;,0,&quot;p&quot;,0,0,&quot;T.-&quot;]</code></td><td>39 B</td><td><code>[&quot;S.0,&quot;,7,&quot;p&quot;,[&quot;T.-&quot;]]</code></td><td>38 B</td></tr>
+<tr><td class="wrapok">A new node after C</td><td><code>[&quot;S.-&quot;,0,&quot;p&quot;,0,&quot;T.9&quot;]</code></td><td>37 B</td><td><code>[&quot;S.A,&quot;,7,&quot;p&quot;,&quot;T.9&quot;]</code></td><td>36 B</td></tr>
 <tr><td class="wrapok">“!” at the end of A</td><td><code>[&quot;S.-&quot;,&quot;T.3,0|!&quot;]</code></td><td>33 B</td><td><code>[&quot;S.4,&quot;,&quot;T.3|!&quot;]</code></td><td>32 B</td></tr>
 <tr><td class="wrapok">“X” in the middle of A</td><td><code>[&quot;S.-&quot;,&quot;T.1|X&quot;]</code></td><td>31 B</td><td><code>[&quot;S.3,&quot;,&quot;T.2^X&quot;]</code></td><td>32 B</td></tr>
 <tr><td class="wrapok">Delete “is”</td><td><code>[&quot;S.1&quot;,5,1,2]</code></td><td>21 B</td><td><code>[&quot;T.1&quot;,8,1,2]</code></td><td>21 B</td></tr>
 <tr><td class="wrapok">Delete B</td><td><code>[&quot;S.4&quot;,1]</code></td><td>17 B</td><td><code>[&quot;T.4&quot;,8,1,5]</code></td><td>21 B</td></tr>
-<tr><td class="wrapok">A in bold</td><td><code>[&quot;S.-&quot;,[3,&quot;bold&quot;,1]]</code></td><td>28 B</td><td><code>[&quot;S.A,&quot;,[3,&quot;T.-&quot;,&quot;bold&quot;,1]]</code></td><td>43 B</td></tr>
-<tr><td class="wrapok">A after C</td><td><code>[&quot;S.-&quot;,2,1,0,0,11]</code></td><td>26 B</td><td><code>[&quot;S.A,&quot;,9,&quot;T.-&quot;,&quot;.9&quot;,&quot;.4&quot;]</code></td><td>42 B</td></tr>
-<tr><td class="wrapok">A after B</td><td><code>[&quot;S.-&quot;,2,1,0,0,6,11]</code></td><td>28 B</td><td><code>[&quot;S.A,&quot;,-1,&quot;T.-&quot;,&quot;.9&quot;,&quot;.4&quot;]</code></td><td>43 B</td></tr>
-<tr><td class="wrapok">C before A</td><td><code>[&quot;S.9&quot;,2,1,0,0,0,-10]</code></td><td>29 B</td><td><code>[&quot;S.A,&quot;,-1,&quot;T.9&quot;,&quot;.-&quot;]</code></td><td>38 B</td></tr>
-<tr><td class="wrapok">Tab: B inside A</td><td><code>[&quot;S.4&quot;,2,1,0,-5]</code></td><td>24 B</td><td><code>[&quot;S.A,&quot;,9,&quot;T.4&quot;,[&quot;.-&quot;],&quot;.9&quot;]</code></td><td>44 B</td></tr>
-<tr><td class="wrapok">“sh” to the end of C</td><td><code>[&quot;S.-&quot;,6,[1,&quot;body&quot;],4,0,[11],14]</code></td><td>40 B</td><td><code>[&quot;S.A,&quot;,-2,[&quot;T.2&quot;,2],&quot;.C&quot;]</code></td><td>42 B</td></tr>
-<tr><td class="wrapok">Enter in A, before “sh”</td><td><code>[&quot;S.-&quot;,[0,&quot;p&quot;,0,&quot;T.-&quot;,&quot;T.4&quot;],[6,&quot;T.2&quot;,0,[1,&quot;body&quot;]]]</code></td><td>84 B</td><td><code>[&quot;S.A,&quot;,[7,&quot;p&quot;,[&quot;T.4&quot;]],[9,[&quot;T.2&quot;,2],[1,&quot;body&quot;]]]</code></td><td>73 B</td></tr>
-<tr><td class="wrapok">Backspace: B joins A</td><td><code>[&quot;S.4&quot;,[6,[1,&quot;body&quot;],0,0,[-5],-1],[1,1]]</code></td><td>48 B</td><td><code>[&quot;S.A,&quot;,[-2,[&quot;T.5&quot;,4],&quot;.3&quot;],[8,&quot;T.4&quot;]]</code></td><td>62 B</td></tr>
+<tr><td class="wrapok">A in bold</td><td><code>[&quot;S.-&quot;,[3,&quot;bold&quot;,1]]</code></td><td>28 B</td><td><code>[&quot;S.0,&quot;,[3,&quot;T.-&quot;,&quot;bold&quot;,1]]</code></td><td>43 B</td></tr>
+<tr><td class="wrapok">A after C</td><td><code>[&quot;S.-&quot;,2,1,0,0,11]</code></td><td>26 B</td><td><code>[&quot;S.A,:0&quot;,9,&quot;T.-&quot;,&quot;.9&quot;,&quot;.4&quot;]</code></td><td>44 B</td></tr>
+<tr><td class="wrapok">A after B</td><td><code>[&quot;S.-&quot;,2,1,0,0,6,11]</code></td><td>28 B</td><td><code>[&quot;S.A,:0&quot;,-1,&quot;T.-&quot;,&quot;.9&quot;,&quot;.4&quot;]</code></td><td>45 B</td></tr>
+<tr><td class="wrapok">C before A</td><td><code>[&quot;S.9&quot;,2,1,0,0,0,-10]</code></td><td>29 B</td><td><code>[&quot;S.0,&quot;,-1,&quot;T.9&quot;,&quot;.-&quot;]</code></td><td>38 B</td></tr>
+<tr><td class="wrapok">Tab: B inside A</td><td><code>[&quot;S.4&quot;,2,1,0,-5]</code></td><td>24 B</td><td><code>[&quot;S.0,&quot;,9,&quot;T.4&quot;,[&quot;.-&quot;],&quot;.9&quot;]</code></td><td>44 B</td></tr>
+<tr><td class="wrapok">“sh” to the end of C</td><td><code>[&quot;S.-&quot;,6,[1,&quot;body&quot;],4,0,[11],14]</code></td><td>40 B</td><td><code>[&quot;S.D,:0&quot;,-2,[&quot;T.2&quot;,2],&quot;.C&quot;]</code></td><td>44 B</td></tr>
+<tr><td class="wrapok">Enter in A, before “sh”</td><td><code>[&quot;S.-&quot;,[0,&quot;p&quot;,0,&quot;T.-&quot;,&quot;T.4&quot;],[6,&quot;T.2&quot;,0,[1,&quot;body&quot;]]]</code></td><td>84 B</td><td><code>[&quot;S.5,:0&quot;,[7,&quot;p&quot;,[&quot;T.4&quot;]],[9,[&quot;T.2&quot;,2],[1,&quot;body&quot;]]]</code></td><td>75 B</td></tr>
+<tr><td class="wrapok">Backspace: B joins A</td><td><code>[&quot;S.4&quot;,[6,[1,&quot;body&quot;],0,0,[-5],-1],[1,1]]</code></td><td>48 B</td><td><code>[&quot;S.4,:0&quot;,[-2,[&quot;T.5&quot;,4],&quot;.3&quot;],[8,&quot;T.4&quot;]]</code></td><td>64 B</td></tr>
     </tbody>
   </table></div>
   <p class="note">A number without quotes is an id too: how far it is from the one in the header. The codes <code>-3</code> to <code>-7</code> are 9 with a place that has both neighbors, or with the id of the new place written.</p>
@@ -906,7 +907,7 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
 <section>
   <h2>Why a move leaves an empty place</h2>
   <div class="rule">
-    <p><b>Before (until Dec 26):</b> each paragraph remembered which one it went after. When A moved, whatever went after A had to be repaired. Two repairs at once could undo a move, or carry a paragraph that nobody touched.</p>
+    <p><b>Before (until Dec 26):</b> each node remembered which one it went after. When A moved, whatever went after A had to be repaired. Two repairs at once could undo a move, or carry a node that nobody touched.</p>
     <p><b>Now (#261):</b> what went after A goes after its empty place, so nothing needs a repair.</p>
   </div>
   <p>Two people edit at the same time. Real runs; “or” depends on which change is newer.</p>
@@ -922,7 +923,7 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
 <tr><td>The Peritext editor</td><td class="wrapok">“The Peritext” in bold</td><td class="wrapok">“Peritext editor” in italics</td><td class="wrapok"><b>The Peritext</b> editor: <b>the italics are lost whole</b>. Or <b>The </b><i>Peritext editor</i></td><td class="wrapok"><b>The Peritext</b><i> editor</i>, or <b>The </b><i>Peritext editor</i></td></tr>
     </tbody>
   </table></div>
-  <p class="note">Enter against Enter is still not perfect: when both split the same paragraph, one of the splits can lose. No text is lost or reordered. The price of the empty places: they are never deleted (see “What it costs”).</p>
+  <p class="note">Enter against Enter is still not perfect: when both split the same text, one of the splits can lose. No text is lost or reordered. The price of the empty places: they are never deleted (see “What it costs”).</p>
   <h3>Is it a known idea?</h3>
   <p>Yes: a new place for each move, and the newest one wins, is in <a href="https://martin.kleppmann.com/papers/list-move-papoc20.pdf">Kleppmann (2020)</a> and in <a href="https://www.bartoszsypytkowski.com/yata-move/">Sypytkowski’s moves for YATA (2022)</a>. What they leave open, and we had to solve:</p>
   <div class="scroll"><table>
@@ -967,11 +968,11 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
     <tbody>
 <tr><td>Letters, forwards</td><td class="pc good">0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
 <tr><td>Letters, backwards</td><td class="pc good">0</td><td>0</td><td>0</td><td>0</td><td>60</td></tr>
-<tr><td>Paragraphs, forwards</td><td class="pc good">0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
-<tr><td>Paragraphs, backwards</td><td class="pc good">0</td><td class="pc bad">60</td><td>0</td><td>0</td><td>60</td></tr>
+<tr><td>Nodes, forwards</td><td class="pc good">0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>Nodes, backwards</td><td class="pc good">0</td><td class="pc bad">60</td><td>0</td><td>0</td><td>60</td></tr>
     </tbody>
   </table></div>
-  <p class="note">New tests for <code>ordered()</code> and <code>crdt()</code>: 2 and 3 people, letters and paragraphs, forwards, backwards and both. One case is accepted, in <code>ordered()</code>: letters written backwards mix if the server gets one letter of each person in turns.</p>
+  <p class="note">New tests for <code>ordered()</code> and <code>crdt()</code>: 2 and 3 people, letters and nodes, forwards, backwards and both. One case is accepted, in <code>ordered()</code>: letters written backwards mix if the server gets one letter of each person in turns.</p>
 </section>
 
 <section>
@@ -983,24 +984,25 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
 <tr><td>B4, saved</td><td>132.5 KB</td><td>154.8 KB</td><td>153.5 KB</td><td class="pc good">−0.8 %</td></tr>
 <tr><td>Lexical, 10,000 edits: messages</td><td>358.8 KB</td><td>350.3 KB</td><td>361.9 KB</td><td class="pc bad">+3.3 %</td></tr>
 <tr><td>Lexical, 10,000 edits: saved</td><td>360.0 KB</td><td>399.5 KB</td><td>402.7 KB</td><td class="pc bad">+0.8 %</td></tr>
-<tr><td>Drag a paragraph, message</td><td>35 B</td><td>44 B</td><td>38 B</td><td class="pc good">−14 %</td></tr>
+<tr><td>Drag a node, message</td><td>35 B</td><td>44 B</td><td>38 B</td><td class="pc good">−14 %</td></tr>
 <tr><td>Enter / Backspace, message</td><td>101.7 B / –</td><td>88.0 / 73.5 B</td><td>93.0 / 67.6 B</td><td class="pc eq">+6 % / −8 %</td></tr>
 <tr class="grp"><th colspan="5">Saved, after 1,000 moves to random places</th></tr>
-<tr><td>3 paragraphs</td><td>0.1 KB</td><td>0.2 KB</td><td>3.7 KB</td><td class="pc bad">× 21</td></tr>
-<tr><td>100 paragraphs</td><td>0.9 KB</td><td>2.1 KB</td><td>8.6 KB</td><td class="pc bad">× 4.1</td></tr>
-<tr><td>1,000 paragraphs</td><td>9.2 KB</td><td>20.5 KB</td><td>21.5 KB</td><td class="pc bad">+5 %</td></tr>
-<tr><td>10,000 paragraphs</td><td>58.5 KB</td><td>84.0 KB</td><td>72.9 KB</td><td class="pc good">−13 %</td></tr>
+<tr><td>3 nodes</td><td>0.1 KB</td><td>0.2 KB</td><td>3.7 KB</td><td class="pc bad">× 21</td></tr>
+<tr><td>100 nodes</td><td>0.9 KB</td><td>2.1 KB</td><td>8.6 KB</td><td class="pc bad">× 4.1</td></tr>
+<tr><td>1,000 nodes</td><td>9.2 KB</td><td>20.5 KB</td><td>21.5 KB</td><td class="pc bad">+5 %</td></tr>
+<tr><td>10,000 nodes</td><td>58.5 KB</td><td>84.0 KB</td><td>72.9 KB</td><td class="pc good">−13 %</td></tr>
 <tr class="grp"><th colspan="5">Saved, 10,000 letters that two people write at the same time (Yjs: 10.0 KB)</th></tr>
-<tr><td>Each one in a paragraph, in turns of 2 letters</td><td>–</td><td>18.8 KB</td><td>10.1 KB</td><td class="pc good">−46 %</td></tr>
-<tr><td>Each one in a paragraph, in turns of 10 letters</td><td>–</td><td>13.1 KB</td><td>10.1 KB</td><td class="pc good">−23 %</td></tr>
-<tr><td>In the same paragraph, in turns of 10 letters (Yjs: 12.1 KB)</td><td>–</td><td>14.1 KB</td><td>14.1 KB</td><td class="pc eq">same</td></tr>
+<tr><td>Each one in a node, in turns of 2 letters</td><td>–</td><td>18.8 KB</td><td>10.1 KB</td><td class="pc good">−46 %</td></tr>
+<tr><td>Each one in a node, in turns of 10 letters</td><td>–</td><td>13.1 KB</td><td>10.1 KB</td><td class="pc good">−23 %</td></tr>
+<tr><td>In the same node, in turns of 10 letters (Yjs: 12.1 KB)</td><td>–</td><td>14.1 KB</td><td>14.1 KB</td><td class="pc eq">same</td></tr>
+<tr><td>Three people, 600 times Enter, join or move a node</td><td>–</td><td>–</td><td>15.5 KB</td><td></td></tr>
 <tr class="grp"><th colspan="5">Speed</th></tr>
 <tr><td>B4: type it all</td><td>–</td><td>234 ms</td><td>250 ms</td><td class="pc bad">+7 %</td></tr>
 <tr><td>B4: load / save</td><td>–</td><td>1.32 / 0.97 ms</td><td>1.11 / 1.14 ms</td><td class="pc eq">−16 % / +18 %</td></tr>
 <tr><td>6,000 nodes, each one at the start: insert them</td><td>–</td><td>12 ms</td><td>19 ms</td><td class="pc bad">+55 %</td></tr>
 <tr><td>… and save them</td><td>–</td><td>0.3 ms</td><td>0.8 ms</td><td class="pc bad">× 2.6</td></tr>
-<tr><td>Load 10,000 paragraphs after 1,000 moves</td><td>5 ms</td><td>8 ms</td><td>25 ms</td><td class="pc bad">× 3</td></tr>
-<tr><td>Move one of 10,000 paragraphs</td><td>–</td><td>0.95 ms</td><td>0.75 ms</td><td class="pc good">−21 %</td></tr>
+<tr><td>Load 10,000 nodes after 1,000 moves</td><td>5 ms</td><td>8 ms</td><td>25 ms</td><td class="pc bad">× 3</td></tr>
+<tr><td>Move one of 10,000 nodes</td><td>–</td><td>0.95 ms</td><td>0.75 ms</td><td class="pc good">−21 %</td></tr>
     </tbody>
   </table></div>
   <p class="note">The same Lexical session in <code>@lexical/y</code>: 365.7 KB of messages, 674.3 KB saved. In a short document that is dragged a lot, the empty places are most of the extra part: 4 to 8 B for each move. The milliseconds are medians of our own short script, on one Mac. The fair benchmark against Yjs is still to be run with this engine.</p>
@@ -1015,11 +1017,11 @@ crdt()     [ nodes, values, texts, ids, <span class="k">extra</span> ]</pre>
     <li><b>What goes with a moved item:</b> what others put after it at the same time. The move lists in <code>stays</code> what its author saw next to the item and did not take. The next item of a range never goes with the one before it: two ranges that overlap leave each item where one of them put it (Dec 27; before, bold spread to letters that nobody made bold in 22 of 40 runs). An undo of a move brings back also what came with the items, and what is alive between them.</li>
     <li><b>Order of the ones at the same place:</b> nodes oldest first, letters newest first.</li>
     <li><b>Letters are Fugue since <code>0784b164</code> (Dec 27).</b> Before, letters typed inside your own run said “after X”, and what somebody else typed there could cut the word: backwards 37 of 60, backwards against forwards 32 of 60, “hello world” and then “big ” before “world” 31 of 60; now 0. A move of letters only says the one before. On the wire: <code>"X|t"</code>, <code>"Y^t"</code>, and <code>"Y@X|t"</code> if X is not the one that Y was put after. B4: 21.95 B per message, as before, saved 154,822 → 153,536 B, because a “before” that can be inferred needs no row (an earlier test without that gave +2.3 %).</li>
-    <li><b>Ids since <code>6fea7899</code> (Dec 27):</b> the clocks of a session go on from its own last one, not from the highest one that the replica saw (Lamport). A new letter jumps over the clocks of its two neighbors, so that a stored document still infers what it was put after; a new node, a move or a value jumps over the last turn. The turn (Lamport) decides which move or value wins; at the same place, the order is by session, and by turn for the new node of an Enter. Tried and rejected: no jumps at all (B4 in 130 sessions +4 %), and an order by clock alone (it does not converge). Found while reviewing it: a state of 16,000 letters written in turns overflowed the stack in a merge; it has a test now.</li>
-    <li><b>Correction (Dec 27):</b> “3 paragraphs, 1,000 random moves” was 970 B. That script repeated a few moves, which compress; with really random ones it is 3.7 KB.</li>
+    <li><b>Ids since <code>6fea7899</code> (Dec 27):</b> the clocks of a session go on from its own last one, not from the highest one that the replica saw (Lamport). What gets a new place jumps over the clocks of its two neighbors, so that a stored document still infers what it was put after; an edit that starts with a move or a value jumps over the last turn too. Until <code>18e48f28</code> a new node jumped over the last turn, and it raised the turn of the others: that saved the turn of an Enter (2 B), but it was a rule only for nodes. Tried: a turn higher than all that was seen, letters too: 15,728 B in the case of three people, against 15,522. The turn (Lamport) decides which move or value wins; at the same place, the order is by session, and by turn for the new node of an Enter. Tried and rejected: no jumps at all (B4 in 130 sessions +4 %), and an order by clock alone (it does not converge). Found while reviewing it: a state of 16,000 letters written in turns overflowed the stack in a merge; it has a test now.</li>
+    <li><b>Correction (Dec 27):</b> “3 nodes, 1,000 random moves” was 970 B. That script repeated a few moves, which compress; with really random ones it is 3.7 KB.</li>
     <li><b>Codes:</b> <code>9</code> after; <code>-1</code> before the next; <code>-2</code> at the end; <code>-3</code> both; <code>-4</code>, <code>-5</code>, <code>-7</code>, <code>-6</code> the same with the id of the first new place written first. A place in brackets is a parent: <code>[node]</code> or <code>[node, key]</code>; the root is <code>0</code>.</li>
     <li><b>Circles</b> (A in B and B in A): the newest place of the circle does not count, and its item is in the one before.</li>
-    <li><b>Checks:</b> all the 459,131 histories of three edits give the same as the reference model; 25,000 random histories (edits, values, held nodes, loads) and 9,000 of one author with undo and redo, with 0 failures at <code>27619d64</code>; 100 % coverage of docnode. Known, in both engines: seed 30645 of <code>heldNodes</code> (an undo leaves a value set on a node that came back in the same edit). Also known (Dec 27): 10 of 120,000 histories of one person end with a node in another place after two undos and two redos: the empty place that it goes back to does not follow the item next to it when that one moves again. A more common one (a node inserted with a move, and then another before it) is fixed in <code>27619d64</code>. Lexical, 1,500 random histories: 149 lose a typed word, 148 before the turns, 182 in <code>ordered()</code>; all converge. Not run: Playwright.</li>
+    <li><b>Checks:</b> all the 459,131 histories of three edits give the same as the reference model; 25,000 random histories (edits, values, held nodes, loads) and 9,000 of one author with undo and redo, with 0 failures at <code>18e48f28</code>; 100 % coverage of docnode. Known, in both engines: seed 30645 of <code>heldNodes</code> (an undo leaves a value set on a node that came back in the same edit). Also known (Dec 27): 10 of 120,000 histories of one person end with a node in another place after two undos and two redos: the empty place that it goes back to does not follow the item next to it when that one moves again. A more common one (a node inserted with a move, and then another before it) is fixed in <code>27619d64</code>. Lexical, 1,500 random histories: 149 lose a typed word, 148 before the turns, 182 in <code>ordered()</code>; all converge. Not run: Playwright.</li>
     <li><b>Undo in #261:</b> <code>SEEDS=8000</code> of the one-author test fails in seeds 1982, 2548, 3038, 4158 and 7554 (an undo loses letters or nodes). 0 of 9,000 fail now.</li>
     <li><b>Bundle:</b> 38,173 → 42,181 B, esbuild and gzip, production build; Yjs 14 37.1 kB. Speed against Yjs with the places: not measured yet (the fair benchmark takes 2 hours).</li>
     <li><b>Rivals in the table of mixed words:</b> measured with two replicas, in a text that none of them wrote. If one of them wrote it, only Yjs 13 is measured: 0.</li>
