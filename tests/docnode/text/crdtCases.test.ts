@@ -10,6 +10,7 @@ import {
   defineNode,
   defineState,
   number,
+  ordered,
   string,
   text,
 } from "@docukit/docnode";
@@ -47,6 +48,8 @@ import { checkLinks } from "./crdtTrees.js";
 // replicas that get the batches (see `checkUndoManager`).
 
 const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
+
+const NamedRoot = defineNode({ type: "root", state: { name: string("") } });
 
 /** An empty document of `crdt()` with undo. */
 const crdtDoc = () => textDoc({ undoManager }, true);
@@ -602,7 +605,7 @@ describe("crdt(), a stored document", () => {
     expect(b.toJSON()).toStrictEqual(a.toJSON());
   });
 
-  test("of ordered() does not load, if it has nodes or letters", () => {
+  test("of ordered() does not load, unless it is empty", () => {
     const refused = "A stored document of ordered() does not load in crdt().";
     const doc = textDoc();
     paragraph(doc);
@@ -617,6 +620,28 @@ describe("crdt(), a stored document", () => {
     expect(() => Doc.fromJSON(withTitle, titled.toJSON())).toThrowError(
       refused,
     );
+    // Only a value of the root.
+    const own = { type: "root", extensions: [{ nodes: [NamedRoot] }] };
+    const named = new Doc({ ...own, mode: ordered() });
+    named.forceCommit();
+    const withName = { ...own, mode: crdt(), id: named.root.id };
+    const empty = Doc.fromJSON(withName, named.toJSON());
+    expect(empty.toJSON()).toStrictEqual(named.toJSON());
+    if (named.root.is(NamedRoot)) named.root.state.name.set("N");
+    named.forceCommit();
+    expect(() => Doc.fromJSON(withName, named.toJSON())).toThrowError(refused);
+  });
+
+  test("with only a value of the root loads, also before an edit", () => {
+    const setName = (doc: Doc) =>
+      void (doc.root.is(NamedRoot) && doc.root.state.name.set("N"));
+    const own = { type: "root", mode: crdt() };
+    const nodes = [NamedRoot];
+    const doc = new Doc({ ...own, extensions: [{ nodes, register: setName }] });
+    doc.forceCommit();
+    const json = doc.toJSON();
+    const plain = { ...own, id: doc.root.id, extensions: [{ nodes }] };
+    expect(Doc.fromJSON(plain, json).toJSON()).toStrictEqual(json);
   });
 
   test("does not load in ordered(), which would lose its links", () => {
@@ -1579,6 +1604,49 @@ describe("crdt(), a node in a box that others deleted", () => {
     exchange([a, byB], [b, byA]);
     change(a, node);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
+  });
+
+  test.each([
+    ["changed where normalize still has it", false],
+    ["changed by a normalize that then refuses it", true],
+  ])("%s, comes back as it was in every replica", (_, refuses) => {
+    const { replica, edit } = orderedServer(
+      (doc) => doc.root.append(doc.createNode(Box)),
+      true,
+    );
+    const seen: string[] = [];
+    const clear = {
+      nodes: [Paragraph, Box],
+      register: (doc: Doc) =>
+        doc.onNormalize(({ diff }) => {
+          for (const node of diff.deleted.values()) {
+            if (!node.is(Paragraph) || node.state.title.get() === "") continue;
+            seen.push(node.state.title.get());
+            node.state.title.set("");
+            if (refuses) throw new Error("refused");
+          }
+        }),
+    };
+    const options = { undoManager, extensions: [clear] };
+    const [a, b] = [replica(options), replica(options)];
+    const deleted = edit(a, (doc) => doc.root.first!.delete());
+    // At the same time, B puts a paragraph in the box.
+    const put = edit(b, (doc) => {
+      const node = doc.createNode(Paragraph);
+      node.state.title.set("title");
+      doc.root.first!.append(node);
+    });
+    exchange([a, put]);
+    if (refuses) expect(() => exchange([b, deleted])).toThrowError("refused");
+    else exchange([b, deleted]);
+    expect(seen).toStrictEqual(["title"]);
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
+    exchange([b, edit(a, (doc) => doc.undoManager.undo())]);
+    const titles = [a, b].map((doc) => {
+      const node = doc.root.first!.first!;
+      return node.is(Paragraph) && node.state.title.get();
+    });
+    expect(titles).toStrictEqual(["title", "title"]);
   });
 
   test("is sent when an undo brings it back, and a redo deletes it again", () => {

@@ -47,6 +47,7 @@ import {
   checkWritable,
   equalInOrder,
   isListed,
+  isObjectEmpty,
   nextIn,
   withTransaction,
 } from "../../utils.js";
@@ -759,9 +760,14 @@ export class CrdtDoc {
     }
     const reader = letters ?? seqReader(json?.[11], sessions, stored);
     const hasLetters = reader.finish!(doc);
-    // Nodes or letters without links: a document of another mode, whose ids
+    // Nodes, letters or values without links: a document of another mode, which
     // no batch of crdt() covers.
-    if (!stored && (doc.root.first || hasLetters))
+    if (
+      !stored &&
+      (doc.root.first ||
+        hasLetters ||
+        !isObjectEmpty(doc.root["_stateJson"](false)))
+    )
       throw new Error(
         "A stored document of ordered() does not load in crdt().",
       );
@@ -817,6 +823,8 @@ function isEmpty(doc: Doc, crdt: CrdtDoc) {
  */
 function normalize(doc: Doc, crdt: CrdtDoc, stage: "normalize" | "normalize2") {
   doc["_lifeCycleStage"] = stage;
+  // What a listener writes in one that others took out is not in the document.
+  if (crdt.ghosts.size > 0) partGhosts(doc);
   for (const listener of doc["_normalizeListeners"]) {
     listener({ diff: doc["_diff"] });
     if (crdt.isRefused && crdt.isMaking) return true;
