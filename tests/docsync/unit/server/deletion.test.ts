@@ -43,7 +43,14 @@ test("denial preserves the snapshot and log, deletion is terminal even on an aut
 
 test("a provider can deny the entire batch without editing or unsubscribing any document", async () => {
   const { provider } = createHoldableProvider();
-  provider.deletionTransaction = () => Promise.resolve(null);
+  const transact = provider.transaction.bind(provider);
+  provider.transaction = (request, callback) =>
+    transact(request, (ctx) =>
+      callback({
+        ...ctx,
+        prepareDeletion: () => Promise.resolve({ allowed: [] }),
+      }),
+    );
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
     const ids = [docId, other];
@@ -98,7 +105,7 @@ test("a late sync cannot publish presence while waiting to read the tombstone", 
     const subscribed = vi.fn();
     T.server.onDocSubscribe(subscribed);
     const { sync, presence } = await provider.transaction(
-      { docId, mode: "readwrite" },
+      { docIds: [docId], mode: "readwrite" },
       async () => {
         const sync = T.sync({ docId });
         const presence = await T.socket.emitWithAck("presence", {
@@ -159,12 +166,15 @@ test("compaction skips a document deleted after sync read its operations", async
     await T.sync({ docId, serializedDoc });
     expect(await deletion).toStrictEqual(success);
     // Wait behind the queued compaction before inspecting the stored state.
-    await provider.transaction({ docId, mode: "readwrite" }, async (ctx) => {
-      expect(await ctx.getSerializedDoc({ docId })).toStrictEqual({
-        deleted: true,
-      });
-      expect(await ctx.getOperations({ docId, clock: 0 })).toStrictEqual([]);
-    });
+    await provider.transaction(
+      { docIds: [docId], mode: "readwrite" },
+      async (ctx) => {
+        expect(await ctx.getSerializedDoc({ docId })).toStrictEqual({
+          deleted: true,
+        });
+        expect(await ctx.getOperations({ docId, clock: 0 })).toStrictEqual([]);
+      },
+    );
     expect(afterDeleteOperations.mock.calls).toStrictEqual([["all"]]);
   });
 });
@@ -192,9 +202,12 @@ test("a numeric count removes whole batches, even when a batch contains multiple
     const last = [createTestOperation()];
     await T.sync({ docId, operations: first });
     await T.sync({ docId, operations: last, clock: 1 });
-    await provider.transaction({ docId, mode: "readwrite" }, async (ctx) => {
-      await ctx.deleteOperations({ docId, count: 1 });
-    });
+    await provider.transaction(
+      { docIds: [docId], mode: "readwrite" },
+      async (ctx) => {
+        await ctx.deleteOperations({ docId, count: 1 });
+      },
+    );
     expect((await T.storedState(docId)).batches).toStrictEqual([last]);
   });
 });
@@ -208,11 +221,14 @@ test("aborting deletion restores a log even when there was no snapshot", async (
     expect(before.snapshot).toBeUndefined();
     expect(before.batches).toHaveLength(1);
     await expect(
-      provider.deletionTransaction(removal, async (ctx) => {
-        expect(await ctx.deleteSerializedDocs()).toStrictEqual([docId]);
-        await ctx.deleteOperations();
-        throw new Error("abort");
-      }),
+      provider.transaction(
+        { docIds: [docId], mode: "readwrite" },
+        async (ctx) => {
+          await ctx.deleteSerializedDoc({ docId });
+          await ctx.deleteOperations({ docId, count: "all" });
+          throw new Error("abort");
+        },
+      ),
     ).rejects.toThrow("abort");
     expect(await T.storedState(docId)).toStrictEqual(before);
     expect(await T.server.deleteDocs(removal)).toStrictEqual(success);
@@ -257,15 +273,21 @@ test("one transaction deletes only allowed IDs and refreshes related documents a
   const related = "01kfpgjsabrpdcw0qgh5evhy2r";
   const clear = vi.fn();
   const { provider } = createHoldableProvider(clear);
-  const transact = provider.deletionTransaction.bind(provider);
+  const transact = provider.transaction.bind(provider);
   const requests: (readonly string[])[] = [];
-  provider.deletionTransaction = (request, callback) => {
-    requests.push(request.docIds);
-    const docIds = request.docIds.filter((id) => id !== denied);
-    return transact({ ...request, docIds }, (ctx) =>
-      callback({ ...ctx, changedDocIds: [related, related] }),
+  provider.transaction = (request, callback) =>
+    transact(request, (ctx) =>
+      callback({
+        ...ctx,
+        prepareDeletion: ({ docIds }) => {
+          requests.push(request.docIds);
+          return Promise.resolve({
+            allowed: docIds.filter((id) => id !== denied),
+            changed: [related, related],
+          });
+        },
+      }),
     );
-  };
 
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
@@ -286,7 +308,7 @@ test("one transaction deletes only allowed IDs and refreshes related documents a
     }>();
     expect(result).toStrictEqual({ deleted: [docId, other], denied: [denied] });
     expect(requests).toStrictEqual([[docId, denied, other]]);
-    expect(clear).toHaveBeenCalledExactlyOnceWith("all");
+    expect(clear.mock.calls).toStrictEqual([["all"], ["all"]]);
     for (const id of result.deleted) {
       expect(await T.storedState(id)).toStrictEqual({
         snapshot: { deleted: true },
@@ -305,16 +327,10 @@ test("one transaction deletes only allowed IDs and refreshes related documents a
 test("a missing marker aborts the batch before clearing edits or notifying subscribers", async () => {
   const clear = vi.fn();
   const { provider } = createHoldableProvider(clear);
-  const transact = provider.deletionTransaction.bind(provider);
-  provider.deletionTransaction = (request, callback) =>
+  const transact = provider.transaction.bind(provider);
+  provider.transaction = (request, callback) =>
     transact(request, (ctx) =>
-      callback({
-        ...ctx,
-        async deleteSerializedDocs() {
-          const ids = await ctx.deleteSerializedDocs();
-          return ids.slice(1);
-        },
-      }),
+      callback({ ...ctx, deleteSerializedDoc: () => Promise.resolve() }),
     );
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();

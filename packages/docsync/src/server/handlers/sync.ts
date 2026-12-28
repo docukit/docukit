@@ -83,7 +83,7 @@ export function handleSync<
 
       try {
         const result = await provider.transaction(
-          { mode: "readwrite", docId },
+          { mode: "readwrite", docIds: [docId] },
           async (ctx) => {
             const serverDoc = await ctx.getSerializedDoc({ docId });
             if (serverDoc?.deleted) return null;
@@ -241,7 +241,7 @@ export function handleSync<
 
         if (result.operations.length >= OPERATION_THRESHOLD) {
           await provider.transaction(
-            { mode: "readwrite", docId },
+            { mode: "readwrite", docIds: [docId] },
             async (ctx) => {
               const current = await ctx.getSerializedDoc({ docId });
               // Without a snapshot the log is the only copy of these edits.

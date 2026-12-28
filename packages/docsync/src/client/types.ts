@@ -135,8 +135,6 @@ export type ClientConfig<
 // Client Provider
 // ============================================================================
 
-export type DeletionRecord = { docId: string; status: "deleted" };
-
 /** A batch of operations as stored, identified by the id the store assigned. */
 export type OperationsBatch<O extends object> = { id: number; operations: O[] };
 
@@ -145,12 +143,8 @@ export type OperationsBatch<O extends object> = { id: number; operations: O[] };
  * All operations share the same underlying transaction.
  */
 export type ClientProviderContext<S extends object, O extends object> = {
-  /** All methods participate in the same transaction as snapshots and batches. */
-  deletion: {
-    get(docId: string): Promise<DeletionRecord | undefined>;
-    /** Saving a deleted record atomically removes the snapshot and all local operations. */
-    save(record: DeletionRecord): Promise<void>;
-  };
+  /** Whether `deleteSerializedDoc` was called, without loading the document. */
+  isDeleted(arg: { docId: string }): Promise<boolean>;
   getSerializedDoc(arg: {
     docId: string;
   }): Promise<{ serializedDoc: S; clock: number } | undefined>;
@@ -171,6 +165,8 @@ export type ClientProviderContext<S extends object, O extends object> = {
   deleteOperations(arg: { docId: string; ids: number[] }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<void>;
   saveSerializedDoc(arg: SerializedDocPayload<S>): Promise<void>;
+  /** Replace the document with a tombstone, even if it was never stored. */
+  deleteSerializedDoc(arg: { docId: string }): Promise<void>;
   /**
    * Read stored document clocks without loading document contents.
    * Optional for providers that cannot read clocks separately. Omitting

@@ -187,7 +187,7 @@ describe("collaboration", () => {
           updates.push(event.hasCollaborators),
         );
         const { sync } = await provider.transaction(
-          { docId, mode: "readwrite" },
+          { docIds: [docId], mode: "readwrite" },
           async () => {
             const sync = waiting.emitWithAck("sync", req);
             // The second request on this socket arrives after its first sync starts.

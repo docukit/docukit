@@ -682,10 +682,7 @@ export const hasStoredDeletion = async (
   docId: string,
 ) => {
   const { provider } = await client["_localPromise"];
-  return provider.transaction(
-    "readonly",
-    async (ctx) => (await ctx.deletion.get(docId))?.status === "deleted",
-  );
+  return provider.transaction("readonly", (ctx) => ctx.isDeleted({ docId }));
 };
 
 export const emptyIDB = { doc: [], ops: [] };

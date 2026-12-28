@@ -158,44 +158,38 @@ export type ServerProviderContext<S extends object, O extends object> = {
     | undefined
   >;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
-  /** Remove the oldest batches after compaction. */
-  deleteOperations(arg: { docId: string; count: number }): Promise<void>;
+  /** Remove the oldest batches after compaction, or all of them. */
+  deleteOperations(arg: { docId: string; count: number | "all" }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
   saveSerializedDoc(arg: SerializedDocPayload<S>): Promise<void>;
+  /** Replace the document with a tombstone, even if it was never stored. */
+  deleteSerializedDoc(arg: { docId: string }): Promise<void>;
+  /**
+   * Your app's rules, called before a deletion: which of the documents can this
+   * user delete? Include the ones that are already deleted, for retries. If
+   * your app changes other documents here, return their IDs in `changed`:
+   * their subscribers sync.
+   */
+  prepareDeletion(arg: { userId: string; docIds: readonly string[] }): Promise<{
+    allowed: readonly string[];
+    changed?: readonly string[];
+  }>;
 };
 
 /**
  * Storage provider for the server.
  * All operations must be performed within a transaction.
  *
- * Sync and compaction each work on one document. `readwrite` transactions
- * on the same document must run one at a time, from their start until they
- * commit. DocSync reads the snapshot and the log and then rewrites both, so an
- * interleaved write could be lost without an error. An isolation level alone
- * is not enough: in a database, a write can take a lower clock and commit
- * after a higher one was already read.
+ * Sync and compaction pass one document, a deletion can pass several. Lock
+ * them always in the same order. `readwrite` transactions on the same document
+ * must run one at a time, from their start until they commit. DocSync reads the
+ * snapshot and the log and then rewrites both, so an interleaved write could be
+ * lost without an error. An isolation level alone is not enough: in a database,
+ * a write can take a lower clock and commit after a higher one was already read.
  */
 export type ServerProvider<S extends object, O extends object> = {
-  /**
-   * Return null to deny the whole batch without making changes. Otherwise
-   * check the app's rules under the same locks as sync and compaction, then
-   * run the callback once. Roll back on error and return its result after commit.
-   */
-  deletionTransaction<T>(
-    request: { userId: string; docIds: readonly string[] },
-    callback: (ctx: {
-      /** Include authorized retries. Both methods act only on these IDs. */
-      allowedDocIds: readonly string[];
-      /** Other docs updated in this transaction that subscribers should sync. */
-      changedDocIds?: readonly string[];
-      /** Replace snapshots with markers and return the IDs confirmed deleted by storage. */
-      deleteSerializedDocs(): Promise<readonly string[]>;
-      /** Remove all batches for the allowed documents. */
-      deleteOperations(): Promise<void>;
-    }) => Promise<T>,
-  ): Promise<T | null>;
   transaction<T>(
-    options: { mode: "readonly" | "readwrite"; docId: string },
+    options: { mode: "readonly" | "readwrite"; docIds: readonly string[] },
     callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,
   ): Promise<T>;
 };
