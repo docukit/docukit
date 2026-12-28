@@ -20,6 +20,7 @@ import { isHidden, isSeq, stateOf } from "./items.js";
 import {
   endPlaceOf,
   find,
+  firstRun,
   goAboveNext,
   headOrTail,
   isAfter,
@@ -78,8 +79,10 @@ function originAt(seq: Seq, index: number, name: Name): Origin {
     }
     return originNextTo(run, endPlaceOf(run), next);
   }
-  // What is there already is not seen, but every replica needs the same order.
-  const first = seq.length === 0 ? undefined : seek(seq, 0);
+  // Before the first letter that is there, also if it is deleted (as in Fugue):
+  // so what replaces the first word stays before what others type after it.
+  let first = firstRun(tree);
+  while (first?.isLeft) first = runAfter(tree, first);
   const own = first ? placeOf(first) : { s: -1, c: -1 };
   const origin = originNextTo(undefined, own, first);
   const rank = { ...name, ...origin, at: undefined };

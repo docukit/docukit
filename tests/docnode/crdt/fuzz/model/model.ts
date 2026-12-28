@@ -701,14 +701,14 @@ export class Replica {
     return id;
   }
   /**
-   * Letters typed at `k`: next to the letter before, or before the first one. At
-   * the start of a text that shows none: what is there is deleted.
+   * Letters typed at `k`: next to the letter before, or before the first one,
+   * also if that is deleted. At the start of a text without letters.
    */
   private _typeAt(t: string, k: number, text: string) {
     const v = this.view();
     const L = v.items;
     const ids = v.ids(t);
-    const first = L.liveOf(ids[0] ?? "");
+    const first = L.places.get(t)?.find((p) => L.isLive(p));
     const left = L.liveOf(ids[k - 1] ?? "");
     let at: Pos =
       first && !left

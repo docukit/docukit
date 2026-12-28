@@ -88,8 +88,9 @@ test("a crdt() document says that a letter goes with the next one, which moved a
     replica({ undoManager: { maxUndoSteps: 1, mergeInterval: 0 } }),
   ];
   const typed = edit(ana, (doc) => {
-    first(doc).state.body.delete(0, 1);
-    first(doc).state.body.insert(0, "x");
+    const [ab, c] = paragraphs(doc);
+    ab!.state.body.moveTo(0, 1, c!.state.body, 1);
+    ab!.state.body.insert(0, "x");
   });
   const move = (doc: Doc) => {
     const [ab, c] = paragraphs(doc);
@@ -105,7 +106,7 @@ test("a crdt() document says that a letter goes with the next one, which moved a
   const again = edit(bob, move);
   for (const doc of [ana, loaded]) {
     exchange([doc, again]);
-    expect(texts(doc)).toStrictEqual(["", "cxb"]);
+    expect(texts(doc)).toStrictEqual(["", "cxba"]);
   }
   exchange([bob, typed]);
   expect(loaded.toJSON()).toStrictEqual(ana.toJSON());
