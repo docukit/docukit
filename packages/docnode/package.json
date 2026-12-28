@@ -2,7 +2,7 @@
   "name": "@docukit/docnode",
   "version": "0.5.1",
   "license": "MIT",
-  "description": "Type-safe documents with conflict resolution. Faster than any CRDT.",
+  "description": "Type-safe documents with conflict resolution, with or without a server.",
   "type": "module",
   "homepage": "https://docukit.dev",
   "repository": {

@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import defaultMdxComponents from "fumadocs-ui/mdx";
 import { blog } from "@/lib/source";
 import Article from "@/components/Article";
+import { JsonLd } from "@/components/JsonLd";
+import { SITE_URL } from "@/lib/metadata";
 
 export default async function BlogPostPage(props: {
   params: Promise<{ slug: string }>;
@@ -12,6 +14,21 @@ export default async function BlogPostPage(props: {
 
   if (!page) notFound();
   const Mdx = page.data.body;
+  const { title, description, author, date, image } = page.data;
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: title,
+    description,
+    datePublished: date.toISOString(),
+    image: `${SITE_URL}${image}`,
+    url: `${SITE_URL}${page.url}`,
+    author: {
+      "@type": "Person",
+      name: author,
+      url: "https://x.com/GermanJablo",
+    },
+  };
 
   return (
     <Article
@@ -22,6 +39,7 @@ export default async function BlogPostPage(props: {
       image={page.data.image}
       imageAlt={page.data.imageAlt}
     >
+      <JsonLd data={jsonLd} />
       <Mdx components={defaultMdxComponents} />
     </Article>
   );
@@ -41,7 +59,8 @@ export async function generateMetadata(props: {
 
   const { title, description, author, date, image, imageAlt } = page.data;
   return {
-    title,
+    // Many titles already have the name of the project.
+    title: title.includes("DocuKit") ? { absolute: title } : title,
     description,
     alternates: { canonical: page.url },
     openGraph: {

@@ -27,6 +27,12 @@ const config = {
         destination: "/blog/local-first",
         permanent: true, // 301 redirect
       },
+      // Providers covers what this page had.
+      {
+        source: "/docsync/persistence",
+        destination: "/docsync/providers",
+        permanent: true,
+      },
       // Redirect old /docs/ URLs to /docnode
       {
         source: "/docs/:path*",
@@ -46,6 +52,11 @@ const config = {
   },
   rewrites() {
     return [
+      // The Markdown of a page, for LLMs. Before the others, which match it too.
+      {
+        source: "/:product(docnode|docsync)/:path*.mdx",
+        destination: "/llms.mdx/:product/:path*",
+      },
       // Map clean URLs to internal /docs/ structure
       { source: "/docnode/:path*", destination: "/docs/docnode/:path*" },
       { source: "/docnode", destination: "/docs/docnode" },
@@ -55,8 +66,6 @@ const config = {
       { source: "/doceditor", destination: "/docs/doceditor" },
       { source: "/docgrid/:path*", destination: "/docs/docgrid/:path*" },
       { source: "/docgrid", destination: "/docs/docgrid" },
-      // LLM mdx files
-      { source: "/docs/:path*.mdx", destination: "/llms.mdx/:path*" },
     ];
   },
 };

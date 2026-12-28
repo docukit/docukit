@@ -1,17 +1,22 @@
 import React from "react";
 import Link from "next/link";
-import type { Metadata } from "next";
 import DocNodeLogo from "@/icons/DocNodeLogo";
 import DocSyncLogo from "@/icons/DocSyncLogo";
 import { HomeSyncedEditorsDemo } from "@/components/examples/editor/HomeSyncedEditorsDemo";
 import { ModesSection } from "@/components/modes/ModesSection";
+import { JsonLd } from "@/components/JsonLd";
+import { sitePageMetadata, SITE_URL } from "@/lib/metadata";
 // import DocEditorLogo from "@/icons/DocEditorLogo";
 // import DocGridLogo from "@/icons/DocGridLogo";
 
-export const metadata: Metadata = {
-  title: "Build local-first apps easily",
-  description: "Real-time collaborative tools for modern developers.",
-  icons: { icon: "/favicon.svg" },
+export const metadata = sitePageMetadata("/");
+
+// Gives search engines the name of the site.
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  name: "DocuKit",
+  url: SITE_URL,
 };
 
 const AnimatedBackground = () => (
@@ -34,7 +39,7 @@ const Index = () => {
     {
       title: "DocNode",
       headline:
-        "Type-safe documents with conflict resolution. Faster than any CRDT.",
+        "Type-safe documents with conflict resolution, with or without a server.",
       icon: <DocNodeLogo className="h-10 w-auto" />,
       href: "/docnode",
       color: "green",
@@ -67,6 +72,7 @@ const Index = () => {
 
   return (
     <div className="relative min-h-screen text-slate-200 selection:bg-emerald-500/30">
+      <JsonLd data={jsonLd} />
       <AnimatedBackground />
 
       <main className="container mx-auto px-6 pt-16 pb-16 md:pt-24">

@@ -13,7 +13,7 @@ const description = "News and ideas about collaborative documents.";
 export function generateMetadata(): Metadata {
   const latest = posts[0];
   return {
-    title,
+    title: { absolute: title },
     description,
     alternates: { canonical: "/blog" },
     openGraph: {

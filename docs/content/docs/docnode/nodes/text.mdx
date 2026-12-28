@@ -87,7 +87,7 @@ This also works if the letter moves to another text. If it was deleted, `getLett
 
 ## What changed
 
-In a [normalize or change event](/docs/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docs/operations-and-diff#diff). `changes()` says what changed in the transaction, whether the change was local, remote or an undo. It is a delta, the format of [Quill](https://quilljs.com/docs/delta): from the start of the text, letters kept (`retain`), inserted and deleted.
+In a [normalize or change event](/docnode/doc-lifecycle), a node whose text changed is in [`diff.updated`](/docnode/operations-and-diff#diff). `changes()` says what changed in the transaction, whether the change was local, remote or an undo. It is a delta, the format of [Quill](https://quilljs.com/docs/delta): from the start of the text, letters kept (`retain`), inserted and deleted.
 
 ```ts
 // "Hello world" became "Oh, Hello!" in one transaction.
@@ -106,4 +106,4 @@ Several edits of one transaction come as one delta: letters typed one after the 
 
 An editor binding can apply these edits instead of comparing the old and the new string, which cannot tell where an edit went when letters repeat.
 
-`getPrev()` gives the text at the start of the transaction. Like [`getPrev` of other states](/docs/nodes#node-state), it can only be used with nodes in `diff.updated`.
+`getPrev()` gives the text at the start of the transaction. Like [`getPrev` of other states](/docnode/nodes#node-state), it can only be used with nodes in `diff.updated`.

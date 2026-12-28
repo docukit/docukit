@@ -1,10 +1,6 @@
-import type { Metadata } from "next";
+import { sitePageMetadata } from "@/lib/metadata";
 
-export const metadata: Metadata = {
-  title: "About",
-  description:
-    "The story behind DocNode and DocSync, credits, and acknowledgements.",
-};
+export const metadata = sitePageMetadata("/about");
 
 export default function AboutPage() {
   return (
