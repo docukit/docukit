@@ -53,7 +53,11 @@ export function DocNodePlugin({
 }: DocNodePluginProps) {
   const [editor] = useLexicalComposerContext();
   const previous = useRef<
-    | { docId: string; editor: LexicalEditor; selection: KeptSelection }
+    | {
+        docId: string;
+        editor: LexicalEditor;
+        selection: KeptSelection | undefined;
+      }
     | undefined
   >(undefined);
 

@@ -33,6 +33,7 @@ export function syncDocNodeToLexical(
   editor: LexicalEditor,
   keyBinding: KeyBinding,
   normalized: Normalized,
+  onNotShown: () => void,
 ) {
   // The selection bookmark, read after each update of the editor,
   // once its changes are in the document (this listener comes after the one
@@ -65,7 +66,12 @@ export function syncDocNodeToLexical(
 
       editor.update(
         () => {
-          $showChanges(doc, diff, keyBinding, normalized);
+          try {
+            $showChanges(doc, diff, keyBinding, normalized);
+          } catch (error) {
+            onNotShown();
+            throw error;
+          }
           $transformSelection(kept, prevState, doc, keyBinding);
         },
         {

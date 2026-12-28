@@ -84,7 +84,12 @@ export type Peer = {
  * What a replica has besides its editor: undo (`doc.undoManager`), and
  * presence, whose editor is in the page (a browser test).
  */
-export type PeerOptions = { undo?: boolean; presence?: boolean };
+export type PeerOptions = {
+  undo?: boolean;
+  presence?: boolean;
+  /** Gets the errors of the editor, which are thrown without it. */
+  onError?: (error: Error) => void;
+};
 
 const peerConfig = {
   ...createLexicalDocNodeConfig({ type: "root", mode: testMode() }),
@@ -106,7 +111,7 @@ const CORE_NODES: Klass<LexicalNode>[] = [
 export function createPeer(
   json: JsonDoc,
   nodes: Klass<LexicalNode>[] = [],
-  { undo = false, presence = false }: PeerOptions = {},
+  { undo = false, presence = false, onError }: PeerOptions = {},
 ): Peer {
   const config = undo
     ? { ...peerConfig, undoManager: { maxUndoSteps: 100, mergeInterval: 0 } }
@@ -116,9 +121,11 @@ export function createPeer(
   const editor = createEditor({
     namespace: "test",
     nodes: [...CORE_NODES, ...nodes],
-    onError: (error) => {
-      throw error;
-    },
+    onError:
+      onError ??
+      ((error) => {
+        throw error;
+      }),
   });
   const peer: Peer = { doc, editor, sent: [], start: json };
   if (presence) {

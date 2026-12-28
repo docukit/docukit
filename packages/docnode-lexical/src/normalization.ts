@@ -5,7 +5,7 @@ import {
   $isElementNode,
   $isRootOrShadowRoot,
   $isTextNode,
-  type ElementNode,
+  ElementNode,
   type LexicalNode,
   type NodeKey,
 } from "lexical";
@@ -206,6 +206,12 @@ export function $isHidden(docNode: DocNode, node: LexicalNode): boolean {
   return !child;
 }
 
+/**
+ * Has the methods that only place a node. A list item has its own ones: they
+ * take the children out of a paragraph, or split the list.
+ */
+export const placing = ElementNode.prototype;
+
 /** Puts the Lexical node of a DocNode in its place (see `$placeNodes`). */
 function $placeNode(
   docNode: DocNode,
@@ -239,12 +245,12 @@ function $placeNode(
   for (let sibling = docNode.prev; sibling && !prev; sibling = sibling.prev)
     prev = $lexicalNodeOf(sibling, keyBinding);
   if (prev) {
-    if (!prev.getNextSibling()?.is(node)) prev.insertAfter(node);
+    if (!prev.getNextSibling()?.is(node)) placing.insertAfter.call(prev, node);
     return;
   }
   const first = element.getFirstChild();
-  if (!first) element.append(node);
-  else if (!first.is(node)) first.insertBefore(node);
+  if (!first) placing.append.call(element, node);
+  else if (!first.is(node)) placing.insertBefore.call(first, node);
 }
 
 /** The Lexical node of a DocNode, if it has one in the editor. */

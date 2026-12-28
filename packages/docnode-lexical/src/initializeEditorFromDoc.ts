@@ -15,6 +15,7 @@ import {
 import {
   $recordNormalized,
   $isHidden,
+  placing,
   type Normalized,
 } from "./normalization.js";
 import type { KeyBinding } from "./types.js";
@@ -31,6 +32,7 @@ export function initializeEditorFromDoc(
   editor: LexicalEditor,
   doc: Doc,
   normalized: Normalized,
+  onNotShown: () => void,
   previousSelection?: KeptSelection,
 ): KeyBinding {
   const keyBinding: KeyBinding = {
@@ -77,7 +79,7 @@ export function initializeEditorFromDoc(
           docNodeIdToLexicalKey.set(child.id, lexicalNode.getKey());
 
           if ($isElementNode(parentLexicalNode)) {
-            parentLexicalNode.append(lexicalNode);
+            placing.append.call(parentLexicalNode, lexicalNode);
           }
 
           if ($isElementNode(lexicalNode)) {
@@ -86,7 +88,12 @@ export function initializeEditorFromDoc(
         });
       };
 
-      processChildren(doc.root, root);
+      try {
+        processChildren(doc.root, root);
+      } catch (error) {
+        onNotShown();
+        throw error;
+      }
       if (previousState) {
         $transformSelection(previousSelection, previousState, doc, keyBinding);
       }

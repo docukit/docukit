@@ -132,6 +132,30 @@ describe("letters that go to another text node keep their ids", () => {
     expect(docTextsOf(a!)).toStrictEqual([["Hello wXorld"]]);
   });
 
+  test.for([
+    ["the first text grows", "Pack light"],
+    [
+      "the first text gets shorter",
+      "Pack light clothes, shoes and a very warm hat",
+    ],
+    ["the first text keeps its length", "Pack light clothes and 2 hats"],
+  ] as const)(
+    "a delete from the middle of a line to the middle of the next: %s",
+    ([, line]) => {
+      const [a, b] = createParagraphPeers([line, "Bring sunscreen and water"]);
+      update(a!, () => {
+        const selection = $textAt(0).select(5, 5);
+        selection.focus.set($textAt(1).getKey(), 6, "text");
+        selection.removeText();
+      });
+      typeIn(b!, [0, 0], 2, "X");
+      typeIn(b!, [1, 0], 15, " cream");
+      expect(letterOperationsSent(a!)).toStrictEqual(["delete", "move"]);
+      sync([a!, b!]);
+      expectBoth([a!, b!], ["PaXck sunscreen cream and water"]);
+    },
+  );
+
   test("a text node that another person empties is deleted with the next edit", () => {
     const [a, b, c] = createTextPeers("Hello world", 3);
     enter(a!, [0, 0], 6);

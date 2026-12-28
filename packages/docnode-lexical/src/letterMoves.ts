@@ -43,13 +43,16 @@ type Segment = { at: number } & (
 /** A text node that shrank or left the editor, and the letters it keeps. */
 type Source = { change: Change; kept: { start: number; length: number } };
 
+/** The letters that a receiver does not have anymore, as `text().delete` takes them. */
+type Lost = [start: number, length: number];
+
 /** The letters that go from one text node to another in an update. */
 export type LetterMoves = {
   /**
-   * The nodes that get letters of others: a new node, or one that grew and
-   * keeps all of its letters. Their segments are what they got.
+   * The nodes that get letters of others: a new node, or one that keeps its
+   * letters but the ones in `lost`. Their segments are what they got.
    */
-  receivers: { change: Change; segments: Segment[] }[];
+  receivers: { change: Change; segments: Segment[]; lost: Lost }[];
   sources: Source[];
   /** The keys of the text nodes whose text the plan writes. */
   keys: Set<NodeKey>;
@@ -123,7 +126,6 @@ function $keepUnformatted({ doc, keyBinding, dirtyLeaves }: Update) {
 function $textChanges({ doc, keyBinding, dirtyLeaves }: Update): Change[] {
   const changes: Change[] = [];
   let shrank = false;
-  let grew = false;
   for (const key of dirtyLeaves) {
     const id = keyBinding.lexicalKeyToDocNodeId.get(key);
     const found = id === undefined ? undefined : doc.getNodeById(id);
@@ -132,9 +134,7 @@ function $textChanges({ doc, keyBinding, dirtyLeaves }: Update): Change[] {
     const node = $getNodeByKey(key);
     if ($isTextNode(node) && node.isAttached()) {
       const next = node.getTextContent();
-      if (next.length === length) continue;
       if (next.length < length) shrank = true;
-      else grew = true;
       changes.push({ key, docNode, old: "", next });
     } else if (length > 0) {
       shrank = true;
@@ -142,10 +142,10 @@ function $textChanges({ doc, keyBinding, dirtyLeaves }: Update): Change[] {
     }
   }
   // Letters can only move from a text that lost some to one that got some.
-  if (!shrank || !grew) return [];
+  if (!shrank || changes.length < 2) return [];
   for (const change of changes)
     change.old = change.docNode?.state.t.get() ?? "";
-  return changes;
+  return changes.filter(({ old, next }) => old !== next);
 }
 
 /**
@@ -168,12 +168,41 @@ function plan(changes: Change[], ends: Set<NodeKey>): LetterMoves | undefined {
     sources.push({ change, kept: { start, length: next.length } });
   }
 
-  const gains: [Change, number][] = [];
+  // What each one got, from `start` to `end` of its new text, or around its
+  // old one; and what it lost there.
+  const gains: [Change, gaps: [number, number][], Lost][] = [];
   for (const change of changes) {
     const { old, next } = change;
-    if (next === undefined || next.length <= old.length) continue;
+    if (
+      next === undefined ||
+      sources.some((source) => source.change === change)
+    )
+      continue;
     const at = old ? occurrence(next, old) : 0;
-    if (at >= 0) gains.push([change, at]);
+    if (at >= 0) {
+      gains.push([
+        change,
+        [
+          [0, at],
+          [at + old.length, next.length],
+        ],
+        [0, 0],
+      ]);
+      continue;
+    }
+    let start = sharedStart(old, next);
+    if (splitsPair(old, start) || splitsPair(next, start)) start--;
+    let end = sharedEnd(old.slice(start), next.slice(start));
+    if (
+      splitsPair(old, old.length - end) ||
+      splitsPair(next, next.length - end)
+    )
+      end--;
+    gains.push([
+      change,
+      [[start, next.length - end]],
+      [start, old.length - end - start],
+    ]);
   }
   if (pool.length * gains.length > MAX_MATCHES) return undefined;
   // The node that got the most letters first: a letter typed in a node of
@@ -184,18 +213,17 @@ function plan(changes: Change[], ends: Set<NodeKey>): LetterMoves | undefined {
 
   const receivers: LetterMoves["receivers"] = [];
   const moved = new Set<Change>();
-  for (const [change, at] of gains) {
-    const { old, next = "" } = change;
-    const segments = [
-      ...fill(next.slice(0, at), 0, pool),
-      ...fill(next.slice(at + old.length), at + old.length, pool),
-    ];
+  for (const [change, gaps, lost] of gains) {
+    const { next = "" } = change;
+    const segments = gaps.flatMap(([start, end]) =>
+      fill(next.slice(start, end), start, pool),
+    );
     for (const segment of segments)
       if ("source" in segment) {
         moved.add(change);
         moved.add(segment.source);
       }
-    if (moved.has(change)) receivers.push({ change, segments });
+    if (moved.has(change)) receivers.push({ change, segments, lost });
   }
   if (moved.size === 0) return undefined;
   return {
@@ -348,8 +376,9 @@ export function moveLetters(
 
   // A receiver has its old letters, and gets the others from left to right:
   // each segment goes where it is in its new text.
-  for (const { change, segments } of moves.receivers) {
+  for (const { change, segments, lost } of moves.receivers) {
     const target = textOf(change);
+    if (lost[1] > 0) target.delete(...lost);
     for (const segment of segments) {
       if ("text" in segment) {
         target.insert(segment.at, segment.text);
