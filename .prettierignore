@@ -9,3 +9,5 @@ tests/docnode-lexical/benchmarks/__snapshots__/*.json
 benchmarks/kevin-fair/harness
 # Copies of the internal report artifacts, kept as they are published
 docs/public/internal-reports
+# Written by `pnpm --filter @docukit/docnode errors`
+docs/content/docs/docnode/errors.mdx
