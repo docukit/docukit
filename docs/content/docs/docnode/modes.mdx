@@ -56,8 +56,8 @@ Each copy applies the changes of the others in any order, and all copies end the
 
 Send the operations of each [change event](/docnode/doc-lifecycle) to the other copies as they happen. For copies that were apart, there are two functions:
 
-- `versionOf(doc)` says what a copy has.
-- `operationsSince(doc, version)` gives what is missing in a copy with that version.
+- `versionOf(doc)` returns a small summary of what a copy has, without its content.
+- `operationsSince(doc, version)` returns the operations that a copy with that version is missing. Pass them to `applyOperations`.
 
 ```ts
 import { operationsSince, versionOf } from "@docukit/docnode";
