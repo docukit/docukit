@@ -870,7 +870,7 @@ b.applyOperations(operationsSince(a, versionOf(b)));</pre>
 <section>
   <h2>In short</h2>
   <div class="rule">
-    <p><b><code>crdt()</code> is Fugue, with Kleppmann’s moves on top.</b></p>
+    <p><b><code>crdt()</code> is Fugue, plus moves that leave an empty place behind, as in <a href="https://www.bartoszsypytkowski.com/yata-move/">Sypytkowski’s moves for YATA</a>. No log of moves, and no undo-do-redo.</b></p>
     <p><b>Fugue:</b> an insert says “after X” or “before Y”, only the one that matters. What two people write in the same place does not mix.</p>
     <p><b>The moves:</b> each move makes a new place, and the newest one wins.</p>
   </div>
