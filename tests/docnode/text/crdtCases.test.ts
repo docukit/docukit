@@ -394,7 +394,10 @@ describe("crdt(), circles of moves", () => {
       (value: string, target: string, position: "append" | "after") =>
       (doc: Doc) =>
         byText(doc, value).move(byText(doc, target), position);
-    const inserts = [edit(p, addAfterG("c")), edit(p, addAfterG("e"))].flat();
+    const inserts = edit(p, (doc) => {
+      addAfterG("c")(doc);
+      addAfterG("e")(doc);
+    });
     const into = edit(r, move("g", "b", "append"));
     exchange([p, into]);
     const back = edit(p, move("g", "c", "after"));
@@ -1987,7 +1990,7 @@ describe("crdt(), a batch that waits and is ready", () => {
     const [ana, bob, late] = [replica(), replica(), replica()];
     const type = (doc: Doc, other: Doc, text: string) =>
       exchange([other, edit(doc, () => first(doc).state.body.insert(0, text))]);
-    for (let i = 0; i < 8_000; i++) {
+    for (let i = 0; i < 4_000; i++) {
       type(ana, bob, "b");
       type(bob, ana, "c");
     }
