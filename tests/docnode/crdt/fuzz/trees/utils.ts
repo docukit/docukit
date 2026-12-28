@@ -9,6 +9,7 @@ import {
   versionOf,
 } from "@docukit/docnode";
 import { expect } from "vitest";
+import { randomBelow } from "../../../../utils/random.js";
 import { seedCount } from "../../../../utils/seeds.js";
 import { listening, loadAndSave } from "../../../utils.js";
 import {
@@ -20,7 +21,6 @@ import {
   orderedServer,
   paragraph,
   receiveSaving,
-  randomBelow,
   textDoc,
   thrownBy,
   treeOf,

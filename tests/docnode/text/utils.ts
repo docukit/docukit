@@ -12,6 +12,7 @@ import {
 import { expect } from "vitest";
 import { listening } from "../utils.js";
 import { testMode } from "../../utils/mode.js";
+import { randomBelow } from "../../utils/random.js";
 import { withSession } from "../../utils/session.js";
 
 /** A paragraph: a text and a flag. */
@@ -671,15 +672,6 @@ export function abortedAndClean(
     after === before ? "same" : after,
     end[0] === end[1] ? "same" : end[0],
   ];
-}
-
-/** Seeded random whole numbers below `n` (see `randomEdits`). */
-export function randomBelow(seed: number) {
-  let state = seed;
-  return (n: number) => {
-    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
-    return (state >>> 8) % n;
-  };
 }
 
 /**
