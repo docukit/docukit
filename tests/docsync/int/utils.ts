@@ -156,7 +156,8 @@ type ClientUtils = {
   addChild: (text: string) => void;
   addChildSkippingUndo: (text: string) => void;
   assertIDBDoc: (expected?: { doc: string[]; ops: string[] }) => Promise<void>;
-  assertMemoryDoc: (children?: string[]) => Promise<void>;
+  /** With `orElse`, the document can have those children instead. */
+  assertMemoryDoc: (children?: string[], orElse?: string[]) => Promise<void>;
   assertCanUndo: (expected: boolean) => Promise<void>;
   /** The clock of the copy this client saved in IndexedDB. */
   storedClock: () => Promise<number | undefined>;
@@ -567,7 +568,7 @@ const createClientUtils = async (
         })
         .toBe(true);
     },
-    assertMemoryDoc: async (expectedChildren?: string[]) => {
+    assertMemoryDoc: async (expectedChildren, orElse) => {
       await expect
         .poll(() => {
           if (!expectedChildren) {
@@ -584,7 +585,10 @@ const createClientUtils = async (
             actualChildren.push(typedChild.state.value.get());
           });
 
-          expect(actualChildren).toStrictEqual(expectedChildren);
+          const isOther = orElse?.join() === actualChildren.join();
+          expect(actualChildren).toStrictEqual(
+            isOther ? orElse : expectedChildren,
+          );
           return true;
         })
         .toBe(true);

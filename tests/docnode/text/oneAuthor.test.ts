@@ -1,5 +1,6 @@
 import { Doc, type DocNode } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
+import { randomBelow } from "../../utils/random.js";
 import { seedCount, seedTimeout } from "../../utils/seeds.js";
 import {
   Box,
@@ -11,7 +12,6 @@ import {
   first,
   paragraph,
   paragraphs,
-  randomBelow,
 } from "./utils.js";
 
 // One person alone edits a document, then undoes everything and redoes

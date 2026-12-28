@@ -1,5 +1,6 @@
 import type { Doc, DocNode, Operations } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
+import { randomBelow } from "../../../utils/random.js";
 import { seedCount, seedTimeout } from "../../../utils/seeds.js";
 import { reloaded } from "../../utils.js";
 import {
@@ -10,7 +11,6 @@ import {
   orderedServer,
   paragraph,
   paragraphs,
-  randomBelow,
   texts,
 } from "../../text/utils.js";
 

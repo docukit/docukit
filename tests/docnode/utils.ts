@@ -13,6 +13,9 @@ import {
   type Json,
   type JsonDoc,
   type DocConfig,
+  type TextMethods,
+  operationsSince,
+  versionOf,
 } from "@docukit/docnode";
 import {
   _INTERNAL_decodeCrdtOperations as decodeCrdt,
@@ -23,6 +26,7 @@ import { ULID_REGEX } from "valibot";
 import { expect, vi } from "vitest";
 import { testMode } from "../utils/mode.js";
 import { modes } from "../utils/modes.js";
+import { randomBelow } from "../utils/random.js";
 import { withSession } from "../utils/session.js";
 
 /**
@@ -128,7 +132,8 @@ function getStateSnapshot(doc: Doc, isTestNode = true): unknown[] {
       const item = `${"__".repeat(deepLevel - 1)}${(node as DocNode<typeof Text>).state.value.get()}`;
       state.push(item);
     } else {
-      state.push(node.toJSON()[2]);
+      // Its place too: an undo can leave the right values in the wrong node.
+      state.push([node.id, node.type, node.parent!.id, node.toJSON()[2]]);
     }
   });
   expect(count).toBe(doc["_nodeMap"].size);
@@ -960,6 +965,7 @@ export function checkUndoManager(
     });
   });
   expect(sizeDo).toBe(txCount);
+  checkRefusedUndo(doc, changeEvents, jsonDocs, snapshots);
   if (isCrdt) {
     checkCrdt(doc, changeEvents, jsonDocs, snapshots, [doc2, doc3, doc4]);
     return;
@@ -990,7 +996,7 @@ export function checkUndoManager(
   expect(doc2.toJSON()).toStrictEqual(doc.toJSON());
   expect(getStateSnapshot(doc2, IS_TEST_NODE)).toStrictEqual(snapshots.at(-1));
   undoManager2.undo();
-  expect(getStateSnapshot(doc2, IS_TEST_NODE)).toStrictEqual([]);
+  expect(getStateSnapshot(doc2, IS_TEST_NODE)).toStrictEqual(snapshots[0]);
 
   // 3. REPLAY IN DIFFERENT UPDATES (doc3)
   for (const [i, changeEvent] of changeEvents.entries()) {
@@ -1165,6 +1171,163 @@ export function replicaAfter(
   return replica;
 }
 
+/** The stored `json` of `doc` in another document, with undo of `events`. */
+function copyWithHistory(
+  doc: Doc,
+  json: JsonDoc,
+  events: ChangeEvent[] = [],
+  register?: (copy: Doc) => void,
+) {
+  const { id, type } = doc.root;
+  const nodes = [...doc["_nodeDefs"]];
+  const copy = Doc.fromJSON(
+    {
+      id,
+      type,
+      mode: modeOf(doc),
+      extensions: [{ nodes, ...(register && { register }) }],
+      undoManager: { maxUndoSteps: 10000000, mergeInterval: 0 },
+    },
+    json,
+  );
+  copy.forceCommit();
+  copy.undoManager.importHistory({
+    docId: id,
+    docType: type,
+    undoStack: events.map(({ inverseOperations }) => ({
+      operations: inverseOperations,
+      meta: {},
+    })),
+    redoStack: [],
+  });
+  return copy;
+}
+
+/**
+ * The undo of each edit, refused by a normalize listener that throws, leaves the
+ * document as it was: the rollback of every kind of edit.
+ */
+function checkRefusedUndo(
+  doc: Doc,
+  changeEvents: ChangeEvent[],
+  jsonDocs: JsonDoc[],
+  snapshots: unknown[],
+) {
+  for (const [i, event] of changeEvents.entries()) {
+    let isRefusing = false;
+    const copy = copyWithHistory(doc, jsonDocs[i + 1]!, [event], (copy) =>
+      copy.onNormalize(() => {
+        if (isRefusing) throw new Error("refused");
+      }),
+    );
+    const before = copy.toJSON();
+    isRefusing = true;
+    expect(() => copy.undoManager.undo()).toThrowError("refused");
+    expect(copy.toJSON()).toStrictEqual(before);
+    expect(getStateSnapshot(copy, false)).toStrictEqual(snapshots[i + 1]);
+  }
+}
+
+const isText = (state: unknown): state is TextMethods =>
+  typeof state === "object" && state !== null && "moveTo" in state;
+
+/** A random edit of `doc`, whatever its types of nodes: of nodes or letters. */
+function editAnything(doc: Doc, random: (n: number) => number) {
+  const pick = <T>(list: readonly T[]) => list[random(list.length)]!;
+  const nodes: DocNode[] = [];
+  doc.root.descendants().forEach((node) => nodes.push(node));
+  const defs = [...doc["_nodeDefs"]].filter(
+    ({ type }) => type !== doc.root.type,
+  );
+  const target = pick([doc.root, ...nodes]);
+  const kind = random(6);
+  if (nodes.length === 0 || kind === 0) {
+    if (defs.length === 0) return;
+    const inserts =
+      target === doc.root
+        ? (["append", "prepend"] as const)
+        : (["append", "prepend", "insertBefore", "insertAfter"] as const);
+    target[pick(inserts)](doc.createNode(pick(defs)));
+    return;
+  }
+  const node = pick(nodes);
+  if (kind === 1) node.delete();
+  else if (kind < 4) {
+    if (target.ancestors({ includeSelf: true }).find((at) => at === node))
+      return;
+    const positions = ["append", "prepend", "before", "after"] as const;
+    node.move(target, positions[random(target === doc.root ? 2 : 4)]!);
+  } else
+    for (const text of Object.values(node.state).filter(isText)) {
+      const at = random(text.length + 1);
+      if (kind === 4) text.insert(at, "xyz".slice(random(3)));
+      else text.delete(at, random(text.length - at + 1));
+    }
+}
+
+/**
+ * From each step of `doc`, another person edits at random at the same time as
+ * the rest of the steps. They must end the same, and again after both undo at
+ * once; and so must one who gets it all mixed, saved and loaded in between, and
+ * one who asks for what it lacks.
+ */
+function checkOtherPerson(
+  doc: Doc,
+  changeEvents: ChangeEvent[],
+  jsonDocs: JsonDoc[],
+) {
+  const saved = (of: Doc) => JSON.stringify(of.toJSON());
+  for (const [step, json] of jsonDocs.slice(0, -1).entries()) {
+    const left = changeEvents.length - step;
+    const random = randomBelow(jsonDocs.length + step);
+    // Of two edits at once, the session can decide: older or newer than `doc`'s.
+    const session = left % 2 ? 1e4 : 4e9;
+    const other = withSession(session, () => copyWithHistory(doc, json));
+    const author = copyWithHistory(doc, doc.toJSON(), changeEvents);
+    let mixed = copyWithHistory(doc, json);
+    const late = copyWithHistory(doc, json);
+    const theirs: Operations[] = [];
+    const own = changeEvents.slice(step).map(({ operations }) => operations);
+    const meet = () => {
+      const all = [...own, ...theirs];
+      for (const batch of own.splice(0)) other.applyOperations(batch);
+      for (const batch of theirs.splice(0)) author.applyOperations(batch);
+      while (all.length > 0) {
+        mixed.applyOperations(all.splice(random(all.length), 1)[0]!);
+        mixed = copyWithHistory(doc, mixed.toJSON());
+      }
+      late.applyOperations(operationsSince(other, versionOf(late)));
+      const expected = saved(other);
+      for (const replica of [author, mixed, late])
+        expect(
+          saved(replica),
+          `another person of session ${session}, step ${step}`,
+        ).toBe(expected);
+      getStateSnapshot(other, false);
+    };
+    const edit = (count: number) => {
+      const stop = other.onChange(({ operations }) => theirs.push(operations));
+      for (; count > 0; count--) {
+        editAnything(other, random);
+        other.forceCommit();
+      }
+      while (other.undoManager.canUndo() && random(3) === 0)
+        other.undoManager.undo();
+      stop();
+    };
+    edit(1 + random(3));
+    meet();
+    const stop = author.onChange(({ operations }) => own.push(operations));
+    // All of `doc`'s edits, also the ones that the other person started from.
+    while (author.undoManager.canUndo()) author.undoManager.undo();
+    for (let i = random(changeEvents.length + 1); i > 0; i--)
+      author.undoManager.redo();
+    stop();
+    edit(random(2));
+    meet();
+  }
+}
+
 /**
  * A copy of `doc` with its history undoes each edit and redoes it. It is a copy
  * because most documents have no undo, and a test can look at `doc` later.
@@ -1174,25 +1337,7 @@ function checkUndoOfCopy(
   changeEvents: ChangeEvent[],
   snapshots: unknown[],
 ) {
-  const copy = Doc.fromJSON(
-    {
-      id: doc.root.id,
-      type: doc.root.type,
-      mode: modeOf(doc),
-      extensions: [{ nodes: Array.from(doc["_nodeDefs"]) }],
-      undoManager: { maxUndoSteps: 10000000, mergeInterval: 0 },
-    },
-    doc.toJSON(),
-  );
-  copy.undoManager.importHistory({
-    docId: doc.root.id,
-    docType: doc.root.type,
-    undoStack: changeEvents.map(({ inverseOperations }) => ({
-      operations: inverseOperations,
-      meta: {},
-    })),
-    redoStack: [],
-  });
+  const copy = copyWithHistory(doc, doc.toJSON(), changeEvents);
   const past = snapshots.slice(0, -1);
   for (const snapshot of past.toReversed()) {
     copy.undoManager.undo();
@@ -1207,7 +1352,8 @@ function checkUndoOfCopy(
 /**
  * The rest of `checkUndoManager` in `crdt()`: replicas that get the batches
  * of `doc` in order, each twice, or backwards (they wait for what they need)
- * end as `doc`; a copy undoes and redoes each edit; and `doc` undoes its edits
+ * end as `doc`; a copy undoes and redoes each edit; another person edits at the
+ * same time (see `checkOtherPerson`); and `doc` undoes its edits
  * if it has undo (others do not undo them: an undo is of a replica's own
  * edits), and redoes them, and the replicas get those too.
  */
@@ -1230,6 +1376,7 @@ function checkCrdt(
   for (const replica of [twice, backwards])
     expect(replica.toJSON()).toStrictEqual(doc.toJSON());
   checkUndoOfCopy(doc, changeEvents, snapshots);
+  checkOtherPerson(doc, changeEvents, jsonDocs);
   const { undoManager } = doc;
   if (!undoManager.isEnabled) return;
   const send = (step: () => void) => {
