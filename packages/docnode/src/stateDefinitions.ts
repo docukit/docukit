@@ -1,8 +1,8 @@
-import {
-  type StateDefinition,
-  type DefaultStateMethods,
-  type Json,
-  type DefaultJ,
+import type {
+  StateDefinition,
+  DefaultStateMethods,
+  Json,
+  DefaultJ,
 } from "./types.js";
 
 export const string = (defaultValue: string) =>

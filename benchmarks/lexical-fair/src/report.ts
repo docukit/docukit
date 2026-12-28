@@ -17,7 +17,7 @@ const TreeInfo = v.object({
   srcHash: v.string(),
 });
 const SubjectInfo = v.object({
-  kind: v.picklist(["docnode", "yjs"]),
+  kind: v.picklist(["docnode", "yjs", "yjs13"]),
   name: v.string(),
   label: v.string(),
 });
@@ -112,8 +112,11 @@ const DAGGER =
 
 const header = (results: Results) => {
   const { meta } = results;
+  const [binding, yjs] = results.subjects.some(({ kind }) => kind === "yjs13")
+    ? ["@lexical/yjs", "yjs"]
+    : ["@lexical/y", "@y/y"];
   return [
-    `Generated ${meta.generatedAt}. Node ${meta.node}, Lexical ${meta.lexical} for every subject, @lexical/y ${meta.lexicalY} with @y/y ${meta.yjs}. Machine at start: ${JSON.stringify(meta.machineAtStart)}.`,
+    `Generated ${meta.generatedAt}. Node ${meta.node}, Lexical ${meta.lexical} for every subject, ${binding} ${meta.lexicalY} with ${yjs} ${meta.yjs}. Machine at start: ${JSON.stringify(meta.machineAtStart)}.`,
     "",
     ...Object.entries(meta.trees).map(
       ([name, tree]) =>
@@ -155,12 +158,12 @@ const pairedRows = (
 /** results.md of a run: DocNode against @lexical/y. */
 export function writeReport(outDir: string, results: Results) {
   const samples = results.timings?.samples ?? {};
-  const yjs = results.subjects.find((subject) => subject.kind === "yjs");
+  const yjs = results.subjects.find((subject) => subject.kind !== "docnode");
   const docnode = results.subjects.find(
     (subject) => subject.kind === "docnode",
   );
   const lines = [
-    `# Lexical fair benchmark: ${docnode?.label ?? "?"} vs @lexical/y`,
+    `# Lexical fair benchmark: ${docnode?.label ?? "?"} vs ${yjs?.label ?? "@lexical/y"}`,
     "",
     ...header(results),
     "Times: fresh processes, 2 unrecorded passes then 1 measured pass each, mean ± 95 % interval over rounds; lower is better. Correctness and sizes are the CI tests of tests/docnode-lexical/benchmarks.",
@@ -180,7 +183,7 @@ export function writeReport(outDir: string, results: Results) {
   ];
   if (results.timings && yjs && docnode)
     lines.push(
-      `Paired timing ratio, ${docnode.label} / @lexical/y (geometric mean of the per-round ratios, 95 % interval; "better" / "worse" only when the whole interval is on one side):`,
+      `Paired timing ratio, ${docnode.label} / ${yjs.label} (geometric mean of the per-round ratios, 95 % interval; "better" / "worse" only when the whole interval is on one side):`,
       "",
       table(
         ["Row", "Ratio", "Verdict"],

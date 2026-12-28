@@ -1,16 +1,16 @@
-import { Doc, defineNode, string, ordered } from "@docukit/docnode";
+import { Doc, defineNode, string } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { checkUndoManager } from "../utils.js";
 import {
-  Pair,
-  Paragraph,
   backspace,
-  docWithParagraph,
   enter,
   first,
+  inMode,
+  modes,
   orderedServer,
+  Pair,
+  Paragraph,
   paragraph,
-  textDoc,
 } from "./utils.js";
 
 // `idAt` and `doc.getLetterById`: a place in a text kept by the id of a
@@ -36,9 +36,11 @@ function afterRemoteEdit(
   text: string,
   index: number,
   edit: (doc: Doc) => void,
+  isCrdt: boolean,
 ) {
   const { replica, edit: editOf } = orderedServer(
     (doc) => void paragraph(doc, text),
+    isCrdt,
   );
   const [a, b] = [replica(), replica()];
   const id = first(a).state.body.idAt(index);
@@ -47,7 +49,9 @@ function afterRemoteEdit(
   return placeOf(a, id);
 }
 
-describe("idAt and getLetterById", () => {
+describe.each(modes)("idAt and getLetterById in %s", (_, isCrdt) => {
+  const { docWithParagraph, mode, textDoc } = inMode(isCrdt);
+
   test("give the id of a letter and find it", () => {
     const { doc, body } = docWithParagraph();
     body.insert(0, "Hello");
@@ -58,7 +62,7 @@ describe("idAt and getLetterById", () => {
 
   test("the letter keeps its place when another person types before it", () => {
     const typeAtStart = (doc: Doc) => first(doc).state.body.insert(0, "Hey ");
-    expect(afterRemoteEdit("world", 0, typeAtStart)).toStrictEqual([
+    expect(afterRemoteEdit("world", 0, typeAtStart, isCrdt)).toStrictEqual([
       "Hey world",
       "body",
       4,
@@ -73,7 +77,7 @@ describe("idAt and getLetterById", () => {
       body.insert(1, "a");
       body.insert(0, "a");
     };
-    expect(afterRemoteEdit("aa", 0, typeAround)).toStrictEqual([
+    expect(afterRemoteEdit("aa", 0, typeAround, isCrdt)).toStrictEqual([
       "aaaa",
       "body",
       1,
@@ -99,7 +103,7 @@ describe("idAt and getLetterById", () => {
 
   test("follow the letter that another person moves to another text", () => {
     const pressEnter = (doc: Doc) => void enter(doc, first(doc), 1);
-    expect(afterRemoteEdit("abc", 2, pressEnter)).toStrictEqual([
+    expect(afterRemoteEdit("abc", 2, pressEnter, isCrdt)).toStrictEqual([
       "bc",
       "body",
       1,
@@ -163,7 +167,7 @@ describe("idAt and getLetterById", () => {
     const Title = defineNode({ type: "title", state: { value: string("") } });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: mode(),
       extensions: [{ nodes: [Title] }],
     });
     expect(doc.getLetterById("abc.1")).toBeUndefined();

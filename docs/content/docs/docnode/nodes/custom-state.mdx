@@ -67,6 +67,8 @@ A StateDefinition consists of up to 3 functions (only 1 is required):
 - `toJSON?`: This function is required when the return type of `fromJSON` is not JSON serializable.
 - `methods?`: We will discuss this function in the next section.
 
+`fromJSON(toJSON(value))` must give back the same value, or copies of the document can differ.
+
 {/* TODO: should each of those 3 be a subheading? */}
 {/* You can still provide generics when you need to fine‑tune JSON shapes or method typing, but most scenarios work with full inference */}
 {/* date example that converts to number or string. */}

@@ -55,6 +55,9 @@ const doc = new Doc(createLexicalDocNodeConfig({ mode: ordered() }));
 const unbind = syncLexicalWithDoc(editor, doc);
 ```
 
+The binding works with both modes, `ordered()` and `crdt()`: see
+[Mode](/docnode/overview#mode) to pick one.
+
 Configure undo history on the `Doc`, and don't mount Lexical's
 `HistoryPlugin` together with `DocNodePlugin`.
 
@@ -107,7 +110,7 @@ edits survive.
 
 ## 3. With DocSync (recommended)
 
-Register `createLexicalDocNodeConfig({ mode: ordered() })` in both DocSync bindings. If you
+Register `createLexicalDocNodeConfig({ mode })`, with the same mode, in both DocSync bindings. If you
 pass a custom `type` to the factory, use the same type in `useDoc`.
 
 ```tsx tab="React"

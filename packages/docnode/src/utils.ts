@@ -1,18 +1,18 @@
 import type { Doc, DocNode } from "./main.js";
+import type { TextKit } from "./text/index.js";
 import type {
   Json,
   NodeDefinition,
   StateDefinition,
   StateRecord,
-  TextEngine,
 } from "./types.js";
 
 /**
- * The engine of each definition `text()` made (see `text/index.ts`): a
- * document reaches texts only through it, so that their code is bundled only
- * with `text()`.
+ * What each definition `text()` made gives to the mode (see `TextKit`): a
+ * document reaches it only through the definition, so that it is bundled
+ * only with `text()`.
  */
-export const textEngines = new WeakMap<StateDefinition, TextEngine>();
+export const textKits = new WeakMap<StateDefinition, TextKit>();
 
 // lowercase ulid
 export const ULID_REGEX = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/;
@@ -42,6 +42,17 @@ export function defineNode(nodeDefinition: {
   return { state: {}, ...nodeDefinition };
 }
 
+/** The node after `node` in preorder, in the tree of `root`. */
+export function nextIn(root: DocNode, node: DocNode) {
+  if (node.first) return node.first;
+  while (node !== root && !node.next) node = node.parent!;
+  return node === root ? undefined : node.next;
+}
+
+/** Whether `node` is among the children of `parent`, which it names. */
+export const isListed = (node: DocNode, parent: DocNode) =>
+  (node.prev ? node.prev.next : parent.first) === node;
+
 export function detachRange(startNode: DocNode, endNode: DocNode) {
   const oldPrev = startNode.prev;
   const oldNext = endNode.next;
@@ -50,6 +61,22 @@ export function detachRange(startNode: DocNode, endNode: DocNode) {
   else oldParent["_set"]("first", endNode.next);
   if (oldNext) oldNext["_set"]("prev", oldPrev);
   else oldParent["_set"]("last", startNode.prev);
+}
+
+/** Puts the nodes from `start` to `end` between `prev` and `next` of `parent`. */
+export function attachRange(
+  start: DocNode,
+  end: DocNode,
+  parent: DocNode,
+  prev: DocNode | undefined,
+  next: DocNode | undefined,
+) {
+  start["_set"]("prev", prev);
+  if (prev) prev["_set"]("next", start);
+  else parent["_set"]("first", start);
+  end["_set"]("next", next);
+  if (next) next["_set"]("prev", end);
+  else parent["_set"]("last", end);
 }
 
 /**
@@ -80,6 +107,35 @@ export function isObjectEmpty(obj: object) {
   return true;
 }
 
+/** The id of `node`, which `getPrev` needs to be in `diff.updated`. */
+export function updatedId(node: DocNode) {
+  const id = node["_id"];
+  if (
+    id === undefined ||
+    !node["_isAttached"]() ||
+    !node.doc["_diff"].updated.has(id)
+  )
+    throw new Error(
+      "getPrev cannot be used on nodes that are not attached or that have been inserted in the current transaction. Usually, you will want to use getPrev with nodes from diff.updated.",
+    );
+  return id;
+}
+
+/** The error of a stored document that is not as `toJSON` writes it. */
+export const invalidStored = (what: string) =>
+  new Error(`Invalid stored document: ${what}.`);
+
+/** Throws if the document cannot change in its stage. */
+export function checkWritable(doc: Doc) {
+  const stage = doc["_lifeCycleStage"];
+  if (stage === "change" || stage === "disposed")
+    throw new Error(`You can't trigger an update inside a ${stage} stage`);
+  if (stage === "normalize2")
+    throw new Error(
+      "Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass.",
+    );
+}
+
 /**
  * - Starts the tx if it's idle,
  * - Executes the callback,
@@ -91,26 +147,14 @@ export function withTransaction(
   fn: () => void,
   isApplyOperations = false,
 ): void {
-  if (
-    doc["_lifeCycleStage"] === "change" ||
-    doc["_lifeCycleStage"] === "disposed"
-  )
-    throw new Error(
-      `You can't trigger an update inside a ${doc["_lifeCycleStage"]} stage`,
-    );
-
-  if (doc["_lifeCycleStage"] === "normalize2") {
-    throw new Error(
-      "Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass.",
-    );
-  }
-
+  checkWritable(doc);
   const isNewTx = doc["_lifeCycleStage"] === "idle";
   if (isNewTx) {
     doc["_lifeCycleStage"] = "update";
     queueMicrotask(doc["_commitTask"]);
   }
 
+  doc["_crdt"]?.begin(isNewTx);
   try {
     return fn();
   } catch (errorInUpdate) {
@@ -124,7 +168,11 @@ export function withTransaction(
   }
 }
 
-const isList = (json: Json): json is readonly Json[] => Array.isArray(json);
+type JsonObject = { readonly [key: string]: Json | undefined };
+
+/** Whether it is a list: a value, or a part of a batch. */
+export const isList = (json: Json | undefined): json is readonly Json[] =>
+  Array.isArray(json);
 
 /**
  * Whether state values are frozen, as Yjs does in development
@@ -135,31 +183,30 @@ const isList = (json: Json): json is readonly Json[] => Array.isArray(json);
  *
  * `process.env.NODE_ENV` is written literally so that bundlers replace it.
  */
-const FREEZE = isDevelopmentOrTest();
-
-function isDevelopmentOrTest() {
-  try {
-    const env = process.env.NODE_ENV;
-    return env === "development" || env === "test";
-  } catch {
-    // No `process` (a browser without a bundler that replaces it).
-    /* v8 ignore next -- @preserve */
-    return false;
-  }
+let freeze: typeof deepFreeze | undefined;
+try {
+  /* v8 ignore else -- @preserve */
+  if (process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test")
+    freeze = deepFreeze;
+} catch {
+  // No `process` (a browser without a bundler that replaces it).
 }
 
-/** Freezes `value` and the plain objects and lists in it (see `FREEZE`). */
+/** Freezes `value` and the plain objects and lists in it (see `freeze`). */
 export function freezeInDev<V>(value: V): V {
-  /* v8 ignore if -- @preserve */
-  if (!FREEZE) return value;
-  deepFreeze(value);
+  freeze?.(value);
   return value;
+}
+
+/** Whether it is a plain object or list, not a class, a Date or a `Number`. */
+export function isPlain(value: object) {
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === Array.prototype;
 }
 
 function deepFreeze(value: unknown) {
   if (typeof value !== "object" || !value || Object.isFrozen(value)) return;
-  const proto: unknown = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== Array.prototype) return;
+  if (!isPlain(value)) return;
   Object.freeze(value);
   for (const key in value) {
     const item: unknown = Reflect.get(value, key);
@@ -185,4 +232,82 @@ export function equalJson(a: Json | undefined, b: Json | undefined): boolean {
   }
   for (const _ in b) count--;
   return count === 0;
+}
+
+/** The JSON text of each default that `sameText` compared. */
+const texts = new WeakMap<object, string>();
+
+/**
+ * Whether `a` is written as the default `b`, which is plain JSON: the same JSON
+ * text, also in the order of the keys. A save of `crdt()` compares each object,
+ * so the text is only for a value that `walk` cannot decide. It is the one of
+ * the whole value, as what a `toJSON` writes can depend on where it is.
+ */
+export const equalInOrder = (a: Json | undefined, b: Json | undefined) =>
+  walk(a, b, true) ?? sameText(a, b);
+
+function sameText(a: Json | undefined, b: Json | undefined) {
+  // Read before `a` is written: a `toJSON` can compare other values.
+  let text = typeof b === "object" && b && texts.get(b);
+  if (!text) {
+    text = JSON.stringify(b);
+    if (typeof b === "object" && b) texts.set(b, text);
+  }
+  try {
+    return JSON.stringify(a) === text;
+  } catch {
+    // Not here: it throws where the value is written.
+  }
+  return false;
+}
+
+/**
+ * Whether they are equal, or `undefined` if only the JSON text says it: `a` has
+ * something that is not plain JSON, or a `toJSON`, which `in` finds without
+ * running a getter. The prototype of the whole value is plain (`toPlainJson`).
+ */
+function walk(
+  a: Json | undefined,
+  b: Json | undefined,
+  isWhole?: boolean,
+): boolean | undefined {
+  if (
+    typeof a === "string" ||
+    typeof a === "boolean" ||
+    a === null ||
+    Number.isFinite(a)
+  )
+    return a === b;
+  if (typeof a !== "object" || (!isWhole && !isPlain(a)) || "toJSON" in a)
+    return undefined;
+  if (typeof b !== "object" || !b) return false;
+  let isEqual: boolean | undefined;
+  if (isList(a)) {
+    if (!isList(b) || b.length !== a.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      isEqual = walk(a[i], b[i]);
+      if (!isEqual) return isEqual;
+    }
+    // `in` runs no getter, but a proxy can have it and not say so.
+    const list: { readonly toJSON?: unknown; readonly length: number } = a;
+    if (list.toJSON) return undefined;
+    return true;
+  }
+  if (isList(b)) return false;
+  for (const key in a) {
+    isEqual = walk(a[key], b[key]);
+    if (!isEqual) return isEqual;
+  }
+  return sameKeys(a, b);
+}
+
+/**
+ * The rest of `walk`, for an object without a value that differs. Apart, as most
+ * values differ: V8 is slower with it there, and `b` can have many keys.
+ */
+function sameKeys(a: JsonObject, b: JsonObject) {
+  const keys = Object.keys(a);
+  let count = 0;
+  for (const key in b) if (key !== keys[count++]) return false;
+  return a.toJSON ? undefined : count === keys.length;
 }

@@ -1,15 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { checkUndoManager } from "../utils.js";
-import {
-  Paragraph,
-  bodies,
-  docWithParagraph,
-  first,
-  paragraph,
-  textDoc,
-} from "./utils.js";
+import { bodies, first, inMode, modes, Paragraph, paragraph } from "./utils.js";
 
-describe("undo of texts", () => {
+describe.each(modes)("undo of texts in %s", (_, isCrdt) => {
+  const { docWithParagraph, textDoc } = inMode(isCrdt);
+
   test("inserts, deletes and sets are undone and redone", () => {
     const doc = textDoc();
     checkUndoManager(5, doc, () => {
@@ -73,6 +68,27 @@ describe("undo of texts", () => {
       doc.forceCommit();
       body.delete(2, 3);
     });
+  });
+
+  test("the object from before a delete writes in the node that an undo put back", () => {
+    const doc = textDoc({ undoManager: { maxUndoSteps: 9, mergeInterval: 0 } });
+    const [a, b] = [paragraph(doc, "ab"), paragraph(doc)];
+    doc.forceCommit();
+    a.delete();
+    doc.forceCommit();
+    doc.undoManager.undo();
+    expect(first(doc)).not.toBe(a);
+    const after = (edit: () => void) => {
+      edit();
+      doc.forceCommit();
+      return bodies(doc);
+    };
+    const [old, other] = [a.state.body, b.state.body];
+    expect(after(() => old.insert(2, "cd"))).toStrictEqual(["abcd", ""]);
+    expect(after(() => old.delete(0, 1))).toStrictEqual(["bcd", ""]);
+    expect(after(() => old.moveTo(1, 2, other, 0))).toStrictEqual(["b", "cd"]);
+    expect(after(() => other.moveTo(0, 1, old, 1))).toStrictEqual(["bc", "d"]);
+    expect(after(() => old.set("x"))).toStrictEqual(["x", "d"]);
   });
 
   test("a deleted node with text comes back with its text", () => {

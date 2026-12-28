@@ -16,14 +16,26 @@ const SHARED = /^(lexical$|@lexical\/|@y\/y$|ulid$)/;
 
 export type SubjectSpec =
   | { kind: "yjs"; name: "lexical-y"; label: string }
-  | { kind: "docnode"; name: string; label: string; tree: string };
+  | { kind: "yjs13"; name: "lexical-yjs"; label: string }
+  | {
+      kind: "docnode";
+      name: string;
+      label: string;
+      tree: string;
+      /** Documents of `mode: crdt()` (`adapters/docnode-crdt.ts`); the tree must export `crdt`. */
+      crdt?: boolean;
+    };
 
 function resolvePlugin(spec: SubjectSpec): Plugin {
   return {
     name: "lexical-fair-resolve",
     setup(context) {
       context.onResolve({ filter: /^#subject$/ }, () => ({
-        path: join(folder, "src/adapters", `${spec.kind}.ts`),
+        path: join(
+          folder,
+          "src/adapters",
+          `${spec.kind === "docnode" && spec.crdt ? "docnode-crdt" : spec.kind}.ts`,
+        ),
       }));
       context.onResolve({ filter: SHARED }, (args) => {
         if (spec.kind !== "docnode" || args.pluginData === "shared")

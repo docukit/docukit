@@ -67,7 +67,7 @@ describe("docnode to lexical", () => {
     // @ts-expect-error the config, with its `mode`, is required.
     const config = createLexicalDocNodeConfig();
     expect(() => new Doc(config)).toThrowError(
-      "A Doc needs a mode in its config: mode: ordered().",
+      "A Doc needs a mode in its config: mode: ordered() or crdt().",
     );
   });
 

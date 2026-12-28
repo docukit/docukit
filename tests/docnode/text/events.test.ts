@@ -2,30 +2,18 @@ import { Doc, type Diff } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { getPrevError } from "../utils.js";
 import {
-  Paragraph,
-  config,
-  docWithParagraph,
+  applyDelta,
   first,
+  inMode,
+  modes,
   orderedServer,
+  Paragraph,
   paragraph,
 } from "./utils.js";
 
-/** `text` with `delta` applied, as an editor would apply it. */
-function applyDelta(
-  text: string,
-  delta: ({ retain: number } | { insert: string } | { delete: number })[],
-) {
-  let out = "";
-  let at = 0;
-  for (const op of delta) {
-    if ("retain" in op) out += text.slice(at, (at += op.retain));
-    else if ("insert" in op) out += op.insert;
-    else at += op.delete;
-  }
-  return out + text.slice(at);
-}
+describe.each(modes)("text events in %s", (_, isCrdt) => {
+  const { config, docWithParagraph } = inMode(isCrdt);
 
-describe("text events", () => {
   test("changes() has the change of the transaction as one delta", () => {
     const { doc, body } = docWithParagraph();
     body.insert(0, "Hola mundo");
@@ -89,7 +77,10 @@ describe("text events", () => {
   });
 
   test("remote changes are in changes() too", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc, "ab"));
+    const { replica, edit } = orderedServer(
+      (doc) => paragraph(doc, "ab"),
+      isCrdt,
+    );
     const [docA, docB] = [replica(), replica()];
     const batches = edit(docA, () => {
       first(docA).state.body.insert(1, "X");

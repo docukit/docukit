@@ -21,6 +21,8 @@ import {
   docWithParagraph,
   enter,
   first,
+  inMode,
+  modes,
   orderedServer,
   paragraph,
   textDoc,
@@ -46,7 +48,9 @@ function eventOf(doc: Doc, edit: () => void) {
   return event!;
 }
 
-describe("moving letters", () => {
+describe.each(modes)("moving letters in %s", (_, isCrdt) => {
+  const { docWithParagraph, textDoc } = inMode(isCrdt);
+
   test("Enter splits a paragraph, and Backspace at the start joins it back", () => {
     const doc = textDoc();
     const node = paragraph(doc, "Hola mundo");
@@ -251,7 +255,9 @@ describe("rows of a move", () => {
   });
 });
 
-describe("changes of a move", () => {
+describe.each(modes)("changes of a move in %s", (_, isCrdt) => {
+  const { docWithParagraph, textDoc } = inMode(isCrdt);
+
   test("both texts report their changes, and both nodes are updated", () => {
     const doc = textDoc();
     const left = paragraph(doc, "Hola");
@@ -287,7 +293,9 @@ describe("changes of a move", () => {
   });
 });
 
-describe("undo of a move", () => {
+describe.each(modes)("undo of a move in %s", (_, isCrdt) => {
+  const { textDoc } = inMode(isCrdt);
+
   test("Enter is undone and redone", () => {
     const doc = textDoc();
     checkUndoManager(3, doc, () => {

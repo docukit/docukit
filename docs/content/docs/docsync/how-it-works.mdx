@@ -54,7 +54,7 @@ The server confirms, but also returns `serverOps` — operations from other clie
 
 The UI re-renders to reflect the merged state.
 
-This is what makes DocSync agnostic to the document library you choose: it guarantees that every client applies operations in the same total order — the order the server assigns. That's a stronger guarantee than what protocols like Hocuspocus give, which lean on CRDT-specific properties to converge. Because DocSync enforces order at the protocol level, it works equally well with CRDT libraries (where operations commute naturally) and with OT-style libraries (where the library handles re-application via transformation).
+This is what makes DocSync agnostic to the document library you choose: it guarantees that every client applies operations in the same total order — the order the server assigns. That's a stronger guarantee than what protocols like Hocuspocus give, which lean on CRDT-specific properties to converge. Because DocSync enforces order at the protocol level, it works equally well with libraries whose operations can be applied in any order (CRDTs, as Yjs or the `crdt()` mode of DocNode) and with those that need the same order in every client (as the `ordered()` mode of DocNode).
 
 ## The server
 

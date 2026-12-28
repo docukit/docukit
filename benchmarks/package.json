@@ -11,6 +11,7 @@
     "@docukit/docnode": "workspace:*",
     "@docukit/docnode-lexical": "workspace:*",
     "@lexical/y": "0.54.0",
+    "@lexical/yjs": "0.54.0",
     "@y/y": "14.0.0-rc.29",
     "docnode-tests": "workspace:*",
     "esbuild": "0.27.2",

@@ -21,14 +21,34 @@ type Inner<R> = {
   length: number;
   parent: Inner<R> | undefined;
 };
-type Branch<R> = Leaf<R> | Inner<R>;
+export type Branch<R> = Leaf<R> | Inner<R>;
 
 /** Runs per leaf, at most twice this many before a leaf is cut in two. */
 const LEAF = 16;
 /** Children per inner node, at most, before it is cut in two. */
 const FANOUT = 16;
 
-const isLeaf = <R>(node: Branch<R>): node is Leaf<R> => "items" in node;
+export const isLeaf = <R>(node: Branch<R>): node is Leaf<R> => "items" in node;
+
+/** A leaf of `items`. */
+function leafOf<R extends Item<R>>(items: R[]) {
+  const leaf: Leaf<R> = { items, length: 0, parent: undefined };
+  for (const run of items) {
+    run.leaf = leaf;
+    leaf.length += run.text.length;
+  }
+  return leaf;
+}
+
+/** A node over `children`. */
+function innerOf<R>(children: Branch<R>[]) {
+  const inner: Inner<R> = { children, length: 0, parent: undefined };
+  for (const child of children) {
+    child.parent = inner;
+    inner.length += child.length;
+  }
+  return inner;
+}
 
 /** Adds `length` letters to `node` and to the nodes above it. */
 function grow<R>(node: Branch<R> | undefined, length: number) {
@@ -59,34 +79,16 @@ export class TextTree<R extends Item<R>> {
   }
 
   private _build(runs: readonly R[]) {
-    const leaves: Leaf<R>[] = [];
-    for (let i = 0; i === 0 || i < runs.length; i += LEAF) {
-      const leaf: Leaf<R> = { items: [], length: 0, parent: undefined };
-      for (const run of runs.slice(i, i + LEAF)) {
-        run.leaf = leaf;
-        leaf.items.push(run);
-        leaf.length += run.text.length;
-      }
-      leaves.push(leaf);
+    let level: Branch<R>[] = [];
+    for (let i = 0; i === 0 || i < runs.length; i += LEAF)
+      level.push(leafOf(runs.slice(i, i + LEAF)));
+    while (level.length > 1) {
+      const nodes = level;
+      level = [];
+      for (let i = 0; i < nodes.length; i += FANOUT)
+        level.push(innerOf(nodes.slice(i, i + FANOUT)));
     }
-    let level: Branch<R>[] = leaves;
-    while (level.length > 1) level = this._group(level);
     return level[0]!;
-  }
-
-  /** Inner nodes over `nodes`, `FANOUT` at a time. */
-  private _group(nodes: Branch<R>[]) {
-    const out: Inner<R>[] = [];
-    for (let i = 0; i < nodes.length; i += FANOUT) {
-      const inner: Inner<R> = { children: [], length: 0, parent: undefined };
-      for (const child of nodes.slice(i, i + FANOUT)) {
-        child.parent = inner;
-        inner.children.push(child);
-        inner.length += child.length;
-      }
-      out.push(inner);
-    }
-    return out;
   }
 
   /** How many letters the runs have. */
@@ -184,12 +186,7 @@ export class TextTree<R extends Item<R>> {
   }
 
   private _splitLeaf(leaf: Leaf<R>) {
-    const fresh: Leaf<R> = { items: [], length: 0, parent: undefined };
-    for (const run of leaf.items.splice(LEAF)) {
-      run.leaf = fresh;
-      fresh.items.push(run);
-      fresh.length += run.text.length;
-    }
+    const fresh = leafOf(leaf.items.splice(LEAF));
     leaf.length -= fresh.length;
     this._adopt(leaf, fresh);
   }
@@ -199,24 +196,15 @@ export class TextTree<R extends Item<R>> {
     let parent = node.parent;
     if (!parent) {
       // A new root: it holds both halves of the old one.
-      parent = {
-        children: [node],
-        length: node.length + fresh.length,
-        parent: undefined,
-      };
-      node.parent = parent;
+      parent = innerOf([node]);
+      parent.length += fresh.length;
       this._root = parent;
     }
     fresh.parent = parent;
     const children = parent.children;
     children.splice(children.indexOf(node) + 1, 0, fresh);
     if (children.length <= FANOUT) return;
-    const sibling: Inner<R> = { children: [], length: 0, parent: undefined };
-    for (const child of children.splice(children.length >> 1)) {
-      child.parent = sibling;
-      sibling.children.push(child);
-      sibling.length += child.length;
-    }
+    const sibling = innerOf(children.splice(children.length >> 1));
     parent.length -= sibling.length;
     this._adopt(parent, sibling);
   }

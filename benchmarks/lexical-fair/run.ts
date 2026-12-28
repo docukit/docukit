@@ -5,6 +5,8 @@
 //   node benchmarks/lexical-fair/run.ts trees/<name>                      timings, vs @lexical/y
 //   node benchmarks/lexical-fair/run.ts --base trees/a --new trees/b      BASE / NEW: paired timings (no @lexical/y)
 //   options: --rounds N (timing rounds, default 5)
+//            --crdt: the DocNode subjects use `mode: crdt()` (adapters/docnode-crdt.ts)
+//            --yjs13: against @lexical/yjs (Yjs 13) instead of @lexical/y (Yjs 14)
 //            --report: measure nothing; rewrite results.md from the saved results.json
 //
 // A tree is a DocuKit checkout, usually `git worktree add --detach benchmarks/kevin-fair/trees/<name> <ref>`. A relative
@@ -56,7 +58,9 @@ function parseArgs(argv: string[]) {
     next?: string;
     reportOnly: boolean;
     rounds: number;
-  } = { trees: [], reportOnly: false, rounds: 5 };
+    crdt: boolean;
+    yjs13: boolean;
+  } = { trees: [], reportOnly: false, rounds: 5, crdt: false, yjs13: false };
   for (let index = 0; index < argv.length; index++) {
     const argument = argv[index]!;
     const value = () => {
@@ -68,6 +72,8 @@ function parseArgs(argv: string[]) {
     else if (argument === "--base") options.base = value();
     else if (argument === "--new") options.next = value();
     else if (argument === "--report") options.reportOnly = true;
+    else if (argument === "--crdt") options.crdt = true;
+    else if (argument === "--yjs13") options.yjs13 = true;
     else if (argument.startsWith("--"))
       throw new Error(`unknown option ${argument}`);
     else options.trees.push(argument);
@@ -162,19 +168,22 @@ async function main() {
 
   const docnodeSpec = (path: string, role?: string): SubjectSpec => {
     const tree = findTree(path);
-    const name = basename(tree);
+    const name = basename(tree) + (options.crdt ? "-crdt" : "");
     return {
       kind: "docnode",
       name,
       label: role ? `${role} (${name})` : `DocNode ${name}`,
       tree,
+      crdt: options.crdt,
     };
   };
   const specs: SubjectSpec[] =
     options.base !== undefined && options.next !== undefined
       ? [docnodeSpec(options.base, "BASE"), docnodeSpec(options.next, "NEW")]
       : [
-          { kind: "yjs", name: "lexical-y", label: "@lexical/y" },
+          options.yjs13
+            ? { kind: "yjs13", name: "lexical-yjs", label: "@lexical/yjs" }
+            : { kind: "yjs", name: "lexical-y", label: "@lexical/y" },
           docnodeSpec(options.trees[0]!),
         ];
   if (compare && specs[0]?.name === specs[1]?.name)
@@ -185,7 +194,7 @@ async function main() {
     "out",
     compare
       ? `compare-${specs[0]?.name}-vs-${specs[1]?.name}`
-      : (specs[1]?.name ?? ""),
+      : `${specs[1]?.name ?? ""}${options.yjs13 ? "-vs-yjs13" : ""}`,
   );
   const rawDir = join(outDir, "raw");
   mkdirSync(rawDir, { recursive: true });
@@ -212,8 +221,9 @@ async function main() {
       mode: compare ? "compare" : "single",
       node: process.version,
       lexical: versionOf("lexical"),
-      lexicalY: versionOf("@lexical/y"),
-      yjs: versionOf("@y/y"),
+      // The binding and Yjs that the run measures (see `header` in report.ts).
+      lexicalY: versionOf(options.yjs13 ? "@lexical/yjs" : "@lexical/y"),
+      yjs: versionOf(options.yjs13 ? "yjs" : "@y/y"),
       cores: availableParallelism(),
       machineAtStart: machineState(),
       rounds: options.rounds,

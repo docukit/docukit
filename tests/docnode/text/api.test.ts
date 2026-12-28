@@ -12,18 +12,39 @@ import {
   batchOf,
   batchesOf,
   bodies,
-  config,
-  docWithParagraph,
+  exchange,
   first,
+  inMode,
+  modes,
   paragraph,
-  textDoc,
 } from "./utils.js";
 import { listening } from "../utils.js";
 
 /** "👍" is one letter of two UTF-16 code units. */
 const THUMB = "👍";
 
-describe("text()", () => {
+describe.each(modes)("text() in %s", (_, isCrdt) => {
+  /** The number of an insert of nodes (see `modes/crdt/wire.ts`). */
+  const insert = isCrdt ? 7 : 0;
+  const { config, textDoc, docWithParagraph } = inMode(isCrdt);
+
+  test("a load records a text of several runs: another replica gets it", () => {
+    const doc = textDoc();
+    const node = paragraph(doc, "ab");
+    doc.forceCommit();
+    node.state.body.insert(0, "x");
+    doc.forceCommit();
+    const batches: Operations[] = [];
+    const listen = listening(config, ({ operations }) =>
+      batches.push(operations),
+    );
+    Doc.fromJSON({ ...listen, id: doc.root.id }, doc.toJSON());
+    const other = new Doc({ ...config, id: doc.root.id });
+    for (const batch of batches) other.applyOperations(batch);
+    other.forceCommit();
+    expect(bodies(other)).toStrictEqual(["xab"]);
+  });
+
   test("a text never edited is empty", () => {
     const node = textDoc().createNode(Paragraph);
     expect([node.state.body.get(), node.state.body.length]).toStrictEqual([
@@ -119,7 +140,7 @@ describe("text()", () => {
     const [, ...rows] = batchOf(doc, () => doc.root.append(node));
     // The node takes its id when inserted, and then its letters, in order:
     // both are counted from the head, which is the node.
-    expect(rows).toStrictEqual([[0, "p"], "@1,body|ola"]);
+    expect(rows).toStrictEqual([[insert, "p"], "@1,body|ola"]);
   });
 
   test("set on a text of a node not inserted yet", () => {
@@ -132,7 +153,7 @@ describe("text()", () => {
     expect([body.get(), body.length]).toStrictEqual(["abc", 3]);
     expect(() => body.getPrev()).toThrowError("getPrev cannot be used");
     const [, ...rows] = batchOf(doc, () => doc.root.append(node));
-    expect(rows).toStrictEqual([[0, "p"], "@1,body|abc"]);
+    expect(rows).toStrictEqual([[insert, "p"], "@1,body|abc"]);
   });
 
   test("a subtree takes the ids of each node and then of its letters, in the order of the rows", () => {
@@ -148,9 +169,11 @@ describe("text()", () => {
     // No row writes an id: the parent is 1, its letters 2 and 3, the child
     // 4 and its letters 5 and 6.
     expect(rows).toStrictEqual([
-      [0, "p"],
+      [insert, "p"],
       "@1,body|ab",
-      [0, "p", 1],
+      // `crdt()` writes the node before or the parent, and `ordered()` the
+      // parent, the node before and the one after.
+      isCrdt ? [insert, "p", 0, 1] : [insert, "p", 1],
       // The key is the last one the batch named.
       "@4|cd",
     ]);
@@ -162,29 +185,14 @@ describe("text()", () => {
     const node = paragraph(doc, "ab");
     doc.forceCommit();
     const [, ...rows] = batchOf(doc, () => node.copy(node, "after"));
-    expect(rows).toStrictEqual([[0, "p", 0, -3], "@1,body|ab"]);
+    expect(rows).toStrictEqual([
+      isCrdt ? [insert, "p", -3] : [insert, "p", 0, -3],
+      "@1,body|ab",
+    ]);
     expect(bodies(doc)).toStrictEqual(["ab", "ab"]);
   });
 
-  test("a stored document keeps a text as its string, and its letters keep their ids", () => {
-    const doc = textDoc();
-    paragraph(doc, "Hola");
-    doc.forceCommit();
-    const json = doc.toJSON();
-    expect(json[6]).toStrictEqual(["Hola"]);
-    const loaded = Doc.fromJSON({ ...config, id: doc.root.id }, json);
-    loaded.forceCommit();
-    expect([bodies(loaded), first(loaded).state.body.length]).toStrictEqual([
-      ["Hola"],
-      4,
-    ]);
-    // An edit names the same letters in both: its prev and next.
-    const edit = (doc: Doc) =>
-      decode(batchOf(doc, () => first(doc).state.body.insert(4, "!")))[0][0];
-    expect(edit(loaded)?.slice(2)).toStrictEqual(edit(doc)?.slice(2));
-    expect(loaded.toJSON()[6]).toStrictEqual(["Hola!"]);
-  });
-
+  // In `crdt()` a load sends the stored document (see `modes/crdt/wire.ts`).
   test("loading a document records its texts as the batch that made them", () => {
     const doc = textDoc();
     const [made] = batchesOf(doc, () => paragraph(doc, "Hola"));
@@ -197,7 +205,31 @@ describe("text()", () => {
       },
       doc.toJSON(),
     );
-    expect(batches).toStrictEqual([made]);
+    expect(batches).toStrictEqual([isCrdt ? ["=", 10, doc.toJSON()] : made]);
+  });
+
+  test.each<[string, (reader: Doc, made: Operations) => void]>([
+    ["empty", () => undefined],
+    ["that has it already", (reader, made) => reader.applyOperations(made)],
+    ["with a paragraph of its own", (reader) => paragraph(reader, "own")],
+  ])("a load and the edits after it get to a replica %s", (_, setup) => {
+    const doc = textDoc();
+    const made = batchOf(doc, () => paragraph(doc, "Hola"));
+    const sent: Operations[] = [];
+    const listen = listening(config, ({ operations }) => sent.push(operations));
+    const loaded = Doc.fromJSON({ ...listen, id: doc.root.id }, doc.toJSON());
+    first(loaded).state.body.insert(4, "!");
+    loaded.forceCommit();
+    expect(sent).toHaveLength(2);
+    // `ordered()` needs them in order.
+    for (const order of isCrdt ? [sent, sent.toReversed()] : [sent]) {
+      const reader = textDoc({ id: doc.root.id });
+      setup(reader, made);
+      exchange([reader, [...order, ...order]]);
+      expect(bodies(reader).filter((body) => body !== "own")).toStrictEqual([
+        "Hola!",
+      ]);
+    }
   });
 
   test("the root can have a text", () => {
@@ -215,58 +247,64 @@ describe("text()", () => {
   });
 });
 
-describe.each([
-  ["in the document", () => docWithParagraph()],
-  // A string until the node is inserted, checked the same.
-  [
-    "of a node not inserted",
-    () => {
-      const doc = textDoc();
-      return { doc, body: doc.createNode(Paragraph).state.body };
-    },
-  ],
-])("text() errors, %s", (_, emptyText) => {
-  const emptyBody = () => emptyText().body;
-  test.each([
-    [-1, "The index -1 is out of the range of a text of length 2."],
-    [3, "The index 3 is out of the range of a text of length 2."],
-    [0.5, "The index 0.5 is out of the range of a text of length 2."],
-  ])("insert at %d", (index, error) => {
-    const body = emptyBody();
-    body.insert(0, "ab");
-    expect(() => body.insert(index, "x")).toThrowError(error);
-  });
+describe.each(modes)("text() errors in %s", (_, isCrdt) => {
+  const { textDoc, docWithParagraph } = inMode(isCrdt);
 
-  test.each([
-    [0, -1, "Cannot delete -1 letters."],
-    [0, 0.5, "Cannot delete 0.5 letters."],
-    [1, 2, "The end 3 is out of the range of a text of length 2."],
-    [-1, 1, "The index -1 is out of the range of a text of length 2."],
-  ])("delete at %d %d letters", (index, length, error) => {
-    const body = emptyBody();
-    body.insert(0, "ab");
-    expect(() => body.delete(index, length)).toThrowError(error);
-  });
+  describe.each([
+    ["in the document", () => docWithParagraph()],
+    // A string until the node is inserted, checked the same.
+    [
+      "of a node not inserted",
+      () => {
+        const doc = textDoc();
+        return { doc, body: doc.createNode(Paragraph).state.body };
+      },
+    ],
+  ])("text() errors, %s", (_, emptyText) => {
+    const emptyBody = () => emptyText().body;
+    test.each([
+      [-1, "The index -1 is out of the range of a text of length 2."],
+      [3, "The index 3 is out of the range of a text of length 2."],
+      [0.5, "The index 0.5 is out of the range of a text of length 2."],
+    ])("insert at %d", (index, error) => {
+      const body = emptyBody();
+      body.insert(0, "ab");
+      expect(() => body.insert(index, "x")).toThrowError(error);
+    });
 
-  test("an edit cannot split a surrogate pair", () => {
-    const { doc, body } = emptyText();
-    body.insert(0, `a${THUMB}`);
-    body.insert(3, THUMB);
-    // An error rolls back its transaction: these edits are in their own.
-    doc.forceCommit();
-    const error = "splits a surrogate pair";
-    expect(() => body.insert(2, "x")).toThrowError(error);
-    expect(() => body.delete(2, 1)).toThrowError(error);
-    expect(() => body.delete(0, 2)).toThrowError(error);
-    expect(() => body.delete(4, 1)).toThrowError(error);
-    // A pair across two runs.
-    expect(() => body.insert(4, "x")).toThrowError(error);
-    body.delete(1, 4);
-    expect(body.get()).toBe("a");
+    test.each([
+      [0, -1, "Cannot delete -1 letters."],
+      [0, 0.5, "Cannot delete 0.5 letters."],
+      [1, 2, "The end 3 is out of the range of a text of length 2."],
+      [-1, 1, "The index -1 is out of the range of a text of length 2."],
+    ])("delete at %d %d letters", (index, length, error) => {
+      const body = emptyBody();
+      body.insert(0, "ab");
+      expect(() => body.delete(index, length)).toThrowError(error);
+    });
+
+    test("an edit cannot split a surrogate pair", () => {
+      const { doc, body } = emptyText();
+      body.insert(0, `a${THUMB}`);
+      body.insert(3, THUMB);
+      // An error rolls back its transaction: these edits are in their own.
+      doc.forceCommit();
+      const error = "splits a surrogate pair";
+      expect(() => body.insert(2, "x")).toThrowError(error);
+      expect(() => body.delete(2, 1)).toThrowError(error);
+      expect(() => body.delete(0, 2)).toThrowError(error);
+      expect(() => body.delete(4, 1)).toThrowError(error);
+      // A pair across two runs.
+      expect(() => body.insert(4, "x")).toThrowError(error);
+      body.delete(1, 4);
+      expect(body.get()).toBe("a");
+    });
   });
 });
 
-describe("text() errors", () => {
+describe.each(modes)("more text() errors in %s", (_, isCrdt) => {
+  const { mode, textDoc, docWithParagraph } = inMode(isCrdt);
+
   test("an error rolls back the whole transaction, as in the tree's methods", () => {
     const { doc, body } = docWithParagraph();
     body.insert(0, "abc");
@@ -281,7 +319,7 @@ describe("text() errors", () => {
   test("abort puts the text back, also from a normalize listener", () => {
     let abortInNormalize = false;
     const doc = textDoc({
-      mode: ordered(),
+      mode: mode(),
       extensions: [
         {
           nodes: [Paragraph],
@@ -328,6 +366,40 @@ describe("text() errors", () => {
     ).toThrowError(
       `The text key 'a${char}b' of node type 'n' cannot contain ',', '|' or '>'.`,
     );
+  });
+
+  test("a text cannot change in a change event", () => {
+    const { doc, body } = docWithParagraph();
+    doc.onChange(() => body.insert(0, "x"));
+    body.insert(0, "a");
+    expect(() => doc.forceCommit()).toThrowError(
+      "You can't trigger an update inside a change stage",
+    );
+  });
+});
+
+// The stored form and the rows of `ordered()` (see `crdt.test.ts` for
+// `crdt()`).
+describe("text() in ordered()", () => {
+  const { config, textDoc } = inMode(false);
+
+  test("a stored document keeps a text as its string, and its letters keep their ids", () => {
+    const doc = textDoc();
+    paragraph(doc, "Hola");
+    doc.forceCommit();
+    const json = doc.toJSON();
+    expect(json[6]).toStrictEqual(["Hola"]);
+    const loaded = Doc.fromJSON({ ...config, id: doc.root.id }, json);
+    loaded.forceCommit();
+    expect([bodies(loaded), first(loaded).state.body.length]).toStrictEqual([
+      ["Hola"],
+      4,
+    ]);
+    // An edit names the same letters in both: its prev and next.
+    const edit = (doc: Doc) =>
+      decode(batchOf(doc, () => first(doc).state.body.insert(4, "!")))[0][0];
+    expect(edit(loaded)?.slice(2)).toStrictEqual(edit(doc)?.slice(2));
+    expect(loaded.toJSON()[6]).toStrictEqual(["Hola!"]);
   });
 
   test("a node whose id is not session.clock writes its text with its id quoted", () => {
@@ -389,14 +461,5 @@ describe("text() errors", () => {
     a.forceCommit();
     a.undoManager.undo();
     expect(bodies(a)).toStrictEqual(["> Hello"]);
-  });
-
-  test("a text cannot change in a change event", () => {
-    const { doc, body } = docWithParagraph();
-    doc.onChange(() => body.insert(0, "x"));
-    body.insert(0, "a");
-    expect(() => doc.forceCommit()).toThrowError(
-      "You can't trigger an update inside a change stage",
-    );
   });
 });

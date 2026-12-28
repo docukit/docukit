@@ -23,6 +23,9 @@ import {
   assertError,
 } from "./utils.js";
 
+// Node runs these tests with --expose-gc.
+declare const gc: () => void;
+
 describe("update", () => {
   // TODO: test normalize event too.
   test("Updates that do not mutate the document should not trigger listeners", () => {
@@ -277,6 +280,28 @@ describe("undoManager", () => {
     assertDoc(doc, ["1"]);
   });
 
+  test("does not keep the metadata of a step that is gone", async () => {
+    const doc = createTextDocWithUndo(2);
+    const { undoManager } = doc;
+    const undoneStep = () => {
+      const selection = {};
+      const stop = undoManager.onPush(({ meta }) =>
+        meta.set("selection", selection),
+      );
+      doc.root.append(...text(doc, "1"));
+      doc.forceCommit();
+      stop();
+      undoManager.undo();
+      const history = undoManager.exportHistory();
+      undoManager.importHistory({ ...history, undoStack: [], redoStack: [] });
+      return new WeakRef(selection);
+    };
+    const selection = undoneStep();
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    gc();
+    expect(selection.deref()).toBeUndefined();
+  });
+
   test("mergeInterval merges updates separated by a short gap", () => {
     withMockedDateNow((setNow) => {
       const doc = createTextDocWithUndo(10, 500);
@@ -394,6 +419,34 @@ describe("undoManager", () => {
       undefined,
       { token: 0 },
     ]);
+  });
+
+  test("importHistory keeps only the last maxUndoSteps steps", () => {
+    const source = createTextDocWithUndo();
+    for (const value of ["1", "2"]) {
+      source.root.append(...text(source, value));
+      source.forceCommit();
+    }
+    const history = source.undoManager.exportHistory();
+    const withSteps = (maxUndoSteps: number) => {
+      const doc = Doc.fromJSON(
+        {
+          id: source.root.id,
+          type: "root",
+          mode: ordered(),
+          extensions: [TextExtension],
+          undoManager: { maxUndoSteps, mergeInterval: 0 },
+        },
+        source.toJSON(),
+      );
+      doc.undoManager.importHistory(history);
+      return doc;
+    };
+    expect(withSteps(0).undoManager.canUndo()).toBe(false);
+    const one = withSteps(1);
+    one.undoManager.undo();
+    assertDoc(one, ["1"]);
+    expect(one.undoManager.canUndo()).toBe(false);
   });
 
   test("importHistory preserves the merge interval timestamp", () => {
