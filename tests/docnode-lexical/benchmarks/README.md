@@ -2,16 +2,17 @@
 
 The deterministic part of the Lexical benchmark of `bench/kevin-fair`: DocNode's Lexical
 binding next to [`@lexical/y`](https://github.com/facebook/lexical/tree/main/packages/lexical-y) (Yjs 14), in Base
-mode: one central server (`server.ts`) orders every batch. The cases, the seeded random sessions and the sizes do not
+mode: one central server (`server.ts`) orders every batch. DocNode runs in each mode: with `crdt()` a client applies
+every batch as it arrives and never rebases. The cases, the seeded random sessions and the sizes do not
 depend on the machine, so they run in CI. The timings are in
 [`benchmarks/lexical-fair`](../../../benchmarks/lexical-fair/README.md), which never runs in CI.
 
 | Test                  | What                                                                                                                                                                                                                                                                                                                                |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `races.test.ts`       | The 26 races of the comparison page, in both server orders                                                                                                                                                                                                                                                                          |
+| `races.test.ts`       | In each mode, as every test below with DocNode: the 26 races of the comparison page, in both server orders                                                                                                                                                                                                                          |
 | `battery.test.ts`     | The 39 cases of the research battery, in every server order (6 orders for the 3-peer cases)                                                                                                                                                                                                                                         |
 | `peritext.test.ts`    | 21 concurrent-formatting cases of the Peritext suite, in both orders. Reference only: they never decide                                                                                                                                                                                                                             |
-| `sizes.test.ts`       | Bytes per keystroke and per move, stored documents, the 10,000-edit session, the March document, bundle                                                                                                                                                                                                                             |
+| `sizes.test.ts`       | In each mode (`ordered()` and `crdt()`): bytes per keystroke and per move, stored documents, the 10,000-edit session, the March document, bundle                                                                                                                                                                                    |
 | `sessions.test.ts`    | Gerard's random sessions: 240 of the page's 1,800 in CI, all of them with `SEEDS=75`                                                                                                                                                                                                                                                |
 | `histories.test.ts`   | Our 40 random histories, all in CI; `SEEDS=n` runs 1 to n                                                                                                                                                                                                                                                                           |
 | `lexical-y.test.ts`   | `@lexical/y` in every case and row, and the CI seeds. Only with `BENCH_YJS=1`, never in CI                                                                                                                                                                                                                                          |
@@ -35,7 +36,7 @@ undo), then all sync in a seeded order. Every history must converge. The intenti
 "ok" when every typed word that was not undone is there exactly once and every undone word is gone, else the words
 lost, duplicated or undone but still there.
 
-**Sizes.** DocNode's sizes are snapshots. `@lexical/y`'s are saved in `__snapshots__/lexical-y-sizes.json` (its
+**Sizes.** DocNode's sizes are snapshots, for each mode. `@lexical/y`'s are saved in `__snapshots__/lexical-y-sizes.json` (its
 cases in `lexical-y-cases.json`). The rows that decide check that DocNode is smaller in each column where it is today:
 every row except the stored document of 1,000 paragraphs (it does not decide). The bundle is not a snapshot, since any change to DocNode's code changes it: it only checks that DocNode's
 is smaller, with its library and alone (`lexical-yjs-bindings.json`).

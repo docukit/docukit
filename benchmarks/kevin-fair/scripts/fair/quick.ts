@@ -220,7 +220,7 @@ export const hasText = (tree: Tree) =>
     existsSync(`${tree.dir}/packages/docnode/src/${file}`),
   );
 
-/** Bundles a tree with the crdt-benchmarks adapter into bundles/<name>.mjs. */
+/** Bundles a tree with the crdt-benchmarks adapter into bundles/<name>.mjs. `FAIR_CRDT=1`: in `crdt()` mode. */
 export function bundle(name: string, tree: Tree) {
   mkdirSync(`${W}/bundles`, { recursive: true });
   const status = spawnSync(
@@ -230,6 +230,7 @@ export function bundle(name: string, tree: Tree) {
       tree.dir,
       `${W}/scripts/docnodeAdapter.ts`,
       `${W}/bundles/${name}.mjs`,
+      ...(process.env.FAIR_CRDT === "1" ? ["--crdt"] : []),
     ],
     { env: { ...process.env, W }, stdio: ["ignore", "ignore", "inherit"] },
   ).status;

@@ -90,11 +90,14 @@ const sentence = () => {
   return w.join(" ") + (rand() < 0.5 ? ". " : " ");
 };
 
+/** The mode the bundle was built with (build-docs.ts). `?.`: a tree from before `mode` has no `ordered`. */
+const modeOf = () =>
+  process.env.DOCNODE_MODE === "crdt" ? docnode.crdt() : docnode.ordered?.();
+
 const configs = {
   "explorer-ulid": () => ({
     type: "explorer",
-    // `?.`: a tree from before `mode` has no `ordered`, and ignores the key.
-    mode: docnode.ordered?.(),
+    mode: modeOf(),
     extensions: [{ nodes: [Active, Trash, Folder, File] }],
     nodeIdGenerator: {
       generate: ulid,
@@ -105,14 +108,12 @@ const configs = {
   }),
   explorer: () => ({
     type: "explorer",
-    // `?.`: a tree from before `mode` has no `ordered`, and ignores the key.
-    mode: docnode.ordered?.(),
+    mode: modeOf(),
     extensions: [{ nodes: [Active, Trash, Folder, File] }],
   }),
   lexical: () => ({
     type: "docnode-lexical",
-    // `?.`: a tree from before `mode` has no `ordered`, and ignores the key.
-    mode: docnode.ordered?.(),
+    mode: modeOf(),
     extensions: [{ nodes: [Lexical] }],
   }),
 };

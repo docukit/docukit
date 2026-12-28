@@ -6,7 +6,9 @@ import {
   defineNode,
   defineState,
   text,
+  crdt,
   ordered,
+  type Mode,
 } from "@docukit/docnode";
 import * as Y13 from "yjs";
 import { clientId13, clientId14 } from "./seeded.js";
@@ -175,10 +177,10 @@ const value = defineState({ fromJSON: (json): unknown => json ?? null });
 const Item = defineNode({ type: "i", state: { v: value } });
 const Root = defineNode({ type: "root", state: { b: value, t: text() } });
 const ROOT_ID = "01kc52hq510g6y44jhq0wqrjb3";
-const config = () => ({
+const config = (mode: () => Mode) => ({
   type: "root",
   id: ROOT_ID,
-  mode: ordered(),
+  mode: mode(),
   extensions: [{ nodes: [Root, Item] }],
 });
 
@@ -200,6 +202,77 @@ const encode = (json: unknown) => encoder.encode(JSON.stringify(json));
  */
 type Update = { seq: number; author: object; operations: Operations };
 
+/**
+ * The edits of a replica of `doc()`, the same in both modes. Each edit is its
+ * own transaction, except inside `transact`.
+ */
+function editing(
+  doc: () => Doc,
+): Omit<Crdt, "getEncodedState" | "applyUpdate"> {
+  let inTransaction = false;
+  const commit = () => {
+    if (!inTransaction) doc().forceCommit();
+  };
+  const root = () => {
+    const node = doc().root;
+    if (!node.is(Root)) throw new Error("The root is not a Root");
+    return node;
+  };
+  const items = () => {
+    const nodes = [];
+    for (let node = doc().root.first; node; node = node.next)
+      if (node.is(Item)) nodes.push(node);
+    return nodes;
+  };
+  return {
+    insertArray: (index, elements) => {
+      const nodes = elements.map((element) => {
+        const node = doc().createNode(Item);
+        node.state.v.set(element);
+        return node;
+      });
+      if (index === 0) doc().root.prepend(...nodes);
+      else items()[index - 1]!.insertAfter(...nodes);
+      commit();
+    },
+    getArray: () => items().map((node) => node.state.v.get()),
+    insertText: (index, text) => {
+      root().state.t.insert(index, text);
+      commit();
+    },
+    deleteText: (index, length) => {
+      root().state.t.delete(index, length);
+      commit();
+    },
+    getText: () => root().state.t.get(),
+    setMap: (_key, value) => {
+      root().state.b.set(value);
+      commit();
+    },
+    getMap: () => {
+      const value = root().state.b.get();
+      return value === null ? {} : { v: value };
+    },
+    transact: (change) => {
+      inTransaction = true;
+      try {
+        change();
+      } finally {
+        inTransaction = false;
+      }
+      doc().forceCommit();
+    },
+  };
+}
+
+/** Saves `doc` as the bytes of its JSON, and keeps the JSON in `saved`. */
+function save(doc: Doc, saved: WeakMap<Uint8Array, JsonDoc>) {
+  const json = doc.toJSON();
+  const bytes = encode(json);
+  saved.set(bytes, json);
+  return bytes;
+}
+
 /** A new factory for each row, so each row gets its own server. */
 export function docNode(): CrdtFactory {
   const log: Update[] = [];
@@ -214,8 +287,8 @@ export function docNode(): CrdtFactory {
     const load = (json: JsonDoc | undefined) => {
       const doc =
         json === undefined
-          ? new Doc(config())
-          : Doc.fromJSON(config(), structuredClone(json));
+          ? new Doc(config(ordered))
+          : Doc.fromJSON(config(ordered), structuredClone(json));
       doc.forceCommit();
       return doc;
     };
@@ -225,7 +298,6 @@ export function docNode(): CrdtFactory {
     let confirmedUpTo = log.length;
     let pending: Update[] = [];
     let applying = false;
-    let inTransaction = false;
 
     const listen = () =>
       doc.onChange(({ operations }) => {
@@ -246,29 +318,10 @@ export function docNode(): CrdtFactory {
         applying = false;
       }
     };
-    const commit = () => {
-      if (!inTransaction) doc.forceCommit();
-    };
-    const root = () => {
-      const node = doc.root;
-      if (!node.is(Root)) throw new Error("The root is not a Root");
-      return node;
-    };
-    const items = () => {
-      const nodes = [];
-      for (let node = doc.root.first; node; node = node.next)
-        if (node.is(Item)) nodes.push(node);
-      return nodes;
-    };
     listen();
 
     return {
-      getEncodedState: () => {
-        const json = doc.toJSON();
-        const bytes = encode(json);
-        storedDocs.set(bytes, json);
-        return bytes;
-      },
+      getEncodedState: () => save(doc, storedDocs),
       applyUpdate: (bytes) => {
         const update = updates.get(bytes);
         if (!update) throw new Error("An update the server never ordered");
@@ -285,48 +338,72 @@ export function docNode(): CrdtFactory {
         for (const own of pending) applyRemote(own);
         listen();
       },
-      insertArray: (index, elements) => {
-        const nodes = elements.map((element) => {
-          const node = doc.createNode(Item);
-          node.state.v.set(element);
-          return node;
-        });
-        if (index === 0) doc.root.prepend(...nodes);
-        else items()[index - 1]!.insertAfter(...nodes);
-        commit();
-      },
-      getArray: () => items().map((node) => node.state.v.get()),
-      insertText: (index, text) => {
-        root().state.t.insert(index, text);
-        commit();
-      },
-      deleteText: (index, length) => {
-        root().state.t.delete(index, length);
-        commit();
-      },
-      getText: () => root().state.t.get(),
-      setMap: (_key, value) => {
-        root().state.b.set(value);
-        commit();
-      },
-      getMap: () => {
-        const value = root().state.b.get();
-        return value === null ? {} : { v: value };
-      },
-      transact: (change) => {
-        inTransaction = true;
-        try {
-          change();
-        } finally {
-          inTransaction = false;
-        }
-        doc.forceCommit();
-      },
+      ...editing(() => doc),
     };
   };
 
   return {
     name: "docnode",
+    create: (onUpdate) => create(onUpdate),
+    load: (onUpdate, bytes) => {
+      const json = storedDocs.get(bytes);
+      if (!json) throw new Error("A document this factory never saved");
+      return create(onUpdate, json);
+    },
+  };
+}
+
+/**
+ * DocNode with `crdt()`: no server orders the updates. A replica applies each
+ * update of another one as it arrives, as a CRDT does. Updates and stored
+ * documents are their JSON as bytes, as in `docNode`.
+ */
+export function docNodeCrdt(): CrdtFactory {
+  const updates = new WeakMap<
+    Uint8Array,
+    { author: object; operations: Operations }
+  >();
+  const storedDocs = new WeakMap<Uint8Array, JsonDoc>();
+
+  const create = (
+    onUpdate: (update: Uint8Array) => void,
+    stored?: JsonDoc,
+  ): Crdt => {
+    const author = {};
+    const doc =
+      stored === undefined
+        ? new Doc(config(crdt))
+        : Doc.fromJSON(config(crdt), structuredClone(stored));
+    doc.forceCommit();
+    let applying = false;
+    doc.onChange(({ operations }) => {
+      if (applying) return;
+      const bytes = encode(operations);
+      updates.set(bytes, { author, operations });
+      onUpdate(bytes);
+    });
+    return {
+      getEncodedState: () => save(doc, storedDocs),
+      applyUpdate: (bytes) => {
+        const update = updates.get(bytes);
+        if (!update) throw new Error("An update no replica emitted");
+        if (update.author === author) return;
+        applying = true;
+        try {
+          doc.applyOperations(structuredClone(update.operations), {
+            skipUndo: true,
+          });
+          doc.forceCommit();
+        } finally {
+          applying = false;
+        }
+      },
+      ...editing(() => doc),
+    };
+  };
+
+  return {
+    name: "docnode-crdt",
     create: (onUpdate) => create(onUpdate),
     load: (onUpdate, bytes) => {
       const json = storedDocs.get(bytes);

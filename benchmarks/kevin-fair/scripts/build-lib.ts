@@ -17,6 +17,7 @@ await build({
   platform: "node",
   target: "node22",
   alias: { "@docukit/docnode": resolve(lib) },
+  define: { "process.env.DOCNODE_MODE": '"ordered"' },
   logLevel: "error",
   tsconfigRaw: "{}",
   minify: false,
