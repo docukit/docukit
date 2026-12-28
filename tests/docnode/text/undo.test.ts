@@ -70,6 +70,27 @@ describe.each(modes)("undo of texts in %s", (_, isCrdt) => {
     });
   });
 
+  test("the object from before a delete writes in the node that an undo put back", () => {
+    const doc = textDoc({ undoManager: { maxUndoSteps: 9, mergeInterval: 0 } });
+    const [a, b] = [paragraph(doc, "ab"), paragraph(doc)];
+    doc.forceCommit();
+    a.delete();
+    doc.forceCommit();
+    doc.undoManager.undo();
+    expect(first(doc)).not.toBe(a);
+    const after = (edit: () => void) => {
+      edit();
+      doc.forceCommit();
+      return bodies(doc);
+    };
+    const [old, other] = [a.state.body, b.state.body];
+    expect(after(() => old.insert(2, "cd"))).toStrictEqual(["abcd", ""]);
+    expect(after(() => old.delete(0, 1))).toStrictEqual(["bcd", ""]);
+    expect(after(() => old.moveTo(1, 2, other, 0))).toStrictEqual(["b", "cd"]);
+    expect(after(() => other.moveTo(0, 1, old, 1))).toStrictEqual(["bc", "d"]);
+    expect(after(() => old.set("x"))).toStrictEqual(["x", "d"]);
+  });
+
   test("a deleted node with text comes back with its text", () => {
     const doc = textDoc();
     checkUndoManager(3, doc, () => {

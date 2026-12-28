@@ -390,7 +390,8 @@ export class TextMethods {
    * editor that knows where the edit was can call `insert` and `delete`.
    */
   readonly set = (value: string | ((prev: string) => string)) => {
-    const { _node: node, _key: key, _parts: parts } = this;
+    const { _key: key, _parts: parts } = this;
+    const node = this._node["_current"]();
     withTransaction(node.doc, () => {
       if (!isAttached(node)) {
         const current = valueOf(parts, node, key);
@@ -409,7 +410,8 @@ export class TextMethods {
   // The checks run in the transaction, as those of the tree's methods: an
   // error rolls back the whole transaction, not only this edit.
   readonly insert = (index: number, text: string) => {
-    const { _node: node, _key: key, _parts: parts } = this;
+    const { _key: key, _parts: parts } = this;
+    const node = this._node["_current"]();
     if (!isAttached(node)) return editLoose(parts, node, key, index, 0, text);
     withTransaction(node.doc, () => {
       const state = parts.stateOf(node, key);
@@ -420,7 +422,8 @@ export class TextMethods {
 
   /** Deletes `length` letters from `index`. */
   readonly delete = (index: number, length: number) => {
-    const { _node: node, _key: key, _parts: parts } = this;
+    const { _key: key, _parts: parts } = this;
+    const node = this._node["_current"]();
     if (!isAttached(node))
       return editLoose(parts, node, key, index, length, "");
     withTransaction(node.doc, () => {
@@ -445,8 +448,10 @@ export class TextMethods {
     target: TextMethods,
     targetIndex: number,
   ) => {
-    const { _node: node, _key: key, _parts: parts } = this;
-    const { _node: targetNode, _key: targetKey } = target;
+    const { _key: key, _parts: parts } = this;
+    const node = this._node["_current"]();
+    const { _key: targetKey } = target;
+    const targetNode = target._node["_current"]();
     // The checks run in the transaction, as those of `insert` and `delete`.
     withTransaction(node.doc, () => {
       if (

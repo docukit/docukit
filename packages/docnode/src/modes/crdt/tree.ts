@@ -999,6 +999,13 @@ function hide(doc: Doc, node: DocNode) {
     if (!isGone && !ghost) crdt.keepIn(crdt.ghosts, id, each);
     // An abort put back the one that it was before.
     if (ghost === each) crdt.ghosts.set(id, copyIn(doc, each));
+    // Its last life came without values (see `giveLife`), as the same batch ends
+    // it: the event has the ones that it had before.
+    const before = isGone && crdt.prevValues?.get(id);
+    if (before) {
+      for (const key in before) crdt.record(keepKey(each["_values"](), key));
+      readValues(each, before);
+    }
     leaveDiff(each);
   }
 }

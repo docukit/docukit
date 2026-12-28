@@ -85,8 +85,7 @@ export type ModeEngine = {
    * The document's own object of `node`: when an undo puts a deleted node
    * back, the document has a new object with its id. Throws if it has none: a
    * deleted node still names the parent and siblings it had, and a change next
-   * to them would break the tree. Without it, only the document's own objects
-   * are in it.
+   * to them would break the tree. Without it, the mode checks that itself.
    */
   live?(doc: Doc, node: DocNode): DocNode;
   /** What the texts of a document of this mode use, made with `text()`'s kit. */

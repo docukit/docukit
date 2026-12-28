@@ -193,11 +193,8 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
    * Not in `ModeEngine`: every `set` calls it, and a call through that is slower.
    */
   private _current(): DocNode {
-    const doc = this[DOC];
-    // In `crdt()`, an object that is not the document's changes alone.
-    if (doc["_crdt"]) return this;
     const id = this._id;
-    const own = id === undefined ? undefined : doc["_nodeMap"].get(id);
+    const own = id === undefined ? undefined : this[DOC]["_nodeMap"].get(id);
     return own ?? this;
   }
 
@@ -407,13 +404,13 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
       replace: (...nodes: DocNode[]) => {
         // TODO: Possible micro-optimization: make delete depend on
         // replace to avoid changing siblings' prev and next twice
-        doc["_crdt"]?.checkReplace(this, laterSibling, nodes);
         const first = doc["_live"](this);
         const last = doc["_live"](laterSibling);
         if (first !== this || last !== laterSibling) {
           first.to(last).replace(...nodes);
           return;
         }
+        doc["_crdt"]?.checkReplace(this, laterSibling, nodes);
         this.to(laterSibling).delete();
         if (this.prev) this.prev.insertAfter(...nodes);
         else if (laterSibling.next) laterSibling.next.insertBefore(...nodes);
@@ -429,7 +426,6 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
       ) =>
         withTransaction(doc, () => {
           // PART 1: Validations
-          doc["_crdt"]?.checkMove(this, laterSibling, target);
           const first = doc["_live"](this);
           const last = doc["_live"](laterSibling);
           const to = doc["_live"](target);
@@ -437,6 +433,7 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
             first.to(last).move(to, position);
             return;
           }
+          doc["_crdt"]?.checkMove(this, laterSibling, target);
           if (
             (position === "before" && target.prev === laterSibling) ||
             (position === "after" && target.next === this) ||
@@ -975,12 +972,13 @@ export class Doc {
   }
 
   /**
-   * The document's own object of `node` (see `_current`). Throws if it is not
-   * in the document: a deleted node still names the parent and siblings it
-   * had, and a change next to them would break the tree.
+   * The document's own object of `node` (see `_current`). In `ordered()`,
+   * throws if it is not in the document: a deleted node still names the parent
+   * and siblings it had, and a change next to them would break the tree.
+   * `crdt()` checks it after.
    */
   private _live(node: DocNode) {
-    return this._mode.live?.(this, node) ?? node;
+    return this._mode.live?.(this, node) ?? node["_current"]();
   }
 
   /** Internal utility used for all the high level insert methods. */
@@ -996,6 +994,7 @@ export class Doc {
         target === this.root
       )
         throw new Error("Root node cannot have siblings");
+      target = target["_current"]();
       this._crdt?.checkInsert(target, position);
       // One pass per node and its descendants: inserting many nodes at once
       // (pasting, importing) costs the same per node as inserting one.

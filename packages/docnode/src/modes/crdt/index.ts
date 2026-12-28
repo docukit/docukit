@@ -459,10 +459,7 @@ export class CrdtDoc {
     if (node["_isAttached"]()) return;
     let at: DocNode | undefined = parent && node;
     while (at && at["_id"] === undefined) at = at.parent;
-    if (at || !parent)
-      throw new Error(
-        "This node is not in the document: `doc.getNodeById` gives the one of its id, if an undo put it back.",
-      );
+    if (at || !parent) throw new Error("This node is not in the document");
   }
 
   /** Throws unless the app can insert nodes at `position` of `target`. */

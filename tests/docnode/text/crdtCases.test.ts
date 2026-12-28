@@ -870,8 +870,11 @@ describe("crdt(), the history of the undo", () => {
 });
 
 describe("crdt(), a node object that is not in the document", () => {
-  /** A box in a document of A, before and after an undo of its delete. */
-  const makeStale = () => {
+  /**
+   * A box that A deleted, and what is in it. With `isBack`, an undo put it
+   * back: the document has new objects of them.
+   */
+  const makeStale = (isBack = false) => {
     const { replica, edit } = orderedServer((doc) => {
       boxWith(doc, "x");
       paragraph(doc, "y");
@@ -880,7 +883,7 @@ describe("crdt(), a node object that is not in the document", () => {
     const box = boxOf(a, "x");
     const x = byText(a, "x");
     const deleted = edit(a, () => box.delete());
-    const undone = edit(a, () => a.undoManager.undo());
+    const undone = isBack ? edit(a, () => a.undoManager.undo()) : [];
     exchange([b, [...deleted, ...undone]]);
     const sent: Operations[] = [];
     a.onChange(({ operations }) => sent.push(operations));
@@ -934,8 +937,59 @@ describe("crdt(), a node object that is not in the document", () => {
     expect(stale.a.toJSON()).toStrictEqual(stale.b.toJSON());
   });
 
+  test.each<[string, (stale: Stale) => void, string[]]>([
+    ["a value", ({ x }) => x.state.title.set("T"), ["Tx", "y"]],
+    ["a text", ({ x }) => x.state.body.insert(1, "!"), ["x!", "y"]],
+    [
+      "children",
+      ({ a, box }) => box.append(a.createNode(Paragraph)),
+      ["x", "", "y"],
+    ],
+    [
+      "a copy of a node",
+      ({ a, box }) => byText(a, "y").copy(box, "append"),
+      ["x", "y", "y"],
+    ],
+    ["its delete", ({ box }) => box.delete(), ["y"]],
+    ["a delete in it", ({ box }) => box.deleteChildren(), ["y"]],
+    ["its move", ({ a, box }) => box.move(a.root, "append"), ["y", "x"]],
+    [
+      "a move to it",
+      ({ a, box }) => byText(a, "y").move(box, "append"),
+      ["x", "y"],
+    ],
+    [
+      "a move next to what is in it",
+      ({ a, x }) => byText(a, "y").move(x, "before"),
+      ["y", "x"],
+    ],
+    [
+      "a place in it",
+      ({ a, x }) => x.insertBefore(a.createNode(Paragraph)),
+      ["", "x", "y"],
+    ],
+    [
+      "its replace",
+      ({ a, box }) => box.replace(a.createNode(Paragraph)),
+      ["", "y"],
+    ],
+  ])("is the one that an undo put back there: %s", (_, change, expected) => {
+    const { a, b, sent, ...stale } = makeStale(true);
+    expect(a.getNodeById(stale.box.id)).not.toBe(stale.box);
+    change({ a, b, sent, ...stale });
+    a.forceCommit();
+    exchange([b, sent]);
+    const shown: string[] = [];
+    a.root.descendants().forEach((node) => {
+      if (node.is(Paragraph))
+        shown.push(node.state.title.get() + node.state.body.get());
+    });
+    expect(shown).toStrictEqual(expected);
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
+  });
+
   test("is no place in a deleted box that it was not in any more", () => {
-    const { a, b } = makeStale();
+    const { a, b } = makeStale(true);
     const box = boxOf(a, "x");
     const [x, z] = [byText(a, "x"), paragraph(a, "z")];
     z.move(box, "append");
@@ -948,7 +1002,7 @@ describe("crdt(), a node object that is not in the document", () => {
   });
 
   test("cannot end a range that moves, also to where it is", () => {
-    const { a, b } = makeStale();
+    const { a, b } = makeStale(true);
     const [box, y] = [a.root.first!, a.root.last!];
     const range = box.to(y);
     y.delete();
@@ -958,7 +1012,7 @@ describe("crdt(), a node object that is not in the document", () => {
   });
 
   test("gives no value of before for the one that is there now", () => {
-    const { a, x } = makeStale();
+    const { a, x } = makeStale(true);
     const thrown: string[] = [];
     a.onChange(() => thrown.push(...thrownBy(() => x.state.title.getPrev())));
     byText(a, "x").state.title.set("live");
@@ -978,8 +1032,8 @@ describe("crdt(), a node object that is not in the document", () => {
     });
     const [a, b] = [replica(once), replica()];
     exchange([a, edit(b, (doc) => paragraph(doc, "x"))]);
-    refused[0]!.state.title.set("stale");
-    a.forceCommit();
+    exchange([b, edit(a, () => refused[0]!.state.title.set("T"))]);
+    expect(first(a).state.title.get()).toBe("T");
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 
@@ -999,9 +1053,46 @@ describe("crdt(), a node object that is not in the document", () => {
     refuses = false;
     exchange([b, edit(a, (doc) => doc.undoManager.undo())]);
     expect(first(a)).not.toBe(refused[0]);
-    refused[0]!.state.title.set("stale");
-    a.forceCommit();
+    exchange([b, edit(a, () => refused[0]!.state.title.set("T"))]);
+    expect(first(a).state.title.get()).toBe("T");
     expect(a.toJSON()).toStrictEqual(b.toJSON());
+  });
+});
+
+describe("crdt(), a node of others deleted, inserted again and deleted", () => {
+  const { replica, edit } = orderedServer((doc) => {
+    paragraph(doc, "abc").state.title.set("title");
+    paragraph(doc, "def");
+  }, true);
+  const again = edit(replica(), (doc) => {
+    const [abc, def] = [byText(doc, "abc"), byText(doc, "def")];
+    abc.delete();
+    def.append(abc);
+    def.delete();
+  });
+
+  test("has the values that it had, in `diff.deleted`", () => {
+    const doc = replica();
+    const { id } = byText(doc, "abc");
+    const deleted: unknown[] = [];
+    doc.onChange(({ diff }) => deleted.push(diff.deleted.get(id)?.toJSON()[2]));
+    exchange([doc, again]);
+    expect(deleted).toStrictEqual([{ body: "abc", title: "title" }]);
+  });
+
+  test("does not change what an abort puts back", () => {
+    let isRefused = false;
+    const doc = replica(
+      normalizing((doc) => {
+        if (isRefused || doc.root.first) return;
+        isRefused = true;
+        doc.abort();
+      }),
+    );
+    const other = replica();
+    exchange([doc, again], [other, again]);
+    expect(isRefused).toBe(true);
+    expect(doc.toJSON()).toStrictEqual(other.toJSON());
   });
 });
 
@@ -1127,9 +1218,10 @@ describe("crdt(), nodes deleted and inserted again", () => {
     a.forceCommit();
     a.undoManager.undo();
     expect(byText(a, "z").parent).not.toBe(box);
-    box.append(a.createNode(Paragraph));
+    const added = a.createNode(Paragraph);
+    box.append(added);
     a.forceCommit();
-    expect(byText(a, "z").next).toBeUndefined();
+    expect(byText(a, "z").next).toBe(added);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
   });
 
