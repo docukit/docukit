@@ -41,7 +41,7 @@ Let's look at the characteristics of each stage:
 - This is the stage where external systems or listeners should respond to committed changes (e.g., syncing with a server or updating UI).
 - Read-only operations are safe here.
 - Attempting to mutate the document in this stage will throw a runtime error.
-- At the end of the change stage, [`operations`, `inverseOperations` and `diff`](/docs/operations-and-diff) are cleared.
+- At the end of the change stage, [`operations`, `inverseOperations` and `diff`](/docnode/operations-and-diff) are cleared.
 
 ---
 

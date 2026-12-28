@@ -1,5 +1,6 @@
 ---
 title: Operations and Diff
+description: What changed in a transaction, and how to replay it in another document
 ---
 
 import { diff } from "@/components/diff";
@@ -53,7 +54,7 @@ required: true,
 }}
 />
 
-These values are cleared or reset at the end of the [change stage](/docs/doc-lifecycle). Until then, [`getPrev`](/docs/nodes#node-state) will return the value of the state that the node had at the beginning of the transaction.
+These values are cleared or reset at the end of the [change stage](/docnode/doc-lifecycle). Until then, [`getPrev`](/docnode/nodes#node-state) will return the value of the state that the node had at the beginning of the transaction.
 
 ## Operations
 

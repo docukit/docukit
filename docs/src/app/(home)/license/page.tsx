@@ -1,12 +1,9 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 import { PricingCard, PricingGrid } from "@/components/PricingCard";
+import { sitePageMetadata } from "@/lib/metadata";
 
-export const metadata: Metadata = {
-  title: "License",
-  description: "Usage permissions for DocNode and DocSync",
-};
+export const metadata = sitePageMetadata("/license");
 
 export default function LicensePage() {
   return (
@@ -37,7 +34,7 @@ export default function LicensePage() {
                 { text: "Custom node definitions" },
               ]}
               ctaText="Get Started"
-              ctaHref="/docs/getting-started"
+              ctaHref="/docnode/getting-started"
               footer=""
             />
             <PricingCard

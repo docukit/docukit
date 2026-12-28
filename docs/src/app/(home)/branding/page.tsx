@@ -2,12 +2,9 @@ import React from "react";
 import DocuKitLogo, { DocuKitLogoCircular } from "@/icons/DocuKitLogo";
 import DocuKitFavicon, { DocuKitFaviconCircular } from "@/icons/DocuKitFavicon";
 import { GREEN, BLUE } from "@/lib/brand-colors";
+import { sitePageMetadata } from "@/lib/metadata";
 
-export const metadata = {
-  title: "Branding | DocuKit",
-  description: "DocuKit responsive logo design system",
-  icons: { icon: "/favicon.svg" },
-};
+export const metadata = sitePageMetadata("/branding");
 
 function LogoSection({
   title,

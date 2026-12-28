@@ -13,7 +13,10 @@ import { z } from "zod";
 export const docs = defineDocs({
   dir: "content/docs",
   docs: {
-    schema: frontmatterSchema,
+    schema: frontmatterSchema.extend({
+      /** For pages with almost no content yet: hides them from search engines. */
+      noindex: z.boolean().default(false),
+    }),
     postprocess: { includeProcessedMarkdown: true },
   },
   meta: { schema: metaSchema },

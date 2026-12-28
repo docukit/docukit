@@ -39,7 +39,7 @@ const paragraph = doc.createNode(Paragraph);
 doc.root.append(paragraph);
 ```
 
-For a complete description of the properties and methods of the DocNode class, see the [API Overview](/docs/overview).
+For a complete description of the properties and methods of the DocNode class, see the [API Overview](/docnode/overview).
 
 ### Root node
 
@@ -75,7 +75,7 @@ console.log(root2.type); // 'richtext-editor' -> The doc type is considered the 
 
 ## Node State
 
-Node `StateDefinitions` are declared inside `NodeDefinitions`. DocNode ships 3 built‑in `StateDefinitions` for common primitives: `string`, `number`, and `boolean`. If several people can edit the same string at once and you want their edits merged letter by letter, instead of the last `set` replacing the whole string, use [`text()`](/docs/nodes/text).
+Node `StateDefinitions` are declared inside `NodeDefinitions`. DocNode ships 3 built‑in `StateDefinitions` for common primitives: `string`, `number`, and `boolean`. If several people can edit the same string at once and you want their edits merged letter by letter, instead of the last `set` replacing the whole string, use [`text()`](/docnode/nodes/text).
 
 ```ts
 import {
@@ -133,14 +133,14 @@ const [changedBaz, prevBaz] = node.state.baz.getPrev(); // [false, false]
   `test`), state values are frozen so that this mistake throws.
 </Callout>
 
-In the two subpages of this page ([Custom State](/docs/nodes/custom-state) and [Schema Migrations](/docs/nodes/migrations)), we explain how you can define your own StateDefinitions and their methods. If `string`, `boolean`, and `number` are sufficient for your use cases and you don't need to migrate the state of a node from one version to another, you can skip that pages.
+In the two subpages of this page ([Custom State](/docnode/nodes/custom-state) and [Schema Migrations](/docnode/nodes/migrations)), we explain how you can define your own StateDefinitions and their methods. If `string`, `boolean`, and `number` are sufficient for your use cases and you don't need to migrate the state of a node from one version to another, you can skip that pages.
 
 <Callout type="info">
   **getPrev**: You'll probably want to use `getPrev` in normalize or change
   events, as it can only be used with nodes that appear in
-  [diff.updated](/docs/operations-and-diff#diff). `doc.forceCommit()` was added
-  to the previous snippet to illustrate `getPrev`, since inserted nodes don't
-  appear in `diff.updated`, but in `diff.inserted`.
+  [diff.updated](/docnode/operations-and-diff#diff). `doc.forceCommit()` was
+  added to the previous snippet to illustrate `getPrev`, since inserted nodes
+  don't appear in `diff.updated`, but in `diff.inserted`.
 </Callout>
 
 ## The `is` method as a type guard

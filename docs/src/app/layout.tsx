@@ -3,13 +3,19 @@ import { Analytics } from "@vercel/analytics/react";
 import { Banner } from "fumadocs-ui/components/banner";
 import type { Metadata } from "next";
 import { env } from "@/env";
+import { createMetadata, SITE_URL } from "@/lib/metadata";
 
 const canaryCommit = env.NEXT_PUBLIC_DOCS_CANARY;
 
 export const metadata: Metadata = {
+  // For the pages that do not set their own, such as the 404.
+  ...createMetadata({
+    title: { default: "DocuKit", template: "%s | DocuKit" },
+    description: "Real-time collaborative tools for modern developers.",
+  }),
   // Social networks need the full address of an image.
-  metadataBase: new URL("https://docukit.dev"),
-  icons: { icon: "/favicon.svg" },
+  metadataBase: new URL(SITE_URL),
+  icons: { icon: "/favicon.svg", apple: "/apple-touch-icon.png" },
   // The canary site repeats the stable docs: keep it out of search results.
   ...(canaryCommit ? { robots: { index: false, follow: false } } : {}),
 };

@@ -12,6 +12,7 @@ import { createRelativeLink } from "fumadocs-ui/mdx";
 import { GitHubIcon } from "@/icons/GithubIcon";
 import { ArrowLink } from "@/icons/ArrowLink";
 import Footer from "@/components/Footer";
+import { createMetadata } from "@/lib/metadata";
 
 export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
   const params = await props.params;
@@ -81,10 +82,21 @@ export async function generateMetadata(
   else if (slug === "doceditor") icon = "/doceditor-icon.svg";
   else if (slug === "docgrid") icon = "/docgrid-icon.svg";
 
+  const { title, description, noindex } = page.data;
+  const product = slug === "docsync" ? "DocSync" : "DocNode";
   return {
-    title: `${page.data.title}`,
-    description: page.data.description,
-    icons: { icon },
-    openGraph: { images: getPageImage(page).url },
+    ...createMetadata({
+      title: {
+        absolute:
+          page.slugs.length === 1
+            ? `${product}: ${description ?? title}`
+            : `${title} | ${product}`,
+      },
+      description,
+      path: page.url,
+      image: getPageImage(page).url,
+    }),
+    icons: { icon, apple: "/apple-touch-icon.png" },
+    ...(noindex && { robots: { index: false } }),
   };
 }
