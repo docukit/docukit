@@ -326,7 +326,7 @@ describe("crdt(), two copies that were apart", () => {
   });
 
   test.each(seedStarts(400))(
-    "save the same document, 50 seeds from %i",
+    "save the same document, 25 seeds from %i",
     ofSeeds(syncs),
   );
 });
