@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ulid } from "ulid";
+import { openHome } from "./utils.js";
 
 const intro = "This is a Lexical editor.";
 const roomId = (page: Page) => page.getByTestId("doc-id-input");
@@ -17,7 +18,7 @@ test("opening a room does not insert a second copy of its starting content", asy
 }) => {
   const guest = await browser.newPage();
   try {
-    await Promise.all([owner.goto("/"), guest.goto("/")]);
+    await Promise.all([openHome(owner), openHome(guest)]);
     await expect(reference(owner)).toContainText(intro);
     await writeInReference(owner, "Owner already edited. ");
     await roomId(guest).fill(await roomId(owner).inputValue());
@@ -37,7 +38,7 @@ test("opening a room does not insert a second copy of its starting content", asy
 test("Reference and Other Tab toggle together while Other Device stays online", async ({
   page,
 }) => {
-  await page.goto("/");
+  await openHome(page);
   const otherTab = page.locator("#otherTab [data-lexical-editor]");
   const otherDevice = page.locator("#otherDevice [data-lexical-editor]");
   await expect(otherDevice).toContainText(intro);
@@ -63,7 +64,7 @@ test("Reference and Other Tab toggle together while Other Device stays online", 
 test("New creates a room offline and reopening a local room keeps its edits", async ({
   page,
 }) => {
-  await page.goto("/");
+  await openHome(page);
   await expect(reference(page)).toContainText(intro);
   const firstId = await roomId(page).inputValue();
   for (const panel of ["reference", "otherDevice"]) {
@@ -87,7 +88,7 @@ test("New creates a room offline and reopening a local room keeps its edits", as
 });
 
 test("opening an unknown ID never creates a room", async ({ page }) => {
-  await page.goto("/");
+  await openHome(page);
   await expect(reference(page)).toContainText(intro);
   const unknownId = ulid().toLowerCase();
 
@@ -97,7 +98,7 @@ test("opening an unknown ID never creates a room", async ({ page }) => {
   );
   await expect(reference(page)).toHaveCount(0);
 
-  await page.reload();
+  await openHome(page);
   await expect(roomId(page)).not.toHaveValue(unknownId);
   await expect(reference(page)).toContainText(intro);
 });

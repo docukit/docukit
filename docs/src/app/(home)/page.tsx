@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import DocNodeLogo from "@/icons/DocNodeLogo";
 import DocSyncLogo from "@/icons/DocSyncLogo";
 import { HomeSyncedEditorsDemo } from "@/components/examples/editor/HomeSyncedEditorsDemo";
+import { ModesSection } from "@/components/modes/ModesSection";
 // import DocEditorLogo from "@/icons/DocEditorLogo";
 // import DocGridLogo from "@/icons/DocGridLogo";
 
@@ -103,6 +104,10 @@ const Index = () => {
           {products.map((product, i) => (
             <ProductCard key={product.title} {...product} delay={i * 0.1} />
           ))}
+        </div>
+
+        <div className="mt-28 md:mt-36">
+          <ModesSection />
         </div>
 
         <div className="mx-auto mt-28 max-w-7xl md:mt-36">
