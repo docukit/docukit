@@ -81,8 +81,8 @@ For the story behind DocNode and acknowledgements, see [About](/about).
           <BundleSizeFeature />
         </td>
         <td>20.7 kb</td>
-        <td>44.3 kb</td>
-        <td>25.5 kb</td>
+        <td>44.4 kb</td>
+        <td>25.5 kb (Yjs 13), 37.1 kb (Yjs 14)</td>
       </tr>
       <tr>
         <td>
@@ -178,7 +178,7 @@ If you need P2P, that is a price worth paying: use `crdt()`.
 
 ## Why another library for collaboration?
 
-- **Two modes, one API**: If your app has a server, `ordered()` keeps documents compact, with no tombstones. For P2P collaboration, use `crdt()`. Your nodes and your code are the same in both: only [`mode`](/docnode/overview#mode) changes.
+- **Two modes, one API**: If your app has a server, `ordered()` keeps documents compact, with no tombstones. For P2P collaboration, use `crdt()`. Your nodes and your code are the same in both: only [`mode`](/docnode/modes) changes.
 - **Type-safety**: TypeScript is a first-class citizen. You define the shape of your nodes, and DocNode ensures correct parsing and validation.
 - **Performance**: DocNode is incredibly fast. Updates are batched automatically, there's no double-buffering/virtual DOM, the event system is designed for fine-grained updates, and serialization is extremely small.
 - **Simplicity**: You don't need to worry about which data type to use, since there's only one (DocNode). This makes modeling your document a near-obvious task.

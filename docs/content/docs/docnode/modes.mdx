@@ -1,0 +1,77 @@
+---
+title: Modes
+description: How the copies of a document sync, with ordered() or crdt()
+---
+
+A document has many copies: one in each tab, on each device and on your server. `mode` says how they sync. Your nodes and the rest of your code are the same in both modes.
+
+```ts
+import { Doc, ordered } from "@docukit/docnode";
+
+const doc = new Doc({
+  type: "root",
+  mode: ordered(), // or crdt()
+  extensions: [{ nodes: [MyNodeDef] }],
+});
+```
+
+`mode` is required, so your app downloads only the mode it uses.
+
+## Which one do I need?
+
+- **`ordered()`**: your app has a server. Most apps do.
+- **`crdt()`**: copies sync without a server that orders the changes, for example peer to peer.
+
+|                                              | `ordered()`      | `crdt()`            |
+| -------------------------------------------- | ---------------- | ------------------- |
+| Who orders the changes                       | A server         | Nobody              |
+| Order in which they arrive                   | The same for all | Any, even twice     |
+| What you delete                              | Is gone          | Leaves a small mark |
+| Bundle size (gzip)                           | 20.7 kb          | 44.4 kb             |
+| Your own node ids                            | ✅               | ❌                  |
+| Normalizers can reject the changes of others | ✅               | ❌                  |
+
+<Callout type="warning">
+
+**Choose before you store documents.** All the copies of a document must use the same mode, and a document stored with one mode does not load in the other.
+
+</Callout>
+
+## `ordered()`
+
+A server puts the changes of all users in one order, and every copy applies them in that order, right on the document. Changes are never transformed against other changes, as they are in OT (Operational Transformation).
+
+Before 0.6 this was the only mode, and we sometimes called it "ID-based OT". Have a better name in mind? [Tell us](https://github.com/docukit/docukit/issues), we'd love to hear it.
+
+## `crdt()`
+
+<Callout type="warning">
+  `crdt()` is experimental: its API, its operations and its stored documents are
+  more likely to change than the ones of `ordered()`.
+</Callout>
+
+Each copy applies the changes of the others in any order, and all copies end the same.
+
+### Sync two copies
+
+Send the operations of each [change event](/docnode/doc-lifecycle) to the other copies as they happen. For copies that were apart, there are two functions:
+
+- `versionOf(doc)` says what a copy has.
+- `operationsSince(doc, version)` gives what is missing in a copy with that version.
+
+```ts
+import { operationsSince, versionOf } from "@docukit/docnode";
+
+// a and b are documents of crdt()
+a.applyOperations(operationsSince(b, versionOf(a)));
+b.applyOperations(operationsSince(a, versionOf(b)));
+```
+
+Both return plain JSON, so you can send it over any network. They only work in `crdt()`: with a document of `ordered()`, they throw.
+
+### Good to know
+
+- **Changes can wait.** If a change arrives before another one that it needs, it waits for it. Until then it fires no `onChange`, and `toJSON` keeps it.
+- **Text in a deleted node is lost.** What someone types in a node while someone else deletes it goes with the node.
+- **Node ids are the default ones.** You cannot use a `nodeIdGenerator` with `allNodes: true`.
+- **Normalizers cannot reject the changes of others**, only fix the document. See [Normalize](/docnode/doc-lifecycle#3-normalize).

@@ -5,7 +5,7 @@ description: Strategies to persist and sync a Doc
 
 import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 
-This page covers practical ways to persist a Doc on a server. What the server must do depends on the [mode](/docnode/overview#mode) of the document:
+This page covers practical ways to persist a Doc on a server. What the server must do depends on the [mode](/docnode/modes) of the document:
 
 - `ordered()`: all clients must apply the operations in the same order, or the server can send back a full document snapshot.
 - `crdt()`: clients can apply the operations in any order.
@@ -48,7 +48,7 @@ Cons
 
 Roll your own sync layer. The complexity is entirely up to you. A basic setup posts operations to the server, while an advanced one adds authentication, debouncing, retry policies, multi tab synchronization, version history, local storage, and other niceties.
 
-The only requirement is that all clients get all the operations and, in `ordered()`, apply them in the same order. If a client connects and the server no longer holds the missing operations, the client must pull the current document state first, then start consuming live operations. In `crdt()`, it can ask only for what it does not have, and the server keeps no operations: see [`versionOf` and `operationsSince`](/docnode/overview#crdt).
+The only requirement is that all clients get all the operations and, in `ordered()`, apply them in the same order. If a client connects and the server no longer holds the missing operations, the client must pull the current document state first, then start consuming live operations. In `crdt()`, it can ask only for what it does not have, and the server keeps no operations: see [`versionOf` and `operationsSince`](/docnode/modes#crdt).
 
 <Accordions type="single" collapsible>
   <Accordion title="Barebones example" id="example">

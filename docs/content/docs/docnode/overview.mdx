@@ -36,7 +36,7 @@ const MyNodeDef = defineNode({
 // New doc that accepts MyNodeDef
 const doc = new Doc({
   type: "myDoc", // The type of the document, and of its root node
-  mode: ordered(), // How replicas sync, see "Mode" below
+  mode: ordered(), // How copies sync, see /docnode/modes
   extensions: [{ nodes: [MyNodeDef] }],
   undoManager: { maxUndoSteps: 100 },
 });
@@ -146,71 +146,4 @@ doc.applyOperations(operations, { skipUndo: true }); // Apply operations without
 
 ## Mode
 
-`mode` says how a document syncs with its other copies. It is required: you
-choose it, so your app downloads only the mode it uses. Every copy of a
-document must use the same mode.
-
-### `ordered()`
-
-A server puts the changes of all users in one order, and every copy applies
-them in that order, right on the document.
-
-This was the only mode DocNode had at first. We sometimes called it
-"ID-based OT". That confused people: most people link OT (Operational
-Transformation) with changes that are transformed against other changes, and
-here they are not. Each change applies directly to the document. That is why
-the mode is now called `ordered`.
-
-Have a better name in mind? [Tell us](https://github.com/docukit/docukit/issues), we'd love to hear it.
-
-### `crdt()`
-
-<Callout type="warning">
-  `crdt()` is experimental: its API, its operations and its stored documents are
-  more likely to change than the ones of `ordered()`.
-</Callout>
-
-```ts
-import { Doc, crdt } from "@docukit/docnode";
-
-const doc = new Doc({
-  type: "root",
-  mode: crdt(),
-  extensions: [{ nodes: [MyNodeDef] }],
-});
-```
-
-Copies sync without anyone putting the changes in one order. Each copy
-applies the changes of the others in any order, even twice, and all copies
-end the same. It works with a server or without one (peer to peer, or
-offline for a long time).
-
-Two copies that were apart send each other only what the other one does not
-have: `versionOf` says what a copy has, and `operationsSince` gives the rest.
-
-```ts
-import { operationsSince, versionOf } from "@docukit/docnode";
-
-a.applyOperations(operationsSince(b, versionOf(a)));
-b.applyOperations(operationsSince(a, versionOf(b)));
-```
-
-Both are plain JSON, to send them over any network. Operations that a copy
-missed, deletes too, come the next time that they sync this way.
-
-Pick `crdt()` when there is no central server, or when copies may stay apart
-for long. Pick `ordered()` when a server orders the changes: its stored
-documents and its download are smaller.
-
-Node ids must be the compact ones (the default ids are; a custom
-`nodeIdGenerator` cannot have `allNodes: true`).
-
-A document stored with `ordered()` does not load in `crdt()`: pick the mode
-before you store documents.
-
-A change waits for the earlier changes of the same copy, and for the nodes and
-letters that it names, and applies when they arrive: until then it fires no
-`onChange`, and `toJSON` keeps it.
-
-Known limit: what someone types in a node that someone else deletes at the same
-time goes with the node.
+`mode` says how the copies of a document sync: `ordered()` if your app has a server, or `crdt()` without one. It is required. See [Modes](/docnode/modes).
