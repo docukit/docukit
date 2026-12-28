@@ -37,7 +37,6 @@
   "In crdt(), node ids must be of the form session.clock.",
   "Several listeners threw: see `errors`.",
   "A node of type '${node.type}' cannot be inserted twice.",
-  "This node is not in the document: `doc.getNodeById` gives the one of its id, if an undo put it back.",
   "The target is from a different doc",
   "A stored document of ordered() does not load in crdt().",
   "A stored document of crdt() does not load in ordered(): every copy of a document must use the same mode.",
