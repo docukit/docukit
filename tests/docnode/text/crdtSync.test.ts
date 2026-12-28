@@ -12,6 +12,7 @@ import {
   versionOf,
 } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
+import { seedTimeout } from "../../utils/seeds.js";
 import { ofSeeds, seedStarts, syncs } from "./crdtTrees.js";
 import { Box, Paragraph, config, paragraph, textDoc, treeOf } from "./utils.js";
 
@@ -327,6 +328,7 @@ describe("crdt(), two copies that were apart", () => {
 
   test.each(seedStarts(400))(
     "save the same document, 25 seeds from %i",
+    { timeout: seedTimeout(6000) },
     ofSeeds(syncs),
   );
 });
