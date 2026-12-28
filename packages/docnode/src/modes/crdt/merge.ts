@@ -1,4 +1,5 @@
 import type { Doc, DocNode } from "../../main.js";
+import type { Waiting } from "./batch.js";
 import type { CrdtDoc } from "./index.js";
 import { stateKeyToJson } from "../../operations.js";
 import { sizeOf } from "../../text/runs.js";
@@ -11,6 +12,7 @@ import {
   idAt,
   idsOf,
   itemsOf,
+  nameIn,
   placeIn,
   runsOf,
   type Items,
@@ -43,14 +45,23 @@ import { copyIn, giveLife, setValues, sync } from "./tree.js";
 
 /** A stored document, read apart (see `CrdtDoc.apply`). */
 export type State = {
-  crdt: CrdtDoc;
+  crdt: Pick<CrdtDoc, "births" | "stamps" | "ghosts" | "items">;
+  /** The clock after the last one that it has of each session. */
+  clocks: ReadonlyMap<number, number>;
+  pending: readonly Pick<Waiting, "batch" | "draft">[];
   nodes: ReadonlyMap<string, DocNode>;
   runs: Run[];
   /** The runs, each one after what it needs (see `inOrder`). */
   sorted: Run[];
+  /**
+   * Throws if a run names what is not here: before its place is made
+   * (`isPlace`), and before what its items are is read. Only for a part of a
+   * state (see `since.ts`): a whole one was checked by itself.
+   */
+  checkRun?: (run: Run, isPlace: boolean) => void;
 };
 
-const isNodes = ({ owner }: Run) => owner.key === undefined;
+export const isNodes = ({ owner }: Run) => owner.key === undefined;
 
 /**
  * The runs of `doc`, which was just read. It throws if one names what is not
@@ -77,10 +88,15 @@ export function readRuns(doc: Doc) {
 }
 
 /**
- * `runs`, each one after the ones that it was put next to, and after the first
- * places of its items if a move made it. It throws if there is no such order.
+ * `runs`, or the ones of them in `among`, each one after the ones that it was
+ * put next to, and after the first places of its items if a move made it. It
+ * throws if there is no such order.
  */
-function inOrder(items: Items, runs: readonly Run[]) {
+export function inOrder(
+  items: Items,
+  runs: readonly Run[],
+  among?: ReadonlySet<Run>,
+) {
   const sorted = new Set<Run>();
   const asked = new Set<Run>();
   /** What `run` needs before it, that is not yet. */
@@ -93,7 +109,9 @@ function inOrder(items: Items, runs: readonly Run[]) {
     }
     if (ls >= 0) all.push(items.placeAt(ls, lc)!.run);
     if (ps >= 0) all.push(items.placeAt(ps, pc)!.run);
-    return all.filter((other) => !sorted.has(other));
+    return all.filter(
+      (other) => !sorted.has(other) && (!among || among.has(other)),
+    );
   };
   // Not by calls to itself: a text that two people wrote in turns is one chain.
   const path: Run[] = [];
@@ -108,9 +126,13 @@ function inOrder(items: Items, runs: readonly Run[]) {
       else sorted.add(path.pop()!);
     }
   };
-  // What stays next to a place says so before its item leaves.
-  for (const run of runs) if (!run.at) add(run);
-  for (const run of runs) add(run);
+  // The moves in the order they were made in, as far as their turns say: in
+  // another one, what is nowhere at the end can be a circle meanwhile, and each
+  // one looks at the whole document (see `settle` in `seq.ts`).
+  const own = among ?? runs;
+  for (const run of own) if (!run.at) add(run);
+  const moved = [...own].filter((run) => run.at);
+  for (const run of moved.sort((a, b) => a.at!.p - b.at!.p)) add(run);
   return [...sorted];
 }
 
@@ -177,32 +199,49 @@ function addPlaces(doc: Doc, run: Run) {
 }
 
 /** Merges `state` into `doc`. */
-export function merge(doc: Doc, { crdt: theirs, nodes, runs, sorted }: State) {
+export function merge(
+  doc: Doc,
+  { crdt: theirs, clocks, pending, nodes, runs, sorted, checkRun }: State,
+) {
   const crdt = doc["_crdt"]!;
   const { touched } = crdt;
   const nodeOf = (id: string) => must(nodes.get(id) ?? theirs.ghosts.get(id));
   // Nothing in it is of one edit (see `isNew`).
   crdt.edit = { s: -2, c: 0, p: 0 };
   crdt.theirs = theirs.items;
-  for (const [s, end] of theirs.batches.clocks) takeId(doc, { s, c: end - 1 });
+  for (const [s, end] of clocks) takeId(doc, { s, c: end - 1 });
 
   const items = must(theirs.items);
-  for (const run of sorted)
-    if (run.at) addPlaces(doc, run);
-    else addItems(doc, run, items, nodeOf);
-  // What stays, once all the places are here.
-  const kept: Run[] = [];
+  // What stays says so once both places are here, before the item leaves.
+  const order = new Map(sorted.map((run, i) => [run, i]));
+  const staying = new Map<number, Run[]>();
   for (const run of runs) {
     if (!run.stay) continue;
-    const own = headOrTail(placeIn(doc, idAt(doc, placeOf(run)))!, true);
-    if (stay(doc, own, run.stay)) kept.push(own);
+    const at = items.placeAt(run.stay.s, run.stay.c)?.run;
+    const last = Math.max(order.get(run) ?? -1, (at && order.get(at)) ?? -1);
+    staying.set(last, [...(staying.get(last) ?? []), run]);
   }
-  if (kept.length > 0) hang(doc, kept);
-
+  const stayAt = (i: number) => {
+    const kept: Run[] = [];
+    for (const run of staying.get(i) ?? []) {
+      checkRun?.(run, false);
+      const own = headOrTail(placeIn(doc, idAt(doc, placeOf(run)))!, true);
+      if (stay(doc, own, run.stay!)) kept.push(own);
+    }
+    if (kept.length > 0) hang(doc, kept);
+  };
+  stayAt(-1);
+  sorted.forEach((run, i) => {
+    checkRun?.(run, true);
+    if (run.at) addPlaces(doc, run);
+    else addItems(doc, run, items, nodeOf);
+    stayAt(i);
+  });
   crdt.theirs = undefined;
 
   // Then which ones are there, in which life.
   for (const run of runs) {
+    checkRun?.(run, false);
     if (run.isLeft) continue;
     const { text, gone, life } = run;
     const id = idAt(doc, run);
@@ -224,17 +263,17 @@ export function merge(doc: Doc, { crdt: theirs, nodes, runs, sorted }: State) {
   sync(doc);
 
   for (const [id, stamps] of theirs.stamps) {
-    const node = nodeOf(id);
-    const run = theirs.items!.find(node["_session"], node["_clock"]);
+    const { s, c } = nameIn(doc, id);
+    const life = items.find(s, c)?.life ?? 0;
     for (const [key, stamp] of stamps) {
-      const { held = stateKeyToJson(node, key) } = stamp;
-      setValues(doc, id, { [key]: held }, run?.life ?? 0, stamp);
+      const { held = stateKeyToJson(nodeOf(id), key) } = stamp;
+      setValues(doc, id, { [key]: held }, life, stamp);
     }
   }
   // Now that all of it is here, for what waits for it.
-  for (const [s, end] of theirs.batches.clocks) crdt.batches.cover(s, end - 1);
+  for (const [s, end] of clocks) crdt.batches.cover(s, end - 1);
   // Before the change listeners: what they save has them. Each is applied in
   // a transaction of its own (see `CrdtDoc.apply`).
-  for (const { batch, draft } of theirs.batches.pending.values())
+  for (const { batch, draft } of pending)
     crdt.batches.receive(batch, draft, true);
 }

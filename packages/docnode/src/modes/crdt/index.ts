@@ -53,6 +53,7 @@ import {
 } from "../../utils.js";
 import { Batches, applyLocal, commit, type Waiting } from "./batch.js";
 import { merge, readRuns } from "./merge.js";
+import { readPart } from "./since.js";
 import type { Run, Seq, Stamp } from "./seq.js";
 import { invalidLinks, seqReader, seqWriter, writeRows } from "./stored.js";
 import { crdtTexts, valueOf } from "./text.js";
@@ -173,9 +174,10 @@ export class CrdtDoc {
 
   /**
    * The edit that is made or applied: its session, its tick and its turn `p`
-   * (see `Stamp`). The items of its session from its tick on are new.
+   * (see `Stamp`). The items of its session from its tick on are new. The first
+   * one has turn 1: 0 is none (see `versionOf`).
    */
-  edit: { s: number; c: number; p: number } = { s: 0, c: 0, p: 0 };
+  edit: { s: number; c: number; p: number } = { s: 0, c: 0, p: 1 };
   /** The clock of the last move of the edit (see `turnAt` in `seq.ts`). */
   lastMove = 0;
   /** The items of the state that is merged. */
@@ -524,7 +526,7 @@ export class CrdtDoc {
     // It throws there, before anything is applied.
     if (doc["_isForceCommitCallback"]) doc.forceCommit();
     const json = loadIn(operations);
-    const state = json && this._readState(json);
+    const state = json ? this._readState(json) : readPart(doc, operations);
     const { batches } = this;
     const errors: unknown[] = [];
     // The edit of this replica that is not made yet.
@@ -634,7 +636,14 @@ export class CrdtDoc {
     ids.isState = true;
     try {
       doc["_readJson"](json);
-      return { crdt, nodes: doc["_nodeMap"], ...readRuns(doc) };
+      const { clocks, pending } = crdt.batches;
+      return {
+        crdt,
+        clocks,
+        pending: [...pending.values()],
+        nodes: doc["_nodeMap"],
+        ...readRuns(doc),
+      };
     } finally {
       doc["_crdt"] = this;
       doc["_nodeMap"] = nodes;

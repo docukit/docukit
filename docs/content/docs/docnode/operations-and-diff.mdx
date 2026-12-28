@@ -34,7 +34,7 @@ Unless you're building your own sync solution or undo manager, you don't need to
     inverseOperations: {
       name: "inverseOperations",
       type: "Operations",
-      description: "When applied to a document, it will revert the changes made by the operations. Regarding its form and utility, it is the same as operations, see description above. In `crdt()` it cannot be applied (`applyOperations`throws): undo with`doc.undoManager`.",
+      description: "When applied to a document, it will revert the changes made by the operations. Regarding its form and utility, it is the same as operations, see description above. In crdt() it cannot be applied (applyOperations throws): undo with doc.undoManager.",
       required: true,
     },
     // prettier-ignore
@@ -66,6 +66,6 @@ doc.applyOperations(operations);
 doc.applyOperations(operations, { skipUndo: true });
 ```
 
-In [`ordered()`](/docnode/overview#ordered), all clients must apply the same operations in the same order to end with the same document. Therefore, a central server is required as the source of truth.
+In [`ordered()`](/docnode/modes#ordered), all clients must apply the same operations in the same order to end with the same document. Therefore, a central server is required as the source of truth.
 
-In [`crdt()`](/docnode/overview#crdt), operations can be applied in any order or multiple times, and the resulting document will be the same. At the cost of a larger document, it is suitable for P2P.
+In [`crdt()`](/docnode/modes#crdt), operations can be applied in any order or multiple times, and the resulting document will be the same. At the cost of a larger document, it is suitable for P2P.

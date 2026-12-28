@@ -136,9 +136,12 @@ export function markInverse([head, ...rows]: Operations): Operations {
 }
 
 /** The operations of a load (see the format above). */
-export const encodeLoad = (json: readonly unknown[]): Operations => [
+export const encodeLoad = (
+  json: readonly unknown[],
+  operation = 10,
+): Operations => [
   "=",
-  10,
+  operation,
   // As `Json`: TypeScript does not take its optional items for that.
   ...[json].filter(isJsonList),
 ];

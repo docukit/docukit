@@ -313,6 +313,24 @@ function lastClock(doc: Doc, [ordered, patch]: DocDraft, s: number, t: number) {
 }
 
 /**
+ * Throws if `ref` is not a sequence. One of a node that is deleted can have the
+ * key of any type: nobody knows its own any more.
+ */
+export function checkSeq(doc: Doc, [id, key]: SeqRef) {
+  const { root } = doc;
+  const isRoot = id === 0 || id === root.id;
+  if (!isRoot) check(doc, id, true);
+  if (key === undefined) return;
+  const defs = doc["_resolvedNodeDefs"].values();
+  if (
+    isRoot
+      ? !textKeysOf(root).includes(key)
+      : ![...defs].some(({ textKeys }) => textKeys?.includes(key))
+  )
+    throw invalid(`'${key}' is not a text`);
+}
+
+/**
  * Throws if a row of another replica names an item as what it is not, or one
  * that never was, or makes one with an id that is not of its batch: no one
  * writes it, and what it would do is not the same in every order. An item is
@@ -320,28 +338,14 @@ function lastClock(doc: Doc, [ordered, patch]: DocDraft, s: number, t: number) {
  * has.
  */
 function checkRow(doc: Doc, op: CrdtDraft[0][number]) {
-  const { root } = doc;
   const { ids } = doc["_crdt"]!;
   /** An id that the row takes, for a node or as a stamp. */
   const checkOwn = (id: string) =>
     checkNew(doc, id, { s: ids.split(id), c: ids.splitClock });
-  /** A sequence: also of a node that is deleted, whose type nobody knows. */
-  const checkSeq = ([id, key]: SeqRef) => {
-    const isRoot = id === 0 || id === root.id;
-    if (!isRoot) check(doc, id, true);
-    if (key === undefined) return;
-    const defs = doc["_resolvedNodeDefs"].values();
-    if (
-      isRoot
-        ? !textKeysOf(root).includes(key)
-        : ![...defs].some(({ textKeys }) => textKeys?.includes(key))
-    )
-      throw invalid(`'${key}' is not a text`);
-  };
   if (op[0] === 0) {
     // The ones that come back are checked as they do.
     if (!op[5]) {
-      checkSeq([op[2]]);
+      checkSeq(doc, [op[2]]);
       for (const [id] of op[1]) checkOwn(id);
     }
     for (const id of [op[3], op[4]]) if (id) checkPlace(doc, id, true);
@@ -349,7 +353,7 @@ function checkRow(doc: Doc, op: CrdtDraft[0][number]) {
   else if (op[0] === 7) {
     // Its letters, and the one that new ones hang from, as they are looked up
     // (see `insertRow`): most batches are one of these.
-    if (typeof op[4] === "object") checkSeq(op[4]);
+    if (typeof op[4] === "object") checkSeq(doc, op[4]);
     else if (op[4] && op[5]) checkPlace(doc, op[4], false);
   } else if (op[0] === 9) {
     const [, items, left, next, , stays, stamp] = op;
@@ -360,7 +364,7 @@ function checkRow(doc: Doc, op: CrdtDraft[0][number]) {
     if (next) checkPlace(doc, next, isNode);
     if (typeof left === "string") checkPlace(doc, left, isNode);
     else if (left) {
-      checkSeq(left);
+      checkSeq(doc, left);
       if ((left[1] === undefined) !== isNode) throw notA(items[0]![0], !isNode);
     }
     // Nodes too in a move of letters, if there was a circle (see `moveTo`).

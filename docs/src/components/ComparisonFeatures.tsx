@@ -163,16 +163,36 @@ export function BundleSizeFeature() {
         <div className="prose prose-sm prose-a:text-inherit space-y-2">
           <h4 className="text-sm font-semibold">Client-Side Package Size</h4>
           <p className="text-sm">
-            The compressed size of the library when included in your application
-            bundle. Smaller bundles mean faster page loads and better
-            performance on mobile devices. For DocNode: <code>Doc</code>, the
-            mode and <code>text()</code>, as an editor imports them. Your app
-            downloads only the mode it uses. For Yjs, the same parts:{" "}
-            <code>Doc</code>, <code>Text</code>, <code>XmlFragment</code>,{" "}
-            <code>XmlElement</code>, <code>UndoManager</code>,{" "}
-            <code>applyUpdate</code>, <code>encodeStateAsUpdate</code> and{" "}
-            <code>encodeStateVector</code>. Both minified with esbuild 0.27, in
-            a production build.
+            What your app downloads for the same job: a document, its text, undo
+            and sync. All minified with esbuild 0.27, in a production build.
+          </p>
+          <ul className="text-sm">
+            <li>
+              <strong>
+                <code>ordered()</code>
+              </strong>
+              : <code>Doc</code>, <code>ordered</code> and <code>text</code>.
+            </li>
+            <li>
+              <strong>
+                <code>crdt()</code>
+              </strong>
+              : <code>Doc</code>, <code>crdt</code> and <code>text</code>.
+            </li>
+            <li>
+              <strong>Yjs 13</strong> (13.6.29): <code>Doc</code>,{" "}
+              <code>Text</code>, <code>XmlFragment</code>,{" "}
+              <code>XmlElement</code>, <code>UndoManager</code>,{" "}
+              <code>applyUpdate</code>, <code>encodeStateAsUpdate</code> and{" "}
+              <code>encodeStateVector</code>.
+            </li>
+            <li>
+              <strong>Yjs 14</strong> (14.0.0-rc.29): the same, with{" "}
+              <code>Node</code> in place of its three types.
+            </li>
+          </ul>
+          <p className="text-sm">
+            Your app downloads only the mode of DocNode that it uses.
           </p>
         </div>
       }
@@ -237,10 +257,9 @@ export function MoveOperationFeature() {
           <h4 className="text-sm font-semibold">Native Move Support</h4>
           <p className="text-sm">
             In Yjs you can simulate moves with delete + insert, which can result
-            in duplicate nodes. This is a known and difficult-to-solve problem
-            efficiently in CRDTs. Other CRDTs solve it by storing more metadata
-            or operations. By requiring a central server, DocNode can solve this
-            problem in the most efficient way possible.
+            in duplicate nodes. In DocNode a move is an operation of its own: if
+            two people move the same node at the same time, it ends in one
+            place, in both modes.
           </p>
         </div>
       }
@@ -356,26 +375,6 @@ export function NodeIDsPublicFeature() {
       }
     >
       Node IDs are public
-    </ClickableHoverCard>
-  );
-}
-
-export function NoInsertsMetadataFeature() {
-  return (
-    <ClickableHoverCard
-      content={
-        <div className="prose prose-sm prose-a:text-inherit space-y-2">
-          <h4 className="text-sm font-semibold">Clean Insert Operations</h4>
-          <p className="text-sm">
-            CRDTs require metadata not only when deleting (soft deletes /
-            tombstones) or moving, but also when inserting. Nodes must preserve
-            information like which nodes were adjacent at insertion time
-            (OriginLeft and OriginRight in Yjs).
-          </p>
-        </div>
-      }
-    >
-      Metadata-free inserts
     </ClickableHoverCard>
   );
 }
