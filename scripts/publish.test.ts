@@ -14,17 +14,28 @@ describe("canary versions", () => {
   });
 
   test("a stable version moves to the next patch", () => {
-    expect(canaryVersion("0.4.1", stamp)).toBe("0.4.2-canary.20261208153045");
+    expect(canaryVersion("0.4.1", stamp, "patch")).toBe(
+      "0.4.2-canary.20261208153045",
+    );
   });
 
   test("a prerelease keeps its release", () => {
-    expect(canaryVersion("0.4.1-alpha.4", stamp)).toBe(
+    expect(canaryVersion("0.4.1-alpha.4", stamp, "patch")).toBe(
       "0.4.1-canary.20261208153045",
     );
   });
 
+  test.each(["0.4.1", "0.4.1-alpha.4"])(
+    "with minor, %s moves to the next minor",
+    (version) => {
+      expect(canaryVersion(version, stamp, "minor")).toBe(
+        "0.5.0-canary.20261208153045",
+      );
+    },
+  );
+
   test("rejects a version that is not semver", () => {
-    expect(() => canaryVersion("next", stamp)).toThrow(
+    expect(() => canaryVersion("next", stamp, "patch")).toThrow(
       "cannot make a canary from version next",
     );
   });

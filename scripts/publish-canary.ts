@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Publishes every public package as `<version>-canary.<stamp>` under the npm
-// `canary` tag. The canary versions only exist while this script runs: every
-// package.json goes back to its original content at the end.
+// `canary` tag. `<version>` is the next patch or the next minor. The canary
+// versions only exist while this script runs: every package.json goes back to
+// its original content at the end.
 import {
   readFileSync,
   writeFileSync,
@@ -15,15 +16,19 @@ import { fileURLToPath } from "node:url";
 import {
   canaryStamp,
   canaryVersion,
+  isCanaryBump,
   verifyPublishedSpecs,
 } from "./publish-utils.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-const args = process.argv.slice(2);
-const verifyCurrent = args.length === 1 && args[0] === "--verify-current";
-if (args.length && !verifyCurrent) {
-  console.error("Usage: node scripts/publish-canary.ts [--verify-current]");
+const [arg = "patch", ...rest] = process.argv.slice(2);
+const verifyCurrent = arg === "--verify-current";
+const bump = verifyCurrent ? "patch" : arg;
+if (rest.length || !isCanaryBump(bump)) {
+  console.error(
+    "Usage: node scripts/publish-canary.ts [patch|minor|--verify-current]",
+  );
   process.exit(1);
 }
 
@@ -57,7 +62,7 @@ const workspace = JSON.parse(
 const stamp = canaryStamp(new Date());
 const packages = workspace.flatMap(({ name, version, path, ...pkg }) =>
   !pkg.private && version
-    ? [{ name, path, canary: canaryVersion(version, stamp) }]
+    ? [{ name, path, canary: canaryVersion(version, stamp, bump) }]
     : [],
 );
 

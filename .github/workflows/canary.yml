@@ -3,6 +3,12 @@ name: Canary
 # On demand only: Actions → Canary → Run workflow (any branch, usually main).
 on:
   workflow_dispatch:
+    inputs:
+      bump:
+        description: "Next version: 0.5.1 becomes 0.5.2-canary (patch) or 0.6.0-canary (minor)"
+        type: choice
+        options: [patch, minor]
+        default: patch
 
 permissions:
   contents: read
@@ -45,7 +51,9 @@ jobs:
 
       - name: Publish canary to npm
         id: publish
-        run: node scripts/publish-canary.ts
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: node scripts/publish-canary.ts "$BUMP"
 
   # Re-run failed jobs retries only the docs, using the original commit and
   # publish output. A new run for an already published commit skips the docs.
