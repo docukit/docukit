@@ -378,3 +378,89 @@ export function NodeIDsPublicFeature() {
     </ClickableHoverCard>
   );
 }
+
+// DocSync vs Hocuspocus
+
+export function DocumentLibraryFeature() {
+  return (
+    <ClickableHoverCard
+      content={
+        <p className="text-sm">
+          DocSync never looks inside your documents. The binding for DocNode is
+          included. For any other library, you write a small one with{" "}
+          <code>createDocBinding</code>.
+        </p>
+      }
+    >
+      Document library
+    </ClickableHoverCard>
+  );
+}
+
+export function ServerMemoryFeature() {
+  return (
+    <ClickableHoverCard
+      content={
+        <p className="text-sm">
+          Hocuspocus keeps each document in the memory of the server while
+          someone has it open. DocSync saves the changes in your database and
+          passes them on, without keeping the document. It only builds one for a
+          moment, when it compacts a long list of changes.
+        </p>
+      }
+    >
+      No open documents in server memory
+    </ClickableHoverCard>
+  );
+}
+
+export function SameOrderFeature() {
+  return (
+    <ClickableHoverCard
+      content={
+        <p className="text-sm">
+          The DocSync server puts the changes in one order, the same for every
+          client. That is why it also works with documents that are not CRDTs,
+          such as the <code>ordered()</code> mode of DocNode. Hocuspocus does
+          not need it, because Yjs merges changes that arrive in any order.
+        </p>
+      }
+    >
+      Same order of changes for everyone
+    </ClickableHoverCard>
+  );
+}
+
+export function LocalFirstFeature() {
+  return (
+    <ClickableHoverCard
+      content={
+        <p className="text-sm">
+          The DocSync client saves documents and pending changes in IndexedDB,
+          and syncs the tabs of a browser with each other. With Hocuspocus, you
+          combine its provider with another one that saves the document in the
+          browser.
+        </p>
+      }
+    >
+      Local-first out of the box
+    </ClickableHoverCard>
+  );
+}
+
+export function LocalDataPerUserFeature() {
+  return (
+    <ClickableHoverCard
+      content={
+        <p className="text-sm">
+          DocSync gives each user their own IndexedDB database, so two accounts
+          that use the same browser do not mix their data. In y-indexeddb, you
+          choose the name of the database: if it is only the ID of the document,
+          the accounts share it.
+        </p>
+      }
+    >
+      Local data separated by user
+    </ClickableHoverCard>
+  );
+}

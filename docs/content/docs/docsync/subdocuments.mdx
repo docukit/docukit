@@ -1,15 +1,66 @@
 ---
 title: Subdocuments
-description: How to use DocSync with subdocuments
-noindex: true
+description: Split a large document into smaller ones that load on demand
 ---
 
-## Subdocuments
+An app like a wiki does not need to load every page to show the list of pages. Use one document for the index, and one more for each page. Each one loads and syncs on its own.
 
-DocSync can be used with subdocuments.
+Try it in the [Subdocs example](/examples/subdocs): each row of the tree opens its own document.
+
+## Connect the documents
+
+DocSync has no special API for subdocuments: they are normal documents. The index only needs to know their IDs.
+
+The simplest way is to give each node of the index **the same ID as the document it opens**. In [`ordered()`](/docnode/modes#ordered), set [`allNodes: true`](/docnode/nodes/id#with-allnodes-true) in the index, so its nodes use your own ID format:
 
 ```ts
-const client = new DocSyncClient({
-  server: { url: "http://localhost:8080", auth: { mode: "request" } },
+// shared.ts
+import { defineNode, ordered, string, type DocConfig } from "@docukit/docnode";
+import { v4 as uuidv4, validate } from "uuid";
+
+const nodeIdGenerator = { generate: () => uuidv4(), validate };
+
+export const PageLinkNode = defineNode({
+  type: "page-link",
+  state: { title: string("") },
 });
+
+export const indexConfig: DocConfig = {
+  type: "index",
+  mode: ordered(),
+  extensions: [{ nodes: [PageLinkNode] }],
+  nodeIdGenerator: { ...nodeIdGenerator, allNodes: true },
+};
+
+export const pageConfig: DocConfig = {
+  type: "page",
+  mode: ordered(),
+  extensions: [
+    /* the nodes of a page */
+  ],
+  nodeIdGenerator,
+};
 ```
+
+Add both configs to your [`DocNodeBinding`](./getting-started), in the client and in the server.
+
+In [`crdt()`](/docnode/modes#crdt), `allNodes` is not available. Save the ID of the page in a `string` state of the node instead.
+
+## Open a subdocument
+
+Use the ID of the node to load its document:
+
+```tsx
+function Page({ pageId }: { pageId: string }) {
+  const { data } = useDoc({ type: "page", id: pageId, createIfMissing: true });
+  if (!data?.doc) return null;
+  return <Editor doc={data.doc} />;
+}
+
+// In the list of pages:
+<button onClick={() => setPageId(node.id)}>{node.state.title.get()}</button>;
+```
+
+## Delete a subdocument
+
+Deleting a node of the index does not delete the document it opens. Delete it from your server with [`deleteDocs`](./server#deletedocs). To also change the index in the same transaction, use [`prepareDeletion`](./providers#permanent-deletion).

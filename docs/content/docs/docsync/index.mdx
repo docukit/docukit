@@ -3,7 +3,18 @@ title: Introduction
 description: Agnostic local-first sync engine
 ---
 
-<Callout type="warning">This documentation is a work in progress.</Callout>
+import {
+  DocumentLibraryFeature,
+  LicenseFeature,
+  LocalDataPerUserFeature,
+  LocalFirstFeature,
+  SameOrderFeature,
+  ServerMemoryFeature,
+} from "@/components/ComparisonFeatures";
+
+<Callout type="info">
+  DocSync is in alpha. Its API may change before a stable release.
+</Callout>
 
 DocSync is a CRDT-agnostic synchronization protocol designed to work with any CRDT library including DocNode, Yjs, Loro, and others.
 
@@ -12,11 +23,66 @@ For the story behind DocNode and DocSync, see [About](/about).
 ## Key Features
 
 - **CRDT Agnostic**: Works with any CRDT library without inspecting operation contents
-- **Real-time Sync**: Efficient real-time synchronization across clients
-- **Offline Support**: Built-in support for offline-first applications
+- **Real-time Sync**: WebSockets between devices, and BroadcastChannel between tabs of the same browser
+- **Offline Support**: Documents and pending changes are saved in IndexedDB, and sync when the connection comes back
+- **Your database**: Bring your own storage with a [provider](/docsync/providers)
 
 ## How does it compare to Hocuspocus?
 
-[Work in progress...]
+<div id="comparison-table">
+  <table>
+    <thead>
+      <tr>
+        <th>Feature</th>
+        <th>DocSync</th>
+        <th>Hocuspocus</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>
+          <DocumentLibraryFeature />
+        </td>
+        <td>DocNode, Yjs, Loro, or your own</td>
+        <td>Yjs</td>
+      </tr>
+      <tr>
+        <td>
+          <LicenseFeature />
+        </td>
+        <td>DocSync License</td>
+        <td>MIT</td>
+      </tr>
+      <tr>
+        <td>
+          <ServerMemoryFeature />
+        </td>
+        <td>✅</td>
+        <td>❌</td>
+      </tr>
+      <tr>
+        <td>
+          <SameOrderFeature />
+        </td>
+        <td>✅</td>
+        <td>❌</td>
+      </tr>
+      <tr>
+        <td>
+          <LocalFirstFeature />
+        </td>
+        <td>✅</td>
+        <td>With another provider, such as y-indexeddb</td>
+      </tr>
+      <tr>
+        <td>
+          <LocalDataPerUserFeature />
+        </td>
+        <td>✅</td>
+        <td>Up to you</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
 
 {/* TODO: make a diagram of the architecture: BroadcastChannel, IndexedDB, Server, Client, presence, operations, etc. */}

@@ -27,6 +27,12 @@ const config = {
         destination: "/blog/local-first",
         permanent: true, // 301 redirect
       },
+      // Providers covers what this page had.
+      {
+        source: "/docsync/persistence",
+        destination: "/docsync/providers",
+        permanent: true,
+      },
       // Redirect old /docs/ URLs to /docnode
       {
         source: "/docs/:path*",

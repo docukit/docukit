@@ -39,7 +39,7 @@ const Index = () => {
     {
       title: "DocNode",
       headline:
-        "Type-safe documents with conflict resolution. Faster than any CRDT.",
+        "Type-safe documents with conflict resolution, with or without a server.",
       icon: <DocNodeLogo className="h-10 w-auto" />,
       href: "/docnode",
       color: "green",

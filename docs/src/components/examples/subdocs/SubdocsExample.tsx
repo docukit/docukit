@@ -238,7 +238,7 @@ function SubDocContent({
           ) : (
             <div className="flex flex-1 items-start justify-center pt-8">
               <p className="text-fd-muted-foreground text-xs">
-                Select a document
+                Click a row to open its document
               </p>
             </div>
           )}

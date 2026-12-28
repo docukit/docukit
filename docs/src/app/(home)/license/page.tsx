@@ -23,7 +23,7 @@ export default function LicensePage() {
               title="DocNode"
               variant="emerald"
               licenseNote="Available under the MIT License."
-              description="Type-safe documents with conflict resolution. Faster than any CRDT."
+              description="Type-safe documents with conflict resolution, with or without a server."
               features={[
                 { text: "Open source and MIT licensed" },
                 { text: "Full document state management" },
@@ -47,10 +47,7 @@ export default function LicensePage() {
                 { text: "IndexedDB as local persistence layer" },
                 { text: "Database agnostic support via hooks" },
                 { text: "Automatic reconnection" },
-                { text: "History versioning" },
-                { text: "Autoscaling and sharding" },
                 { text: "Authentication and access control" },
-                { text: "Encryption" },
                 { text: "Real-time multi-tab and multi-device sync" },
                 { text: "Self-hosted" },
               ]}
