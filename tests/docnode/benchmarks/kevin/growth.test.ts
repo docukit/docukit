@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { docNode, docNodeCrdt, YJS13 } from "./crdts.js";
+import { docNode, YJS13 } from "./crdts.js";
 import {
   paperInSessions,
   replacedWords,
   replacedWordsInSteps,
 } from "./growth.js";
 import { yjsFile } from "./sizes.js";
+import { only } from "../../../utils/mode.js";
 
 /**
  * The documents that live long of the docs (the chart of the DocNode page)
@@ -15,13 +16,10 @@ import { yjsFile } from "./sizes.js";
 const POINTS = [0, 10_000, 20_000, 30_000];
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
-describe.each([
-  ["DocNode", docNode],
-  ["DocNode crdt()", docNodeCrdt],
-] as const)("documents that live long, %s", { timeout: 8000 }, (_, factory) => {
+describe("documents that live long", { timeout: 8000 }, () => {
   // One test every 5,000 words, so that each stays short.
   describe("a text whose words are replaced", () => {
-    const steps = replacedWordsInSteps(factory());
+    const steps = replacedWordsInSteps(docNode());
     const points = [0, 5_000, 10_000, 15_000, 20_000, 25_000, 30_000];
     test.each(points)("%i words", (point) => {
       expect(steps.to(point)).toMatchSnapshot();
@@ -29,11 +27,11 @@ describe.each([
   });
 
   test("the paper of B4 in many sessions", () => {
-    expect(paperInSessions(factory())).toMatchSnapshot();
+    expect(paperInSessions(docNode())).toMatchSnapshot();
   });
 });
 
-test.skipIf(!process.env.BENCH_YJS)(
+test.runIf(process.env.BENCH_YJS && only("ordered", "Yjs has no modes"))(
   "documents that live long, Yjs 13",
   { timeout: 120_000 },
   async () => {

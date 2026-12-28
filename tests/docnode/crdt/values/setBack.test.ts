@@ -13,7 +13,7 @@ describe("crdt(), a value set back in an edit", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc, "a");
       paragraph(doc, "b");
-    }, true);
+    });
     const [older, author] = [replica(), replica()];
     const fromOlder = edit(older, (doc) => first(doc).state.bold.set(true));
     const fromAuthor = edit(author, (doc) => {
@@ -31,7 +31,7 @@ describe("crdt(), a value set back in an edit", () => {
   });
 
   test("is not sent, and the other ones are", () => {
-    const { replica, edit } = orderedServer(paragraph, true);
+    const { replica, edit } = orderedServer(paragraph);
     const batches = edit(replica(), (doc) => {
       first(doc).state.bold.set(true);
       first(doc).state.title.set("new");
@@ -48,7 +48,7 @@ describe("crdt(), a value set back in an edit", () => {
     ) => {
       const base = orderedServer((doc) => {
         paragraph(doc).state.title.set("one");
-      }, true);
+      });
       const doc = base.replica();
       const node = first(doc);
       const peer = base.replica();

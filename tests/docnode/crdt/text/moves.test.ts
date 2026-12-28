@@ -135,7 +135,7 @@ describe("crdt(), letters that a move names after the first one", () => {
   });
 
   test("go back in an undo with what another typed between them", () => {
-    const { replica, edit } = orderedServer(paragraphsOf("ab", ""), true);
+    const { replica, edit } = orderedServer(paragraphsOf("ab", ""));
     const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
     const [a, b] = [replica({ undoManager }), replica()];
     const byA = edit(a, (a) => {

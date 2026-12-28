@@ -3,7 +3,7 @@
  * `SEEDS` environment variable runs another number on demand:
  *
  * ```sh
- * SEEDS=5000 pnpm vitest --project node tests/docnode/text/randomMoves.test.ts
+ * SEEDS=5000 pnpm vitest --project "node*" tests/docnode/text/randomMoves.test.ts
  * ```
  *
  * What one seed is depends on the test: its comment says.

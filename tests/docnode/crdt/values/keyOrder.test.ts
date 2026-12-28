@@ -40,7 +40,7 @@ describe("crdt(), values with the same keys in another order", () => {
   /** Two replicas with a node, and what sets its values in one edit. */
   const twoSized = () => {
     const extensions = [{ nodes: [Sized] }];
-    const a = textDoc({ extensions }, true);
+    const a = textDoc({ extensions });
     a.root.append(a.createNode(Sized));
     a.forceCommit();
     const set = (doc: Doc, ...sizes: Record<string, number>[]) =>

@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import { io } from "socket.io-client";
 import { Doc, type Operations } from "@docukit/docnode";
 import {
-  ChildNode,
   commitEdits,
   getTestServerUrl,
   openTestChannel,
@@ -10,6 +9,7 @@ import {
   testWrapper,
   waitForLocalBroadcast,
 } from "./utils.js";
+import { ChildNode } from "./docConfig.js";
 
 /** The operations of one edit, made outside any DocSync client. */
 const editOperations = (docId: string, text: string) => {

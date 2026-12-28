@@ -77,7 +77,7 @@ describe("a crdt() move", () => {
   ])(
     "%s names what moves, where it goes and what stays",
     (_, move, ...expected) => {
-      const { server, replica, edit } = orderedServer(setup, true);
+      const { server, replica, edit } = orderedServer(setup);
       const doc = replica({
         undoManager: { maxUndoSteps: 1, mergeInterval: 0 },
       });
@@ -98,7 +98,7 @@ describe("a crdt() move", () => {
   );
 
   test("of two nodes in a row says how many", () => {
-    const { replica, edit } = orderedServer(() => undefined, true);
+    const { replica, edit } = orderedServer(() => undefined);
     const doc = replica();
     const nodes = [0, 1, 2].map(() => doc.createNode(Paragraph));
     edit(doc, () => doc.root.append(...nodes));
@@ -109,7 +109,7 @@ describe("a crdt() move", () => {
   });
 
   test("of a node leaves the one that was put after it", () => {
-    const { replica, edit } = orderedServer(setup, true);
+    const { replica, edit } = orderedServer(setup);
     const doc = replica();
     // "older" and "newer" were put after "ab", and "next" after "older".
     const [a] = paragraphs(doc);
@@ -133,7 +133,7 @@ describe("a crdt() move", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc, "a");
       paragraph(doc, "c");
-    }, true);
+    });
     const [doc, other] = [replica(), replica()];
     const [a, c] = paragraphs(doc).map(({ id }) => id);
     exchange([
@@ -157,7 +157,7 @@ describe("a crdt() move", () => {
   });
 
   test("that is undone right after its node was made", () => {
-    const { replica, edit } = orderedServer(setup, true);
+    const { replica, edit } = orderedServer(setup);
     const doc = replica({ undoManager: { maxUndoSteps: 1, mergeInterval: 0 } });
     const node = doc.createNode(Paragraph);
     const batches = [
@@ -204,7 +204,7 @@ describe("a crdt() move", () => {
       "ef ab cd",
     ],
   ])("%s", (_, move, meanwhile, expected) => {
-    const { replica, edit } = orderedServer(setup, true);
+    const { replica, edit } = orderedServer(setup);
     const [a, b] = [replica(), replica()];
     const byA = edit(a, (doc) => move(paragraphs(doc)));
     const byB = edit(b, (doc) => meanwhile(paragraphs(doc)));
@@ -231,7 +231,7 @@ describe("a crdt() move of what others moved", () => {
     const { replica, edit } = orderedServer((doc) => {
       for (const text of ["a", "b", "c", "d"]) paragraph(doc, text);
       for (const text of ["b", "d"]) byText(doc, text).state.bold.set(true);
-    }, true);
+    });
     const open = () =>
       replica({ ...noTwoBold, undoManager: { maxUndoSteps: 5 } });
     const [ana, bob, cleo] = [open(), open(), open()];
@@ -295,7 +295,7 @@ describe("a crdt() move of what others moved", () => {
       const { replica, edit } = orderedServer((doc) => {
         for (const text of ["a", "b", "c", "d"]) paragraph(doc, text);
         for (const text of ["a", "d"]) byText(doc, text).state.bold.set(true);
-      }, true);
+      });
       const [ana, bob, cleo, last] = [0, 1, 2, 3].map(() => replica(noTwoBold));
       const byAna = edit(ana!, (doc) =>
         byText(doc, "b").move(byText(doc, "c"), "after"),
@@ -324,7 +324,7 @@ describe("a crdt() move of letters from a replica that no one knows", () => {
     const { replica } = orderedServer((doc) => {
       paragraph(doc, "abc");
       paragraph(doc, "xy");
-    }, true);
+    });
     const doc = replica();
     const [from, to] = paragraphs(doc);
     const letter = from!.state.body.idAt(0);

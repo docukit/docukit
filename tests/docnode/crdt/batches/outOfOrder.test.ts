@@ -23,7 +23,7 @@ const threeParagraphs = (doc: Doc) => {
 
 describe("crdt(), a batch that comes early", () => {
   test("an undo of a delete waits for the letters it puts back", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"), true);
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"));
     const author = replica({
       undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
     });
@@ -40,7 +40,7 @@ describe("crdt(), a batch that comes early", () => {
 
 describe("crdt(), a batch that comes twice before the one it needs", () => {
   test("waits once", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"), true);
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"));
     const [author, other] = [replica(), replica()];
     const typed = edit(author, (doc) => first(doc).state.body.insert(1, "b"));
     const moved = edit(author, (doc) =>
@@ -55,7 +55,7 @@ describe("crdt(), a batch that comes twice before the one it needs", () => {
 
 describe("crdt(), batches out of order", () => {
   test("a delete of a range waits for every node in it", () => {
-    const { replica } = orderedServer(threeParagraphs, true);
+    const { replica } = orderedServer(threeParagraphs);
     const [author, other] = [replica(), replica()];
     const [a, b, c] = nodesOf(author).map((node) =>
       batchOf(author, () => node.insertBefore(author.createNode(Paragraph))),
@@ -69,7 +69,7 @@ describe("crdt(), batches out of order", () => {
   });
 
   test("a delete of letters waits for every letter in it", () => {
-    const { replica } = orderedServer(threeParagraphs, true);
+    const { replica } = orderedServer(threeParagraphs);
     const [author, other] = [replica(), replica()];
     const [one, two] = bodiesOf(author);
     // "a", "b" and "c" have clocks one after the other. "b" is typed in
@@ -88,7 +88,7 @@ describe("crdt(), batches out of order", () => {
   });
 
   test("a move of letters waits for every letter in it", () => {
-    const { server, replica } = orderedServer(threeParagraphs, true);
+    const { server, replica } = orderedServer(threeParagraphs);
     const [author, older, newer] = [replica(), replica(), replica()];
     const [one, two] = bodiesOf(author);
     const typed = ["a", "bc"].map((letters) =>
@@ -112,7 +112,7 @@ describe("crdt(), batches out of order", () => {
   test("two moves that put letters after what was typed before them", () => {
     const { server, replica } = orderedServer((doc) => {
       for (const letters of ["ab", "cde", ""]) paragraph(doc, letters);
-    }, true);
+    });
     const [one, other] = [replica(), replica()];
     const [ab, cde, empty] = bodiesOf(one);
     const mine = [
@@ -132,7 +132,7 @@ describe("crdt(), batches out of order", () => {
   });
 
   test("a move of letters that comes before one of them", () => {
-    const { replica } = orderedServer(threeParagraphs, true);
+    const { replica } = orderedServer(threeParagraphs);
     const [author, mover, other] = [replica(), replica(), replica()];
     const [one, , three] = bodiesOf(author);
     const typed = ["a", "b", "c"].map((letter, i) =>

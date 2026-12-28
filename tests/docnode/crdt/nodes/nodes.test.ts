@@ -22,7 +22,7 @@ describe("crdt(), nodes", () => {
       outer.append(doc.createNode(Box), doc.createNode(Box));
       doc.root.append(outer);
       paragraph(doc, "a");
-    }, true);
+    });
     const [author, other] = [replica(), replica()];
     const inner = author.root.first!.first!;
     const mine = batchOf(author, () => inner.delete());
@@ -142,7 +142,7 @@ describe("crdt(), places in one transaction", () => {
     const setup = (doc: Doc) => {
       for (const text of ["l", "p", "x"]) paragraph(doc, text);
     };
-    const { replica, edit } = orderedServer(setup, true);
+    const { replica, edit } = orderedServer(setup);
     const [a, b] = [replica(), replica()];
     // Each moves "x" after "l", and then puts a node right before it.
     const byA = edit(a, (doc) => {

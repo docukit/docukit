@@ -28,7 +28,7 @@ describe("crdt(), two nodes that move after each other at once", () => {
     const { replica, edit } = orderedServer((doc) => {
       for (const text of ["p", "r", "q", "x", "s", "u", "t"])
         paragraph(doc, text);
-    }, true);
+    });
     const [a, b] = [replica(), replica()];
     // "p" after "q" and "q" after "p", and so "s" and "t".
     const byA = edit(a, (doc) => {
@@ -70,7 +70,7 @@ describe("crdt(), circles of moves", () => {
       twoBoxes(doc);
       boxWith(doc, "w");
     };
-    const { replica, edit } = orderedServer(setup, true);
+    const { replica, edit } = orderedServer(setup);
     const [a, b, c] = [replica(), replica(), replica()];
     const byA = edit(a, (doc) => {
       boxOf(doc, "x").move(boxOf(doc, "y"), "append");
@@ -94,7 +94,7 @@ describe("crdt(), circles of moves", () => {
   });
 
   test("a move of a node of a circle of boxes keeps the others where they are", () => {
-    const { replica, edit } = orderedServer(twoBoxes, true);
+    const { replica, edit } = orderedServer(twoBoxes);
     const [a, b] = [replica(), replica()];
     const byA = edit(a, (doc) =>
       boxOf(doc, "x").move(boxOf(doc, "y"), "append"),
@@ -116,7 +116,7 @@ describe("crdt(), circles of moves", () => {
     const setup = (doc: Doc) => {
       for (const text of ["p", "q", "r", "s"]) paragraph(doc, text);
     };
-    const { replica, edit } = orderedServer(setup, true);
+    const { replica, edit } = orderedServer(setup);
     const [a, b] = [replica(), replica()];
     // "p" right after "s", and "s" right after "p".
     const byA = edit(a, (doc) =>
@@ -139,7 +139,7 @@ describe("crdt(), circles of moves", () => {
     const setup = (doc: Doc) => {
       for (const text of ["p", "q", "r", "s"]) paragraph(doc, text);
     };
-    const { server, replica, edit } = orderedServer(setup, true);
+    const { server, replica, edit } = orderedServer(setup);
     const doc = replica();
     const [p, q, r] = nodesOf(doc).map((node) => node.id);
     // "r" after "p", "p" in "q" and "q" in "p".
@@ -161,7 +161,7 @@ describe("crdt(), circles of moves", () => {
     const { server, replica, edit } = orderedServer((doc) => {
       paragraph(doc, "b");
       paragraph(doc, "g");
-    }, true);
+    });
     const [p, q, r] = [replica(), replica(), replica()];
     const addAfterG = (value: string) => (doc: Doc) => {
       const node = doc.createNode(Paragraph);
@@ -197,7 +197,7 @@ describe("crdt(), circles of moves", () => {
     const setup = (doc: Doc) => {
       for (const text of ["p", "q", "r", "s", "t"]) paragraph(doc, text);
     };
-    const { server, replica, edit } = orderedServer(setup, true);
+    const { server, replica, edit } = orderedServer(setup);
     const [a, b] = [replica(), replica()];
     const into = (text: string, box: string) => (doc: Doc) =>
       byText(doc, text).move(byText(doc, box), "append");
@@ -218,7 +218,7 @@ describe("crdt(), circles of moves", () => {
     const setup = (doc: Doc) => {
       for (const text of ["p", "q", "r", "s"]) paragraph(doc, text);
     };
-    const { replica, edit } = orderedServer(setup, true);
+    const { replica, edit } = orderedServer(setup);
     const [a, b] = [replica(), replica()];
     const byA = edit(a, (doc) =>
       byText(doc, "p").move(byText(doc, "s"), "after"),
@@ -241,7 +241,7 @@ describe("crdt(), circles of moves", () => {
       for (const text of ["p", "q", "r"]) paragraph(doc, text);
       byText(doc, "r").append(detached(doc, "xyz"));
     };
-    const { replica, edit } = orderedServer(setup, true);
+    const { replica, edit } = orderedServer(setup);
     const [a, b] = [replica(), replica()];
     // "q" goes in "r", which was put after it.
     const moves: Operations[] = [

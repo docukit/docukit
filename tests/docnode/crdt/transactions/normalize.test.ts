@@ -22,7 +22,7 @@ describe("crdt(), a normalize listener", () => {
   };
 
   test("can set values when a batch of others comes", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"), true);
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"));
     const other = replica();
     const doc = replica({
       extensions: [{ nodes: [Paragraph, Box, Pair] }, titled],
@@ -39,7 +39,7 @@ describe("crdt(), a normalize listener", () => {
   });
 
   test("sends what it sets in a batch of its own, which others can apply", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"), true);
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"));
     const other = replica();
     const doc = replica({
       extensions: [{ nodes: [Paragraph, Box, Pair] }, titled],
@@ -57,7 +57,7 @@ describe("crdt(), a normalize listener", () => {
   });
 
   test("can make nodes when a batch of others comes", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"), true);
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"));
     const other = replica();
     const doc = replica({
       extensions: [
@@ -85,9 +85,8 @@ describe("crdt(), a normalize listener", () => {
   });
 
   test("does not make a load an edit", () => {
-    const { replica } = orderedServer(
-      (doc) => paragraph(doc, "a").state.title.set("x"),
-      true,
+    const { replica } = orderedServer((doc) =>
+      paragraph(doc, "a").state.title.set("x"),
     );
     const plain = replica();
     const listened = replica({

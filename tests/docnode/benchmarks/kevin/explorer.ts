@@ -1,4 +1,6 @@
 import * as Y14 from "@y/y";
+// `benchmarks/speed` runs this without Vitest, so it cannot use `testMode()`.
+// eslint-disable-next-line no-restricted-imports
 import { Doc, defineNode, string, ordered } from "@docukit/docnode";
 import * as Y13 from "yjs";
 import { clientId13, clientId14 } from "./seeded.js";

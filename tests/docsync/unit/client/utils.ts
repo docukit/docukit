@@ -16,8 +16,8 @@ import {
   type JsonDoc,
   type Operations,
   defineNode,
-  ordered,
 } from "@docukit/docnode";
+import { testMode } from "../../../utils/mode.js";
 
 // ============================================================================
 // Node Definitions
@@ -44,7 +44,7 @@ const createDocBinding = () =>
   DocNodeBinding([
     {
       type: "test",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [TestNode, ChildNode] }],
     },
   ]);

@@ -1,5 +1,5 @@
 import { test, expect, describe } from "vitest";
-import { Doc, ordered } from "@docukit/docnode";
+import { Doc } from "@docukit/docnode";
 import {
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
@@ -15,6 +15,7 @@ import {
   type SerializedParagraphNode,
   type SerializedTextNode,
 } from "lexical";
+import { testMode } from "../utils/mode.js";
 
 describe("docnode to lexical", () => {
   test("an incomplete config fails before the binding touches the editor", () => {
@@ -30,7 +31,7 @@ describe("docnode to lexical", () => {
     const before = editor.getEditorState();
     const manual = new Doc({
       type: "note",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [LexicalDocNode] }],
     });
     expect(() => syncLexicalWithDoc(editor, manual)).toThrow(
@@ -39,7 +40,7 @@ describe("docnode to lexical", () => {
     expect(editor.getEditorState()).toBe(before);
 
     const doc = new Doc(
-      createLexicalDocNodeConfig({ type: "note", mode: ordered() }),
+      createLexicalDocNodeConfig({ type: "note", mode: testMode() }),
     );
     const unbind = syncLexicalWithDoc(editor, doc);
     editor.update(
@@ -55,7 +56,7 @@ describe("docnode to lexical", () => {
 
   test("the document type must be passed to the factory", () => {
     const doc = new Doc({
-      ...createLexicalDocNodeConfig({ mode: ordered() }),
+      ...createLexicalDocNodeConfig({ mode: testMode() }),
       type: "note",
     });
     expect(() => syncLexicalWithDoc(createEditor(), doc)).toThrow(

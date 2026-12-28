@@ -16,6 +16,7 @@ import { PERITEXT_CASES } from "./peritext.js";
 import { RACE_CASES } from "./races.js";
 import { lexicalYjsFile } from "./sizes.js";
 import type { Subject } from "./subject.js";
+import { only } from "../../utils/mode.js";
 
 /**
  * `@lexical/yjs` (Yjs 13), the binding most Lexical apps use, in the races
@@ -33,7 +34,10 @@ async function passed(subject: Subject, cases: CaseDefinition[]) {
   return count;
 }
 
-describe.skipIf(!process.env.BENCH_YJS)("@lexical/yjs", () => {
+describe.runIf(
+  process.env.BENCH_YJS &&
+    only("ordered", "its numbers are the ones of the 0.5 blog post"),
+)("@lexical/yjs", () => {
   test("cases", { timeout: 120_000 }, async () => {
     const results: Record<string, unknown> = {};
     const reference = new Set(shownOnly(CASES).map(([id]) => id));

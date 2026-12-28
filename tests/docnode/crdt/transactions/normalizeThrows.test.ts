@@ -1,4 +1,4 @@
-import { crdt, Doc, type Operations } from "@docukit/docnode";
+import { Doc, type Operations } from "@docukit/docnode";
 import { describe, expect, test, vi } from "vitest";
 import { crdtDoc, undoManager } from "../utils.js";
 import {
@@ -39,7 +39,7 @@ describe("crdt(), a normalize listener that throws or aborts", () => {
       () => bold.set(false),
       () => body.insert(0, "Text"),
     ].map((step) => batchOf(doc, step));
-    const own = { ...config, mode: crdt(), id: doc.root.id };
+    const own = { ...config, id: doc.root.id };
     return { doc, own, steps: [made, ...steps] };
   };
 

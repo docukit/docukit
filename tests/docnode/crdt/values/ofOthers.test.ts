@@ -23,7 +23,7 @@ import { reloaded } from "../../utils.js";
 
 describe("crdt(), values that others set", () => {
   test("keep their stamps after a reload: an older one loses", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"), true);
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"));
     const [older, newer, doc] = [replica(), replica(), replica()];
     const fromOlder = edit(older, (doc) => first(doc).state.title.set("old"));
     const fromNewer = edit(newer, (doc) => {
@@ -42,10 +42,7 @@ describe("crdt(), values that others set", () => {
 
 describe("crdt(), a state patch", () => {
   test("does not set a text", () => {
-    const { replica, edit } = orderedServer(
-      (doc) => paragraph(doc, "ab"),
-      true,
-    );
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "ab"));
     const [author, doc] = [replica(), replica()];
     const [batch] = edit(author, (doc) => first(doc).state.title.set("t"));
     const node = first(doc).id;
@@ -72,7 +69,7 @@ describe("crdt(), values of others", () => {
       title.set(old);
       bold.set(false);
     });
-    const { replica, edit } = orderedServer((doc) => paragraph(doc), true);
+    const { replica, edit } = orderedServer((doc) => paragraph(doc));
     const [a, b] = [replica(options), replica(options)];
     const [c, d] = [replica(), replica()];
     const [title] = edit(c, (doc) => first(doc).state.title.set("X"));
@@ -101,7 +98,7 @@ describe("crdt(), values of others", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc);
       paragraph(doc);
-    }, true);
+    });
     const [a, b] = [replica(), replica(options)];
     const [bad] = edit(a, (doc) => first(doc).state.title.set("bad"));
     expect(() => b.applyOperations(bad!)).toThrowError("normalize fails");
@@ -109,7 +106,7 @@ describe("crdt(), values of others", () => {
   });
 
   test("have their previous value in getPrev", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc), true);
+    const { replica, edit } = orderedServer((doc) => paragraph(doc));
     const [a, b] = [replica(), replica()];
     const prevs: unknown[] = [];
     b.onChange(() => prevs.push(first(b).state.title.getPrev()));
@@ -118,7 +115,7 @@ describe("crdt(), values of others", () => {
   });
 
   test("that change nothing seen are in what a change listener saves", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc), true);
+    const { replica, edit } = orderedServer((doc) => paragraph(doc));
     const [a, b, c] = [replica(), replica(), replica()];
     const jsons: JsonDoc[] = [];
     b.onChange(() => jsons.push(b.toJSON()));
@@ -170,7 +167,7 @@ describe("crdt(), values of others", () => {
       const [full, empty] = [doc.createNode(Box), doc.createNode(Box)];
       full.append(doc.createNode(Paragraph));
       doc.root.append(full, empty);
-    }, true);
+    });
     const [a, b, c] = [replica(), replica(), replica()];
     const inBox = (doc: Doc) => doc.root.first!.first!;
     const set = (key: "title" | "bold") => (doc: Doc) => {

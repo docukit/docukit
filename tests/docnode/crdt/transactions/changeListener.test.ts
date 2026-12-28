@@ -93,7 +93,7 @@ describe("crdt(), applyOperations while the document cannot change", () => {
     const author = crdtDoc();
     const made = batchOf(author, () => paragraph(author, "B"));
     const titled = batchOf(author, () => first(author).state.title.set("T"));
-    const doc = textDoc({ id: author.root.id }, true);
+    const doc = textDoc({ id: author.root.id });
     exchange([doc, [titled]]);
     // It gets ready while the listeners of the one before it run.
     const errors: string[] = [];
@@ -148,9 +148,8 @@ describe("crdt(), what a change listener saves", () => {
   );
 
   test("has the delete of a node in a deleted box", () => {
-    const { server, replica, edit } = orderedServer(
-      (doc) => doc.root.append(doc.createNode(Box)),
-      true,
+    const { server, replica, edit } = orderedServer((doc) =>
+      doc.root.append(doc.createNode(Box)),
     );
     const [a, b] = [replica(), replica({ undoManager })];
     const [added] = edit(a, (doc) =>
@@ -164,10 +163,7 @@ describe("crdt(), what a change listener saves", () => {
   });
 
   test("has that an older value came, whose id a later delete goes over", () => {
-    const { server, replica, edit } = orderedServer(
-      (doc) => paragraph(doc),
-      true,
-    );
+    const { server, replica, edit } = orderedServer((doc) => paragraph(doc));
     const [a, b] = [replica(), replica()];
     const type = (at: number) =>
       edit(a, (doc) => first(doc).state.body.insert(at, "x"));

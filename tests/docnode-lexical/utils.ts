@@ -1,13 +1,15 @@
 import {
   Doc,
-  ordered,
   type DocNode,
   type JsonDoc,
   type JsonDocNode,
   type Operations,
+  operationsSince,
+  versionOf,
 } from "@docukit/docnode";
 import {
-  _INTERNAL_decodeOperations as decodeOperations,
+  _INTERNAL_decodeCrdtOperations as decodeCrdt,
+  _INTERNAL_decodeOperations as decodeOrdered,
   _INTERNAL_mergeOperations as mergeOperations,
 } from "@docukit/docnode/internal";
 import {
@@ -41,6 +43,8 @@ import {
   type RangeSelection,
 } from "lexical";
 import { expect } from "vitest";
+import { isCrdt, testMode } from "../utils/mode.js";
+import { withSession } from "../utils/session.js";
 
 export const createLexicalDoc = ({
   enableUndoManager = true,
@@ -50,7 +54,7 @@ export const createLexicalDoc = ({
     {
       ...createLexicalDocNodeConfig({
         type: "root",
-        mode: ordered(),
+        mode: testMode(),
         undoManager: {
           maxUndoSteps: enableUndoManager ? 100 : 0,
           mergeInterval,
@@ -83,7 +87,7 @@ export type Peer = {
 export type PeerOptions = { undo?: boolean; presence?: boolean };
 
 const peerConfig = {
-  ...createLexicalDocNodeConfig({ type: "root", mode: ordered() }),
+  ...createLexicalDocNodeConfig({ type: "root", mode: testMode() }),
   id: "01kc52hq510g6y44jhq0wqrjb3",
 };
 
@@ -171,8 +175,12 @@ export function createPeers(
   nodes: Klass<LexicalNode>[] = [],
   options: PeerOptions = {},
 ): Peer[] {
-  const json = seedOf($build, nodes).doc.toJSON();
-  return Array.from({ length: count }, () => createPeer(json, nodes, options));
+  // Each session is after the one before: in crdt(), when edits made at once
+  // tie, the one of the last replica is the newer one.
+  const json = withSession(0, () => seedOf($build, nodes)).doc.toJSON();
+  return Array.from({ length: count }, (_, i) =>
+    withSession(i + 1, () => createPeer(json, nodes, options)),
+  );
 }
 
 /**
@@ -214,15 +222,34 @@ function seedOf($build: () => void, nodes: Klass<LexicalNode>[] = []) {
   return seed;
 }
 
-/** The inserts, deletes and moves of nodes the peer sent, in order. */
-export function nodeOperationsSent(peer: Peer) {
-  const kinds = ["insert", "delete", "move"];
+/** The inserts, deletes and moves that the peer sent, in order. */
+function operationsSent(peer: Peer, of: "nodes" | "letters") {
+  if (!isCrdt()) {
+    const kinds =
+      of === "nodes"
+        ? ["insert", "delete", "move"]
+        : [, , , , "insert", "delete", "move", "move"];
+    return peer.sent.flatMap((batch) =>
+      decodeOrdered(batch)[0].flatMap(([tag]) => kinds[tag] ?? []),
+    );
+  }
+  // The rows of crdt() do not say if an id is of a node or of a letter.
+  const start = Doc.fromJSON(peerConfig, peer.start);
+  const inserted = new Set<string>();
+  const isNode = (id: string) => inserted.has(id) || !!start.getNodeById(id);
   return peer.sent.flatMap((batch) =>
-    decodeOperations(batch)[0].flatMap(
-      (operation) => kinds[operation[0]] ?? [],
-    ),
+    decodeCrdt(batch)[0].flatMap((row) => {
+      if (row[0] === 0) for (const [id] of row[1]) inserted.add(id);
+      const kind = row[0] === 9 ? "move" : row[0] === 8 ? "delete" : "insert";
+      const id = row[0] === 9 ? row[1][0]![0] : row[0] === 8 ? row[1] : "";
+      const isOfNodes = row[0] === 0 || isNode(id);
+      return isOfNodes === (of === "nodes") ? kind : [];
+    }),
   );
 }
+
+/** The inserts, deletes and moves of nodes the peer sent, in order. */
+export const nodeOperationsSent = (peer: Peer) => operationsSent(peer, "nodes");
 
 /**
  * The text of each paragraph of the editor. The document must give the same
@@ -257,13 +284,8 @@ export function docTextsOf(peer: Peer) {
 }
 
 /** The letter inserts, deletes and moves the peer sent, in order. */
-export function letterOperationsSent(peer: Peer) {
-  return peer.sent.flatMap((batch) =>
-    decodeOperations(batch)[0].flatMap(([tag]) =>
-      tag === 4 ? "insert" : tag === 5 ? "delete" : tag >= 6 ? "move" : [],
-    ),
-  );
-}
+export const letterOperationsSent = (peer: Peer) =>
+  operationsSent(peer, "letters");
 
 /** Runs `fn` in a discrete update of the peer's editor. */
 export function update(peer: Peer, fn: () => void) {
@@ -330,7 +352,10 @@ export function syncTo(from: Peer, to: Peer) {
 
 /** Sends the batches of `from` to `to` as one batch, as one change. */
 export function syncAsOne(from: Peer, to: Peer) {
-  apply(to, mergeOperations(...from.sent));
+  const batch = isCrdt()
+    ? operationsSince(from.doc, versionOf(to.doc))
+    : mergeOperations(...from.sent);
+  apply(to, batch);
   from.sent.length = 0;
 }
 
@@ -450,8 +475,9 @@ export function editorJsonOf(peer: Peer, nodes: Klass<LexicalNode>[] = []) {
 
 /** The state keys of each node in each batch the peer sent, in order. */
 export function stateKeysSent(peer: Peer) {
+  const decode = isCrdt() ? decodeCrdt : decodeOrdered;
   return peer.sent.flatMap((batch) =>
-    [...decodeOperations(batch)[1].values()].map((patch) => Object.keys(patch)),
+    [...decode(batch)[1].values()].map((patch) => Object.keys(patch)),
   );
 }
 

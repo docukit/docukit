@@ -4,16 +4,14 @@ import { getPrevError } from "../utils.js";
 import {
   applyDelta,
   first,
-  inMode,
-  modes,
   orderedServer,
   Paragraph,
   paragraph,
+  docWithParagraph,
+  config,
 } from "./utils.js";
 
-describe.each(modes)("text events in %s", (_, isCrdt) => {
-  const { config, docWithParagraph } = inMode(isCrdt);
-
+describe("text events", () => {
   test("changes() has the change of the transaction as one delta", () => {
     const { doc, body } = docWithParagraph();
     body.insert(0, "Hola mundo");
@@ -77,10 +75,7 @@ describe.each(modes)("text events in %s", (_, isCrdt) => {
   });
 
   test("remote changes are in changes() too", () => {
-    const { replica, edit } = orderedServer(
-      (doc) => paragraph(doc, "ab"),
-      isCrdt,
-    );
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "ab"));
     const [docA, docB] = [replica(), replica()];
     const batches = edit(docA, () => {
       first(docA).state.body.insert(1, "X");

@@ -22,7 +22,6 @@ describe("crdt(), a deleted node appended again", () => {
         node.delete();
         doc.root.append(node);
       },
-      true,
     );
     expect(texts).toStrictEqual([["bcdezf"], ["bcdezf"]]);
   });
@@ -42,7 +41,6 @@ describe("crdt(), a deleted node appended again", () => {
         node.delete();
         doc.root.append(node);
       },
-      true,
     );
     expect(texts).toStrictEqual([[many], [many]]);
   });
@@ -56,7 +54,6 @@ describe("crdt(), a deleted node appended again", () => {
         node.state.body.insert(0, "w");
         doc.root.append(node);
       },
-      true,
     );
     expect(texts).toStrictEqual([["wab"], ["wab"]]);
   });
@@ -77,7 +74,6 @@ describe("crdt(), a deleted node appended again", () => {
         doc.forceCommit();
         node!.state.body.moveTo(0, 5, other!.state.body, 1);
       },
-      true,
     );
     expect(texts).toStrictEqual([
       ["xbcdefy", ""],

@@ -28,7 +28,6 @@ describe("crdt(), an undo puts letters back as they were", () => {
         doc.forceCommit();
         doc.undoManager.undo();
       },
-      true,
     );
     expect(texts).toStrictEqual([["c"], ["c"]]);
   });
@@ -49,7 +48,6 @@ describe("crdt(), an undo puts letters back as they were", () => {
         doc.forceCommit();
         doc.undoManager.undo();
       },
-      true,
     );
     expect(texts).toStrictEqual([
       ["bcde", "efg"],
@@ -73,7 +71,6 @@ describe("crdt(), an undo puts letters back as they were", () => {
         doc.forceCommit();
         doc.undoManager.undo();
       },
-      true,
     );
     expect(texts).toStrictEqual([
       ["e", "bcdefg"],
@@ -96,7 +93,6 @@ describe("crdt(), an undo puts letters back as they were", () => {
         body.delete(1, 3);
         body.moveTo(1, 1, to!.state.body, 2);
       },
-      true,
     );
     expect(texts).toStrictEqual([
       ["z", "fgg"],
@@ -117,7 +113,6 @@ describe("crdt(), an undo puts letters back as they were", () => {
         doc.forceCommit();
         doc.undoManager.undo();
       },
-      true,
     );
     expect(texts).toStrictEqual([["xqyc"], ["xqyc"]]);
   });
@@ -137,7 +132,6 @@ describe("crdt(), an undo puts letters back as they were", () => {
         doc.undoManager.undo();
         doc.undoManager.redo();
       },
-      true,
     );
     expect(texts).toStrictEqual([
       ["bcdeyzefgf", "bcd", ""],
@@ -197,7 +191,7 @@ describe("crdt(), an undo puts letters back as they were", () => {
       other.append(doc.createNode(Paragraph));
       doc.root.append(box, doc.createNode(Pair), other);
       paragraph(doc, "cdef");
-    }, true);
+    });
     const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
     const [a, b] = [replica({ undoManager }), replica({ undoManager })];
     // A gets B's changes as its own: its undo takes back B's last ones.

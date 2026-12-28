@@ -6,17 +6,19 @@ import {
 } from "@docukit/docsync/client";
 import { DocNodeBinding } from "@docukit/docsync/docnode";
 import {
-  defineNode,
-  string,
   type Doc,
   type JsonDoc,
   type Operations,
   type DocNode,
-  ordered,
 } from "@docukit/docnode";
-import { _INTERNAL_decodeOperations as decodeOperations } from "@docukit/docnode/internal";
+import {
+  _INTERNAL_decodeCrdtOperations as decodeCrdt,
+  _INTERNAL_decodeOperations as decodeOrdered,
+} from "@docukit/docnode/internal";
 import { ulid } from "ulid";
 import { expect, inject, vi, type Mock } from "vitest";
+import { ChildNode, docConfigOf } from "./docConfig.js";
+import { isCrdt } from "../../utils/mode.js";
 
 // ============================================================================
 // Miscellaneous
@@ -107,19 +109,7 @@ export const getTestServerUrl = (): string => {
 // Node Definitions
 // ============================================================================
 
-export const ChildNode = defineNode({
-  type: "child",
-  state: { value: string("") },
-});
-
-export const testDocConfig = {
-  type: "test",
-  mode: ordered(),
-  extensions: [{ nodes: [ChildNode] }],
-  // Integration tests assert individual undo steps, so do not merge adjacent
-  // edits based on wall-clock timing.
-  undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
-};
+export const testDocConfig = docConfigOf(inject("mode"));
 
 // ============================================================================
 // Doc Binding
@@ -558,10 +548,11 @@ const createClientUtils = async (
           });
 
           const opsChildren: string[] = [];
+          const decode = isCrdt() ? decodeCrdt : decodeOrdered;
 
           for (const { operations: batch } of result.operations) {
             for (const operations of batch) {
-              const [, statePatch] = decodeOperations(operations);
+              const [, statePatch] = decode(operations);
               for (const nodeState of statePatch.values()) {
                 const value = nodeState.value;
                 if (typeof value === "string") opsChildren.push(value);
@@ -744,6 +735,7 @@ export const runWorkerClient = async (input: {
     });
     worker.postMessage({
       ...input,
+      mode: inject("mode"),
       serverUrl: `ws://localhost:${inject("testServerPort")}`,
     });
     return await result;
@@ -751,3 +743,27 @@ export const runWorkerClient = async (input: {
     worker.terminate();
   }
 };
+
+/**
+ * The order of `children`, which several devices added at once, in `device`.
+ * In ordered() it is the one of `children`, as the server got them. In crdt() it
+ * is the one of their sessions, which are random: the other devices must end
+ * with the same.
+ */
+export async function orderIn(device: ClientUtils, children: string[]) {
+  if (!isCrdt()) {
+    await device.assertMemoryDoc(children);
+    return children;
+  }
+  let order: string[] = [];
+  await expect
+    .poll(() => {
+      order = [];
+      device.doc!.root.children().forEach((child) => {
+        if (child.is(ChildNode)) order.push(child.state.value.get());
+      });
+      return order.toSorted();
+    })
+    .toStrictEqual(children.toSorted());
+  return order;
+}

@@ -42,11 +42,11 @@ every row except the stored document of 1,000 paragraphs (it does not decide). T
 is smaller, with its library and alone (`lexical-yjs-bindings.json`).
 
 ```sh
-pnpm vitest --project node tests/docnode-lexical/benchmarks         # check
-pnpm vitest --project node tests/docnode-lexical/benchmarks -u      # a result changed on purpose: update the snapshots
-BENCH_YJS=1 pnpm vitest --project node tests/docnode-lexical/benchmarks -u   # measure @lexical/y again
-SEEDS=75 pnpm vitest --project node tests/docnode-lexical/benchmarks/sessions.test.ts    # all 1,800 sessions
-SEEDS=400 pnpm vitest --project node tests/docnode-lexical/benchmarks/histories.test.ts  # histories 1 to 400
+pnpm vitest --project "node*" tests/docnode-lexical/benchmarks         # check
+pnpm vitest --project "node*" tests/docnode-lexical/benchmarks -u      # a result changed on purpose: update the snapshots
+BENCH_YJS=1 pnpm vitest --project "node*" tests/docnode-lexical/benchmarks -u   # measure @lexical/y again
+SEEDS=75 pnpm vitest --project "node*" tests/docnode-lexical/benchmarks/sessions.test.ts    # all 1,800 sessions
+SEEDS=400 pnpm vitest --project "node*" tests/docnode-lexical/benchmarks/histories.test.ts  # histories 1 to 400
 ```
 
 `SEEDS` (`tests/utils/seeds.ts`) works the same in every random test of the repo: it sets how many seeds run, and

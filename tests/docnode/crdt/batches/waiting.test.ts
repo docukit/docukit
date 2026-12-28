@@ -1,4 +1,4 @@
-import { crdt, Doc, type DocNode, type JsonDoc } from "@docukit/docnode";
+import { Doc, type DocNode, type JsonDoc } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { crdtDoc, reloadedWith } from "../utils.js";
 import {
@@ -26,7 +26,7 @@ describe("crdt(), a batch that waits and is ready", () => {
     const batches = edits.flatMap((edit) =>
       batchesOf(doc, () => edit(first(doc))),
     );
-    const own = { ...config, mode: crdt(), id: doc.root.id };
+    const own = { ...config, id: doc.root.id };
     return { doc, own, made: made!, batches };
   };
   const setBold = ({ state }: DocNode<typeof Paragraph>) =>
@@ -60,9 +60,8 @@ describe("crdt(), a batch that waits and is ready", () => {
   });
 
   test("waits for the ones before it, also across what its session got meanwhile", () => {
-    const { server, replica, edit } = orderedServer(
-      (doc) => paragraph(doc, "a"),
-      true,
+    const { server, replica, edit } = orderedServer((doc) =>
+      paragraph(doc, "a"),
     );
     const [a, b] = [replica(), replica()];
     const one = edit(a, (doc) => first(doc).state.body.insert(1, "bcd"));
@@ -88,7 +87,7 @@ describe("crdt(), a batch that waits and is ready", () => {
 
   // Each letter is put before the last one: the first one needs all the others.
   test("is of a long text that two people wrote in turns at its start, in a state for another one", () => {
-    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"), true);
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "a"));
     const [ana, bob, late] = [replica(), replica(), replica()];
     const type = (doc: Doc, other: Doc, text: string) =>
       exchange([other, edit(doc, () => first(doc).state.body.insert(0, text))]);

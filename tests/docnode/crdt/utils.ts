@@ -1,5 +1,4 @@
 import {
-  crdt,
   Doc,
   type DocConfig,
   type DocNode,
@@ -27,13 +26,13 @@ export const bodiesOf = (doc: Doc) =>
 export const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
 
 /** An empty document of `crdt()` with undo. */
-export const crdtDoc = () => textDoc({ undoManager }, true);
+export const crdtDoc = () => textDoc({ undoManager });
 
 /** `doc` saved and loaded again, with undo. */
 export const withHistory = (doc: Doc, mergeInterval = 0) => {
   const undo = { ...undoManager, mergeInterval };
   const loaded = Doc.fromJSON(
-    { ...config, mode: crdt(), id: doc.root.id, undoManager: undo },
+    { ...config, id: doc.root.id, undoManager: undo },
     doc.toJSON(),
   );
   loaded.forceCommit();
@@ -49,10 +48,7 @@ export const nodesOf = (doc: Doc) => {
 
 /** `doc` saved and loaded again, with `options`. */
 export const reloadedWith = (doc: Doc, options: Partial<DocConfig>) =>
-  Doc.fromJSON(
-    { ...config, ...options, mode: crdt(), id: doc.root.id },
-    doc.toJSON(),
-  );
+  Doc.fromJSON({ ...config, ...options, id: doc.root.id }, doc.toJSON());
 
 /** One paragraph, then its title: a value newer than its insert. */
 export const titled = (doc: Doc) => {

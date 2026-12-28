@@ -1,4 +1,4 @@
-import { crdt, Doc, type JsonDoc, type Operations } from "@docukit/docnode";
+import { Doc, type JsonDoc, type Operations } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { batch } from "../utils.js";
 import {
@@ -26,7 +26,7 @@ describe("a stored document of crdt() that is not valid", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc, "abcd");
       paragraph(doc, "xy");
-    }, true);
+    });
     const [a, b] = [replica(), replica()];
     const [left, right] = paragraphs(a);
     left!.state.body.delete(1, 1);
@@ -115,7 +115,7 @@ describe("a stored document of crdt() that is not valid", () => {
     const broken = structuredClone(json);
     edit(broken);
     expect(() =>
-      Doc.fromJSON({ ...config, mode: crdt(), id: doc.root.id }, broken),
+      Doc.fromJSON({ ...config, id: doc.root.id }, broken),
     ).toThrowError("Invalid stored document: its links are not valid.");
   });
 
@@ -195,7 +195,7 @@ describe("a stored document of crdt() that is not valid", () => {
     const { doc, json } = stored();
     const broken = structuredClone(json);
     edit(broken);
-    const other = textDoc({ id: doc.root.id }, true);
+    const other = textDoc({ id: doc.root.id });
     paragraph(other, "own");
     other.forceCommit();
     const before = JSON.stringify(other.toJSON());
@@ -206,10 +206,7 @@ describe("a stored document of crdt() that is not valid", () => {
   });
 
   test("with two moves next to each other, from another replica, throws and changes nothing", () => {
-    const { replica, edit } = orderedServer(
-      (doc) => paragraph(doc, "abcdef"),
-      true,
-    );
+    const { replica, edit } = orderedServer((doc) => paragraph(doc, "abcdef"));
     const [a, b, other] = [replica(), replica(), replica()];
     const moveIn =
       (...[from, to]: [number, number]) =>
@@ -249,7 +246,7 @@ describe("a stored document of crdt() that is not valid", () => {
     const { doc, json } = stored();
     const broken = structuredClone(json);
     waits(["zz.9,", 7, ["unknown"]])(broken);
-    const own = { ...config, mode: crdt(), id: doc.root.id };
+    const own = { ...config, id: doc.root.id };
     const loaded = Doc.fromJSON(own, broken);
     expect(JSON.stringify(loaded.toJSON())).toContain(
       '["zz.9,",7,["unknown"]]',
@@ -305,11 +302,11 @@ describe("a stored document of crdt() that is not valid", () => {
       [],
       "13,7-A,23-",
     ];
-    const doc = textDoc({}, true);
+    const doc = textDoc();
     Reflect.set(json, 12, before);
     Reflect.set(json, 13, ["-29"]);
     expect(() =>
-      Doc.fromJSON({ ...config, mode: crdt(), id: doc.root.id }, json),
+      Doc.fromJSON({ ...config, id: doc.root.id }, json),
     ).toThrowError("Invalid stored document: its links are not valid.");
   });
 });

@@ -43,7 +43,7 @@ describe("crdt(), a long row of nodes, each one after the one before", () => {
   ])("%s", (_, expected, ...edits) => {
     const { server, replica, edit } = orderedServer((doc) => {
       for (let i = 0; i < 40; i++) paragraph(doc, String(i));
-    }, true);
+    });
     const batches = edits.flatMap((move) => edit(replica(), move));
     expect(inEveryOrder(server, batches)).toHaveLength(1);
     for (const batch of batches) server.applyOperations(batch);
@@ -62,7 +62,7 @@ describe("crdt(), a long row of nodes, each one after the one before", () => {
     const { server, replica, edit } = orderedServer((doc) => {
       const end = paragraph(doc, "end");
       for (const value of row) paragraph(doc, value).move(end, "before");
-    }, true);
+    });
     const batches = edit(replica(), (doc) =>
       at(doc, 0).to(at(doc, 19)).move(last(doc), "after"),
     );

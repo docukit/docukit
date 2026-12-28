@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { docNodeBinding, docNodeBundle } from "./bundle.js";
-import { docNode, docNodeCrdt } from "./docnode.js";
+import { docNode } from "./docnode.js";
 import {
   keystroke,
   march,
@@ -11,9 +11,10 @@ import {
   sessionInSteps,
   stored10000,
 } from "./sizes.js";
+import { isCrdt, only } from "../../utils/mode.js";
 
 /**
- * DocNode's sizes in the rows of the Lexical benchmark, in each mode. Sizes do not depend
+ * DocNode's sizes in the rows of the Lexical benchmark. Sizes do not depend
  * on the machine, so any change fails here: when it is on purpose, update
  * the snapshots in the same PR (`vitest -u`). `@lexical/y`'s sizes are in
  * `__snapshots__/lexical-y-sizes.json` (see `lexical-y.test.ts`). The rows
@@ -23,10 +24,7 @@ import {
  */
 const lexicalY = savedLexicalY();
 
-describe.each([
-  ["DocNode", docNode, "ordered"],
-  ["DocNode crdt()", docNodeCrdt, "crdt"],
-] as const)("sizes, %s", { timeout: 8000 }, (_, docNode, mode) => {
+describe("sizes", { timeout: 8000 }, () => {
   test.each([20, 200, 2000])("bytes per keystroke, %i letters", (length) => {
     const sizes = keystroke(docNode, length);
     expect(rounded(sizes)).toMatchSnapshot();
@@ -95,15 +93,17 @@ describe.each([
 
   // Not a snapshot: any change to DocNode's code changes it.
   test("bundle, smaller than @lexical/y's", async () => {
-    const sizes = await docNodeBundle(mode);
+    const sizes = await docNodeBundle(isCrdt() ? "crdt" : "ordered");
     expect(sizes.raw).toBeLessThan(lexicalY.bundle.raw);
     expect(sizes.gzip).toBeLessThan(lexicalY.bundle.gzip);
   });
 });
 
-// The binding alone, without DocNode: the same in both modes.
-test("only the binding, smaller than the Yjs ones", async () => {
-  const { gzip } = await docNodeBinding();
-  for (const yjs of Object.values(savedBindings()))
-    expect(gzip).toBeLessThan(yjs.gzip);
-});
+test.runIf(only("ordered", "the binding is the same in both modes"))(
+  "only the binding, smaller than the Yjs ones",
+  async () => {
+    const { gzip } = await docNodeBinding();
+    for (const yjs of Object.values(savedBindings()))
+      expect(gzip).toBeLessThan(yjs.gzip);
+  },
+);

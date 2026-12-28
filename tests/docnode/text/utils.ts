@@ -8,11 +8,11 @@ import {
   defineNode,
   string,
   text,
-  ordered,
-  crdt,
 } from "@docukit/docnode";
-import { expect, vi } from "vitest";
+import { expect } from "vitest";
 import { listening } from "../utils.js";
+import { testMode } from "../../utils/mode.js";
+import { withSession } from "../../utils/session.js";
 
 /** A paragraph: a text and a flag. */
 export const Paragraph = defineNode({
@@ -31,15 +31,13 @@ export const Pair = defineNode({
 
 export const config: DocConfig = {
   type: "root",
-  mode: ordered(),
+  mode: testMode(),
   extensions: [{ nodes: [Paragraph, Box, Pair] }],
 };
 
 /** An empty document of paragraphs. */
-export const textDoc = (options?: Partial<DocConfig>, isCrdt = false) => {
-  const own = { ...config, ...options };
-  return new Doc(isCrdt ? { ...own, mode: crdt() } : own);
-};
+export const textDoc = (options?: Partial<DocConfig>) =>
+  new Doc({ ...config, ...options });
 
 /** A root with a text. */
 export const RootWithText = defineNode({
@@ -48,31 +46,13 @@ export const RootWithText = defineNode({
 });
 
 /** An empty document whose root has a text, with undo. */
-export const rootTextDoc = (isCrdt = false) => {
-  const own = {
+export const rootTextDoc = (mode = testMode()) =>
+  new Doc({
     type: "root",
-    mode: ordered(),
+    mode,
     extensions: [{ nodes: [RootWithText, Paragraph] }],
     undoManager: { maxUndoSteps: 100, mergeInterval: 0 },
-  };
-  return new Doc(isCrdt ? { ...own, mode: crdt() } : own);
-};
-
-/** The two modes, for tests that hold in each. */
-export const modes = [
-  ["ordered()", false],
-  ["crdt()", true],
-] as const;
-
-/** The helpers above, with documents of one mode (see `modes`). */
-export const inMode = (isCrdt: boolean) => ({
-  mode: () => (isCrdt ? crdt() : ordered()),
-  config: isCrdt ? { ...config, mode: crdt() } : config,
-  textDoc: (options?: Partial<DocConfig>) => textDoc(options, isCrdt),
-  rootTextDoc: () => rootTextDoc(isCrdt),
-  docWithParagraph: (mergeInterval = 0) =>
-    docWithParagraph(mergeInterval, isCrdt),
-});
+  });
 
 /** A paragraph with `value`, appended to the root of `doc`. */
 export function paragraph(doc: Doc, value = "") {
@@ -86,11 +66,8 @@ export function paragraph(doc: Doc, value = "") {
  * A document with undo (steps merged within `mergeInterval`) and one empty
  * paragraph, committed.
  */
-export function docWithParagraph(mergeInterval = 0, isCrdt = false) {
-  const doc = textDoc(
-    { undoManager: { maxUndoSteps: 100, mergeInterval } },
-    isCrdt,
-  );
+export function docWithParagraph(mergeInterval = 0) {
+  const doc = textDoc({ undoManager: { maxUndoSteps: 100, mergeInterval } });
   const node = paragraph(doc);
   doc.forceCommit();
   return { doc, node, body: node.state.body };
@@ -124,7 +101,7 @@ export function loading(
   edit: (doc: Doc) => void = () => undefined,
 ) {
   const sent: Operations[] = [];
-  const own = { ...config, ...options, mode: crdt(), id: doc.root.id };
+  const own = { ...config, ...options, id: doc.root.id };
   const loaded = Doc.fromJSON(
     listening(own, ({ operations }) => sent.push(operations)),
     doc.toJSON(),
@@ -188,7 +165,7 @@ export function atOnce(
   editA: (doc: Doc) => void,
   editB: (doc: Doc) => void,
 ) {
-  const { replica, edit } = orderedServer(setup, true);
+  const { replica, edit } = orderedServer(setup);
   const [a, b] = [replica(), replica()];
   const [byA, byB] = [edit(a, editA), edit(b, editB)];
   exchange([a, byB], [b, byA]);
@@ -204,7 +181,7 @@ export function exchangeRounds(
   setup: (doc: Doc) => void,
   ...rounds: [(a: Doc) => void, (b: Doc) => void][]
 ) {
-  const { replica, edit } = orderedServer(setup, true);
+  const { replica, edit } = orderedServer(setup);
   const [docA, docB] = [replica({ undoManager }), replica({ undoManager })];
   for (const [a, b] of rounds) {
     const [byA, byB] = [edit(docA, a), edit(docB, b)];
@@ -504,7 +481,7 @@ export function inEveryOrder(
   extensions = config.extensions,
 ) {
   const ends = new Map<string, JsonDoc>();
-  const own = { ...config, extensions, mode: crdt(), id: server.root.id };
+  const own = { ...config, extensions, id: server.root.id };
   const load = (json: JsonDoc) => Doc.fromJSON(own, json);
   const start = server.toJSON();
   for (const [at, order] of ordersOf(batches).entries())
@@ -527,36 +504,16 @@ export function inEveryOrder(
   return [...ends.values()];
 }
 
-/** What `make` makes, whose session has only `value` as its random values. */
-export function withSession<T>(value: number, make: () => T) {
-  const random = vi
-    .spyOn(crypto, "getRandomValues")
-    .mockImplementation((array) => {
-      if (array instanceof Uint32Array) array.fill(value);
-      return array;
-    });
-  try {
-    return make();
-  } finally {
-    random.mockRestore();
-  }
-}
-
 /**
  * A server that orders batches, as DocSync's: it applies each batch it
  * receives in order and keeps them. A replica is a document loaded from the
  * server's document as it is now, as DocSync loads a snapshot.
  */
-export function orderedServer(setup: (doc: Doc) => void, isCrdt = false) {
-  /** The config of a replica: without a server, if `isCrdt`. */
-  const configOf = <O extends Partial<DocConfig>>(options: O) => {
-    const own = { ...config, ...options };
-    return isCrdt ? { ...own, mode: crdt() } : own;
-  };
+export function orderedServer(setup: (doc: Doc) => void) {
   // The server's session is the lowest one, and each replica's is after it:
   // no replica gets the server's session, and without a server what its
   // setup made loses every tie.
-  const server = withSession(0, () => new Doc(configOf({})));
+  const server = withSession(0, () => textDoc());
   const log: Operations[] = [];
   server.forceCommit();
   log.push(...batchesOf(server, () => setup(server)));
@@ -567,7 +524,7 @@ export function orderedServer(setup: (doc: Doc) => void, isCrdt = false) {
   const replica = (options?: Partial<DocConfig>) =>
     withSession(++replicas, () => {
       const doc = Doc.fromJSON(
-        configOf({ ...options, id: server.root.id }),
+        { ...config, ...options, id: server.root.id },
         server.toJSON(),
       );
       doc.forceCommit();
@@ -603,15 +560,10 @@ export function orderedServer(setup: (doc: Doc) => void, isCrdt = false) {
 const undoManager = { maxUndoSteps: 20, mergeInterval: 0 };
 
 /**
- * One person edits what `setup` made (with a server, or without one if
- * `isCrdt`), and another replica gets the changes. Returns the texts of both.
+ * One person edits what `setup` made, and another replica gets the changes. Returns the texts of both.
  */
-export function oneEdits(
-  setup: (doc: Doc) => void,
-  edit: (doc: Doc) => void,
-  isCrdt = false,
-) {
-  const { replica, edit: record } = orderedServer(setup, isCrdt);
+export function oneEdits(setup: (doc: Doc) => void, edit: (doc: Doc) => void) {
+  const { replica, edit: record } = orderedServer(setup);
   const [doc, other] = [replica({ undoManager }), replica()];
   for (const batch of record(doc, () => edit(doc)))
     other.applyOperations(batch);
@@ -678,16 +630,10 @@ export function randomEdits(body: Body, count: number, seed = 1) {
  * Two replicas edit the first paragraph at once from what `setup` made. The
  * server gets `a` first, then `b`. Replica A applies `b` over its state, and
  * replica B rebases its pending `b` over the server's state. Returns the
- * texts of the server and both replicas. With `isCrdt`, all of them work as
- * without a server: they keep the places of deleted letters.
+ * texts of the server and both replicas.
  */
-export function concurrent(
-  setup: (doc: Doc) => void,
-  a: Edit,
-  b: Edit,
-  isCrdt = false,
-) {
-  const { server, replica, edit, send, rebase } = orderedServer(setup, isCrdt);
+export function concurrent(setup: (doc: Doc) => void, a: Edit, b: Edit) {
+  const { server, replica, edit, send, rebase } = orderedServer(setup);
   const [docA, docB] = [replica(), replica()];
   const batchesA = edit(docA, (doc) => a(first(doc).state.body, doc));
   const batchesB = edit(docB, (doc) => b(first(doc).state.body, doc));
@@ -710,7 +656,7 @@ export function abortedAndClean(
   edit: (doc: Doc) => void,
   others: (doc: Doc) => void = () => undefined,
 ) {
-  const { replica, edit: editOf } = orderedServer(setup, true);
+  const { replica, edit: editOf } = orderedServer(setup);
   const [other, aborted, clean] = [replica(), replica(), replica()];
   const batches = editOf(other, others);
   const before = JSON.stringify(aborted.toJSON());
@@ -803,7 +749,7 @@ export function abortsOf(seed: number) {
   };
   const { replica, edit } = orderedServer((doc) => {
     for (const value of ["abc", "de", "f"]) paragraph(doc, value);
-  }, true);
+  });
   const [b, a, c] = [replica(), replica(), replica()];
   const wrong: string[] = [];
   const isAsBefore = (what: string, change: () => void) => {
@@ -847,10 +793,7 @@ export function abortsOf(seed: number) {
  * redo (`seen`), and the ones they should be (`expected`).
  */
 export function undoneAndRedone(edits: ((doc: Doc) => void)[]) {
-  const doc = textDoc(
-    { undoManager: { maxUndoSteps: 100, mergeInterval: 0 } },
-    true,
-  );
+  const doc = textDoc({ undoManager: { maxUndoSteps: 100, mergeInterval: 0 } });
   for (const value of ["a", "b", "c", "d"]) paragraph(doc, value);
   doc.forceCommit();
   const states = [texts(doc)];
@@ -883,11 +826,11 @@ export function undoneAndRedone(edits: ((doc: Doc) => void)[]) {
  * links (field 13) are `links`.
  */
 export function loadWithNodeLinks(links: unknown) {
-  const doc = new Doc({ ...config, mode: crdt() });
+  const doc = new Doc({ ...config });
   paragraph(doc, "a");
   paragraph(doc, "b");
   doc.forceCommit();
   const json = doc.toJSON();
   Reflect.set(json, 12, links);
-  return Doc.fromJSON({ ...config, id: doc.root.id, mode: crdt() }, json);
+  return Doc.fromJSON({ ...config, id: doc.root.id }, json);
 }

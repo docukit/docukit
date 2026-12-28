@@ -9,36 +9,37 @@ import {
   TestExtension,
   TestNode,
   checkUndoManager,
-  packed,
-  readable,
   storedTexts,
 } from "../utils.js";
 import {
   Doc,
   type DocNode,
+  type Extension,
   defineNode,
+  number,
   string,
   defineState,
-  ordered,
 } from "@docukit/docnode";
 import { test, expect, describe } from "vitest";
 import * as v from "valibot";
+import { customIds, testMode } from "../../utils/mode.js";
 
-const ROOT_ID = "01kdjkhm2wkfkcw7xkjdjrd1cc";
+const docOf = (extension: Extension) =>
+  new Doc({ type: "root", mode: testMode(), extensions: [extension] });
 
-/** A stored document of one text node "1", readable. */
-const storedText = () => {
-  const stored = readable(storedTexts(ROOT_ID, ["1"], ["1"]));
-  if (stored.length === 2) throw new Error("The document has a node");
-  return stored;
-};
-
-/** `storedText()`, with its node of `type` instead. */
-const storedWithType = (type: [name: string, ...keys: string[]]) => {
-  const stored = storedText();
-  stored[2] = [type];
-  return packed(stored);
-};
+/** Loads what `stored` stores with another definition of its nodes. */
+function loadAsText(stored: Doc) {
+  stored.forceCommit();
+  return Doc.fromJSON(
+    {
+      id: stored.root.id,
+      type: "root",
+      mode: testMode(),
+      extensions: [TextExtension],
+    },
+    stored.toJSON(),
+  );
+}
 
 describe.todo("toJSON", () => {});
 describe.todo("fromJSON", () => {});
@@ -75,7 +76,7 @@ describe("json serialization", () => {
     const X = defineNode({ type: "X", state: { foo: string("default") } });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [X] }],
     });
     const node1 = doc.createNode(X);
@@ -99,7 +100,7 @@ describe("json serialization", () => {
     });
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [{ nodes: [X] }],
     });
     checkUndoManager(1, doc, () => {
@@ -120,7 +121,7 @@ describe("json serialization", () => {
         {
           id: doc.root.id,
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [{ nodes: [X] }],
         },
         json2,
@@ -136,7 +137,7 @@ describe("json serialization", () => {
   test("toJSON should throw in normalize or update stage if unsafe is not true", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [
         {
           nodes: [Text],
@@ -161,7 +162,7 @@ describe("json serialization", () => {
   test("fromJSON", () => {
     const stored = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const [one, two, three, four] = text(stored, "1", "2", "3", "4");
@@ -172,7 +173,7 @@ describe("json serialization", () => {
       {
         id: stored.root.id,
         type: "root",
-        mode: ordered(),
+        mode: testMode(),
         extensions: [TextExtension],
       },
       stored.toJSON(),
@@ -181,18 +182,16 @@ describe("json serialization", () => {
   });
 
   test("fromJSON with invalid state should not be imported", () => {
-    const stored = storedText();
     // value is a number here, but it should be a string
-    stored[6] = [1];
-    const doc = Doc.fromJSON(
-      {
-        id: ROOT_ID,
-        type: "root",
-        mode: ordered(),
-        extensions: [TextExtension],
-      },
-      packed(stored),
-    );
+    const NumberText = defineNode({
+      type: "text",
+      state: { value: number(0) },
+    });
+    const stored = docOf({ nodes: [NumberText] });
+    const number1 = stored.createNode(NumberText);
+    number1.state.value.set(1);
+    stored.root.append(number1);
+    const doc = loadAsText(stored);
     const node = doc.root.first as DocNode<typeof Text>;
     expect(node.state.value.get()).toStrictEqual("");
     assertJson(doc, ["root", {}, [["text", {}]]]);
@@ -201,7 +200,7 @@ describe("json serialization", () => {
   test("Boolean state should be serialized as a number", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TestExtension],
     });
     const node = doc.createNode(TestNode);
@@ -216,7 +215,7 @@ describe("json serialization", () => {
         {
           id: doc.root.id,
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [TestExtension],
         },
         doc.toJSON({ unsafe: true }),
@@ -234,7 +233,7 @@ describe("json serialization", () => {
         {
           id: doc.root.id,
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [TestExtension],
         },
         doc.toJSON({ unsafe: true }),
@@ -246,33 +245,24 @@ describe("json serialization", () => {
   });
 
   test("fromJSON contains a node that is not registered should throw", () => {
-    expect(() =>
-      Doc.fromJSON(
-        {
-          id: ROOT_ID,
-          type: "root",
-          mode: ordered(),
-          extensions: [TextExtension],
-        },
-        storedWithType(["node-not-registered", "value"]),
-      ),
-    ).toThrowError(
+    const Other = defineNode({ type: "node-not-registered", state: {} });
+    const stored = docOf({ nodes: [Other] });
+    stored.root.append(stored.createNode(Other));
+    expect(() => loadAsText(stored)).toThrowError(
       "Attempted to create a node of type 'node-not-registered' that was not registered.",
     );
   });
 
   test("fromJSON contains a state that is not registered should throw", () => {
-    expect(() =>
-      Doc.fromJSON(
-        {
-          id: ROOT_ID,
-          type: "root",
-          mode: ordered(),
-          extensions: [TextExtension],
-        },
-        storedWithType(["text", "notRegistered"]),
-      ),
-    ).toThrowError(
+    const Other = defineNode({
+      type: "text",
+      state: { notRegistered: string("") },
+    });
+    const stored = docOf({ nodes: [Other] });
+    const node = stored.createNode(Other);
+    node.state.notRegistered.set("1");
+    stored.root.append(node);
+    expect(() => loadAsText(stored)).toThrowError(
       "Attempted to create a node of type 'text' with a state that is not registered: notRegistered",
     );
   });
@@ -280,7 +270,7 @@ describe("json serialization", () => {
   test("an empty document is stored without its id and loads with the given one", () => {
     const id = "01kcfhzz66v3393xhggx6aeb6t";
     const doc = Doc.fromJSON(
-      { type: "root", mode: ordered(), extensions: [TextExtension], id },
+      { type: "root", mode: testMode(), extensions: [TextExtension], id },
       ["root", {}],
     );
     doc.forceCommit();
@@ -288,24 +278,27 @@ describe("json serialization", () => {
     expect(doc.toJSON()).toStrictEqual(["root", {}]);
   });
 
-  test("fromJSON with custom nodeIdGenerator without allNodes validates only root", () => {
-    const baseTime = Date.now();
-    const doc = Doc.fromJSON(
-      {
-        id: `ts-${baseTime}`,
-        type: "root",
-        mode: ordered(),
-        extensions: [TextExtension],
-        nodeIdGenerator: {
-          generate: () => `ts-${baseTime}`,
-          validate: (id) => id.startsWith("ts-"),
+  test.runIf(customIds)(
+    "fromJSON with custom nodeIdGenerator without allNodes validates only root",
+    () => {
+      const baseTime = Date.now();
+      const doc = Doc.fromJSON(
+        {
+          id: `ts-${baseTime}`,
+          type: "root",
+          mode: testMode(),
+          extensions: [TextExtension],
+          nodeIdGenerator: {
+            generate: () => `ts-${baseTime}`,
+            validate: (id) => id.startsWith("ts-"),
+          },
         },
-      },
-      storedTexts(`ts-${baseTime}`, ["compact-1", "compact-2"], ["1", "2"]),
-    );
-    expect(doc.root.id).toBe(`ts-${baseTime}`);
-    assertDoc(doc, ["1", "2"]);
-  });
+        storedTexts(`ts-${baseTime}`, ["compact-1", "compact-2"], ["1", "2"]),
+      );
+      expect(doc.root.id).toBe(`ts-${baseTime}`);
+      assertDoc(doc, ["1", "2"]);
+    },
+  );
 
   test("fromJSON with custom nodeIdGenerator without allNodes rejects invalid root", () => {
     const baseTime = Date.now();
@@ -314,7 +307,7 @@ describe("json serialization", () => {
         {
           id: "bad-root",
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [TextExtension],
           nodeIdGenerator: {
             generate: () => `ts-${baseTime}`,
@@ -326,32 +319,14 @@ describe("json serialization", () => {
     ).toThrowError("Invalid document id: bad-root.");
   });
 
-  test("fromJSON with custom nodeIdGenerator with allNodes validates all nodes", () => {
-    const doc = Doc.fromJSON(
-      {
-        id: "ok-root",
-        type: "root",
-        mode: ordered(),
-        extensions: [TextExtension],
-        nodeIdGenerator: {
-          generate: () => `ok-${Date.now()}`,
-          validate: (id) => id.startsWith("ok-"),
-          allNodes: true,
-        },
-      },
-      storedTexts("ok-root", ["ok-1", "ok-2"], ["1", "2"]),
-    );
-    expect(doc.root.id).toBe("ok-root");
-    assertDoc(doc, ["1", "2"]);
-  });
-
-  test("fromJSON with custom nodeIdGenerator with allNodes rejects invalid child", () => {
-    expect(() =>
-      Doc.fromJSON(
+  test.runIf(customIds)(
+    "fromJSON with custom nodeIdGenerator with allNodes validates all nodes",
+    () => {
+      const doc = Doc.fromJSON(
         {
           id: "ok-root",
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [TextExtension],
           nodeIdGenerator: {
             generate: () => `ok-${Date.now()}`,
@@ -359,8 +334,32 @@ describe("json serialization", () => {
             allNodes: true,
           },
         },
-        storedTexts("ok-root", ["bad-child"], ["1"]),
-      ),
-    ).toThrowError("Invalid node id: bad-child.");
-  });
+        storedTexts("ok-root", ["ok-1", "ok-2"], ["1", "2"]),
+      );
+      expect(doc.root.id).toBe("ok-root");
+      assertDoc(doc, ["1", "2"]);
+    },
+  );
+
+  test.runIf(customIds)(
+    "fromJSON with custom nodeIdGenerator with allNodes rejects invalid child",
+    () => {
+      expect(() =>
+        Doc.fromJSON(
+          {
+            id: "ok-root",
+            type: "root",
+            mode: testMode(),
+            extensions: [TextExtension],
+            nodeIdGenerator: {
+              generate: () => `ok-${Date.now()}`,
+              validate: (id) => id.startsWith("ok-"),
+              allNodes: true,
+            },
+          },
+          storedTexts("ok-root", ["bad-child"], ["1"]),
+        ),
+      ).toThrowError("Invalid node id: bad-child.");
+    },
+  );
 });

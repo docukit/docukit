@@ -199,6 +199,32 @@ export const rootEslintConfig = tseslint.config(
     },
     ignores: ["**/*.test.ts", "**/docsync*/**"],
   },
+  // Every test runs in the two modes (see `tests/utils/mode.ts`). One that needs a mode by name disables this rule with
+  // its reason, or goes in a folder with the name of the mode.
+  {
+    files: ["tests/**"],
+    ignores: [
+      "tests/**/{ordered,crdt}/**",
+      "tests/utils/modes.ts",
+      // Not maintained.
+      "tests/docsync2/**",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@docukit/docnode",
+              importNames: ["ordered", "crdt"],
+              message:
+                "Use `testMode()` of `tests/utils/mode.ts`: every test runs in the two modes.",
+            },
+          ],
+        },
+      ],
+    },
+  },
   // Pending a decision: measured benchmark code that cannot be typed without a check inside the measured windows (see
   // "Typing" in benchmarks/kevin-fair/README.md). The crdt-benchmarks adapter is the branch's file unchanged: it is
   // bundled against DocNode trees with other APIs and reads node state with no runtime narrowing.

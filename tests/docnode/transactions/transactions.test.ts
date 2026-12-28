@@ -5,7 +5,6 @@ import {
   type Operations,
   type TransactionFlags,
   type UndoHistory,
-  ordered,
 } from "@docukit/docnode";
 import { _INTERNAL_mergeOperations as mergeOperations } from "@docukit/docnode/internal";
 import {
@@ -14,7 +13,7 @@ import {
   checkUndoManager,
   createTextDocWithUndo,
   emptyUpdate,
-  humanReadableOperations,
+  expectChange,
   nextNodeId,
   text,
   Text,
@@ -22,6 +21,7 @@ import {
   updateAndListen,
   assertError,
 } from "../utils.js";
+import { isCrdt, rowsOfOrdered, testMode } from "../../utils/mode.js";
 
 // Node runs these tests with --expose-gc.
 declare const gc: () => void;
@@ -151,7 +151,7 @@ describe("throw errors and abort", () => {
   test("abort should rollback to previous state and not trigger listeners", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const { root } = doc;
@@ -166,7 +166,7 @@ describe("throw errors and abort", () => {
   test("should rollback to previous state and not trigger listeners", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const { root } = doc;
@@ -212,7 +212,7 @@ describe("throw errors and abort", () => {
   test("throw error in change event", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node = doc.createNode(Text);
@@ -394,7 +394,7 @@ describe("undoManager", () => {
       {
         id: source.root.id,
         type: "root",
-        mode: ordered(),
+        mode: testMode(),
         extensions: [TextExtension],
         undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
       },
@@ -433,7 +433,7 @@ describe("undoManager", () => {
         {
           id: source.root.id,
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [TextExtension],
           undoManager: { maxUndoSteps, mergeInterval: 0 },
         },
@@ -463,7 +463,7 @@ describe("undoManager", () => {
         {
           id: source.root.id,
           type: "root",
-          mode: ordered(),
+          mode: testMode(),
           extensions: [TextExtension],
           undoManager: { maxUndoSteps: 10, mergeInterval: 500 },
         },
@@ -509,8 +509,7 @@ describe("undoManager", () => {
     const broken: UndoHistory = {
       ...before,
       undoStack: [...before.undoStack, ...before.redoStack],
-      // A run of one node, which the format writes as a single entry.
-      redoStack: [{ operations: ["s.0", 0, [[1, "1text"]]], meta: {} }],
+      redoStack: [{ operations: ["s.0", [99]], meta: {} }],
     };
     let error: unknown;
     try {
@@ -522,17 +521,19 @@ describe("undoManager", () => {
     expect(error).toHaveProperty("message", "Invalid undo history");
     expect(error).toHaveProperty(
       "cause.message",
-      expect.stringContaining("a run of 1 nodes"),
+      expect.stringContaining("its row 1 is not an operation"),
     );
     expect(doc.undoManager.exportHistory()).toStrictEqual(before);
   });
 
   test("exportHistory and importHistory clone move operations", () => {
     const doc = createTextDocWithUndo();
-    const history: UndoHistory = {
-      ...doc.undoManager.exportHistory(),
-      undoStack: [{ operations: ["", 2, "start"], meta: {} }],
-    };
+    doc.root.append(...text(doc, "1", "2"));
+    doc.forceCommit();
+    doc.root.first!.move(doc.root, "append");
+    doc.forceCommit();
+    const history = doc.undoManager.exportHistory();
+    expect(history.undoStack).toHaveLength(2);
 
     doc.undoManager.importHistory(history);
 
@@ -613,7 +614,7 @@ describe("undoManager", () => {
   test("maxUndoSteps 0 disables undo history", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const undoManager = doc.undoManager;
@@ -719,7 +720,7 @@ describe("undoManager", () => {
         doc.root.first?.next?.append(...text(doc, "2.1", "2.2"));
       },
       (changeEvent) => {
-        expect(humanReadableOperations(doc, changeEvent)).toStrictEqual({
+        expectChange(doc, changeEvent, {
           operations: [
             "INSERT: undefined --> 1 - 2 - 3 - 4 - 5 <-- undefined | PARENT: ROOT",
             "INSERT: undefined --> 2.1 - 2.2 <-- undefined | PARENT: 2",
@@ -749,7 +750,7 @@ describe("undoManager", () => {
         doc.root.last?.append(...text(doc, "5.1", "5.2", "5.3"));
       },
       (ev) => {
-        expect(humanReadableOperations(doc, ev)).toStrictEqual({
+        expectChange(doc, ev, {
           operations: [
             "DELETE: from 2 to 3",
             "INSERT: undefined --> 5.1 - 5.2 - 5.3 <-- undefined | PARENT: 5",
@@ -795,7 +796,7 @@ describe("undoManager", () => {
   test("Deleting an updated node should not appear in patchState", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node = doc.createNode(Text);
@@ -809,7 +810,7 @@ describe("undoManager", () => {
         node.delete();
       },
       (ev) => {
-        expect(humanReadableOperations(doc, ev)).toStrictEqual({
+        expectChange(doc, ev, {
           operations: [
             "DELETE: from 1 CHANGED to 1 CHANGED",
             // What I am testing is that here there is no
@@ -857,7 +858,7 @@ describe("undoManager", () => {
         node4.state.value.set("4 CHANGED");
       },
       (ev) => {
-        expect(humanReadableOperations(doc, ev)).toStrictEqual({
+        expectChange(doc, ev, {
           operations: [
             'UPDATE: {"2.2 CHANGED":{"value":"2.2 CHANGED"},"4 CHANGED":{"value":"4 CHANGED"}}',
           ],
@@ -1005,7 +1006,7 @@ describe("applyOperations", () => {
   function createRemoteInsertOperations(value: string): Operations {
     const source = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     let remoteOperations: Operations | undefined;
@@ -1034,6 +1035,15 @@ describe("applyOperations", () => {
     return flags;
   }
 
+  /** In crdt() the order of two inserts at one place is of their sessions. */
+  const expectBoth = (doc: Doc) => {
+    const { first } = doc.root;
+    const isRemoteFirst =
+      first!.is(Text) && first.state.value.get() === "remote";
+    const values = ["local", "remote"];
+    assertDoc(doc, isCrdt() && isRemoteFirst ? values.reverse() : values);
+  };
+
   test("commits pending update before applying operations and forwards skipUndo", () => {
     const remoteOperations = createRemoteInsertOperations("remote");
 
@@ -1044,7 +1054,7 @@ describe("applyOperations", () => {
     });
 
     expect(flags).toStrictEqual([{}, { skipUndo: true }]);
-    assertDoc(doc, ["local", "remote"]);
+    expectBoth(doc);
     expect(doc.undoManager.canUndo()).toBe(true);
     doc.undoManager.undo();
     assertDoc(doc, ["remote"]);
@@ -1055,7 +1065,7 @@ describe("applyOperations", () => {
 
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const flags = collectFlags(doc, () => {
@@ -1063,8 +1073,9 @@ describe("applyOperations", () => {
       doc.applyOperations(remoteOperations);
     });
 
-    expect(flags).toStrictEqual([{}, {}]);
-    assertDoc(doc, ["local", "remote"]);
+    // In crdt() nobody undoes the changes of others.
+    expect(flags).toStrictEqual([{}, isCrdt() ? { skipUndo: true } : {}]);
+    expectBoth(doc);
   });
 
   test("UndoManager ignores applyOperations transactions with skipUndo flag", () => {
@@ -1085,7 +1096,7 @@ describe("applyOperations", () => {
     const remoteOperations = createRemoteInsertOperations("remote");
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const flags = collectFlags(doc, () => {
@@ -1096,59 +1107,69 @@ describe("applyOperations", () => {
     assertDoc(doc, ["remote", "local"]);
   });
 
-  test("skips inserts of nodes that already exist and applies the rest", () => {
-    const doc = createTextDocWithUndo();
-    checkUndoManager(2, doc, () => {
-      const [existing] = text(doc, "existing");
-      const created = nextNodeId(doc);
-      doc.root.append(existing!);
-      doc.forceCommit();
-      doc.applyOperations([
-        "",
-        [
-          0,
+  test.runIf(rowsOfOrdered)(
+    "skips inserts of nodes that already exist and applies the rest",
+    () => {
+      const doc = createTextDocWithUndo();
+      checkUndoManager(2, doc, () => {
+        const [existing] = text(doc, "existing");
+        const created = nextNodeId(doc);
+        doc.root.append(existing!);
+        doc.forceCommit();
+        doc.applyOperations([
+          "",
           [
-            [existing!.id, "text"],
-            [created, "text"],
+            0,
+            [
+              [existing!.id, "text"],
+              [created, "text"],
+            ],
           ],
-        ],
-        [3, existing!.id, "value", "updated", created, "value", "created"],
-      ]);
-      assertDoc(doc, ["updated", "created"]);
-      expect(doc.getNodeById(existing!.id)).toBe(existing);
-    });
-  });
+          [3, existing!.id, "value", "updated", created, "value", "created"],
+        ]);
+        assertDoc(doc, ["updated", "created"]);
+        expect(doc.getNodeById(existing!.id)).toBe(existing);
+      });
+    },
+  );
 
-  test("a batch whose inserts all exist still applies its state patch", () => {
-    const doc = createTextDocWithUndo();
-    checkUndoManager(2, doc, () => {
+  test.runIf(rowsOfOrdered)(
+    "a batch whose inserts all exist still applies its state patch",
+    () => {
+      const doc = createTextDocWithUndo();
+      checkUndoManager(2, doc, () => {
+        const [existing] = text(doc, "existing");
+        doc.root.append(existing!);
+        doc.forceCommit();
+        doc.applyOperations([
+          "",
+          [0, [[existing!.id, "text"]]],
+          [3, existing!.id, "value", "updated"],
+        ]);
+        assertDoc(doc, ["updated"]);
+      });
+    },
+  );
+
+  // In crdt() a type that is not registered throws: see `crdt/transactions/aborts`.
+  test.runIf(rowsOfOrdered)(
+    "an operation that cannot be created still aborts the batch silently",
+    () => {
+      const doc = createTextDocWithUndo();
       const [existing] = text(doc, "existing");
       doc.root.append(existing!);
       doc.forceCommit();
-      doc.applyOperations([
-        "",
-        [0, [[existing!.id, "text"]]],
-        [3, existing!.id, "value", "updated"],
-      ]);
-      assertDoc(doc, ["updated"]);
-    });
-  });
-
-  test("an operation that cannot be created still aborts the batch silently", () => {
-    const doc = createTextDocWithUndo();
-    const [existing] = text(doc, "existing");
-    doc.root.append(existing!);
-    doc.forceCommit();
-    const id = nextNodeId(doc);
-    expect(() =>
-      doc.applyOperations([
-        "",
-        [0, [[id, "unregistered"]]],
-        [3, existing!.id, "value", "updated"],
-      ]),
-    ).not.toThrow();
-    assertDoc(doc, ["existing"]);
-  });
+      const id = nextNodeId(doc);
+      expect(() =>
+        doc.applyOperations([
+          "",
+          [0, [[id, "unregistered"]]],
+          [3, existing!.id, "value", "updated"],
+        ]),
+      ).not.toThrow();
+      assertDoc(doc, ["existing"]);
+    },
+  );
 
   test("an undo step made redundant by an excluded change is skipped without breaking history", () => {
     const doc = createTextDocWithUndo();
@@ -1178,7 +1199,8 @@ describe("applyOperations", () => {
     doc.forceCommit();
     doc.undoManager.undo();
     assertDoc(doc, ["node"]);
-    doc.forceCommit(() => node!.delete(), { skipUndo: true });
+    const restored = doc.getNodeById(node!.id)!;
+    doc.forceCommit(() => restored.delete(), { skipUndo: true });
     doc.undoManager.redo();
     assertDoc(doc, []);
     expect(doc.undoManager.canRedo()).toBe(false);
@@ -1193,7 +1215,7 @@ describe("change", () => {
   test("Can't trigger an update inside a change event", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node = doc.createNode(Text);
@@ -1239,7 +1261,7 @@ describe("change", () => {
   test("read only methods don't trigger a change event", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const node = doc.createNode(Text);
@@ -1293,7 +1315,7 @@ describe("change", () => {
   test("Can't register a change event inside a change event", async () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
 
@@ -1321,7 +1343,7 @@ describe("diff", () => {
   test("diff.updated shouldn't include nodes that were inserted in the same transaction", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(1, doc, () => {
@@ -1333,7 +1355,7 @@ describe("diff", () => {
           node.state.value.set("1");
         },
         (ev) => {
-          expect(humanReadableOperations(doc, ev)).toStrictEqual({
+          expectChange(doc, ev, {
             diff: {
               deleted: {},
               inserted: new Set(["1"]),
@@ -1354,7 +1376,7 @@ describe("diff", () => {
   test("a node can be in diff.updated and diff.moved at the same time", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     checkUndoManager(2, doc, () => {
@@ -1368,7 +1390,7 @@ describe("diff", () => {
           assertDoc(doc, ["2", "3", "__1 CHANGED"]);
         },
         (ev) => {
-          expect(humanReadableOperations(doc, ev)).toStrictEqual({
+          expectChange(doc, ev, {
             diff: {
               deleted: {},
               inserted: new Set(),
@@ -1394,7 +1416,7 @@ describe("batching", () => {
   test("batch updates", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const logOp: string[] = [];
@@ -1419,7 +1441,7 @@ describe("batching", () => {
   test("batch updates - queueMicrotask", () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const logOp: string[] = [];
@@ -1437,7 +1459,7 @@ describe("batching", () => {
   test("batch updates - await", async () => {
     const doc = new Doc({
       type: "root",
-      mode: ordered(),
+      mode: testMode(),
       extensions: [TextExtension],
     });
     const logOp: string[] = [];
@@ -1459,7 +1481,7 @@ describe("a move whose anchors were deleted concurrently", () => {
   const config = {
     id: "01kc52hq510g6y44jhq0wqrjb3",
     type: "root",
-    mode: ordered(),
+    mode: testMode(),
     extensions: [TextExtension],
   };
   const initial = (...values: string[]) => {
@@ -1491,7 +1513,8 @@ describe("a move whose anchors were deleted concurrently", () => {
       (replica) => byValue(replica, "2").to(byValue(replica, "3")).delete(),
       (replica) => byValue(replica, "1").move(byValue(replica, "2"), "after"),
     );
-    assertDoc(server, ["4", "5", "1"]);
+    // In crdt() a deleted node keeps its place.
+    assertDoc(server, isCrdt() ? ["1", "4", "5"] : ["4", "5", "1"]);
   });
 
   const withChildren = () => {
@@ -1523,6 +1546,9 @@ describe("a move whose anchors were deleted concurrently", () => {
       },
       (replica) => byValue(replica, "2").move(byValue(replica, "1.1"), "after"),
     );
-    assertDoc(server, ["1.1"]);
+    // In crdt() what is put after a node goes with it if another person moves
+    // that at the same time: here each one goes with the other. The newer move
+    // wins, and it is into "1", which is deleted.
+    assertDoc(server, isCrdt() ? [] : ["1.1"]);
   });
 });

@@ -69,7 +69,7 @@ describe("crdt(), an aborted transaction", () => {
     const { replica, edit } = orderedServer((doc) => {
       paragraph(doc, "abcdef");
       paragraph(doc, "xyz");
-    }, true);
+    });
     const [doc, other] = [replica(), replica()];
     // "x" goes after "b", and "abc" after "x", at once.
     edit(doc, (doc) => {
@@ -139,7 +139,7 @@ describe("crdt(), an aborted transaction", () => {
   );
 
   test("of a batch of others that waited, and fails when the one it needs comes", () => {
-    const { replica, edit } = orderedServer(twoParagraphs, true);
+    const { replica, edit } = orderedServer(twoParagraphs);
     const [other, doc, clean] = [replica(), replica(), replica()];
     // Values and clocks that it had before.
     for (const batch of edit(other, (doc) => first(doc).state.bold.set(true)))
@@ -167,7 +167,7 @@ describe("crdt(), an aborted transaction", () => {
   });
 
   test("of a batch of others that waited, and fails when the first one of another peer comes", () => {
-    const { replica, edit } = orderedServer(twoParagraphs, true);
+    const { replica, edit } = orderedServer(twoParagraphs);
     const [a, b, doc] = [replica(), replica(), replica()];
     // The first value and clock of peer `a` that `doc` gets: they stay.
     const [needed] = edit(a, (doc) => {
@@ -219,13 +219,10 @@ describe("crdt(), an aborted transaction", () => {
 
   test("of an undo that makes again a node that it deletes", () => {
     const { extension, fail } = failingNormalize();
-    const doc = textDoc(
-      {
-        undoManager: { maxUndoSteps: 1 },
-        extensions: [...config.extensions, extension],
-      },
-      true,
-    );
+    const doc = textDoc({
+      undoManager: { maxUndoSteps: 1 },
+      extensions: [...config.extensions, extension],
+    });
     twoParagraphs(doc);
     doc.forceCommit();
     // Deleted and inserted again somewhere else, in one edit.
@@ -244,7 +241,7 @@ describe("crdt(), an aborted transaction", () => {
       const box = doc.createNode(Box);
       doc.root.append(box);
       paragraph(doc, "ab").move(box, "append");
-    }, true);
+    });
     const [other, doc] = [replica(), replica()];
     const before = doc.toJSON();
     const [batch] = edit(other, (doc) => {
@@ -264,7 +261,7 @@ describe("crdt(), an aborted transaction", () => {
     const { replica, edit } = orderedServer((doc) => {
       doc.root.append(doc.createNode(Box));
       paragraph(doc, "a");
-    }, true);
+    });
     const { extension, fail } = failingNormalize();
     const [mover, deleter, killer, plain] = [1, 2, 3, 4].map(() => replica());
     const doc = replica({
@@ -292,7 +289,7 @@ describe("crdt(), an aborted transaction", () => {
   });
 
   test("of a batch of others that fails: it can come again", () => {
-    const { replica, edit } = orderedServer(twoParagraphs, true);
+    const { replica, edit } = orderedServer(twoParagraphs);
     const [other, doc] = [replica(), replica()];
     const before = doc.toJSON();
     const [batch] = edit(other, everyEdit);
@@ -306,31 +303,6 @@ describe("crdt(), an aborted transaction", () => {
 });
 
 describe("crdt(), an abort", () => {
-  test.each([
-    ["ordered", false],
-    ["crdt", true],
-  ])(
-    "in %s, leaves a node that it made with what was typed in it, not what was moved there",
-    (_, isCrdt) => {
-      const doc = textDoc({}, isCrdt);
-      const old = paragraph(doc, "old");
-      doc.forceCommit();
-      const before = doc.toJSON();
-      const [typed, moved] = [paragraph(doc, "abc"), paragraph(doc)];
-      typed.state.body.insert(3, "d");
-      typed.state.title.set("t");
-      old.state.body.moveTo(1, 2, moved.state.body, 0);
-      doc.abort();
-      expect(doc.toJSON()).toStrictEqual(before);
-      // The app inserts them again.
-      doc.root.append(typed, moved);
-      doc.forceCommit();
-      expect(typed.state.title.get()).toBe("t");
-      expect(texts(doc)).toStrictEqual(["old", "abcd", ""]);
-      expect(texts(reloaded(doc))).toStrictEqual(["old", "abcd", ""]);
-    },
-  );
-
   test("of a move of letters puts them back", () => {
     const doc = crdtDoc();
     const [a, b] = [paragraph(doc, "ab"), paragraph(doc, "cd")];
@@ -370,7 +342,6 @@ describe("crdt(), a transaction that throws", () => {
         ).toThrow("rolled back");
         body.delete(0, 1);
       },
-      true,
     );
     expect(texts).toStrictEqual([[""], [""]]);
   });

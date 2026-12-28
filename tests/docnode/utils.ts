@@ -13,8 +13,6 @@ import {
   type Json,
   type JsonDoc,
   type DocConfig,
-  ordered,
-  crdt,
 } from "@docukit/docnode";
 import {
   _INTERNAL_decodeCrdtOperations as decodeCrdt,
@@ -23,6 +21,9 @@ import {
 } from "@docukit/docnode/internal";
 import { ULID_REGEX } from "valibot";
 import { expect, vi } from "vitest";
+import { testMode } from "../utils/mode.js";
+import { modes } from "../utils/modes.js";
+import { withSession } from "../utils/session.js";
 
 /**
  * Two replicas' nodes are equal when they have the same id, type, state and
@@ -104,7 +105,7 @@ export function createTextDocWithUndo(
 ): Doc {
   const doc = new Doc({
     type: "root",
-    mode: ordered(),
+    mode: testMode(),
     extensions: [TextExtension],
     undoManager: { maxUndoSteps, mergeInterval },
   });
@@ -189,7 +190,7 @@ export function prettifyJson(json: JsonDoc): JsonWithoutId {
 
 export const textDocConfig: DocConfig = {
   type: "root",
-  mode: ordered(),
+  mode: testMode(),
   extensions: [TextExtension],
 };
 
@@ -467,7 +468,7 @@ export const nextNodeId = (doc: Doc) =>
   doc["_nodeIds"]?.generate() ?? doc["_idGen"].generate();
 
 /** The mode of `doc`, made again for another document. */
-export const modeOf = (doc: Doc) => (doc["_crdt"] ? crdt() : ordered());
+export const modeOf = (doc: Doc) => modes[doc["_crdt"] ? "crdt" : "ordered"]();
 
 /** `doc` stored and loaded in a new document with its nodes and mode. */
 export const reloaded = (doc: Doc) => {
@@ -520,7 +521,7 @@ export function init(
 ) {
   const doc = new Doc({
     type: "root",
-    mode: ordered(),
+    mode: testMode(),
     extensions: [TextExtension],
   });
   const { root } = doc;
@@ -566,9 +567,10 @@ export function humanReadableOperations(
   };
 
   const processOperations = (wire: Operations) => {
-    const operations = decode(wire);
+    const isCrdt = doc["_crdt"] !== undefined;
+    const statePatch = (isCrdt ? decodeCrdt : decode)(wire)[1];
     const humanReadableOperations = [];
-    for (const operation of operations[0]) {
+    for (const operation of isCrdt ? [] : decode(wire)[0]) {
       switch (operation[0]) {
         case 0: {
           const values: string[] = [];
@@ -613,7 +615,6 @@ export function humanReadableOperations(
           operation satisfies never;
       }
     }
-    const statePatch = operations[1];
     const readableStatePatch = Object.fromEntries(
       [...statePatch].map(([k, v]) => {
         return [
@@ -649,6 +650,33 @@ export function humanReadableOperations(
     inverseOperations: processOperations(changeEvent.inverseOperations),
     diff: newDiff,
   };
+}
+
+/**
+ * Checks `changeEvent`, with each node as its `value`. The rows are the ones
+ * of `ordered()`: `crdt()` writes others, which the tests of
+ * `crdt/batches` check, and here what it sets and its diff.
+ */
+export function expectChange(
+  doc: Doc,
+  changeEvent: ChangeEvent,
+  expected: {
+    operations: string[];
+    inverseOperations: string[];
+    diff: {
+      deleted: Record<string, unknown>;
+      inserted: Set<unknown>;
+      moved: Set<unknown>;
+      updated: Set<unknown>;
+    };
+  },
+  gone?: DocNode[],
+) {
+  const seen = humanReadableOperations(doc, changeEvent, gone);
+  if (!doc["_crdt"]) return expect(seen).toStrictEqual(expected);
+  const isUpdate = (row: string) => row.startsWith("UPDATE");
+  expect(seen.operations).toStrictEqual(expected.operations.filter(isUpdate));
+  expect(seen.diff).toStrictEqual(expected.diff);
 }
 
 function listen(
@@ -914,7 +942,11 @@ export function checkUndoManager(
     diff.updated.forEach((id) => {
       const node = doc.getNodeById(id)!;
       if (!node.is(Text)) return;
-      expect(node.state.value.getPrev()[0]).toBe(true);
+      const [changed, prev] = node.state.value.getPrev();
+      // One taken out and inserted again with the value it had: in ordered() it
+      // changed, in crdt() it did not.
+      if (isCrdt && !changed) expect(prev).toBe(node.state.value.get());
+      else expect(changed).toBe(true);
     });
     doc["_nodeMap"].forEach((node) => {
       if (diff.updated.has(node.id)) {
@@ -1067,11 +1099,15 @@ export function applyInServerOrder(
   first: (doc: Doc) => void,
   second: (doc: Doc) => void,
 ) {
-  const load = () => {
-    const doc = Doc.fromJSON(config, initial);
-    doc.forceCommit();
-    return doc;
-  };
+  // Each one has a newer session than the one before: in crdt() that decides
+  // between two edits of the same turn.
+  let session = 1;
+  const load = () =>
+    withSession(session++, () => {
+      const doc = Doc.fromJSON(config, initial);
+      doc.forceCommit();
+      return doc;
+    });
   const edit = (change: (doc: Doc) => void) => {
     const replica = load();
     const batches: Operations[] = [];
@@ -1079,17 +1115,17 @@ export function applyInServerOrder(
     change(replica);
     replica.forceCommit();
     stop();
-    return { replica, operations: mergeOperations(...batches) };
+    return { replica, batches };
   };
   const [a, b] = [edit(first), edit(second)];
   const server = load();
-  server.applyOperations(a.operations);
-  server.applyOperations(b.operations);
-  server.forceCommit();
-  a.replica.applyOperations(b.operations);
-  a.replica.forceCommit();
-  b.replica.applyOperations(a.operations);
-  b.replica.forceCommit();
+  const send = (to: Doc, batches: Operations[]) => {
+    for (const batch of batches) to.applyOperations(batch);
+    to.forceCommit();
+  };
+  send(server, [...a.batches, ...b.batches]);
+  send(a.replica, b.batches);
+  send(b.replica, a.batches);
   return { server, replicas: [a.replica, b.replica] };
 }
 
@@ -1130,11 +1166,50 @@ export function replicaAfter(
 }
 
 /**
+ * A copy of `doc` with its history undoes each edit and redoes it. It is a copy
+ * because most documents have no undo, and a test can look at `doc` later.
+ */
+function checkUndoOfCopy(
+  doc: Doc,
+  changeEvents: ChangeEvent[],
+  snapshots: unknown[],
+) {
+  const copy = Doc.fromJSON(
+    {
+      id: doc.root.id,
+      type: doc.root.type,
+      mode: modeOf(doc),
+      extensions: [{ nodes: Array.from(doc["_nodeDefs"]) }],
+      undoManager: { maxUndoSteps: 10000000, mergeInterval: 0 },
+    },
+    doc.toJSON(),
+  );
+  copy.undoManager.importHistory({
+    docId: doc.root.id,
+    docType: doc.root.type,
+    undoStack: changeEvents.map(({ inverseOperations }) => ({
+      operations: inverseOperations,
+      meta: {},
+    })),
+    redoStack: [],
+  });
+  const past = snapshots.slice(0, -1);
+  for (const snapshot of past.toReversed()) {
+    copy.undoManager.undo();
+    expect(getStateSnapshot(copy, false)).toStrictEqual(snapshot);
+  }
+  for (const snapshot of snapshots.slice(1)) {
+    copy.undoManager.redo();
+    expect(getStateSnapshot(copy, false)).toStrictEqual(snapshot);
+  }
+}
+
+/**
  * The rest of `checkUndoManager` in `crdt()`: replicas that get the batches
  * of `doc` in order, each twice, or backwards (they wait for what they need)
- * end as `doc`; and `doc` undoes its edits (others do not undo them: an undo
- * is of a replica's own edits), and redoes them, and the replicas get those
- * too.
+ * end as `doc`; a copy undoes and redoes each edit; and `doc` undoes its edits
+ * if it has undo (others do not undo them: an undo is of a replica's own
+ * edits), and redoes them, and the replicas get those too.
  */
 function checkCrdt(
   doc: Doc,
@@ -1154,6 +1229,7 @@ function checkCrdt(
   for (const batch of batches.toReversed()) backwards.applyOperations(batch);
   for (const replica of [twice, backwards])
     expect(replica.toJSON()).toStrictEqual(doc.toJSON());
+  checkUndoOfCopy(doc, changeEvents, snapshots);
   const { undoManager } = doc;
   if (!undoManager.isEnabled) return;
   const send = (step: () => void) => {
@@ -1165,8 +1241,12 @@ function checkCrdt(
     stop();
     expect(inOrder.toJSON()).toStrictEqual(doc.toJSON());
   };
-  while (undoManager.canUndo()) send(() => undoManager.undo());
-  expect(getStateSnapshot(doc, false)).toStrictEqual(snapshots[0]);
-  while (undoManager.canRedo()) send(() => undoManager.redo());
+  let undone = 0;
+  for (; undoManager.canUndo(); undone++) send(() => undoManager.undo());
+  const first = getStateSnapshot(doc, false);
+  // `maxUndoSteps`, or an undo of the callback, leaves fewer steps than edits.
+  if (undone < batches.length) expect(snapshots).toContainEqual(first);
+  else expect(first).toStrictEqual(snapshots[0]);
+  while (undone--) send(() => undoManager.redo());
   expect(getStateSnapshot(doc, false)).toStrictEqual(snapshots.at(-1));
 }

@@ -17,7 +17,6 @@ import {
   type Doc,
   type JsonDoc,
   type Operations,
-  ordered,
 } from "@docukit/docnode";
 import { ulid } from "ulid";
 import {
@@ -34,6 +33,7 @@ import {
   readCachedLocalIdentity,
   subscribeToDoc,
 } from "./utils.js";
+import { testMode } from "../../../utils/mode.js";
 
 type SocketAuthPayload = {
   deviceId: string;
@@ -396,12 +396,12 @@ describe("DocSyncClient", () => {
         DocNodeBinding([
           {
             type: "test",
-            mode: ordered(),
+            mode: testMode(),
             extensions: [{ nodes: [TestNode] }],
           },
           {
             type: "test",
-            mode: ordered(),
+            mode: testMode(),
             extensions: [{ nodes: [DuplicateNode] }],
           },
         ]),
@@ -435,7 +435,7 @@ describe("DocSyncClient", () => {
           docBinding: DocNodeBinding([
             {
               type: "test",
-              mode: ordered(),
+              mode: testMode(),
               extensions: [{ nodes: [TestNode, ChildNode] }],
             },
           ]),
@@ -488,7 +488,7 @@ describe("DocSyncClient", () => {
         docBinding: DocNodeBinding([
           {
             type: "test",
-            mode: ordered(),
+            mode: testMode(),
             extensions: [{ nodes: [TestNode, ChildNode] }],
           },
         ]),

@@ -2,6 +2,7 @@ import type { Doc, DocNode, Operations } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { seedCount, seedTimeout } from "../../utils/seeds.js";
 import { Box, Pair, Paragraph, orderedServer, texts } from "./utils.js";
+import { isCrdt } from "../../utils/mode.js";
 
 // Two people edit the same document at once, at random, for some rounds:
 // they move, type and delete letters, undo and redo, and with a server also
@@ -92,12 +93,9 @@ const saved = (doc: Doc) => JSON.stringify(doc.toJSON());
  * without a server, B gets A's too. Throws unless all end with the same
  * texts, and without a server, save the same document.
  */
-function edits(seed: number, isCrdt: boolean, withNodes: boolean) {
+function edits(seed: number, withNodes: boolean) {
   const random = randomOf(seed);
-  const { server, replica, send } = orderedServer(
-    (doc) => plant(doc, random),
-    isCrdt,
-  );
+  const { server, replica, send } = orderedServer((doc) => plant(doc, random));
   const undoManager = { maxUndoSteps: 50, mergeInterval: 0 };
   const [a, b] = [replica({ undoManager }), replica({ undoManager })];
   for (let round = 0; round < 4; round++) {
@@ -116,53 +114,45 @@ function edits(seed: number, isCrdt: boolean, withNodes: boolean) {
     for (const batch of byB!) a.applyOperations(batch);
     a.forceCommit();
     expect(texts(a), `seed ${seed}`).toStrictEqual(texts(server));
-    if (!isCrdt) continue;
+    if (!isCrdt()) continue;
     for (const batch of byA!) b.applyOperations(batch);
     b.forceCommit();
     expect(texts(b), `seed ${seed}`).toStrictEqual(texts(server));
   }
   // Without a server, all save the same: also the hidden letters.
-  if (!isCrdt) return;
+  if (!isCrdt()) return;
   expect(saved(a), `seed ${seed}`).toBe(saved(server));
   expect(saved(b), `seed ${seed}`).toBe(saved(server));
 }
 
-// CI runs a few hundred seeds per mode, and named seeds: ones that once
-// failed, and ones that reach rare paths of undo. A big run is
-// `SEEDS=50000` (see `seedCount`).
+// CI runs 500 seeds, and named seeds: ones that once failed, and ones that
+// reach rare paths of undo. A big run is `SEEDS=50000` (see `seedCount`).
 describe.each([
   // Seeds 716 and 1094: a redo restores letters whose next letter is gone,
   // from the start of the text or after a letter. Seed 460: a move of
-  // letters whose text is gone.
-  ["with a server", false, true, seedCount(400), [716, 1094, 460]],
+  // letters whose text is gone. Seed 2690: a node made and deleted in one
+  // edit, in a box deleted at the same time, leaves its letters hidden where
+  // the box is deleted first. Seeds 598 and 1667: an undo puts back letters
+  // of no node, and nodes in a box that is gone.
+  ["of texts and nodes", true, [716, 1094, 460, 2690, 598, 1667]],
   // Seed 2543: a piece of a move that goes on as typed keeps no link.
-  ["without a server", true, false, seedCount(500), [2543]],
-  // Seed 2690: a node made and deleted in one edit, in a box deleted at the
-  // same time, leaves its letters hidden where the box is deleted first.
-  // Seeds 598 and 1667: an undo puts back letters of no node, and nodes in a
-  // box that is gone.
-  [
-    "without a server, with nodes",
-    true,
-    true,
-    seedCount(500),
-    [2690, 598, 1667],
-  ],
-])("%s", (name, isCrdt, withNodes, seeds, named) => {
+  ["of texts", false, [2543]],
+])("edits %s", (_, withNodes, named) => {
+  const seeds = seedCount(500);
   // In parts of 500 seeds, so that each test stays short.
   const starts = Array.from(
     { length: Math.ceil(seeds / 500) },
     (_, i) => i * 500,
   );
   test.each(starts)(
-    `two people end with the same texts, ${name}, seeds from %i`,
+    "two people end with the same texts, seeds from %i",
     { timeout: seedTimeout(6000) },
     (from) => {
       const to = Math.min(from + 500, seeds);
-      for (let seed = from; seed < to; seed++) edits(seed, isCrdt, withNodes);
+      for (let seed = from; seed < to; seed++) edits(seed, withNodes);
     },
   );
-  test(`two people end with the same texts, ${name}, named seeds`, () => {
-    for (const seed of named) edits(seed, isCrdt, withNodes);
+  test("two people end with the same texts, named seeds", () => {
+    for (const seed of named) edits(seed, withNodes);
   });
 });

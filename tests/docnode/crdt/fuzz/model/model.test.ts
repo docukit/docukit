@@ -14,7 +14,7 @@ import { everyHistory, randomHistory } from "./histories.js";
 // All the histories of three edits (459,131) run on demand, in minutes:
 //
 // ```sh
-// HISTORIES=all pnpm vitest --project node tests/docnode/crdt/fuzz/model
+// HISTORIES=all pnpm vitest --project node-crdt tests/docnode/crdt/fuzz/model
 // ```
 const isAll = process.env.HISTORIES === "all";
 

@@ -113,7 +113,7 @@ describe("a crdt() batch that does not follow the format", () => {
     [batch("", [7, [["a,b|c", "p"]]]), "names 'a,b|c', not a session.clock"],
     [batch("s.0", '@"a,b|c",body|x'), "names '\"a', which is not a node"],
   ])("%j throws and changes nothing", (operations, message) => {
-    const doc = textDoc({}, true);
+    const doc = textDoc();
     paragraph(doc, "ab");
     doc.forceCommit();
     const before = doc.toJSON();
@@ -125,7 +125,7 @@ describe("a crdt() batch that does not follow the format", () => {
   test("in its last row does nothing of the ones before it", () => {
     const { replica } = orderedServer((doc) => {
       for (const text of ["a", "b"]) paragraph(doc, text);
-    }, true);
+    });
     const doc = replica();
     const [a, b] = paragraphs(doc).map(({ id }) => id);
     const before = doc.toJSON();
