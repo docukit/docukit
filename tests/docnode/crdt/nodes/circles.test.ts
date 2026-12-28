@@ -1,9 +1,15 @@
-import { type Doc, type Operations } from "@docukit/docnode";
+import {
+  operationsSince,
+  versionOf,
+  type Doc,
+  type Operations,
+} from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
 import { boxOf, boxWith, detached, paragraphOf } from "./utils.js";
 import { nodesOf } from "../utils.js";
 import {
   atOnce,
+  Box,
   byText,
   exchange,
   inEveryOrder,
@@ -62,6 +68,27 @@ describe("crdt(), circles of moves", () => {
     );
     expect(treeOf(a)).toStrictEqual([["y", ["x"]], "z"]);
     expect(a.toJSON()).toStrictEqual(b.toJSON());
+  });
+
+  test("a circle through a new box ends the same, sent as edits or as what is missing", () => {
+    const { replica, edit } = orderedServer(twoBoxes);
+    const [a, b, asEdits] = [replica(), replica(), replica()];
+    const steps: ((doc: Doc) => void)[] = [
+      (doc) => boxOf(doc, "x").append(doc.createNode(Box)),
+      (doc) => boxOf(doc, "x").last!.append(detached(doc, "new")),
+      (doc) => boxOf(doc, "y").move(boxOf(doc, "new"), "append"),
+      (doc) => boxOf(doc, "y").insertAfter(detached(doc, "after")),
+    ];
+    const byA = steps.flatMap((step) => edit(a, step));
+    const byB = edit(b, (doc) =>
+      boxOf(doc, "x").move(boxOf(doc, "y"), "append"),
+    );
+    exchange([asEdits, [...byB, ...byA]]);
+    exchange([a, [operationsSince(b, versionOf(a))]]);
+    // B gets the new box together with what A has of the circle.
+    exchange([b, [operationsSince(a, versionOf(b))]]);
+    expect(b.toJSON()).toStrictEqual(a.toJSON());
+    expect(asEdits.toJSON()).toStrictEqual(a.toJSON());
   });
 
   test("a circle of three boxes, ended by a move made at the same time", () => {
