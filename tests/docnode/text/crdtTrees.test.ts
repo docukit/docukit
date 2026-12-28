@@ -5,7 +5,7 @@ import { edits, heldNodes, loads, ofSeeds, seedStarts } from "./crdtTrees.js";
 // CI runs 500 seeds; a big run is `SEEDS=50000` (see `seedCount`).
 describe("three people edit a tree at once, without a server", () => {
   test.each(seedStarts(500))(
-    "they end with the same tree, 50 seeds from %i",
+    "they end with the same tree, 25 seeds from %i",
     { timeout: seedTimeout(6000) },
     ofSeeds((seed) => edits(seed)),
   );

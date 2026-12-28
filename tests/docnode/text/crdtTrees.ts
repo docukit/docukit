@@ -496,14 +496,14 @@ export function heldNodes(seed: number) {
   }
 }
 
-/** Tests of 50 seeds each, short enough for a full run with coverage. */
+/** Tests of 25 seeds each, short enough for a full run with coverage. */
 export const seedStarts = (ci: number) =>
-  Array.from({ length: Math.ceil(seedCount(ci) / 50) }, (_, i) => i * 50);
+  Array.from({ length: Math.ceil(seedCount(ci) / 25) }, (_, i) => i * 25);
 
 /** Every second one of `seedStarts`: two files run them at the same time. */
 export const halfOf = (starts: number[], half: "even" | "odd") =>
   starts.filter((_, i) => i % 2 === (half === "even" ? 0 : 1));
 
 export const ofSeeds = (run: (seed: number) => void) => (from: number) => {
-  for (let seed = from; seed < from + 50; seed++) run(seed);
+  for (let seed = from; seed < from + 25; seed++) run(seed);
 };
