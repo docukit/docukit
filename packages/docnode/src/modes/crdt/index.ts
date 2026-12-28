@@ -956,7 +956,7 @@ const engine = {
  * `crdt()` is loaded with it. Its node ids must be of the form
  * `session.clock` (see `NodeIdGenerator.allNodes`).
  *
- * @experimental Its API, its operations and its stored documents can change
- * in a minor version. `ordered()` is the stable mode.
+ * @experimental Its API, its operations and its stored documents are more
+ * likely to change than the ones of `ordered()`.
  */
 export const crdt = () => new Mode(engine);
