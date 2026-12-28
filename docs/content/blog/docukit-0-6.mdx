@@ -45,9 +45,11 @@ The changes are plain JSON. Send them over WebRTC, Bluetooth or a USB stick: you
 
 ## What it costs
 
-A CRDT has to remember something about what you delete, because some device may not know about it yet. `crdt()` keeps less than Yjs, and `ordered()` almost nothing:
+A CRDT has to remember something about what you delete, because some device may not know about it yet. `crdt()` keeps less than Yjs, and `ordered()` keeps nothing:
 
 <GrowthChart />
+
+`ordered()` still grows a little at first: letters written at different times can't share one range of ids. Then it levels off.
 
 The same happens with a real document. This is [an academic paper](https://github.com/automerge/automerge-perf) that took 260,000 edits to write:
 
