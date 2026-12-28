@@ -7,6 +7,13 @@ exports[`documents that live long, DocNode > a text whose words are replaced > 0
 }
 `;
 
+exports[`documents that live long, DocNode > a text whose words are replaced > 5000 words 1`] = `
+{
+  "bytes": 18683,
+  "words": 5000,
+}
+`;
+
 exports[`documents that live long, DocNode > a text whose words are replaced > 10000 words 1`] = `
 {
   "bytes": 21778,
@@ -14,10 +21,24 @@ exports[`documents that live long, DocNode > a text whose words are replaced > 1
 }
 `;
 
+exports[`documents that live long, DocNode > a text whose words are replaced > 15000 words 1`] = `
+{
+  "bytes": 22732,
+  "words": 15000,
+}
+`;
+
 exports[`documents that live long, DocNode > a text whose words are replaced > 20000 words 1`] = `
 {
   "bytes": 22841,
   "words": 20000,
+}
+`;
+
+exports[`documents that live long, DocNode > a text whose words are replaced > 25000 words 1`] = `
+{
+  "bytes": 23080,
+  "words": 25000,
 }
 `;
 
@@ -63,6 +84,13 @@ exports[`documents that live long, DocNode crdt() > a text whose words are repla
 }
 `;
 
+exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 5000 words 1`] = `
+{
+  "bytes": 48071,
+  "words": 5000,
+}
+`;
+
 exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 10000 words 1`] = `
 {
   "bytes": 83800,
@@ -70,10 +98,24 @@ exports[`documents that live long, DocNode crdt() > a text whose words are repla
 }
 `;
 
+exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 15000 words 1`] = `
+{
+  "bytes": 118409,
+  "words": 15000,
+}
+`;
+
 exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 20000 words 1`] = `
 {
   "bytes": 152328,
   "words": 20000,
+}
+`;
+
+exports[`documents that live long, DocNode crdt() > a text whose words are replaced > 25000 words 1`] = `
+{
+  "bytes": 186572,
+  "words": 25000,
 }
 `;
 

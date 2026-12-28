@@ -19,10 +19,11 @@ describe.each([
   ["DocNode", docNode],
   ["DocNode crdt()", docNodeCrdt],
 ] as const)("documents that live long, %s", { timeout: 8000 }, (_, factory) => {
-  // One test per point, so that each stays short.
+  // One test every 5,000 words, so that each stays short.
   describe("a text whose words are replaced", () => {
     const steps = replacedWordsInSteps(factory());
-    test.each(POINTS)("%i words", (point) => {
+    const points = [0, 5_000, 10_000, 15_000, 20_000, 25_000, 30_000];
+    test.each(points)("%i words", (point) => {
       expect(steps.to(point)).toMatchSnapshot();
     });
   });
