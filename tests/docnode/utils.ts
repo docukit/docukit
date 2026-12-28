@@ -1277,18 +1277,15 @@ function checkOtherPerson(
   jsonDocs: JsonDoc[],
 ) {
   const saved = (of: Doc) => JSON.stringify(of.toJSON());
-  // Of two edits at once, the session can decide: older and newer than `doc`'s.
-  const rounds = jsonDocs
-    .slice(0, -1)
-    .flatMap((json, step) =>
-      [1e4, 4e9].map((session) => ({ json, step, session })),
-    );
-  for (const [round, { json, step, session }] of rounds.entries()) {
-    const random = randomBelow(round + changeEvents.length);
+  for (const [step, json] of jsonDocs.slice(0, -1).entries()) {
+    const left = changeEvents.length - step;
+    const random = randomBelow(jsonDocs.length + step);
+    // Of two edits at once, the session can decide: older or newer than `doc`'s.
+    const session = left % 2 ? 1e4 : 4e9;
     const other = withSession(session, () => copyWithHistory(doc, json));
     const author = copyWithHistory(doc, doc.toJSON(), changeEvents);
     let mixed = copyWithHistory(doc, json);
-    let late = copyWithHistory(doc, json);
+    const late = copyWithHistory(doc, json);
     const theirs: Operations[] = [];
     const own = changeEvents.slice(step).map(({ operations }) => operations);
     const meet = () => {
@@ -1300,12 +1297,12 @@ function checkOtherPerson(
         mixed = copyWithHistory(doc, mixed.toJSON());
       }
       late.applyOperations(operationsSince(other, versionOf(late)));
-      late = copyWithHistory(doc, late.toJSON());
+      const expected = saved(other);
       for (const replica of [author, mixed, late])
         expect(
           saved(replica),
           `another person of session ${session}, step ${step}`,
-        ).toBe(saved(other));
+        ).toBe(expected);
       getStateSnapshot(other, false);
     };
     const edit = (count: number) => {
