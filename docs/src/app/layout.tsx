@@ -2,9 +2,7 @@ import "@/app/global.css";
 import { Analytics } from "@vercel/analytics/react";
 import { Banner } from "fumadocs-ui/components/banner";
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import { env } from "@/env";
-import PostHogPageView from "./PostHogPageView";
 
 const canaryCommit = env.NEXT_PUBLIC_DOCS_CANARY;
 
@@ -38,9 +36,6 @@ export default function Layout({ children }: LayoutProps<"/">) {
             </span>
           </Banner>
         )}
-        <Suspense fallback={null}>
-          <PostHogPageView />
-        </Suspense>
         <Analytics />
         {children}
       </body>

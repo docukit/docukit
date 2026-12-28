@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openHome } from "./utils.js";
 
 const roomId = (page: Page) => page.getByTestId("doc-id-input");
 const panels = (page: Page) => page.locator("[data-lexical-editor]:visible");
@@ -15,7 +16,7 @@ test("edits reach every panel in a separate browser profile", async ({
 }) => {
   const guest = await browser.newPage();
   try {
-    await Promise.all([owner.goto("/"), guest.goto("/")]);
+    await Promise.all([openHome(owner), openHome(guest)]);
     await expect(panels(owner)).toHaveCount(3);
     await reference(owner).press("Home");
     await owner.keyboard.insertText("Owner before joining. ");
