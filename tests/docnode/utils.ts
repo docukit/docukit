@@ -1166,11 +1166,50 @@ export function replicaAfter(
 }
 
 /**
+ * A copy of `doc` with its history undoes each edit and redoes it. It is a copy
+ * because most documents have no undo, and a test can look at `doc` later.
+ */
+function checkUndoOfCopy(
+  doc: Doc,
+  changeEvents: ChangeEvent[],
+  snapshots: unknown[],
+) {
+  const copy = Doc.fromJSON(
+    {
+      id: doc.root.id,
+      type: doc.root.type,
+      mode: modeOf(doc),
+      extensions: [{ nodes: Array.from(doc["_nodeDefs"]) }],
+      undoManager: { maxUndoSteps: 10000000, mergeInterval: 0 },
+    },
+    doc.toJSON(),
+  );
+  copy.undoManager.importHistory({
+    docId: doc.root.id,
+    docType: doc.root.type,
+    undoStack: changeEvents.map(({ inverseOperations }) => ({
+      operations: inverseOperations,
+      meta: {},
+    })),
+    redoStack: [],
+  });
+  const past = snapshots.slice(0, -1);
+  for (const snapshot of past.toReversed()) {
+    copy.undoManager.undo();
+    expect(getStateSnapshot(copy, false)).toStrictEqual(snapshot);
+  }
+  for (const snapshot of snapshots.slice(1)) {
+    copy.undoManager.redo();
+    expect(getStateSnapshot(copy, false)).toStrictEqual(snapshot);
+  }
+}
+
+/**
  * The rest of `checkUndoManager` in `crdt()`: replicas that get the batches
  * of `doc` in order, each twice, or backwards (they wait for what they need)
- * end as `doc`; and `doc` undoes its edits (others do not undo them: an undo
- * is of a replica's own edits), and redoes them, and the replicas get those
- * too.
+ * end as `doc`; a copy undoes and redoes each edit; and `doc` undoes its edits
+ * if it has undo (others do not undo them: an undo is of a replica's own
+ * edits), and redoes them, and the replicas get those too.
  */
 function checkCrdt(
   doc: Doc,
@@ -1190,6 +1229,7 @@ function checkCrdt(
   for (const batch of batches.toReversed()) backwards.applyOperations(batch);
   for (const replica of [twice, backwards])
     expect(replica.toJSON()).toStrictEqual(doc.toJSON());
+  checkUndoOfCopy(doc, changeEvents, snapshots);
   const { undoManager } = doc;
   if (!undoManager.isEnabled) return;
   const send = (step: () => void) => {
