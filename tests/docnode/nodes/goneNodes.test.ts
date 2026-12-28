@@ -9,7 +9,7 @@ import {
   textDoc,
   textDocConfig,
 } from "../utils.js";
-import { isCrdt, only } from "../../utils/mode.js";
+import { isCrdt } from "../../utils/mode.js";
 
 // A deleted node still names the parent and siblings it had. A change next to
 // them used to break the tree (`toJSON` then never ended), or to send the peers
@@ -90,9 +90,7 @@ test("a node of another replica, with the same ids, is not a target", () => {
   assertDoc(replica, ["a", "b"]);
 });
 
-// crdt() refuses the old object: see `crdt/nodes/goneNodes.test.ts`.
-const oldObjects = only("ordered", "crdt() refuses the object from before");
-describe.runIf(oldObjects)("a node that an undo put back", () => {
+describe("a node that an undo put back", () => {
   /**
    * `a` and `b` in a document and its peer. `a` is deleted and put back by
    * the undo: the document has a new object of it.

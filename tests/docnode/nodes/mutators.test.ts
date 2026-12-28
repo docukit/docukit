@@ -295,9 +295,7 @@ describe("mixed operations", () => {
     doc.forceCommit();
     replica.forceCommit();
     const values = { body: "abc", title: "title" };
-    // A batch of crdt() has no values of a node that it leaves deleted.
-    const theirs = isCrdt() ? { body: "abc" } : values;
-    expect(deleted).toStrictEqual([values, theirs]);
+    expect(deleted).toStrictEqual([values, values]);
   });
 
   test("delete and insert in the same update node with children", () => {

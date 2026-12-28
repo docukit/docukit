@@ -208,7 +208,7 @@ describe("crdt(), a node of others deleted, inserted again and deleted", () => {
   const { replica, edit } = orderedServer((doc) => {
     paragraph(doc, "abc").state.title.set("title");
     paragraph(doc, "def");
-  }, true);
+  });
   const again = edit(replica(), (doc) => {
     const [abc, def] = [byText(doc, "abc"), byText(doc, "def")];
     abc.delete();
