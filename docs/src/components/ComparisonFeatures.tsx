@@ -378,23 +378,3 @@ export function NodeIDsPublicFeature() {
     </ClickableHoverCard>
   );
 }
-
-export function NoInsertsMetadataFeature() {
-  return (
-    <ClickableHoverCard
-      content={
-        <div className="prose prose-sm prose-a:text-inherit space-y-2">
-          <h4 className="text-sm font-semibold">Clean Insert Operations</h4>
-          <p className="text-sm">
-            CRDTs require metadata not only when deleting (soft deletes /
-            tombstones) or moving, but also when inserting. Nodes must preserve
-            information like which nodes were adjacent at insertion time
-            (OriginLeft and OriginRight in Yjs).
-          </p>
-        </div>
-      }
-    >
-      Metadata-free inserts
-    </ClickableHoverCard>
-  );
-}
