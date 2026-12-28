@@ -14,8 +14,8 @@ export const docs = defineDocs({
   dir: "content/docs",
   docs: {
     schema: frontmatterSchema.extend({
-      /** For pages with almost no content yet: hides them from search engines. */
-      noindex: z.boolean().default(false),
+      /** Shows a "Coming soon" note, and hides the page from search engines. */
+      comingSoon: z.boolean().default(false),
     }),
     postprocess: { includeProcessedMarkdown: true },
   },

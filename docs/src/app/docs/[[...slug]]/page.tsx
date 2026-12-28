@@ -5,6 +5,7 @@ import {
   DocsPage,
   DocsTitle,
 } from "fumadocs-ui/page";
+import { Callout } from "fumadocs-ui/components/callout";
 import { notFound } from "next/navigation";
 import { getMDXComponents } from "@/mdx-components";
 import type { Metadata } from "next";
@@ -53,6 +54,7 @@ export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
       <DocsTitle>{page.data.title}</DocsTitle>
       <DocsDescription>{page.data.description}</DocsDescription>
       <DocsBody>
+        {page.data.comingSoon && <Callout type="info">Coming soon.</Callout>}
         <MDX
           components={getMDXComponents({
             // this allows you to link to other pages with relative file paths
@@ -82,7 +84,7 @@ export async function generateMetadata(
   else if (slug === "doceditor") icon = "/doceditor-icon.svg";
   else if (slug === "docgrid") icon = "/docgrid-icon.svg";
 
-  const { title, description, noindex } = page.data;
+  const { title, description, comingSoon } = page.data;
   const product = slug === "docsync" ? "DocSync" : "DocNode";
   return {
     ...createMetadata({
@@ -97,6 +99,6 @@ export async function generateMetadata(
       image: getPageImage(page).url,
     }),
     icons: { icon, apple: "/apple-touch-icon.png" },
-    ...(noindex && { robots: { index: false } }),
+    ...(comingSoon && { robots: { index: false } }),
   };
 }

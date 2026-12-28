@@ -8,7 +8,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     "/blog",
     ...source
       .getPages()
-      .filter((page) => !page.data.noindex)
+      .filter((page) => !page.data.comingSoon)
       .map((page) => page.url),
   ];
   return [
