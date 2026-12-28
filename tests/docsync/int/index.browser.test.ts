@@ -540,7 +540,13 @@ describe("Local-First", () => {
       otherTab.connect();
       otherDevice.connect();
       const doc = await orderIn(reference, ["A", "B", "C"]);
-      await otherTab.assertMemoryDoc(isCrdt() ? doc : ["B", "A", "C"]);
+      // TODO: it must be only `doc`, the order of the server. In ordered(), a tab
+      // that uploads first, or after the other one, keeps its own order: race 6
+      // of https://github.com/docukit/docukit/issues/97.
+      await otherTab.assertMemoryDoc(
+        doc,
+        isCrdt() ? undefined : ["B", "A", "C"],
+      );
       await otherDevice.assertMemoryDoc(doc);
 
       await reference.assertIDBDoc({ doc, ops: [] });
