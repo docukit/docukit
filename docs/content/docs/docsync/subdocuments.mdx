@@ -9,46 +9,50 @@ Try it in the [Subdocs example](/examples/subdocs): each row of the tree opens i
 
 ## Connect the documents
 
-DocSync has no special API for subdocuments: they are normal documents. The index only needs to know their IDs.
-
-The simplest way is to give each node of the index **the same ID as the document it opens**. In [`ordered()`](/docnode/modes#ordered), set [`allNodes: true`](/docnode/nodes/id#with-allnodes-true) in the index, so its nodes use your own ID format:
+DocSync has no special API for subdocuments: they are normal documents. The index only needs to know their IDs, so save the ID of each page in the state of its node:
 
 ```ts
 // shared.ts
 import { defineNode, ordered, string, type DocConfig } from "@docukit/docnode";
-import { v4 as uuidv4, validate } from "uuid";
-
-const nodeIdGenerator = { generate: () => uuidv4(), validate };
 
 export const PageLinkNode = defineNode({
   type: "page-link",
-  state: { title: string("") },
+  state: { title: string(""), pageId: string("") },
 });
 
 export const indexConfig: DocConfig = {
   type: "index",
-  mode: ordered(),
+  mode: ordered(), // or crdt()
   extensions: [{ nodes: [PageLinkNode] }],
-  nodeIdGenerator: { ...nodeIdGenerator, allNodes: true },
 };
 
 export const pageConfig: DocConfig = {
   type: "page",
-  mode: ordered(),
+  mode: ordered(), // or crdt()
   extensions: [
     /* the nodes of a page */
   ],
-  nodeIdGenerator,
 };
 ```
 
 Add both configs to your [`DocNodeBinding`](./getting-started), in the client and in the server.
 
-In [`crdt()`](/docnode/modes#crdt), `allNodes` is not available. Save the ID of the page in a `string` state of the node instead.
+## Create a subdocument
+
+Give the node a new ID when you create it. By default, the ID of a document is a [lowercase ULID](/docnode/nodes/id#default-behavior):
+
+```ts
+import { ulid } from "ulid";
+
+const link = indexDoc.createNode(PageLinkNode);
+link.state.title.set("My page");
+link.state.pageId.set(ulid().toLowerCase());
+indexDoc.root.append(link);
+```
 
 ## Open a subdocument
 
-Use the ID of the node to load its document:
+Use that ID to load the document. `createIfMissing` creates it the first time:
 
 ```tsx
 function Page({ pageId }: { pageId: string }) {
@@ -58,8 +62,31 @@ function Page({ pageId }: { pageId: string }) {
 }
 
 // In the list of pages:
-<button onClick={() => setPageId(node.id)}>{node.state.title.get()}</button>;
+<button onClick={() => setPageId(link.state.pageId.get())}>
+  {link.state.title.get()}
+</button>;
 ```
+
+## Use the ID of the node
+
+In [`ordered()`](/docnode/modes#ordered), you can skip `pageId` and give the node **the same ID as the document it opens**. Set [`allNodes: true`](/docnode/nodes/id#with-allnodes-true) in the index, so its nodes use the ID format of your documents. The [Subdocs example](/examples/subdocs) does this.
+
+```ts
+import { ulid } from "ulid";
+
+export const indexConfig: DocConfig = {
+  type: "index",
+  mode: ordered(),
+  extensions: [{ nodes: [PageLinkNode] }],
+  nodeIdGenerator: {
+    generate: () => ulid().toLowerCase(),
+    validate: (id) => /^[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(id),
+    allNodes: true,
+  },
+};
+```
+
+Then open the page with `link.id`. You save one ID, and `indexDoc.getNodeById(pageId)` finds the node of a page without searching the index. In exchange, a page can have only one link in the index.
 
 ## Delete a subdocument
 
