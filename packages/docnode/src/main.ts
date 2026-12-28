@@ -2225,7 +2225,10 @@ function readStoredSessions(text: unknown) {
       (session) => session === "" || session.length > MAX_SESSION_LENGTH,
     )
   )
-    throw invalidStored("it has a session that is not valid");
+    // With a code of its own, so that production says it too.
+    throw new Error(
+      "Invalid stored document: it has a session that is not valid. If DocNode 0.5 saved it, convert it with `fromV05Json` from `@docukit/compat/docnode`.",
+    );
   return sessions;
 }
 

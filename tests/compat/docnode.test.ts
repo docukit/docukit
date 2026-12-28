@@ -443,7 +443,7 @@ describe.runIf(ofOrdered)("fromV05Json", () => {
       return doc;
     };
     expect(() => load(json)).toThrowError(
-      "Invalid stored document: it has a session that is not valid.",
+      "convert it with `fromV05Json` from `@docukit/compat/docnode`",
     );
     const doc = load(fromV05Json(json));
     expect(treeOf(doc.root)).toStrictEqual(tree);
