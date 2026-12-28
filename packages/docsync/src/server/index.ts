@@ -223,26 +223,25 @@ export class DocSyncServer<
     if (!ids.length || typeof userId !== "string" || !userId)
       return { deleted: [], denied: ids };
 
-    const result = await this._provider.deletionTransaction(
-      { docIds: ids, userId },
+    const result = await this._provider.transaction(
+      { mode: "readwrite", docIds: ids },
       async (ctx) => {
-        const allowed = new Set(ctx.allowedDocIds);
-        for (const id of allowed) {
-          if (!requested.has(id)) throw new Error("Unexpected document ID");
+        const { allowed, changed } = await ctx.prepareDeletion({
+          userId,
+          docIds: ids,
+        });
+        const docIds = [...new Set(allowed)];
+        if (docIds.some((id) => !requested.has(id)))
+          throw new Error("Unexpected document ID");
+        for (const docId of docIds) {
+          await ctx.deleteSerializedDoc({ docId });
+          const stored = await ctx.getSerializedDoc({ docId });
+          if (!stored?.deleted) throw new Error("Deletion was not recorded");
+          await ctx.deleteOperations({ docId, count: "all" });
         }
-        if (allowed.size) {
-          const marked = new Set(await ctx.deleteSerializedDocs());
-          if (
-            marked.size !== allowed.size ||
-            [...allowed].some((id) => !marked.has(id))
-          )
-            throw new Error("Deletion was not recorded");
-          await ctx.deleteOperations();
-        }
-        return { allowed, changed: new Set(ctx.changedDocIds) };
+        return { allowed: new Set(docIds), changed: new Set(changed) };
       },
     );
-    if (result === null) return { deleted: [], denied: ids };
 
     // Nothing leaves the server before commit. Retries repair missed messages.
     const { allowed, changed } = result;

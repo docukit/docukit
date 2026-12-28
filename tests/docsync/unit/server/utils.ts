@@ -101,10 +101,9 @@ export const createTestClientProvider = (): ClientProvider<
 > => ({
   transaction: (_mode, callback) =>
     callback({
-      deletion: {
-        get: () => Promise.resolve(undefined),
-        save: () => Promise.reject(new Error("Unexpected deletion")),
-      },
+      isDeleted: () => Promise.resolve(false),
+      deleteSerializedDoc: () =>
+        Promise.reject(new Error("Unexpected deletion")),
       getSerializedDoc: () => Promise.resolve(undefined),
       getOperations: () => Promise.resolve([]),
       deleteOperations: () => Promise.resolve(undefined),
@@ -159,24 +158,15 @@ export const createHoldableProvider = (
   };
 
   const provider: TestServerProvider = {
-    deletionTransaction: (request, callback) => {
-      register();
-      if (request.userId !== "owner") return Promise.resolve(null);
-      return inner.deletionTransaction(request, (ctx) =>
-        callback({
-          ...ctx,
-          async deleteOperations() {
-            await ctx.deleteOperations();
-            afterDeleteOperations?.("all");
-          },
-        }),
-      );
-    },
     transaction: (options, callback) => {
       const until = register();
       return inner.transaction(options, (ctx) =>
         callback({
           ...ctx,
+          prepareDeletion: (args) =>
+            args.userId === "owner"
+              ? ctx.prepareDeletion(args)
+              : Promise.resolve({ allowed: [] }),
           async deleteOperations(args) {
             await ctx.deleteOperations(args);
             afterDeleteOperations?.(args.count);
@@ -280,10 +270,13 @@ export async function testWrapper(
   };
 
   const storedState = (docId: string) =>
-    provider.transaction({ mode: "readonly", docId }, async (ctx) => ({
-      snapshot: await ctx.getSerializedDoc({ docId }),
-      batches: await ctx.getOperations({ docId, clock: 0 }),
-    }));
+    provider.transaction(
+      { mode: "readonly", docIds: [docId] },
+      async (ctx) => ({
+        snapshot: await ctx.getSerializedDoc({ docId }),
+        batches: await ctx.getOperations({ docId, clock: 0 }),
+      }),
+    );
 
   await fn({
     server,

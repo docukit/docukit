@@ -252,20 +252,20 @@ async function runSyncAttempt<
   if (!isLive()) return stale;
 
   // Prepare payload: read operations and clock from provider.
-  const [operationsBatches, stored, deletion] = await provider.transaction(
+  const [operationsBatches, stored, isDeleted] = await provider.transaction(
     "readonly",
     async (ctx) => {
       return Promise.all([
         ctx.getOperations({ docId }),
         ctx.getSerializedDoc({ docId }),
-        ctx.deletion.get(docId),
+        ctx.isDeleted({ docId }),
       ]);
     },
   );
   if (!isLive()) return stale;
   const cacheEntry = client["_docsCache"].get(docId);
   if (!cacheEntry) return stale;
-  if (deletion?.status === "deleted") {
+  if (isDeleted) {
     await receiveDeletion(client, docId);
     return stale;
   }

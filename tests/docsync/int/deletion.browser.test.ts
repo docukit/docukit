@@ -298,9 +298,11 @@ test("a sync response discovers a marker persisted by another tab without a broa
       commitEdits(reference, ["late"]);
       await held.captured;
       const { provider } = await otherTab.client["_localPromise"];
-      await provider.transaction("readwrite", async (ctx) =>
-        ctx.deletion.save({ docId, status: "deleted" }),
-      );
+      await provider.transaction("readwrite", async (ctx) => {
+        await ctx.deleteSerializedDoc({ docId });
+        const batches = await ctx.getOperations({ docId });
+        await ctx.deleteOperations({ docId, ids: batches.map(({ id }) => id) });
+      });
       held.release();
       await reference.client["_syncQueue"].get(docId)?.settled;
       expect(events).toStrictEqual(["deleted"]);

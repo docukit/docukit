@@ -36,15 +36,12 @@ const createForgetfulProvider = () => {
   const base = inMemoryServerProvider();
   const replacements = new Map<string, typeof base>();
   const provider: typeof base = {
-    deletionTransaction: (request, callback) => {
-      const [id] = request.docIds;
-      if (!id || request.docIds.length !== 1)
+    transaction: (options, callback) => {
+      const [id] = options.docIds;
+      if (!id || options.docIds.length !== 1)
         throw new Error("Expected one test document");
-      const storage = replacements.get(id) ?? base;
-      return storage.deletionTransaction(request, callback);
+      return (replacements.get(id) ?? base).transaction(options, callback);
     },
-    transaction: (options, callback) =>
-      (replacements.get(options.docId) ?? base).transaction(options, callback),
   };
   const forgetDoc = (docId: string) => {
     replacements.set(docId, inMemoryServerProvider());

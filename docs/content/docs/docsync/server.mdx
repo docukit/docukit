@@ -204,7 +204,7 @@ const { deleted, denied } = await server.deleteDocs({
 // { deleted: ["a", "c"], denied: ["b"] }
 ```
 
-Your app decides which documents the user can delete. Check rules that can change inside the [provider's deletion transaction](./providers#permanent-deletion). For example, if someone restored a document since you scheduled the deletion, leave it out.
+Your app decides which documents the user can delete. Write those rules in the provider's [`prepareDeletion`](./providers#permanent-deletion), which runs in the same transaction as the deletion. For example, if someone restored a document since you scheduled the deletion, leave it out.
 
 DocSync processes each ID once and returns both lists in request order. Denied documents stay untouched. If a write fails, the whole batch rolls back and the call throws. After commit, DocSync tells subscribers which documents were [permanently deleted](./client#permanent-deletion). You can retry the same IDs if you lose the reply.
 

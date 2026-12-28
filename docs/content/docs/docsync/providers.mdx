@@ -18,17 +18,8 @@ For a production server, you implement a `ServerProvider` against the database y
 
 ```ts
 type ServerProvider<S, O> = {
-  deletionTransaction<T>(
-    request: { userId: string; docIds: readonly string[] },
-    callback: (ctx: {
-      allowedDocIds: readonly string[];
-      changedDocIds?: readonly string[];
-      deleteSerializedDocs(): Promise<readonly string[]>;
-      deleteOperations(): Promise<void>;
-    }) => Promise<T>,
-  ): Promise<T | null>;
   transaction<T>(
-    options: { mode: "readonly" | "readwrite"; docId: string },
+    options: { mode: "readonly" | "readwrite"; docIds: readonly string[] },
     callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,
   ): Promise<T>;
 };
@@ -42,13 +33,21 @@ type ServerProviderContext<S, O> = {
     | undefined
   >;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
-  deleteOperations(arg: { docId: string; count: number }): Promise<void>;
+  deleteOperations(arg: {
+    docId: string;
+    count: number | "all";
+  }): Promise<void>;
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
   saveSerializedDoc(arg: {
     docId: string;
     serializedDoc: S;
     clock: number;
   }): Promise<void>;
+  deleteSerializedDoc(arg: { docId: string }): Promise<void>;
+  prepareDeletion(arg: {
+    userId: string;
+    docIds: readonly string[];
+  }): Promise<{ allowed: readonly string[]; changed?: readonly string[] }>;
 };
 ```
 
@@ -171,83 +170,29 @@ await db.insert(documents).values({ docId, userId: session.user.id });
 
 ```ts
 // postgres-provider.ts
-import { eq, gt, and, inArray, sql } from "drizzle-orm";
+import { eq, gt, and, inArray } from "drizzle-orm";
 import type { JsonDoc, Operations } from "@docukit/docnode";
 import type { ServerProvider } from "@docukit/docsync-react/server";
 import { db } from "./db.ts";
 import { documents, operations as edits } from "./postgres-schema.ts";
 
 export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
-  deletionTransaction({ userId, docIds }, callback) {
-    return db.transaction(async (tx) => {
-      // Take the same locks as sync, in a stable order for overlapping batches.
-      const ids = sql.join(
-        docIds.map((id) => sql`${id}`),
-        sql`, `,
-      );
-      await tx.execute(sql`
-        select pg_advisory_xact_lock(key) from (
-          select distinct hashtext(id) as key
-          from unnest(array[${ids}]::text[]) as requested(id)
-          order by key
-        ) as locks
-      `);
-      // Only owners may delete. Keep deleted rows eligible for retries.
-      const owned = await tx
-        .select({ docId: documents.docId })
-        .from(documents)
-        .where(
-          and(
-            eq(documents.userId, userId),
-            inArray(documents.docId, [...docIds]),
-          ),
-        )
-        .for("update");
-      const allowedDocIds = owned.map((row) => row.docId);
-      if (!allowedDocIds.length) return null;
-      return callback({
-        allowedDocIds,
-        async deleteSerializedDocs() {
-          const marked = await tx
-            .update(documents)
-            .set({ doc: null, deleted: true })
-            .where(inArray(documents.docId, allowedDocIds))
-            .returning({
-              docId: documents.docId,
-              deleted: documents.deleted,
-              doc: documents.doc,
-            });
-          return marked
-            .filter((row) => row.deleted && row.doc === null)
-            .map((row) => row.docId);
-        },
-        async deleteOperations() {
-          await tx.delete(edits).where(inArray(edits.docId, allowedDocIds));
-        },
-      });
-    });
-  },
-
-  async transaction({ mode, docId }, callback) {
+  async transaction({ mode, docIds }, callback) {
     const accessMode = mode === "readonly" ? "read only" : "read write";
     return await db.transaction(
       async (tx) => {
         // Writes to one document run one at a time (see Isolation below).
         if (mode === "readwrite") {
-          await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtext(${docId}))`,
-          );
+          await tx
+            .select({ docId: documents.docId })
+            .from(documents)
+            .where(inArray(documents.docId, [...docIds]))
+            .orderBy(documents.docId)
+            .for("update");
         }
-        const thisDoc = eq(documents.docId, docId);
-        const itsEdits = eq(edits.docId, docId);
-        const metadata = () =>
-          tx.query.documents.findFirst({
-            where: thisDoc,
-            columns: { clock: true },
-          });
-        const latestClock = async (snapshotClock: number) => {
+        const latestClock = async (docId: string, snapshotClock: number) => {
           const last = await tx.query.operations.findFirst({
-            where: itsEdits,
+            where: eq(edits.docId, docId),
             columns: { clock: true },
             orderBy: (ops, { desc }) => [desc(ops.clock)],
           });
@@ -255,8 +200,10 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
         };
 
         return callback({
-          getSerializedDoc: async () => {
-            const row = await tx.query.documents.findFirst({ where: thisDoc });
+          getSerializedDoc: async ({ docId }) => {
+            const row = await tx.query.documents.findFirst({
+              where: eq(documents.docId, docId),
+            });
             if (row?.deleted) return { deleted: true };
             if (!row || row.doc === null) return undefined;
             return {
@@ -265,19 +212,38 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
             };
           },
 
-          getOperations: async ({ clock }) => {
+          saveSerializedDoc: async ({ docId, serializedDoc, clock }) => {
+            const saved = await tx
+              .update(documents)
+              .set({ doc: JSON.stringify(serializedDoc), clock })
+              .where(eq(documents.docId, docId))
+              .returning({ docId: documents.docId });
+            if (!saved.length) throw new Error("Document unavailable");
+          },
+
+          deleteSerializedDoc: async ({ docId }) => {
+            await tx
+              .update(documents)
+              .set({ doc: null, deleted: true })
+              .where(eq(documents.docId, docId));
+          },
+
+          getOperations: async ({ docId, clock }) => {
             const rows = await tx
               .select({ operations: edits.operations })
               .from(edits)
-              .where(and(itsEdits, gt(edits.clock, clock)))
+              .where(and(eq(edits.docId, docId), gt(edits.clock, clock)))
               .orderBy(edits.clock);
             return rows.map((r) => JSON.parse(r.operations) as Operations[]);
           },
 
-          saveOperations: async ({ operations }) => {
-            const row = await metadata();
+          saveOperations: async ({ docId, operations }) => {
+            const row = await tx.query.documents.findFirst({
+              where: eq(documents.docId, docId),
+              columns: { clock: true },
+            });
             if (!row) throw new Error("Document unavailable");
-            const current = await latestClock(row.clock);
+            const current = await latestClock(docId, row.clock);
             if (!operations.length) return current;
             const clock = current + 1;
             await tx
@@ -286,7 +252,12 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
             return clock;
           },
 
-          deleteOperations: async ({ count }) => {
+          deleteOperations: async ({ docId, count }) => {
+            const itsEdits = eq(edits.docId, docId);
+            if (count === "all") {
+              await tx.delete(edits).where(itsEdits);
+              return;
+            }
             const oldest = tx
               .select({ clock: edits.clock })
               .from(edits)
@@ -298,13 +269,18 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
               .where(and(itsEdits, inArray(edits.clock, oldest)));
           },
 
-          saveSerializedDoc: async ({ serializedDoc, clock }) => {
-            const saved = await tx
-              .update(documents)
-              .set({ doc: JSON.stringify(serializedDoc), clock })
-              .where(thisDoc)
-              .returning({ docId: documents.docId });
-            if (!saved.length) throw new Error("Document unavailable");
+          // Only the owner may delete.
+          prepareDeletion: async ({ userId, docIds }) => {
+            const owned = await tx
+              .select({ docId: documents.docId })
+              .from(documents)
+              .where(
+                and(
+                  eq(documents.userId, userId),
+                  inArray(documents.docId, [...docIds]),
+                ),
+              );
+            return { allowed: owned.map((row) => row.docId) };
           },
         });
       },
@@ -345,9 +321,9 @@ The public examples use a separate [SQLite provider](https://github.com/docukit/
 
 ### Isolation
 
-Sync and compaction work on one document at a time. Deletion locks all requested IDs together. `readwrite` transactions on the same document must run one at a time, from their start until they commit. When DocSync squashes, it rewrites the snapshot and the log from what it read, so a write that slips in between can be lost without an error.
+Sync and compaction pass one document in `docIds`. A deletion can pass several. `readwrite` transactions on the same document must run one at a time, from their start until they commit. When DocSync squashes, it rewrites the snapshot and the log from what it read, so a write that slips in between can be lost without an error.
 
-An isolation level is not enough on its own, because a write can take a lower clock and commit after a higher one was already read: a client that already received the higher clock never asks for the lower one. The Postgres provider above takes a per-document advisory lock at the start of each `readwrite` transaction and stays at the default `read committed`, so reads after the lock see what the previous writer committed. Writes to different documents do not wait for each other.
+An isolation level is not enough on its own, because a write can take a lower clock and commit after a higher one was already read: a client that already received the higher clock never asks for the lower one. The Postgres provider above locks the rows of the documents (`for update`) at the start of each `readwrite` transaction and stays at the default `read committed`, so reads after the lock see what the previous writer committed. Lock the rows always in the same order, so two deletions with documents in common can't block each other. Writes to other documents do not wait.
 
 ### Method semantics
 
@@ -362,21 +338,29 @@ An isolation level is not enough on its own, because a write can take a lower cl
   <dd>Append a new batch and return its assigned clock, which must be greater than both the snapshot clock and the latest operation clock. If `operations` is empty, return `max(snapshotClock, latestOperationClock)`, or `0` if the doc has neither. Squashing trims the log, so the snapshot clock must count or clients would be sent a clock that went backwards.</dd>
 
   <dt>`deleteOperations({ docId, count })`</dt>
-  <dd>Remove the oldest `count` batches after compaction.</dd>
+  <dd>Remove the oldest `count` batches after compaction, or every batch if `count` is `"all"`.</dd>
 
   <dt>`saveSerializedDoc({ docId, serializedDoc, clock })`</dt>
   <dd>Save a copy of the document at this clock. This leaves the operation log alone.</dd>
+
+  <dt>`deleteSerializedDoc({ docId })`</dt>
+  <dd>Replace the document with a tombstone, so `getSerializedDoc` returns `{ deleted: true }` from then on. Do it also for a document with operations but no snapshot. This leaves the operation log alone.</dd>
+
+  <dt>`prepareDeletion({ userId, docIds })`</dt>
+  <dd>Apply your app's rules and return the IDs that this user can delete in `allowed`. See [Permanent deletion](#permanent-deletion).</dd>
 </dl>
 
 ### Permanent deletion
 
-DocSync checks for a deletion marker before saving a copy or edits. The check and the write run in the same transaction, so another writer can't delete the document in between. If you write directly to a provider, you need to check the marker yourself.
+[`server.deleteDocs`](./server#deletedocs) deletes all its documents in one `readwrite` transaction:
 
-Every server provider implements `deletionTransaction`. If your app never allows deletion, use `deletionTransaction: () => Promise.resolve(null)`. [`server.deleteDocs`](./server#deletedocs) returns all requested IDs in `denied`.
+1. DocSync calls `prepareDeletion` with the requested IDs. Return the ones that the user can delete, including those that are already deleted, so a retry succeeds. An unknown ID alone is never proof of ownership. If your app never allows deletion, return `{ allowed: [] }`.
+2. For each allowed ID, DocSync calls `deleteSerializedDoc`, checks that `getSerializedDoc` returns `{ deleted: true }`, and calls `deleteOperations` with `"all"`.
+3. After commit, DocSync tells the subscribers.
 
-1. Lock the requested IDs and check your app's rules once for the batch. If none qualify, return `null` without making changes. Otherwise pass the allowed IDs to the callback, including authorized retries. Keep the owner so you can check retries. An unknown ID alone is never proof of ownership.
-2. DocSync calls `deleteSerializedDocs()` and checks that storage confirmed a marker for every allowed ID, even for documents with only edits. Then it calls `deleteOperations()` to clear their logs. Both methods act on the same allowed IDs.
-3. Commit only if the callback succeeds and return its result. If your app also updated another document, save a new revision in this transaction and pass its ID in `changedDocIds`. DocSync asks its subscribers to sync after commit.
+`prepareDeletion` is also the place to change what depends on those documents, such as a folder that lists them: either everything is saved or nothing is. If you change another document there, save it with a new clock and return its ID in `changed`. DocSync asks its subscribers to sync after commit.
+
+DocSync checks for the tombstone before saving a copy or edits, in the same transaction. If you write directly to a provider, you need to check it yourself.
 
 ### In-memory provider
 
@@ -389,7 +373,7 @@ new DocSyncServer({
 });
 ```
 
-Use this provider for tests. It allows `server.deleteDocs` for any user and forgets everything when the process exits, including which IDs were deleted. In production, [check permissions inside your provider's transaction](#permanent-deletion).
+Use this provider for tests. It allows `server.deleteDocs` for any user and forgets everything when the process exits, including which IDs were deleted. In production, [check permissions in `prepareDeletion`](#permanent-deletion).
 
 ## Client Provider
 
@@ -404,12 +388,7 @@ type ClientProvider<S, O> = {
 };
 
 type ClientProviderContext<S, O> = {
-  deletion: {
-    get(
-      docId: string,
-    ): Promise<{ docId: string; status: "deleted" } | undefined>;
-    save(record: { docId: string; status: "deleted" }): Promise<void>;
-  };
+  isDeleted(arg: { docId: string }): Promise<boolean>;
   getSerializedDoc(arg: {
     docId: string;
   }): Promise<{ serializedDoc: S; clock: number } | undefined>;
@@ -423,6 +402,7 @@ type ClientProviderContext<S, O> = {
     serializedDoc: S;
     clock: number;
   }): Promise<void>;
+  deleteSerializedDoc(arg: { docId: string }): Promise<void>;
   listClocks?(arg?: {
     docIds?: string[];
   }): Promise<Array<{ docId: string; clock: number }>>;
@@ -431,7 +411,7 @@ type ClientProviderContext<S, O> = {
 
 When the server confirms a batch of edits, the client removes it by ID. This keeps edits from other tabs safe.
 
-Every client provider must include `ctx.deletion`. If you wrap a provider, pass it through. DocSync calls `get(docId)` before writing a copy or edits. Keep that check and the write in one transaction, even across tabs and workers. When DocSync calls `save(record)`, store the marker and remove the snapshot and all local edits together. Keep each account's data separate.
+When a document is deleted, DocSync calls `deleteSerializedDoc` and then `deleteOperations` with its pending edits. Replace the document with a tombstone: from then on, `isDeleted` returns `true` and `getSerializedDoc` returns `undefined`. DocSync calls `isDeleted` before writing a copy or edits, so `readwrite` transactions must run one at a time, even across tabs and workers. Keep each account's data separate.
 
 In the client config, `provider` is a **factory** that receives an `Identity` and returns the provider instance:
 
@@ -482,18 +462,16 @@ export const myProvider = (
 ): ClientProvider<JsonDoc, Operations> => ({
   async transaction(mode, callback) {
     return callback({
-      deletion: {
-        get: async (docId) => {
-          /* ... */
-        },
-        save: async (record) => {
-          /* ... */
-        },
+      isDeleted: async ({ docId }) => {
+        /* ... */
       },
       getSerializedDoc: async ({ docId }) => {
         /* ... */
       },
       saveSerializedDoc: async ({ docId, serializedDoc, clock }) => {
+        /* ... */
+      },
+      deleteSerializedDoc: async ({ docId }) => {
         /* ... */
       },
       getOperations: async ({ docId }) => {
