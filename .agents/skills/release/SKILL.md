@@ -39,6 +39,8 @@ Silently verify the bump makes sense. If anything is off, flag it to the user be
 
 Produce two files: `changelog/<tag>.md` (committed) and `changelog/<tag>_DISCORD.md` (gitignored).
 
+If `changelog/drafts/` has a draft for `<tag>` (for example an upgrade guide), check it against the diff and copy it into the changelog. Leave the draft where it is: a release PR may only add one changelog file.
+
 ### Investigating the diff
 
 This repo does **not** use conventional commits. Commit titles are hints, not truth — breaking changes will **not** reliably be marked. You must read the diff itself.

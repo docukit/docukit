@@ -56,5 +56,6 @@
   "Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass.",
   "Invalid operations: ${why}.",
   "These operations are in the previous format: convert them with `upgradeOperations` from `@docukit/compat/docnode`.",
-  "versionOf and operationsSince need a document of crdt()."
+  "versionOf and operationsSince need a document of crdt().",
+  "Invalid stored document: it has a session that is not valid. If DocNode 0.5 saved it, convert it with `fromV05Json` from `@docukit/compat/docnode`."
 ]
