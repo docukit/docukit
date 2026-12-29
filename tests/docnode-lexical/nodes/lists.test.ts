@@ -60,10 +60,12 @@ test("a paragraph that is the first one in an item is there for others", () => {
 });
 
 describe("the level of a list item is where it is in the list", () => {
-  const $list = () => {
-    const items = ["one", "two", "three"].map($item);
+  const $listOf = (...texts: string[]) => {
+    const items = texts.map($item);
     $getRoot().append($createListNode("bullet").append(...items));
+    return items;
   };
+  const $list = () => void $listOf("one", "two", "three");
 
   /** Indents the item with `text`, as Tab does. */
   const indent = (peer: Peer, text: string) =>
@@ -97,6 +99,23 @@ describe("the level of a list item is where it is in the list", () => {
       expect(editorJsonOf(first)).toStrictEqual(editorJsonOf(rebased));
       expect(levelsOf(first)[0]).toBe("one");
       expect(levelsOf(first)[1]).toBe("-two");
+    }
+  });
+
+  test("two people who indent several items see the list of the document", () => {
+    for (const isReversed of [false, true]) {
+      const [a, b] = createPeers(() => {
+        const [, two] = $listOf("one", "two", "three", "four", "five");
+        two!.setIndent(1);
+      });
+      indent(a!, "five");
+      indent(a!, "four");
+      indent(b!, "four");
+      indent(b!, "three");
+      const [first, second] = isReversed ? [b!, a!] : [a!, b!];
+      const rebased = serverOrder(first, second);
+      // Also checks a new editor that loads the document.
+      expect(editorJsonOf(first)).toStrictEqual(editorJsonOf(rebased));
     }
   });
 

@@ -22,6 +22,7 @@ import {
   $lexicalNodeOf,
   $placeNodes,
   $retype,
+  placing,
   splitNormalized,
   type Normalized,
 } from "../normalization.js";
@@ -167,7 +168,9 @@ function $showChanges(
     docNodeIdToLexicalKey.delete(id);
     lexicalKeyToDocNodeId.delete(key);
     const lexicalNode = $getNodeByKey(key);
-    if (lexicalNode?.isAttached()) lexicalNode.remove();
+    // The `remove` of a list item joins the lists around it: the document does
+    // not have that.
+    if (lexicalNode?.isAttached()) placing.remove.call(lexicalNode);
   }
 
   // The texts last: until then, the selection of the editor is in them.
