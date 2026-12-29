@@ -72,10 +72,12 @@ export function syncLexicalToDocNode(
    * shows as one of another person, and it waits for a local update, as
    * `Normalized`: who only looks does not write.
    */
+  let isDue = false;
   const takeOutHidden = () => {
     const { hidden } = normalized;
     // With an update that is not done yet, after it.
-    if (hidden.size === 0 || editor._pendingEditorState) return;
+    isDue = !!editor._pendingEditorState;
+    if (isDue || hidden.size === 0) return;
     // From the last one: each one goes right after the block.
     const ids = [...hidden].reverse();
     hidden.clear();
@@ -112,6 +114,11 @@ export function syncLexicalToDocNode(
       normalizedNodes,
       tags,
     }) => {
+      // Not in this listener: Lexical would join it with what the app updates
+      // in its own ones, and take that for a change of another person.
+      isDue ||= !tags.has(COLLABORATION_TAG) && dirtyElements.has("root");
+      if (isDue) queueMicrotask(takeOutHidden);
+
       // Skip if update is remote (from another editor) to avoid infinite
       // loop. Its text nodes merged by Lexical are synced back with the next
       // local update.
@@ -196,9 +203,6 @@ export function syncLexicalToDocNode(
         // Clear the flag synchronously after doc.forceCommit() completes
         applyingOwnChanges.delete(editor);
       }
-      // Not in this listener: Lexical would join it with what the app updates
-      // in its own ones, and take that for a change of another person.
-      queueMicrotask(takeOutHidden);
     },
   );
 

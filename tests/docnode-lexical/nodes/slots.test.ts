@@ -414,23 +414,29 @@ describe("two people at once", () => {
     );
   });
 
-  test("fill the same slot, and an app edits in its listener: both are there", async () => {
-    const [a, b] = createPeers($card, 2, SLOT_NODES);
-    fill("body", "one")(a!);
-    fill("body", "two")(b!);
-    serverOrder(a!, b!);
-    let isDone = false;
-    a!.editor.registerUpdateListener(() => {
-      if (isDone) return;
-      isDone = true;
-      a!.editor.update(() => void $getRoot().append($line("from the app")));
-    });
-    fill("footer", "new")(a!);
-    await new Promise((resolve) => setImmediate(resolve));
-    const shown = shownIn(a!);
-    for (const text of ["one", "two", "new", "from the app"])
-      expect(shown).toContain(`paragraph(${text})`);
-  });
+  // One that only moves the caret is not an edit, but others wait for it.
+  test.each([
+    ["edits", () => void $getRoot().append($line("from the app"))],
+    ["moves the caret", () => void $getRoot().selectEnd()],
+  ])(
+    "fill the same slot, and an app %s in its listener: both are there",
+    async (name, $inListener) => {
+      const [a, b] = createPeers($card, 2, SLOT_NODES);
+      fill("body", "one")(a!);
+      fill("body", "two")(b!);
+      serverOrder(a!, b!);
+      a!.editor.registerUpdateListener(({ dirtyElements, tags }) => {
+        if (dirtyElements.has("root") && !tags.has("from the app"))
+          a!.editor.update($inListener, { tag: "from the app" });
+      });
+      fill("footer", "new")(a!);
+      await new Promise((resolve) => setImmediate(resolve));
+      const shown = shownIn(a!);
+      for (const text of ["one", "two", "new"])
+        expect(shown).toContain(`paragraph(${text})`);
+      expect(shown.includes("from the app")).toBe(name === "edits");
+    },
+  );
 
   test("make the same node a heading: there is one", () => {
     const shown = "card[body: paragraph(Pack), title: heading(Trip)]";
