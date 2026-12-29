@@ -89,8 +89,8 @@ export function readRuns(doc: Doc) {
 
 /**
  * `runs`, or the ones of them in `among`, each one after the ones that it was
- * put next to, and after the first places of its items if a move made it. It
- * throws if there is no such order.
+ * put next to (or the node that it was put in), and after the first places of
+ * its items if a move made it. It throws if there is no such order.
  */
 export function inOrder(
   items: Items,
@@ -100,7 +100,8 @@ export function inOrder(
   const sorted = new Set<Run>();
   const asked = new Set<Run>();
   /** What `run` needs before it, that is not yet. */
-  const missingOf = ({ s, c, at, ps, pc, ls, lc }: Run, size: number) => {
+  const missingOf = (run: Run, size: number) => {
+    const { s, c, at, ps, pc, ls, lc, owner } = run;
     const all: Run[] = [];
     for (let k = 0; at && k < size; ) {
       const { run: first, offset } = must(items.placeAt(s, c + k));
@@ -109,6 +110,12 @@ export function inOrder(
     }
     if (ls >= 0) all.push(items.placeAt(ls, lc)!.run);
     if (ps >= 0) all.push(items.placeAt(ps, pc)!.run);
+    else {
+      // The node that it was put in: a circle through it is found only if it is
+      // there (see `settle` in `seq.ts`).
+      const { doc, id } = owner.node;
+      if (id !== doc.root.id) all.push(placeIn(doc, id)!.run);
+    }
     return all.filter(
       (other) => !sorted.has(other) && (!among || among.has(other)),
     );
