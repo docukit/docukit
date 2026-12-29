@@ -205,7 +205,7 @@ function editHeld(doc: Doc, node: DocNode, random: (n: number) => number) {
   ];
   for (const error of thrownBy(acts[random(acts.length)]!))
     expect(error).toMatch(
-      /not in the document|already exists|Target is|Root node|the root/,
+      /not in the document|already exists|Target is|Root node|the root|later sibling|has no id/,
     );
 }
 

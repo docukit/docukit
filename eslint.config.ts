@@ -121,6 +121,7 @@ export const rootEslintConfig = tseslint.config(
             "**/*.config.ts",
             "**/benchmarks/**",
             "scripts/**",
+            ".agents/**",
           ],
         },
       ],
@@ -223,6 +224,16 @@ export const rootEslintConfig = tseslint.config(
           ],
         },
       ],
+    },
+  },
+  // Adapted from another repository (see its LICENSE.md), in its style so that it is easy to compare.
+  {
+    files: [".agents/skills/record-pr-demo/scripts/**"],
+    rules: {
+      "@typescript-eslint/no-empty-function": "off",
+      "@typescript-eslint/no-restricted-types": "off",
+      "import/no-duplicates": "off",
+      "prefer-inline-types/prefer-inline-type-parameters": "off",
     },
   },
   // Pending a decision: measured benchmark code that cannot be typed without a check inside the measured windows (see

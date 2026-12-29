@@ -129,7 +129,12 @@ function applyRows(
           ? doc.getNodeById(operation[5])
           : undefined;
         if (!parentNode) {
-          range.delete();
+          // An undo or a redo leaves it where it is, if it did not insert all of
+          // it: the step can have moved some nodes and deleted one of them.
+          const isBack = doc.undoManager["_popped"] !== undefined;
+          const { inserted } = doc["_diff"];
+          if (!isBack || [...moved.nodes].every(({ id }) => inserted.has(id)))
+            range.delete();
           break;
         }
         const target = prevNode ?? nextNode ?? parentNode;
@@ -442,14 +447,19 @@ function moveRows(
   const currentParent = startNode.parent!;
   const currentPrev = startNode.prev;
   const currentNext = endNode.next;
-  doc["_inverseOperations"][0].push([
-    2,
-    startNode.id,
-    endId,
-    currentParent === doc.root ? 0 : currentParent.id,
-    currentPrev?.id ?? 0,
-    currentNext?.id ?? 0,
-  ]);
+  // What leaves a new parent, which the undo deletes, is as inserted here (see
+  // `moveLetters`).
+  if (!isAllNew(currentParent))
+    doc["_inverseOperations"][0].push([
+      2,
+      startNode.id,
+      endId,
+      currentParent === doc.root ? 0 : currentParent.id,
+      currentPrev?.id ?? 0,
+      currentNext?.id ?? 0,
+    ]);
+  else if (!isAllNew(newParent))
+    doc["_inverseOperations"][0].push([1, startNode.id, endId]);
   addMovedInto(newParent, currentParent);
   startNode.to(endNode).forEach((node) => {
     if (!doc["_diff"].inserted.has(node.id)) doc["_diff"].moved.add(node.id);

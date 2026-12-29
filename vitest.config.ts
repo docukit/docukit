@@ -63,6 +63,7 @@ const nodeExclude = [
 // maintained: they run once, in the project `node`.
 const WITHOUT_MODE = [
   "scripts/**/*.test.ts",
+  ".agents/skills/**/*.test.ts",
   "tests/docnode/benchmarks/kevin/yjs.test.ts",
   "tests/docnode-lexical/benchmarks/lexical-y.test.ts",
   "tests/docsync/unit/client/queryResultReducer/**/*.test.ts",

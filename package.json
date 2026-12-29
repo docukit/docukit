@@ -34,7 +34,7 @@
   },
   "packageManager": "pnpm@9.10.0",
   "lint-staged": {
-    "*": "prettier --write --ignore-unknown"
+    "*": "prettier --write --ignore-unknown --no-error-on-unmatched-pattern"
   },
   "prettier": {
     "objectWrap": "collapse",

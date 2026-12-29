@@ -506,6 +506,103 @@ describe("the undo of a step that others edited in", () => {
     });
   });
 
+  test("leaves a line that it moved out of a table that they deleted", async () => {
+    const docs = await pair();
+    const { ana, bob } = docs;
+    const table = bob.createNode(Table);
+    bob.root.append(table);
+    addLine(table, "a");
+    addLine(bob.root, "b");
+    bob.forceCommit();
+    lineAt(ana, 0).move(ana.root, "append");
+    ana.forceCommit();
+    type(bob, 1, "BOB");
+    table.delete();
+    bob.forceCommit();
+    ana.undoManager.undo();
+    expect(shown(docs)).toBe("root(b | aBOB)");
+  });
+
+  test.each([
+    [0, "root(a | b | cBOB)"],
+    [1, "root(a | b | cBOB)"],
+    [2, "root(a | bBOB | c)"],
+  ])(
+    "leaves the lines that it moved out of a table that they deleted, with line %i that it deleted",
+    async (deleted, expected) => {
+      const docs = await pair();
+      const { ana, bob } = docs;
+      const table = bob.createNode(Table);
+      bob.root.append(table);
+      for (const letters of ["a", "b", "c"]) addLine(table, letters);
+      bob.forceCommit();
+      const lines = linesOf(ana);
+      lines[0]!.to(lines[2]!).move(ana.root, "append");
+      lines[deleted]!.delete();
+      ana.forceCommit();
+      type(bob, 1, "BOB");
+      table.delete();
+      bob.forceCommit();
+      ana.undoManager.undo();
+      expect(shown(docs)).toBe(expected);
+    },
+  );
+
+  test("leaves the letters of a line that was in a table that they deleted", async () => {
+    const docs = await pair();
+    const { ana, bob } = docs;
+    addLine(bob.root, "a");
+    const table = bob.createNode(Table);
+    bob.root.append(table);
+    addLine(table, "b");
+    bob.forceCommit();
+    const [line, inTable] = [lineAt(ana, 0), lineAt(ana, 1)];
+    inTable.state.body.moveTo(0, 1, line.state.body, 1);
+    inTable.delete();
+    ana.forceCommit();
+    table.delete();
+    bob.forceCommit();
+    ana.undoManager.undo();
+    expect(shown(docs)).toBe("root(ab)");
+  });
+
+  test("a redo leaves a line that it moved into a table that they deleted", async () => {
+    const docs = await pair();
+    const { ana, bob } = docs;
+    const table = bob.createNode(Table);
+    bob.root.append(table);
+    addLine(bob.root, "a");
+    bob.forceCommit();
+    lineAt(ana, 0).move(ana.root.first!, "append");
+    ana.forceCommit();
+    ana.undoManager.undo();
+    type(bob, 0, "BOB");
+    table.delete();
+    bob.forceCommit();
+    ana.undoManager.redo();
+    expect(shown(docs)).toBe("root(aBOB)");
+  });
+
+  test("a redo deletes a line that the step moved into a table and deleted with it", async () => {
+    const docs = await pair();
+    const { ana } = docs;
+    addLine(ana.root, "a");
+    const table = ana.createNode(Table);
+    ana.root.append(table);
+    ana.forceCommit();
+    const inner = ana.createNode(Table);
+    table.append(inner);
+    lineAt(ana, 0).move(inner, "append");
+    table.delete();
+    ana.forceCommit();
+    for (let i = 0; i < 2; i++) {
+      ana.undoManager.undo();
+      expect(shown(docs)).toBe("root(a | table())");
+      ana.undoManager.redo();
+      expect(shown(docs)).toBe("root()");
+    }
+  });
+
   // The letters of a line that comes back are of two people.
   test.each([
     ["the same step", false],
@@ -571,9 +668,16 @@ function randomEdit(
     if (body.length > 0)
       body.moveTo(0, body.length, into.state.body, into.state.body.length);
     line.delete();
-  } else if (kind >= 5) {
+  } else if (kind === 5) {
+    // Also into a table, out of it, or with its table.
+    const target = lines[random(lines.length)]!;
+    if (target !== line) line.move(target, "after");
+  } else if (kind === 6) {
+    const { parent } = line;
+    if (parent?.is(Table)) parent.delete();
+  } else if (kind >= 7) {
     line.delete();
-    if (kind === 6) doc.root.append(line);
+    if (kind === 8) doc.root.append(line);
   }
   doc.forceCommit();
 }
@@ -630,12 +734,12 @@ async function randomUndos(seed: number, hasBob: boolean) {
     if (kind === 0) undo();
     else if (kind === 1) redo();
     else if (kind > 3 && hasBob)
-      randomEdit(bob, random, "BOB".slice(random(3)), 5);
+      randomEdit(bob, random, "BOB".slice(random(3)), 7);
     else {
       const [ids, before] = [lettersOf(ana), show(ana.root)];
       // The undo of a line that is deleted and put back takes out all that is in
       // it, also what others typed there since then.
-      randomEdit(ana, random, "ana".slice(random(3)), hasBob ? 6 : 7);
+      randomEdit(ana, random, "ana".slice(random(3)), hasBob ? 8 : 9);
       // An edit that changes nothing has no step, and one can go on with the last.
       const { length } = ana.undoManager["_undoStack"];
       if (length > steps.length)

@@ -441,6 +441,10 @@ export function applyLocal(
 ) {
   /** The nodes that its inserts bring back with their values. */
   const inserted = new Set<string>();
+  for (const op of ordered)
+    if (op[0] === 0) for (const [id] of op[1]) inserted.add(id);
+  /** The ones that it did not insert yet. */
+  const coming = new Set(inserted);
   /**
    * The nodes that it deletes, until all is moved or one comes back: a move after
    * one can take something out of it, which would be deleted with it.
@@ -456,8 +460,8 @@ export function applyLocal(
   for (const op of ordered) {
     if (op[0] === 0) {
       deleteAll();
-      for (const [id] of op[1]) inserted.add(id);
       restoreNodes(doc, op[1], patch);
+      for (const [id] of op[1]) coming.delete(id);
       continue;
     }
     if (op[0] === 7) insertRow(doc, op);
@@ -470,7 +474,7 @@ export function applyLocal(
       else act();
     }
     if (op[0] === 11) {
-      applyBack(doc, op, undone);
+      applyBack(doc, op, inserted, coming, undone);
       // What the edit moved can be old: its new place is not all new.
       for (const [id] of op[1]) {
         const { owner } = find(doc, id)!.run;
