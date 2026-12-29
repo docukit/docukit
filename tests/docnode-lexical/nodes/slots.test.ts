@@ -1,4 +1,9 @@
 import { syncLexicalWithDoc } from "@docukit/docnode-lexical";
+import {
+  $createListItemNode,
+  $createListNode,
+  $isListItemNode,
+} from "@lexical/list";
 import { $createHeadingNode } from "@lexical/rich-text";
 import {
   $create,
@@ -30,6 +35,7 @@ import {
   slotTreeOf,
 } from "../slots.js";
 import {
+  afterEdit,
   createLexicalDoc,
   createPeer,
   createPeers,
@@ -342,7 +348,7 @@ describe("two people at once", () => {
       );
   });
 
-  test("fill the same slot: the next edit shows the other one after the host", () => {
+  test("fill the same slot: the next edit shows the other one after the block", async () => {
     for (const isReversed of [false, true]) {
       const [a, b] = createPeers($card, 2, SLOT_NODES);
       fill("body", "one")(a!);
@@ -350,6 +356,7 @@ describe("two people at once", () => {
       const [first, second] = isReversed ? [b!, a!] : [a!, b!];
       const rebased = serverOrder(first, second);
       fill("footer", "new")(first);
+      await afterEdit();
       syncTo(first, rebased);
       const shown = shownIn(first);
       expect(shownIn(rebased)).toBe(shown);
@@ -360,7 +367,7 @@ describe("two people at once", () => {
     }
   });
 
-  test("fill the same slot with a node that has its own: it goes out whole", () => {
+  test("fill the same slot with a node that has its own: it goes out whole", async () => {
     const fillQuote = (text: string) => (peer: Peer) =>
       update(peer, () => {
         const quote = $create(QuoteCardNode).append($line(text));
@@ -372,6 +379,7 @@ describe("two people at once", () => {
     fillQuote("two")(b!);
     const rebased = serverOrder(a!, b!);
     fill("footer", "new")(a!);
+    await afterEdit();
     syncTo(a!, rebased);
     const shown = shownIn(a!);
     expect(shownIn(rebased)).toBe(shown);
@@ -379,6 +387,49 @@ describe("two people at once", () => {
       expect(shown).toContain(
         `quote-card[title: paragraph(Title ${text})](paragraph(${text}))`,
       );
+  });
+
+  // Only some nodes are right in a list or a table.
+  test("fill the same slot of a list item: the other one goes after the list", async () => {
+    const $list = () => {
+      const item = $createListItemNode().append($createTextNode("Milk"));
+      $getRoot().append($createListNode("bullet").append(item));
+    };
+    const fillItem = (text: string) => (peer: Peer) =>
+      update(peer, () => {
+        const item = $nodesUnder($getRoot()).find($isListItemNode);
+        if (item) $setSlot(item, "note", $line(text));
+      });
+    const [a, b] = createPeers($list, 2, SLOT_NODES);
+    fillItem("one")(a!);
+    fillItem("two")(b!);
+    const rebased = serverOrder(a!, b!);
+    update(a!, () => void $getRoot().append($line("new")));
+    await afterEdit();
+    syncTo(a!, rebased);
+    const shown = shownIn(a!);
+    expect(shownIn(rebased)).toBe(shown);
+    expect(shown).toMatch(
+      /^list\(listitem\[note: paragraph\((one|two)\)\]\(Milk\)\) paragraph\((one|two)\) paragraph\(new\)$/,
+    );
+  });
+
+  test("fill the same slot, and an app edits in its listener: both are there", async () => {
+    const [a, b] = createPeers($card, 2, SLOT_NODES);
+    fill("body", "one")(a!);
+    fill("body", "two")(b!);
+    serverOrder(a!, b!);
+    let isDone = false;
+    a!.editor.registerUpdateListener(() => {
+      if (isDone) return;
+      isDone = true;
+      a!.editor.update(() => void $getRoot().append($line("from the app")));
+    });
+    fill("footer", "new")(a!);
+    await new Promise((resolve) => setImmediate(resolve));
+    const shown = shownIn(a!);
+    for (const text of ["one", "two", "new", "from the app"])
+      expect(shown).toContain(`paragraph(${text})`);
   });
 
   test("make the same node a heading: there is one", () => {
@@ -480,7 +531,7 @@ describe("two people at once", () => {
 
     // The new line, with the text after the caret, goes to the slot with the
     // one before it, and a slot shows one.
-    test("the other presses Enter in it: the next edit shows the new line", () => {
+    test("the other presses Enter in it: the next edit shows the new line", async () => {
       const enter = (peer: Peer) =>
         update(peer, () => void $text().select(4, 4).insertParagraph());
       for (const isReversed of [false, true])
@@ -494,6 +545,7 @@ describe("two people at once", () => {
           const [first, second] = isReversed ? [b!, a!] : [a!, b!];
           const rebased = serverOrder(first, second);
           fill(name, "New")(rebased);
+          await afterEdit();
           syncTo(rebased, first);
           for (const peer of [first, rebased]) {
             expect(shownIn(peer)).toContain(`title: paragraph(${title})`);

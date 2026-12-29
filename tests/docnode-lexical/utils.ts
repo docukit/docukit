@@ -358,6 +358,9 @@ export function sync(peers: Peer[]) {
   for (const peer of peers) peer.start = peer.doc.toJSON();
 }
 
+/** What an edit leaves for after it: the nodes that a slot hides go out. */
+export const afterEdit = () => Promise.resolve();
+
 /** Sends the batches of `from` to `to` only, one by one. */
 export function syncTo(from: Peer, to: Peer) {
   for (const batch of from.sent) apply(to, batch);

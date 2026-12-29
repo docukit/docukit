@@ -64,6 +64,44 @@ export function syncLexicalToDocNode(
   keyBinding: KeyBinding,
   normalized: Normalized,
 ) {
+  /**
+   * Takes the nodes that a slot hides out of it, right after the block of the
+   * root that has it, where any node can be: a slot shows one node, and gets
+   * others when two people fill it at once, or when one adds a line after the
+   * one that another puts in it. It is a change of its own, which the editor
+   * shows as one of another person, and it waits for a local update, as
+   * `Normalized`: who only looks does not write.
+   */
+  const takeOutHidden = () => {
+    const { hidden } = normalized;
+    // With an update that is not done yet, after it.
+    if (hidden.size === 0 || editor._pendingEditorState) return;
+    // From the last one: each one goes right after the block.
+    const ids = [...hidden].reverse();
+    hidden.clear();
+    const $takeOutAll = () => {
+      for (const id of ids) {
+        const docNode = doc.getNodeById(id);
+        if (
+          !docNode ||
+          slotName(docNode.parent) === undefined ||
+          $lexicalNodeOf(docNode, keyBinding) ||
+          // What is in a hidden one goes out with it.
+          !$lexicalParentOf(docNode, keyBinding)
+        )
+          continue;
+        let block = docNode;
+        while (block.parent && block.parent !== doc.root) block = block.parent;
+        place(docNode, doc.root, block);
+      }
+    };
+    doc.forceCommit(() => editor.getEditorState().read($takeOutAll), {
+      skipUndo: true,
+    });
+    // One that went out can have slots that hide others.
+    takeOutHidden();
+  };
+
   // Sync Lexical → DocNode
   const unregisterEditorListener = editor.registerUpdateListener(
     ({
@@ -158,7 +196,9 @@ export function syncLexicalToDocNode(
         // Clear the flag synchronously after doc.forceCommit() completes
         applyingOwnChanges.delete(editor);
       }
-      takeOutHidden(doc, editor, keyBinding, normalized);
+      // Not in this listener: Lexical would join it with what the app updates
+      // in its own ones, and take that for a change of another person.
+      queueMicrotask(takeOutHidden);
     },
   );
 
@@ -181,48 +221,6 @@ function $addSlots(sync: Sync) {
       if (host && !slotsOf(host, name)[0])
         doc.forceCommit(() => void slotIn(host, name), { skipUndo: true });
   }
-}
-
-/**
- * Takes the nodes that a slot hides out of it, right after its host, where the
- * editor shows them: a slot shows one node, and gets others when two people
- * fill it at once, or when one adds a line after the one that another puts in
- * it. It is a change of its own, which the editor shows as one of another
- * person, and it waits for a local update, as `Normalized`: who only looks
- * does not write.
- */
-function takeOutHidden(
-  doc: Doc,
-  editor: LexicalEditor,
-  keyBinding: KeyBinding,
-  normalized: Normalized,
-) {
-  const { hidden } = normalized;
-  if (hidden.size === 0) return;
-  // From the last one: each one goes right after the host.
-  const ids = [...hidden].reverse();
-  hidden.clear();
-  const $takeOutAll = () => {
-    for (const id of ids) {
-      const docNode = doc.getNodeById(id);
-      if (
-        !docNode ||
-        slotName(docNode.parent) === undefined ||
-        $lexicalNodeOf(docNode, keyBinding) ||
-        // What is in a hidden one goes out with it.
-        !$lexicalParentOf(docNode, keyBinding)
-      )
-        continue;
-      let host = hostOf(docNode);
-      while (host && slotName(host.parent) !== undefined) host = hostOf(host);
-      if (host) place(docNode, host.parent ?? host, host.parent && host);
-    }
-  };
-  doc.forceCommit(() => editor.getEditorState().read($takeOutAll), {
-    skipUndo: true,
-  });
-  // One that went out can have slots that hide others.
-  takeOutHidden(doc, editor, keyBinding, normalized);
 }
 
 /** What one Lexical update changed, and where to write it. */

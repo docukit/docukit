@@ -28,6 +28,7 @@ import {
   slotTreeOf,
 } from "../slots.js";
 import {
+  afterEdit,
   createPeer,
   createPeers,
   serverOrder,
@@ -119,8 +120,9 @@ function edit(peer: Peer, random: (below: number) => number) {
 }
 
 /** Once a person edits, what the slots hid is shown: no text is missing. */
-function expectNothingHidden(peer: Peer) {
+async function expectNothingHidden(peer: Peer) {
   update(peer, () => void $getRoot().append($line("new")));
+  await afterEdit();
   const stored: string[] = [];
   peer.doc.root.descendants().forEach((docNode) => {
     if (docNode.is(LexicalDocNode)) stored.push(docNode.state.t.get());
@@ -168,7 +170,7 @@ test(
       for (let round = 0; round < 3; round++) {
         for (const peer of [first, second]) {
           for (let i = 0; i < 3; i++) edit(peer, random);
-          expectNothingHidden(peer);
+          await expectNothingHidden(peer);
         }
         for (const peer of [first, reader]) look(peer, random);
         if (random(2) === 0) [first, second] = [second, first];

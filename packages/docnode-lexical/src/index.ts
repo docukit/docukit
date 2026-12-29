@@ -109,6 +109,7 @@ export function bindLexicalToDoc(
     keyBinding.docNodeIdToLexicalKey.clear();
     normalized.keys.clear();
     normalized.merges.clear();
+    normalized.hidden.clear();
   };
   return { getSelection: docSync.getSelection, unbind };
 }
