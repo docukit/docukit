@@ -7,7 +7,6 @@ import {
   $isRangeSelection,
   $isTextNode,
   COLLABORATION_TAG,
-  type ElementNode,
   type EditorState,
   type LexicalEditor,
   type LexicalNode,
@@ -32,6 +31,7 @@ import {
   $recordNormalized,
   type Normalized,
 } from "./normalization.js";
+import { $hostOf, $isHost, $nodesIn, $slotOf, type Host } from "./slots.js";
 import type { KeyBinding } from "./types.js";
 
 // Track which editor is currently making changes to prevent reapplying own changes
@@ -189,7 +189,7 @@ function $addNormalized(sync: Sync, normalized: Normalized) {
   const $addParent = (key: NodeKey | undefined) => {
     if (key === undefined) return;
     sync.forced.add(key);
-    for (let node = $getNodeByKey(key); node; node = node.getParent())
+    for (let node = $getNodeByKey(key) ?? undefined; node; node = $hostOf(node))
       dirtyElements.set(node.getKey(), true);
   };
   for (const key of normalized.keys) {
@@ -197,7 +197,7 @@ function $addNormalized(sync: Sync, normalized: Normalized) {
     dirtyLeaves.add(key);
     if (node?.isAttached()) {
       sync.forced.add(key);
-      $addParent(node.getParent()?.getKey());
+      $addParent($hostOf(node)?.getKey());
       continue;
     }
     const parent = docNodeOf(key, sync)?.parent;
@@ -280,7 +280,7 @@ function $replacementOf(docNode: DocNode, keyBinding: KeyBinding) {
 }
 
 /**
- * Syncs the children of a Lexical element to its DocNode. Lexical copies an
+ * Syncs the slots and children of a Lexical element to its DocNode. Lexical copies an
  * element to add, remove or move one of its children; an element it did not
  * copy has the same children as before, so only its dirty children are
  * visited (as `@lexical/y` does), and a keystroke does not walk every
@@ -288,7 +288,7 @@ function $replacementOf(docNode: DocNode, keyBinding: KeyBinding) {
  */
 function $syncChildren(
   docParentNode: DocNode,
-  lexicalNode: ElementNode,
+  lexicalNode: Host,
   sync: Sync,
 ): void {
   const key = lexicalNode.getKey();
@@ -309,7 +309,7 @@ function $syncChildren(
  */
 function $syncDirtyChildren(
   docParentNode: DocNode,
-  lexicalNode: ElementNode,
+  lexicalNode: Host,
   sync: Sync,
 ): boolean {
   sync.dirtyChildren ??= $dirtyChildrenByParent(sync);
@@ -334,7 +334,7 @@ function $dirtyChildrenByParent({ dirtyElements, dirtyLeaves }: Sync) {
   const byParent = new Map<NodeKey, LexicalNode[]>();
   const add = (key: NodeKey) => {
     const node = $getNodeByKey(key);
-    const parentKey = node?.getParent()?.getKey();
+    const parentKey = node ? $hostOf(node)?.getKey() : undefined;
     if (!node || parentKey === undefined) return;
     const children = byParent.get(parentKey);
     if (children) children.push(node);
@@ -354,10 +354,10 @@ function $dirtyChildrenByParent({ dirtyElements, dirtyLeaves }: Sync) {
  */
 function $reconcileChildren(
   docParentNode: DocNode,
-  lexicalNode: ElementNode,
+  lexicalNode: Host,
   sync: Sync,
 ): void {
-  const lexicalChildren = lexicalNode.getChildren();
+  const lexicalChildren = $nodesIn(lexicalNode);
   const docNodes = lexicalChildren.map((child) =>
     docNodeOf(child.getKey(), sync),
   );
@@ -571,8 +571,8 @@ function $syncNodeContent(
     writeLexicalNode(docNode, lexicalNode, sync);
   }
 
-  // Recurse into children if element
-  if ($isElementNode(lexicalNode)) {
+  // Recurse into its slots and children
+  if ($isHost(lexicalNode)) {
     $syncChildren(docNode, lexicalNode, sync);
   }
 }
@@ -590,8 +590,9 @@ function writeLexicalNode(
   lexicalNode: LexicalNode,
   sync: Sync,
 ): void {
+  const slot = $slotOf(lexicalNode);
   if (!$isTextNode(lexicalNode)) {
-    writeLexicalJson(docNode, lexicalNode.exportJSON(true), false);
+    writeLexicalJson(docNode, lexicalNode.exportJSON(true), false, slot);
     return;
   }
   const json = lexicalNode.exportJSON(true);
@@ -603,7 +604,7 @@ function writeLexicalNode(
       json.text ?? lexicalNode.getTextContent(),
       cursorIn(key),
     );
-  writeLexicalJson(docNode, json, true);
+  writeLexicalJson(docNode, json, true, slot);
 }
 
 /**
@@ -713,10 +714,10 @@ function createDocNodeFromLexical(
   writeLexicalNode(newDocNode, lexicalNode, sync);
   created.push([lexicalNode.getKey(), newDocNode]);
 
-  // Recursively create children if element
-  if ($isElementNode(lexicalNode)) {
+  // Recursively create its slots and children
+  if ($isHost(lexicalNode)) {
     let prev: DocNode | undefined;
-    for (const child of lexicalNode.getChildren()) {
+    for (const child of $nodesIn(lexicalNode)) {
       const docNode = docNodeOf(child.getKey(), sync);
       if (docNode) {
         moved.push([child, docNode, newDocNode, prev]);

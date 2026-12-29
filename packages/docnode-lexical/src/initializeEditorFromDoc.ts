@@ -4,7 +4,6 @@ import {
   $isElementNode,
   COLLABORATION_TAG,
   type LexicalEditor,
-  type LexicalNode,
 } from "lexical";
 
 import {
@@ -18,6 +17,13 @@ import {
   placing,
   type Normalized,
 } from "./normalization.js";
+import {
+  $isHost,
+  $putInSlot,
+  docNodeInSlot,
+  slotOf,
+  type Host,
+} from "./slots.js";
 import type { KeyBinding } from "./types.js";
 import {
   $transformSelection,
@@ -68,22 +74,25 @@ export function initializeEditorFromDoc(
 
         const processChildren = (
           parentDocNode: DocNode,
-          parentLexicalNode: LexicalNode,
+          parentLexicalNode: Host,
         ) => {
           parentDocNode.children().forEach((child) => {
             if (!child.is(LexicalDocNode))
               throw new Error("Expected child to be a LexicalDocNode");
+            const slot = slotOf(child);
+            if (slot && docNodeInSlot(parentDocNode, slot) !== child) return;
             const lexicalNode = $createLexicalNode(child);
             if ($isElementNode(lexicalNode) && $isHidden(child, lexicalNode))
               return;
             lexicalKeyToDocNodeId.set(lexicalNode.getKey(), child.id);
             docNodeIdToLexicalKey.set(child.id, lexicalNode.getKey());
 
-            if ($isElementNode(parentLexicalNode)) {
+            if (slot) $putInSlot(parentLexicalNode, slot, lexicalNode);
+            else if ($isElementNode(parentLexicalNode)) {
               placing.append.call(parentLexicalNode, lexicalNode);
             }
 
-            if ($isElementNode(lexicalNode)) {
+            if ($isHost(lexicalNode)) {
               processChildren(child, lexicalNode);
             }
           });

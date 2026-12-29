@@ -77,6 +77,8 @@ export type Peer = {
   editor: LexicalEditor;
   sent: Operations[];
   start: JsonDoc;
+  /** The nodes that its editor has besides the ones of `CORE_NODES`. */
+  nodes: Klass<LexicalNode>[];
   presence?: PresenceSelection | undefined;
 };
 
@@ -127,7 +129,7 @@ export function createPeer(
         throw error;
       }),
   });
-  const peer: Peer = { doc, editor, sent: [], start: json };
+  const peer: Peer = { doc, editor, sent: [], start: json, nodes };
   if (presence) {
     // The cursors of other people are drawn next to the editor's root.
     const parent = document.createElement("div");
@@ -384,7 +386,7 @@ export function serverOrder(
   second: Peer,
   others: Peer[] = [],
 ): Peer {
-  const rebased = createPeer(second.start);
+  const rebased = createPeer(second.start, second.nodes);
   for (const batch of first.sent)
     for (const to of [rebased, ...others]) apply(to, batch);
   for (const batch of second.sent)

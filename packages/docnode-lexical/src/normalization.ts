@@ -2,6 +2,9 @@ import { type Doc, type DocNode } from "@docukit/docnode";
 import {
   $getNodeByKey,
   $getRoot,
+  $getSlot,
+  $getSlotHost,
+  $getSlotNames,
   $isElementNode,
   $isRootOrShadowRoot,
   $isTextNode,
@@ -11,6 +14,14 @@ import {
 } from "lexical";
 
 import { $createLexicalNode, LexicalDocNode } from "./lexicalDocNode.js";
+import {
+  $isHost,
+  $putInSlot,
+  $slotOf,
+  $takeOutOfSlot,
+  docNodeInSlot,
+  slotOf,
+} from "./slots.js";
 import type { KeyBinding } from "./types.js";
 
 // Lexical normalizes text nodes at the end of every update, also when it
@@ -139,7 +150,8 @@ export function splitNormalized(
 
 /**
  * Puts the Lexical node of each of `docNodes` where its DocNode is in the
- * document: right after the node of the sibling before it, or first. One
+ * document: right after the node of the sibling before it, first, or in its
+ * slot. One
  * without a Lexical node gets one. A parent goes before its children, and
  * siblings go from left to right, so what each one goes next to is already
  * in its place. A parent left empty that cannot be (see `$cannotBeEmpty`)
@@ -224,7 +236,9 @@ function $placeNode(
     parent === docNode.doc.root
       ? $getRoot()
       : parent && $lexicalNodeOf(parent, keyBinding);
-  if (!docNode.is(LexicalDocNode) || !$isElementNode(element)) return;
+  if (!docNode.is(LexicalDocNode) || !parent || !$isHost(element)) return;
+  const slot = slotOf(docNode);
+  if (slot && docNodeInSlot(parent, slot) !== docNode) return;
 
   let node = $lexicalNodeOf(docNode, keyBinding);
   if (!node) {
@@ -241,9 +255,12 @@ function $placeNode(
       normalized.keys.add(key);
   }
 
+  if (slot) return $putInSlot(element, slot, node);
+  if (!$isElementNode(element)) return;
+  $takeOutOfSlot(node);
   let prev: LexicalNode | undefined;
   for (let sibling = docNode.prev; sibling && !prev; sibling = sibling.prev)
-    prev = $lexicalNodeOf(sibling, keyBinding);
+    if (!slotOf(sibling)) prev = $lexicalNodeOf(sibling, keyBinding);
   if (prev) {
     if (!prev.getNextSibling()?.is(node)) placing.insertAfter.call(prev, node);
     return;
@@ -263,10 +280,19 @@ export function $retype(
   { lexicalKeyToDocNodeId, docNodeIdToLexicalKey }: KeyBinding,
 ) {
   const node = $createLexicalNode(docNode);
-  placing.insertAfter.call(old, node);
   if ($isElementNode(old) && $isElementNode(node))
     placing.append.call(node, ...old.getChildren());
-  old.remove(true);
+  if ($isHost(old) && $isHost(node))
+    for (const name of $getSlotNames(old)) {
+      const inSlot = $getSlot(old, name);
+      if (inSlot) $putInSlot(node, name, inSlot);
+    }
+  const host = $getSlotHost(old);
+  if (host) $putInSlot(host, $slotOf(old), node);
+  else {
+    placing.insertAfter.call(old, node);
+    old.remove(true);
+  }
   lexicalKeyToDocNodeId.delete(old.getKey());
   lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
   docNodeIdToLexicalKey.set(docNode.id, node.getKey());
