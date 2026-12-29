@@ -1,5 +1,6 @@
 {
   "extends": "ultimate-tooling/bundler/dom",
+  "include": ["**/*", ".agents/skills/*/scripts/**/*"],
   "exclude": [
     "packages",
     "docs",
