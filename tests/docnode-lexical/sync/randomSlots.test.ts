@@ -10,6 +10,7 @@ import {
   $getSlotNames,
   $isElementNode,
   $isParagraphNode,
+  $isTextNode,
   $removeSlot,
   $setSelection,
   $setSlot,
@@ -29,6 +30,7 @@ import {
   createPeer,
   createPeers,
   serverOrder,
+  syncAsOne,
   update,
   type Peer,
 } from "../utils.js";
@@ -104,7 +106,13 @@ function edit(peer: Peer, random: (below: number) => number) {
       const heading = $createHeadingNode("h1").append(...inSlot.getChildren());
       $setSlot(host, name, heading);
     } else if (kind < 93) {
-      if ($isParagraphNode(text)) text.selectEnd().insertText("xy");
+      if (!$isParagraphNode(text)) return;
+      text.selectEnd().insertText("xy");
+      const last = text.getLastChild();
+      if (random(2) > 0 || $getSlotHost(text) || !$isTextNode(last)) return;
+      // Enter, with one letter after the caret.
+      const caret = last.getTextContentSize() - 1;
+      last.select(caret, caret).insertParagraph();
     } else if (block && !$getSlotHost(block)) block.remove();
   });
 }
@@ -147,11 +155,19 @@ test(
           for (let i = 0; i < 3; i++) edit(peer, random);
         for (const peer of [first, reader]) look(peer, random);
         if (random(2) === 0) [first, second] = [second, first];
+        // One that was away gets all that each one did in one message.
+        const away = createPeer(first.start, SLOT_NODES);
+        for (const peer of [first, second]) {
+          const sent = [...peer.sent];
+          syncAsOne(peer, away);
+          peer.sent.push(...sent);
+        }
         second = serverOrder(first, second, [reader]);
         const message = `seed ${seed}, round ${round}`;
-        for (const peer of [first, second, reader]) {
+        for (const peer of [away, first, second, reader]) {
           const loaded = createPeer(peer.doc.toJSON(), SLOT_NODES);
           expect(slotTreeOf(peer), message).toBe(slotTreeOf(loaded));
+          if (peer === away) continue;
           expect(peer.doc.toJSON(), message).toStrictEqual(first.doc.toJSON());
           peer.start = peer.doc.toJSON();
         }

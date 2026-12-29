@@ -36,6 +36,7 @@ import {
   nodeOperationsSent,
   serverOrder,
   sync,
+  syncAsOne,
   syncTo,
   update,
   type Peer,
@@ -251,6 +252,19 @@ describe("named slots", () => {
   });
 });
 
+test("a new line and a new slot of the root in one message", () => {
+  const [a, b] = createPeers(
+    () => void $getRoot().append($line("end")),
+    2,
+    SLOT_NODES,
+  );
+  update(a!, () => $getRoot().getFirstChild()?.insertBefore($line("start")));
+  update(a!, () => void $setSlot($getRoot(), "aside", $line("side")));
+  syncAsOne(a!, b!);
+  expect(shownIn(b!)).toBe(shownIn(a!));
+  expect(shownIn(b!)).toContain("paragraph(start)");
+});
+
 describe("two people at once", () => {
   /** What all see in the end, for each order of the server. */
   const together = (
@@ -409,5 +423,55 @@ describe("two people at once", () => {
       expect(shownIn(peer)).toBe(
         `card[body: paragraph(${left}), footer: paragraph(new), title: paragraph(Trip)]`,
       );
+  });
+
+  // Enter leaves the text after the caret in a new paragraph, after the one
+  // that goes to the slot.
+  test("one moves a line to a slot, the other presses Enter in it", () => {
+    const $build = () => {
+      $getRoot().append($create(CardNode), $line("Trip to Rome"));
+    };
+    const $moved = () => {
+      const node = $getRoot().getChildAtIndex(1);
+      if (!$isParagraphNode(node)) throw new Error("No line");
+      return node;
+    };
+    const toTitle = (peer: Peer) =>
+      update(peer, () => void $setSlot($host(), "title", $moved()));
+    const enter = (peer: Peer) =>
+      update(peer, () => {
+        const text = $moved().getFirstChild();
+        if (!$isTextNode(text)) throw new Error("No text");
+        text.select(4, 4).insertParagraph();
+      });
+    for (const shown of together(toTitle, enter, $build)) {
+      expect(shown).toContain("title: paragraph(Trip)");
+      expect(shown).toContain("paragraph( to Rome)");
+    }
+  });
+
+  test("a new heading gets a slot, the other fills it, and the first is undone", () => {
+    const [a, b] = createPeers(
+      () => void $getRoot().append($line("one"), $line("two")),
+      2,
+      SLOT_NODES,
+      { undo: true },
+    );
+    update(a!, () => {
+      const heading = $createHeadingNode("h1");
+      $getRoot().getFirstChild()?.replace(heading, true);
+      $setSlot(heading, "title", $line("name"));
+    });
+    sync([a!, b!]);
+    update(b!, () => {
+      const line = $getRoot().getLastChild();
+      if ($isParagraphNode(line)) $setSlot($host(), "title", line);
+    });
+    sync([a!, b!]);
+    a!.doc.undoManager.undo();
+    a!.doc.forceCommit();
+    sync([a!, b!]);
+    for (const peer of [a!, b!])
+      expect(shownIn(peer)).toBe("paragraph[title: paragraph(two)](one)");
   });
 });

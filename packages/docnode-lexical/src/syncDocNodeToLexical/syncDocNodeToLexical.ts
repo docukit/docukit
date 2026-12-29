@@ -1,6 +1,5 @@
 import { type Doc, type DocNode } from "@docukit/docnode";
 import {
-  $getNodeByKey,
   $hasUpdateTag,
   COLLABORATION_TAG,
   COMMAND_PRIORITY_CRITICAL,
@@ -25,6 +24,7 @@ import {
   $placeNodes,
   $retype,
   splitNormalized,
+  unbind,
   type Normalized,
 } from "../normalization.js";
 import { $slotPlaceOf, $takeOut, docNodeInSlot } from "../slots.js";
@@ -136,7 +136,6 @@ function $showChanges(
   keyBinding: KeyBinding,
   normalized: Normalized,
 ): void {
-  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
   const { missing: placed, merged: changed } = splitNormalized(
     doc,
     keyBinding,
@@ -177,12 +176,9 @@ function $showChanges(
 
   // After the nodes that were in them have left.
   for (const id of deleted.keys()) {
-    const key = docNodeIdToLexicalKey.get(id);
-    if (key === undefined) continue;
-    docNodeIdToLexicalKey.delete(id);
-    lexicalKeyToDocNodeId.delete(key);
-    const lexicalNode = $getNodeByKey(key);
-    if (lexicalNode?.isAttached()) $takeOut(lexicalNode);
+    const node = $nodeOfId(id, keyBinding);
+    unbind(keyBinding, id);
+    if (node?.isAttached()) $takeOut(node);
   }
 
   // The texts last: until then, the selection of the editor is in them.

@@ -160,11 +160,12 @@ export function $placeNodes(
   keyBinding: KeyBinding,
   normalized: Normalized,
 ): void {
-  const pending = new Set(docNodes);
+  // A slot has no Lexical node.
+  const pending = new Set(
+    [...docNodes].filter((docNode) => slotName(docNode) === undefined),
+  );
   const oldParents = new Set<ElementNode>();
   const $place = (docNode: DocNode) => {
-    // A slot has no Lexical node.
-    if (slotName(docNode) !== undefined) return;
     const parent = hostOf(docNode);
     // All that it is in goes first: one of them can still be in this one.
     if (parent && parent !== docNode.doc.root) $place(parent);
@@ -309,15 +310,19 @@ export function lexicalDocNodeOf(
 }
 
 /** Gives a DocNode the Lexical node of `key`, and not the one that it had. */
-export function bindKey(
+export function bindKey(keyBinding: KeyBinding, id: string, key: NodeKey) {
+  unbind(keyBinding, id);
+  keyBinding.lexicalKeyToDocNodeId.set(key, id);
+  keyBinding.docNodeIdToLexicalKey.set(id, key);
+}
+
+/** Leaves the DocNode `id` without the Lexical node that it has, if any. */
+export function unbind(
   { lexicalKeyToDocNodeId, docNodeIdToLexicalKey }: KeyBinding,
   id: string,
-  key: NodeKey,
 ) {
-  const oldKey = docNodeIdToLexicalKey.get(id);
-  if (oldKey !== undefined) lexicalKeyToDocNodeId.delete(oldKey);
-  lexicalKeyToDocNodeId.set(key, id);
-  docNodeIdToLexicalKey.set(id, key);
+  lexicalKeyToDocNodeId.delete(docNodeIdToLexicalKey.get(id) ?? "");
+  docNodeIdToLexicalKey.delete(id);
 }
 
 /** The Lexical node of the DocNode `id`, also if it is out of the editor. */

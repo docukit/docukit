@@ -4,7 +4,6 @@ import {
   $getRoot,
   $getSelection,
   $getSlot,
-  $getSlotNames,
   $isElementNode,
   $isRangeSelection,
   $isTextNode,
@@ -33,6 +32,7 @@ import {
   $lexicalParentOf,
   $recordNormalized,
   bindKey,
+  unbind,
   docNodeOf,
   type Normalized,
 } from "./normalization.js";
@@ -118,26 +118,28 @@ export function syncLexicalToDocNode(
       isApplyingOwnChanges.set(editor, true);
 
       try {
-        const dirty = [...dirtyElements.keys(), ...dirtyLeaves];
-        editorState.read(() =>
-          $addSlots(dirty, prevEditorState, { doc, keyBinding }),
+        const sync: Sync = {
+          doc,
+          editor,
+          keyBinding,
+          dirtyElements,
+          dirtyLeaves,
+          prevState: prevEditorState,
+          removed: [],
+          forced: new Set(),
+        };
+        editorState.read(
+          () => {
+            $keepReplaced(sync);
+            $addSlots(sync);
+          },
+          { editor },
         );
         const syncToDocNode = () => {
           // Read Lexical state and sync to DocNode
           editorState.read(
             () => {
-              const sync: Sync = {
-                doc,
-                editor,
-                keyBinding,
-                dirtyElements,
-                dirtyLeaves,
-                prevState: prevEditorState,
-                removed: [],
-                forced: new Set(),
-              };
               if (normalized.keys.size > 0) $addNormalized(sync, normalized);
-              $keepReplaced(sync);
               // Structure first, letters next (both DocNodes of a move must
               // be in the document), deletes last.
               sync.letterMoves = $planLetterMoves(sync);
@@ -178,21 +180,25 @@ export function syncLexicalToDocNode(
  * Adds the slots that a DocNode does not have yet. Apart from what is put in
  * them: an undo of that does not take the slot away, as others can have filled
  * it.
+ *
+ * A block that comes from the text to a slot gets a new DocNode, and only what
+ * is in it moves: a line that another person puts after it at the same time
+ * would go with it, and a slot shows one node.
  */
-function $addSlots(
-  dirty: NodeKey[],
-  prevState: EditorState,
-  sync: Pick<Sync, "doc" | "keyBinding">,
-): void {
-  for (const key of dirty) {
-    const node = $getNodeByKey(key) ?? undefined;
-    const host = docNodeOf(key, sync);
+function $addSlots(sync: Sync) {
+  const { doc, keyBinding, prevState } = sync;
+  for (const node of $dirtyNodes(sync)) {
+    const key = node.getKey();
     // Lexical copies a node to change its slots.
-    if (!host || !$isHost(node) || prevState._nodeMap.get(key) === node)
-      continue;
-    for (const name of $getSlotNames(node))
-      if (!slotsOf(host, name)[0])
-        sync.doc.forceCommit(() => void slotIn(host, name), { skipUndo: true });
+    if (!$isHost(node) || prevState._nodeMap.get(key) === node) continue;
+    const host = docNodeOf(key, sync);
+    for (const [name, { __key }] of $slotsOf(node)) {
+      const docNode = docNodeOf(__key, sync);
+      if (docNode && slotName(docNode.parent) === undefined)
+        unbind(keyBinding, docNode.id);
+      if (host && !slotsOf(host, name)[0])
+        doc.forceCommit(() => void slotIn(host, name), { skipUndo: true });
+    }
   }
 }
 
@@ -372,20 +378,23 @@ function $syncDirtyChildren(
 }
 
 /** The dirty nodes of the update in the editor, under each parent's key. */
-function $dirtyChildrenByParent({ dirtyElements, dirtyLeaves }: Sync) {
+function $dirtyChildrenByParent(sync: Sync) {
   const byParent = new Map<NodeKey, LexicalNode[]>();
-  const add = (key: NodeKey) => {
-    const node = $getNodeByKey(key);
-    const parentKey = node ? $hostOf(node)?.getKey() : undefined;
-    if (!node || parentKey === undefined) return;
+  for (const node of $dirtyNodes(sync)) {
+    const parentKey = $hostOf(node)?.getKey();
+    if (parentKey === undefined) continue;
     const children = byParent.get(parentKey);
     if (children) children.push(node);
     else byParent.set(parentKey, [node]);
-  };
-  for (const key of dirtyElements.keys()) add(key);
-  for (const key of dirtyLeaves) add(key);
+  }
   return byParent;
 }
+
+/** The dirty nodes of the update that are in the editor state. */
+const $dirtyNodes = ({ dirtyElements, dirtyLeaves }: Sync) =>
+  [...dirtyElements.keys(), ...dirtyLeaves].flatMap(
+    (key) => $getNodeByKey(key) ?? [],
+  );
 
 /** Makes the children and the slots of a DocNode the ones of its Lexical node. */
 function $reconcile(docParentNode: DocNode, lexicalNode: Host, sync: Sync) {
@@ -575,18 +584,13 @@ type Moved = [LexicalNode, DocNode, DocNode, DocNode | undefined];
  * moved there.
  */
 function $deleteRemoved({ doc, keyBinding, removed }: Sync) {
-  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
   // From the last one: the undo puts them back from the first one, each next
   // to one that is already there.
   for (const docNode of removed.reverse()) {
-    const key = docNodeIdToLexicalKey.get(docNode.id);
-    if (key !== undefined && $getNodeByKey(key)?.isAttached()) continue;
+    if ($lexicalNodeOf(docNode, keyBinding)) continue;
     // Already deleted with an ancestor.
     if (!doc.getNodeById(docNode.id)) continue;
-    if (key !== undefined) {
-      lexicalKeyToDocNodeId.delete(key);
-      docNodeIdToLexicalKey.delete(docNode.id);
-    }
+    unbind(keyBinding, docNode.id);
     docNode.delete();
   }
 }
