@@ -103,6 +103,8 @@ export class NodeIds {
   private _session = "";
   /** How many ids this session made: the clock of the next one. */
   protected _made = 0;
+  /** The clock of the first id of the edit that goes on (see `undoOwn.ts`). */
+  protected _committed = 0;
   /** The sessions of the document's nodes, by index. */
   private _sessions: string[] = [];
   /**
@@ -145,6 +147,7 @@ export class NodeIds {
       this._session +=
         base64Alphabet[(random[i < 5 ? 0 : 1]! >>> ((i % 5) * 6)) & 63]!;
     this._made = 0;
+    this._committed = 0;
     this._index = this.register(this._session);
   }
 

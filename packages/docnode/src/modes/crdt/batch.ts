@@ -450,11 +450,9 @@ export function applyLocal(
     for (const act of deletes) act();
     deletes = [];
   };
-  /** The nodes that an undo deletes. */
-  const gone = new Set<string>();
   if (undone)
     for (const op of ordered)
-      if (op[0] === 8) for (const id of shownIn(doc, op)) gone.add(id);
+      if (op[0] === 8) for (const id of shownIn(doc, op)) undone.gone.add(id);
   for (const op of ordered) {
     if (op[0] === 0) {
       deleteAll();
@@ -472,7 +470,7 @@ export function applyLocal(
       else act();
     }
     if (op[0] === 11) {
-      applyBack(doc, op, gone);
+      applyBack(doc, op, undone);
       // What the edit moved can be old: its new place is not all new.
       for (const [id] of op[1]) {
         const { owner } = find(doc, id)!.run;

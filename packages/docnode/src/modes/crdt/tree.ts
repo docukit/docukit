@@ -709,7 +709,7 @@ export function deleteShown(
         const node = doc.getNodeById(id);
         if (!node) rest.push([8, id, 0, life]);
         else if (!undone) node.delete();
-        else if (undone.delete(node, s)) stays = true;
+        else if (undone.delete(node)) stays = true;
       }
     else
       rest.push([

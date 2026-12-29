@@ -153,7 +153,7 @@ function applyDelete(
     runs.push({ s, c: c + from, text: part });
     at += part.length;
   }
-  for (const part of undone.partsIn(runs, runs[0]!.s, index))
+  for (const part of undone.partsIn(runs, index))
     deleteLetters(state, part.index, part.size);
 }
 

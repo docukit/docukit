@@ -2,24 +2,34 @@ import type { Doc } from "./main.js";
 import type { DocDraft, Operations } from "./operations.js";
 import type { UndoManagerConfig } from "./types.js";
 import type { ModeEngine } from "./modes/mode.js";
-import { Undone, firstId, firstOf } from "./undoOwn.js";
+import {
+  Undone,
+  decodeStarts,
+  encodeStarts,
+  joinStarts,
+  startsOf,
+  type Starts,
+} from "./undoOwn.js";
 
 /**
  * `meta` is opaque — consumers attach arbitrary data (e.g. selection). The
  * operations are kept as the document records them: merging the steps of a
  * burst of typing needs no decoding, and only `exportHistory` writes them.
- * `first` is the first id that the step inserted (see `undoOwn.ts`).
+ * `starts` says which ids the step inserted (see `undoOwn.ts`).
  */
 type UndoStackItem = {
   operations: DocDraft;
-  first: string | undefined;
+  starts: Starts | undefined;
   meta: Map<string, unknown>;
 };
 
 export type UndoHistoryItem = {
   operations: Operations;
-  /** The first id that the step inserted: its undo leaves what is older. */
-  first?: string;
+  /**
+   * The first id that the step inserted, of each session: its undo leaves what
+   * is older and what is of others. Without it, all that is in a node goes.
+   */
+  starts?: string[];
   meta: Record<string, unknown>;
 };
 
@@ -58,13 +68,12 @@ export class UndoManager {
 
     // Not a change listener: a load, which skips undo, needs no record for it.
     this._doc["_undoListener"] = (flags) => {
+      const starts = startsOf(this._doc, !flags.skipUndo && !this._popped);
       if (flags.skipUndo) return;
       const item: UndoStackItem = {
         operations: this._doc["_inverseOperations"],
         // A redo inserts again what the step inserted.
-        first: this._popped
-          ? this._popped.item.first
-          : firstOf(this._doc, this._doc["_operations"]),
+        starts: this._popped ? this._popped.item.starts : starts,
         meta: new Map(),
       };
       if (this._txType === "update") {
@@ -81,8 +90,7 @@ export class UndoManager {
             item.operations,
             lastItem.operations,
           );
-          if (item.first)
-            lastItem.first = firstId(this._doc, item.first, lastItem.first);
+          if (lastItem.starts && starts) joinStarts(lastItem.starts, starts);
           this._notify(this._pushHandlers, lastItem, "undo");
         } else {
           if (this._undoStack.length >= this._maxUndoSteps) {
@@ -145,7 +153,7 @@ export class UndoManager {
     this._lastUpdate = undefined;
     try {
       const undone =
-        type === "undo" ? new Undone(this._doc, item.first) : undefined;
+        type === "undo" && item.starts ? new Undone(item.starts) : undefined;
       this._doc["_applyDraft"](item.operations, undefined, undone);
     } finally {
       // Nothing may have changed (every operation was skipped), in which case
@@ -174,12 +182,15 @@ export class UndoManager {
     // edit into its local operations batch, so the replacement document picks
     // it up. Do not skip it when undo is disabled.
     this._doc.forceCommit();
-    const mode = this._doc["_mode"];
     return {
       docId: this._doc.root.id,
       docType: this._doc.root.type,
-      undoStack: this._undoStack.map((item) => exportStackItem(item, mode)),
-      redoStack: this._redoStack.map((item) => exportStackItem(item, mode)),
+      undoStack: this._undoStack.map((item) =>
+        exportStackItem(item, this._doc),
+      ),
+      redoStack: this._redoStack.map((item) =>
+        exportStackItem(item, this._doc),
+      ),
       ...(this._lastUpdate !== undefined && { lastUpdate: this._lastUpdate }),
     };
   }
@@ -201,9 +212,8 @@ export class UndoManager {
 
     const maxSteps = this._maxUndoSteps;
     // Both stacks first: one that does not decode changes neither.
-    const mode = this._doc["_mode"];
-    const undoStack = importStack(history.undoStack, maxSteps, mode);
-    const redoStack = importStack(history.redoStack, maxSteps, mode);
+    const undoStack = importStack(history.undoStack, maxSteps, this._doc);
+    const redoStack = importStack(history.redoStack, maxSteps, this._doc);
     this._undoStack = undoStack;
     this._redoStack = redoStack;
     this._lastUpdate = history.lastUpdate;
@@ -233,14 +243,11 @@ export class UndoManager {
   }
 }
 
-function exportStackItem(
-  item: UndoStackItem,
-  mode: ModeEngine,
-): UndoHistoryItem {
+function exportStackItem(item: UndoStackItem, doc: Doc): UndoHistoryItem {
   return {
     // Since #129 the history shares its state values with the stack: do not change them in place.
-    operations: mode.encode(item.operations),
-    ...(item.first !== undefined && { first: item.first }),
+    operations: doc["_mode"].encode(item.operations),
+    ...(item.starts && { starts: encodeStarts(doc, item.starts) }),
     // Intentionally shallow: history handoff normally disposes the source doc,
     // while persistence owns serialization of its opaque metadata values. A
     // deep clone would reject valid non-serializable editor metadata.
@@ -248,15 +255,11 @@ function exportStackItem(
   };
 }
 
-function importStack(
-  items: UndoHistoryItem[],
-  maxSteps: number,
-  mode: ModeEngine,
-) {
+function importStack(items: UndoHistoryItem[], maxSteps: number, doc: Doc) {
   const retainedItems = maxSteps === 0 ? [] : items.slice(-maxSteps);
   return retainedItems.map((item) => ({
-    operations: importOperations(item.operations, mode),
-    first: item.first,
+    operations: importOperations(item.operations, doc["_mode"]),
+    starts: item.starts && decodeStarts(doc, item.starts),
     meta: new Map(Object.entries(item.meta)),
   }));
 }
@@ -283,7 +286,9 @@ function isHistoryItem(value: unknown): value is UndoHistoryItem {
   return (
     isRecord(value) &&
     Array.isArray(value.operations) &&
-    (value.first === undefined || typeof value.first === "string") &&
+    (value.starts === undefined ||
+      (Array.isArray(value.starts) &&
+        value.starts.every((id) => typeof id === "string"))) &&
     isRecord(value.meta)
   );
 }
