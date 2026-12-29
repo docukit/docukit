@@ -207,6 +207,17 @@ describe.each<[string, Klass<LexicalNode>, Klass<LexicalNode>]>([
     expect(storedAt(newer, 0)).not.toHaveProperty("width");
   });
 
+  test("it stays when the older app puts a node of the same type in its place", () => {
+    const { newer, older } = createVersions();
+    update(older, () => {
+      const box = Object.assign(new Old(), { __width: "" });
+      $getRoot().getFirstChildOrThrow().replace(box);
+    });
+    syncTo(older, newer);
+    expect(storedAt(newer, 0)).toMatchObject({ color: "red" });
+    expect(storedAt(newer, 0)).not.toHaveProperty("width");
+  });
+
   test("the newer app removes it", () => {
     const { newer, older } = createVersions();
     set(newer, { __color: "" });

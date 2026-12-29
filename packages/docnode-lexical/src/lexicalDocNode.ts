@@ -15,7 +15,6 @@ import {
   $parseSerializedNode,
   getRegisteredNode,
   TextNode,
-  type EditorState,
   type LexicalNode,
   type SerializedPartialNode,
 } from "lexical";
@@ -187,7 +186,7 @@ export function $writeLexicalJson(
   docNode: LexicalDocNode,
   lexicalNode: LexicalNode,
   json: SerializedPartialNode,
-  prevState: EditorState,
+  $jsonBefore: JsonBefore,
 ) {
   const { state } = docNode;
   const isRetyped = state.k.get() !== json.type;
@@ -196,21 +195,24 @@ export function $writeLexicalJson(
     docNode.additionalState,
     lexicalNode,
     json,
-    isRetyped ? undefined : prevState,
+    isRetyped ? () => undefined : $jsonBefore,
   );
 }
+
+/** The compact JSON of a node before the update, if it was in the editor. */
+type JsonBefore = () => SerializedPartialNode | undefined;
 
 /**
  * Writes the props of `json`, and removes the ones that it does not have. A
  * prop that the class of the node does not know stays: a newer version of the
- * app wrote it (see `$knownKeys`). Without `prevState`, none stays: the ones
+ * app wrote it (see `$knownKeys`). Without a JSON before, none stays: the ones
  * of another type are not of this one.
  */
 export function $writeProps(
   additional: LexicalDocNode["additionalState"],
   lexicalNode: LexicalNode,
   json: SerializedPartialNode,
-  prevState: EditorState | undefined,
+  $jsonBefore: JsonBefore,
 ) {
   const isText = $isTextNode(lexicalNode);
   const props = new Map<string, Json>();
@@ -232,7 +234,7 @@ export function $writeProps(
     if (!equalJson(additional.get(key), value)) additional.set(key, value);
   const missing = [...additional.keys()].filter((key) => !props.has(key));
   if (missing.length === 0) return;
-  const known = $knownKeys(lexicalNode, prevState);
+  const known = $knownKeys(lexicalNode, $jsonBefore());
   for (const key of missing)
     // Lexical keeps the keys of `$` that it does not know.
     if (!known || known.has(key) || key.startsWith("$"))
@@ -247,14 +249,13 @@ export function $writeProps(
  */
 function $knownKeys(
   lexicalNode: LexicalNode,
-  prevState: EditorState | undefined,
+  before: SerializedPartialNode | undefined,
 ) {
-  const before = prevState?._nodeMap.get(lexicalNode.getKey());
-  if (!prevState || !before) return undefined;
-  const old = prevState.read(() => before.exportJSON(true), {
-    editor: $getEditor(),
-  });
-  const names = [...Object.keys(lexicalNode.exportJSON()), ...Object.keys(old)];
+  if (!before) return undefined;
+  const names = [
+    ...Object.keys(lexicalNode.exportJSON()),
+    ...Object.keys(before),
+  ];
   return new Set(names.map(keyOfProp));
 }
 
