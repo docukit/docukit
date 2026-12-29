@@ -11,9 +11,11 @@ import {
 import {
   $getEditor,
   $getRoot,
+  $isTextNode,
   $parseSerializedNode,
   getRegisteredNode,
   TextNode,
+  type EditorState,
   type LexicalNode,
   type SerializedPartialNode,
 } from "lexical";
@@ -181,21 +183,36 @@ function $isTextType(type: string) {
  * stale-while-revalidate, a redundant local state operation could overwrite
  * newer server content.
  */
-export function writeLexicalJson(
+export function $writeLexicalJson(
   docNode: LexicalDocNode,
+  lexicalNode: LexicalNode,
   json: SerializedPartialNode,
-  isText: boolean,
+  prevState: EditorState,
 ) {
   const { state } = docNode;
-  if (state.k.get() !== json.type) state.k.set(json.type);
-  writeProps(docNode.additionalState, json, isText);
+  const isRetyped = state.k.get() !== json.type;
+  if (isRetyped) state.k.set(json.type);
+  $writeProps(
+    docNode.additionalState,
+    lexicalNode,
+    json,
+    isRetyped ? undefined : prevState,
+  );
 }
 
-export function writeProps(
+/**
+ * Writes the props of `json`, and removes the ones that it does not have. A
+ * prop that the class of the node does not know stays: a newer version of the
+ * app wrote it (see `$knownKeys`). Without `prevState`, none stays: the ones
+ * of another type are not of this one.
+ */
+export function $writeProps(
   additional: LexicalDocNode["additionalState"],
+  lexicalNode: LexicalNode,
   json: SerializedPartialNode,
-  isText: boolean,
+  prevState: EditorState | undefined,
 ) {
+  const isText = $isTextNode(lexicalNode);
   const props = new Map<string, Json>();
   for (const [name, value] of Object.entries(json)) {
     if (name === "type" || name === "children" || name === "$slots") continue;
@@ -213,8 +230,32 @@ export function writeProps(
   }
   for (const [key, value] of props)
     if (!equalJson(additional.get(key), value)) additional.set(key, value);
-  for (const key of additional.keys())
-    if (!props.has(key)) additional.set(key, null);
+  const missing = [...additional.keys()].filter((key) => !props.has(key));
+  if (missing.length === 0) return;
+  const known = $knownKeys(lexicalNode, prevState);
+  for (const key of missing)
+    // Lexical keeps the keys of `$` that it does not know.
+    if (!known || known.has(key) || key.startsWith("$"))
+      additional.set(key, null);
+}
+
+/**
+ * The keys of the props that the class of a node knows: the ones of its whole
+ * JSON (compact JSON leaves out a prop at its default), and the ones that it
+ * wrote before the update (a class can leave out a prop that it does not
+ * have). `undefined`, for all, if the node was not in the editor then.
+ */
+function $knownKeys(
+  lexicalNode: LexicalNode,
+  prevState: EditorState | undefined,
+) {
+  const before = prevState?._nodeMap.get(lexicalNode.getKey());
+  if (!prevState || !before) return undefined;
+  const old = prevState.read(() => before.exportJSON(true), {
+    editor: $getEditor(),
+  });
+  const names = [...Object.keys(lexicalNode.exportJSON()), ...Object.keys(old)];
+  return new Set(names.map(keyOfProp));
 }
 
 /**

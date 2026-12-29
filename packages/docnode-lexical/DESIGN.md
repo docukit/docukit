@@ -214,7 +214,7 @@ function $syncNodeContent(docNode, lexicalNode, dirtyElements, dirtyLeaves) {
   const isDirty = dirtyElements.has(key) || dirtyLeaves.has(key);
   if (!isDirty) return; // ← Skip clean nodes!
 
-  writeLexicalJson(docNode, lexicalNode);
+  $writeLexicalJson(docNode, lexicalNode);
 
   if ($isElementNode(lexicalNode)) {
     $syncLexicalToDocNode(doc, docNode, lexicalNode, ...);
@@ -283,8 +283,8 @@ DocNode auto-batches mutations in the same microtask:
 editor.registerUpdateListener(() => {
   // All these mutations auto-batch into one DocNode transaction
   docNode.append(child1);
-  writeLexicalJson(docNode, lexicalNode);
-  writeLexicalJson(child1, lexicalChild);
+  $writeLexicalJson(docNode, lexicalNode);
+  $writeLexicalJson(child1, lexicalChild);
   // DocNode fires onChange once after microtask completes
 });
 ```
@@ -339,7 +339,7 @@ which leaves out each prop at its default (parsing restores it). It knows no
 Lexical prop: each prop is a key of its own (`additionalState` of DocNode).
 
 ```typescript
-// Lexical → DocNode (see writeLexicalJson)
+// Lexical → DocNode (see $writeLexicalJson)
 const { type, text, ...props } = lexicalNode.exportJSON(true);
 docNode.state.k.set(type); // `text` is the default
 docNode.state.t.set(text); // a text(): concurrent edits merge

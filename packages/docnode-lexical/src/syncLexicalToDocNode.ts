@@ -16,8 +16,8 @@ import {
 
 import {
   LexicalDocNode,
-  writeLexicalJson,
-  writeProps,
+  $writeLexicalJson,
+  $writeProps,
 } from "./lexicalDocNode.js";
 import {
   $planLetterMoves,
@@ -119,10 +119,11 @@ export function syncLexicalToDocNode(
               sync.letterMoves = $planLetterMoves(sync);
               const root = $getRoot();
               if (sync.prevState._nodeMap.get("root") !== root)
-                writeProps(
+                $writeProps(
                   doc.root.additionalState,
+                  root,
                   root.exportJSON(true),
-                  false,
+                  sync.prevState,
                 );
               $syncChildren(doc.root, root, sync);
               if (sync.letterMoves)
@@ -578,7 +579,7 @@ function $syncNodeContent(
 }
 
 /**
- * Writes a Lexical node into its DocNode: its JSON (see `writeLexicalJson`),
+ * Writes a Lexical node into its DocNode: its JSON (see `$writeLexicalJson`),
  * and the text of a `TextNode` in `t`, with the smallest edit (`set` keeps
  * the start and the end the old and the new text share). The text is the
  * one its JSON writes, as Lexical reads it back: a node's `exportJSON` can
@@ -591,7 +592,8 @@ function writeLexicalNode(
   sync: Sync,
 ): void {
   if (!$isTextNode(lexicalNode)) {
-    writeLexicalJson(docNode, lexicalNode.exportJSON(true), false);
+    const json = lexicalNode.exportJSON(true);
+    $writeLexicalJson(docNode, lexicalNode, json, sync.prevState);
     return;
   }
   const json = lexicalNode.exportJSON(true);
@@ -603,7 +605,7 @@ function writeLexicalNode(
       json.text ?? lexicalNode.getTextContent(),
       cursorIn(key),
     );
-  writeLexicalJson(docNode, json, true);
+  $writeLexicalJson(docNode, lexicalNode, json, sync.prevState);
 }
 
 /**
