@@ -5,12 +5,14 @@ import {
   $isListNode,
 } from "@lexical/list";
 import {
+  $create,
   $createParagraphNode,
   $createTextNode,
   $getRoot,
   $getSelection,
   $isRangeSelection,
   createEditor,
+  DecoratorNode,
   REDO_COMMAND,
   UNDO_COMMAND,
   type RangeSelection,
@@ -27,10 +29,18 @@ import {
   sync,
   syncAsOne,
   update,
+  type Peer,
 } from "../utils.js";
 
 // The selection of a person while another one edits: each point is kept by
 // the letters around it (see `letterSelection.ts`), not by its offset.
+
+/** An icon in a line: a node with no text. */
+class IconNode extends DecoratorNode<undefined> {
+  override $config() {
+    return this.config("icon", { extends: DecoratorNode });
+  }
+}
 
 /**
  * `a` selects what `selection` marks (see `markedTextOf`), `b` selects what
@@ -201,6 +211,50 @@ describe("a range, while another person", () => {
     expect(afterRemoteEdit("a[bc]d", "[abcd]", type("x"))).toBe("|x");
   });
 });
+
+test.each([
+  ["a caret", "abc|\nend", "x|\nend"],
+  ["the start of a range", "a[bc\ne]nd", "x|nd"],
+  ["the end of a range", "start\na[b]c", "start\nx|"],
+])(
+  "%s stays between the icons of a line that is emptied",
+  (_, at, expected) => {
+    const lines = at.replace(/[|[\]]/g, "").split("\n");
+    const [a, b] = createPeers(
+      () => {
+        for (const line of lines)
+          $getRoot().append(
+            $createParagraphNode().append(
+              $create(IconNode),
+              $createTextNode(line),
+              $create(IconNode),
+            ),
+          );
+      },
+      2,
+      [IconNode],
+    );
+    const iconsOf = (peer: Peer) =>
+      peer.editor.getEditorState().read(() =>
+        $getRoot()
+          .getAllTextNodes()
+          .flatMap((text) => [text.getPreviousSibling(), text.getNextSibling()])
+          .map((node) => node instanceof IconNode),
+      );
+    select(a!, at);
+    update(b!, () => {
+      for (const text of $getRoot().getAllTextNodes())
+        if (text.getTextContent().startsWith("a")) text.remove();
+    });
+    sync([a!, b!]);
+    update(a!, () => {
+      const selection = $getSelection();
+      if ($isRangeSelection(selection)) selection.insertText("x");
+    });
+    expect(markedTextOf(a!)).toBe(expected);
+    expect(iconsOf(a!)).not.toContain(false);
+  },
+);
 
 test("an empty paragraph keeps its caret while another person types in it", () => {
   const [a, b] = createParagraphPeers(["Hello", ""]);

@@ -186,7 +186,7 @@ describe("remote cursors by their letters", () => {
 
 describe("a remote cursor is drawn", () => {
   /** A peer that shows the cursor of Ada at the end of each of `lines`. */
-  const showing = (lines: string[]) => {
+  const showing = (lines: string[], style?: (root: HTMLElement) => void) => {
     const [viewer, ...owners] = createParagraphPeers(lines, lines.length + 1, {
       presence: true,
     });
@@ -202,6 +202,7 @@ describe("a remote cursor is drawn", () => {
         },
       ] as const;
     });
+    style?.(viewer!.editor.getRootElement()!);
     updatePresence(viewer!.editor, Object.fromEntries(presence));
     return viewer!;
   };
@@ -212,6 +213,16 @@ describe("a remote cursor is drawn", () => {
     const { top } = parent.getBoundingClientRect();
     for (const name of ["Line 0", "Line 2"])
       expect(nameOf(viewer, name).top).toBeGreaterThanOrEqual(top);
+  });
+
+  test("with its name over it if it does not fit under it", () => {
+    const viewer = showing(["one"], (root) => {
+      root.querySelector("p")!.style.margin = "0";
+      root.parentElement!.style.paddingTop = "17px";
+    });
+    const parent = viewer.editor.getRootElement()!.parentElement!;
+    const { bottom } = parent.getBoundingClientRect();
+    expect(nameOf(viewer, "Line 0").top).toBeLessThan(bottom);
   });
 
   test("in its place when the editor changes its size", async () => {

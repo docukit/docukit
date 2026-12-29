@@ -138,8 +138,12 @@ export function updateCursor(
 
     // Append caret to the last selection rect
     if (i === selectionRectsLength - 1) {
-      // Under it in the first line: the container hides what is out of it.
-      name.style.top = top < NAME_HEIGHT ? "100%" : `${-NAME_HEIGHT}px`;
+      // Under it in the first line, if it fits there: the container hides what
+      // is out of it.
+      const isUnder =
+        top < NAME_HEIGHT &&
+        top + selectionRect.height + NAME_HEIGHT <= containerRect.height;
+      name.style.top = isUnder ? "100%" : `${-NAME_HEIGHT}px`;
       if (caret.parentNode !== selection) {
         selection.appendChild(caret);
       }

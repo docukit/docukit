@@ -33,11 +33,11 @@ type ElementBookmark = {
 };
 
 /**
- * A text point, with the ids of the nodes of its line that it is in, inner
+ * A text point, with the key of its text node, and the ids of the nodes of its line that it is in, inner
  * first: links, and the block. Not what the block is in: with its line gone, a
  * caret in a list would write out of the items.
  */
-type TextBookmark = LetterPoint & { line: string[] };
+type TextBookmark = LetterPoint & { lexicalKey: NodeKey; line: string[] };
 
 type PointBookmark = TextBookmark | ElementBookmark;
 
@@ -67,7 +67,7 @@ export function $selectionBookmark(
         if (id !== undefined) line.push(id);
         node = node.isInline() ? node.getParent() : undefined;
       }
-      return letters && { ...letters, line };
+      return letters && { ...letters, lexicalKey: point.key, line };
     }
     const docNodeId = keyBinding.lexicalKeyToDocNodeId.get(point.key);
     if (docNodeId === undefined) return undefined;

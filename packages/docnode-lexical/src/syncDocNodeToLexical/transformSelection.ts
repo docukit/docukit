@@ -10,6 +10,7 @@ import {
   $setSelection,
   type EditorState,
   type LexicalNode,
+  type NodeKey,
   type TextNode,
 } from "lexical";
 
@@ -83,14 +84,26 @@ export function $transformSelection(
     }
     const byLetter = $pointOf(point, preferNext, doc, keyBinding);
     if (byLetter) return { ...byLetter, type: "text" };
-    // Its letters are gone: in its line, if nothing is left in it.
+    // Its letters are gone: in its line, if no text is left in it, after what
+    // it had before it (an icon).
     const line = point.line
       .map((id) =>
         $getNodeByKey(keyBinding.docNodeIdToLexicalKey.get(id) ?? ""),
       )
       .find((node) => node?.isAttached());
-    if ($isElementNode(line) && line.getTextContentSize() === 0)
-      return { key: line.getKey(), offset: 0, type: "element" };
+    if (
+      $isElementNode(line) &&
+      line.getAllTextNodes().every((text) => text.getTextContentSize() === 0)
+    ) {
+      const before = keysBefore(prevState, point.lexicalKey)
+        .map((key) => $getNodeByKey(key))
+        .find((node) => node?.getParent()?.is(line));
+      return {
+        key: line.getKey(),
+        offset: before ? before.getIndexWithinParent() + 1 : 0,
+        type: "element",
+      };
+    }
     byText ??= { value: $selectionByText(prevState) };
     const text = byText.value?.[which];
     return text && { ...text, type: "text" };
@@ -115,6 +128,22 @@ export function $transformSelection(
   if (anchor) selection.anchor.set(anchor.key, anchor.offset, anchor.type);
   if (focus) selection.focus.set(focus.key, focus.offset, focus.type);
 }
+
+/**
+ * The nodes before the one of `key` in `state`, the closest first: its
+ * siblings, and those of what it is in.
+ */
+const keysBefore = (state: EditorState, key: NodeKey) =>
+  state.read(() => {
+    const keys: NodeKey[] = [];
+    let node = $getNodeByKey(key);
+    while (node) {
+      const before = node.getPreviousSiblings().reverse();
+      keys.push(...before.map((sibling) => sibling.getKey()));
+      node = node.getParent();
+    }
+    return keys;
+  });
 
 /**
  * Puts each point of the selection that is past the end of its text at its
