@@ -1,4 +1,4 @@
-import type { Made } from "../../made.js";
+import { ownParts } from "../../undoOwn.js";
 import type { Doc } from "../../main.js";
 import type {
   DeleteLetters,
@@ -132,28 +132,28 @@ function rangeBetween(
 
 /**
  * Applies a delete of the letters from `start` to `end` (see `DeleteLetters`).
- * In an undo, only of the ones that the step inserted, `made`, and not of what
+ * In an undo, only of the ones that the step inserted, and not of what
  * others typed between them.
  */
 function applyDelete(
   doc: Doc,
   [, start, end]: DeleteLetters,
-  made: Made | undefined,
+  isUndo: boolean | undefined,
 ) {
   const from = indexOf(doc, start);
   const range = rangeBetween(from, end === 0 ? from : indexOf(doc, end));
   if (!range) return;
   const { state, index, length } = range;
-  if (!made) return deleteLetters(state, index, length);
-  const runs = [];
+  if (!isUndo) return deleteLetters(state, index, length);
+  const runs: { s: number; text: string }[] = [];
   for (let at = index; at < index + length; ) {
-    const { s, c, text } = seek(state, at);
+    const { s, text } = seek(state, at);
     const from = at - state.before;
     const part = text.slice(from, from + index + length - at);
-    runs.push({ s, c: c + from, text: part });
+    runs.push({ s, text: part });
     at += part.length;
   }
-  for (const part of made.partsIn(runs, index))
+  for (const part of ownParts(runs, runs[0]!.s, index))
     deleteLetters(state, part.index, part.size);
 }
 
@@ -190,9 +190,9 @@ function applyMove(doc: Doc, operation: MoveLetters) {
 export function applyLetters(
   doc: Doc,
   operation: InsertLetters | DeleteLetters | MoveLetters,
-  made?: Made,
+  isUndo?: boolean,
 ) {
   if (operation[0] === 4) applyInsert(doc, operation);
-  else if (operation[0] === 5) applyDelete(doc, operation, made);
+  else if (operation[0] === 5) applyDelete(doc, operation, isUndo);
   else applyMove(doc, operation);
 }

@@ -195,7 +195,8 @@ describe("the undo of a step that others edited in", () => {
     expect(shown(docs)).toBe("root(one two bob)");
   });
 
-  test("a redo of a delete keeps what they typed since the undo", async () => {
+  // A redo does the step again, with what is there now.
+  test("a redo of a delete also deletes what they typed since the undo", async () => {
     const docs = await pair();
     const { ana, bob } = docs;
     addLine(bob.root, "bob");
@@ -203,12 +204,9 @@ describe("the undo of a step that others edited in", () => {
     lineAt(ana, 0).delete();
     ana.forceCommit();
     ana.undoManager.undo();
-    ana.undoManager.redo();
-    expect(shown(docs)).toBe("root()");
-    ana.undoManager.undo();
     type(bob, 0, "!");
     ana.undoManager.redo();
-    expect(shown(docs)).toBe("root(!)");
+    expect(shown(docs)).toBe("root()");
   });
 
   test("keeps what they typed between the letters that it typed", async () => {
@@ -222,7 +220,8 @@ describe("the undo of a step that others edited in", () => {
     expect(shown(docs)).toBe("root([bob])");
   });
 
-  test("leaves the letters that they joined with others where they are", async () => {
+  // The ids say who typed a letter, and not in which step.
+  test("also deletes its older letters that they moved to the new line", async () => {
     const docs = await pair();
     const { ana, bob } = docs;
     addLine(ana.root, "one two");
@@ -234,27 +233,32 @@ describe("the undo of a step that others edited in", () => {
     first.delete();
     bob.forceCommit();
     ana.undoManager.undo();
+    expect(shown(docs)).toBe("root()");
+    ana.undoManager.redo();
     expect(shown(docs)).toBe("root(one two)");
   });
 
-  test.runIf(customIds)("works with ids of a custom generator", async () => {
-    let made = 0;
-    const docs = await pair(
-      {},
-      {
-        generate: () => `id-${made++}`,
-        validate: (id) => id.startsWith("id-") || id === ID,
-        allNodes: true,
-      },
-    );
-    const { ana, bob } = docs;
-    addLine(ana.root, "a");
-    addLine(ana.root, "b");
-    ana.forceCommit();
-    type(bob, 1, "ob");
-    ana.undoManager.undo();
-    expect(shown(docs)).toBe("root(ob)");
-  });
+  // Those ids do not say who made the node.
+  test.runIf(customIds)(
+    "deletes all that is in the line, with ids of a custom generator",
+    async () => {
+      let made = 0;
+      const docs = await pair(
+        {},
+        {
+          generate: () => `id-${made++}`,
+          validate: (id) => id.startsWith("id-") || id === ID,
+          allNodes: true,
+        },
+      );
+      const { ana, bob } = docs;
+      addLine(ana.root, "a");
+      ana.forceCommit();
+      type(bob, 0, "bob");
+      ana.undoManager.undo();
+      expect(shown(docs)).toBe("root()");
+    },
+  );
 
   test("keeps what they typed in the line of an Enter, without the letters that went there nor the line that they were in", async () => {
     const docs = await pair();
@@ -288,121 +292,25 @@ describe("the undo of a step that others edited in", () => {
     },
   );
 
-  test("a redo keeps what they typed in a line that the undo only moved", async () => {
+  test("takes out the new letters that it moved next to the ones of an Enter", async () => {
     const docs = await pair();
-    const { ana, bob } = docs;
-    const table = bob.createNode(Table);
-    bob.root.append(table);
-    addLine(table, "a");
-    addLine(table);
-    bob.forceCommit();
-    lineAt(ana, 1).move(ana.root, "append");
-    ana.root.first!.delete();
+    const { ana } = docs;
+    addLine(ana.root, "abcd");
     ana.forceCommit();
-    type(bob, 0, "B");
-    ana.undoManager.undo();
-    // Bob joins the two lines.
-    lineAt(bob, 1).state.body.moveTo(0, 1, lineAt(bob, 0).state.body, 1);
-    lineAt(bob, 1).delete();
-    bob.forceCommit();
-    expect(shown(docs)).toBe("root(table(aB))");
-    ana.undoManager.redo();
-    expect(shown(docs)).toBe("root(table(B))");
-  });
-
-  test.runIf(customIds).each(["id-", "id."])(
-    "works without texts, with ids like %s0",
-    (prefix) => {
-      let made = 0;
-      const doc = new Doc({
-        type: "root",
-        mode: testMode(),
-        extensions: [{ nodes: [Table, Cell] }],
-        undoManager,
-        nodeIdGenerator: {
-          generate: () => `${prefix}${made++}`,
-          validate: () => true,
-          allNodes: true,
-        },
-      });
-      doc.forceCommit(() => undefined, {});
-      doc.root.append(doc.createNode(Table), doc.createNode(Table));
-      doc.forceCommit();
-      doc.forceCommit(() => doc.root.last!.append(doc.createNode(Cell)), {
-        skipUndo: true,
-      });
-      doc.undoManager.undo();
-      expect(show(doc.root)).toBe("root(table(cell()))");
-      // With the ids of a document that takes them from its session.
-      const history = doc.undoManager.exportHistory();
-      doc.undoManager.importHistory({
-        ...history,
-        redoStack: history.redoStack.map((item) => ({
-          ...item,
-          made: [["session.1", 2]],
-        })),
-      });
-      doc.undoManager.redo();
-      expect(show(doc.root)).toBe("root(table() | table(cell()))");
-    },
-  );
-
-  describe.runIf(customIds)("with a node that has the id of a letter", () => {
-    /** Two replicas, and what sets the id of the next nodes. */
-    async function named() {
-      let id = "first";
-      const docs = await pair(
-        {},
-        { generate: () => id, validate: () => true, allNodes: true },
-      );
-      return { docs, setId: (next: string) => (id = next) };
-    }
-
-    test("keeps their node", async () => {
-      const { docs, setId } = await named();
-      const { ana, bob } = docs;
-      addLine(ana.root, "a");
-      ana.forceCommit();
-      setId(lineAt(bob, 0).state.body.idAt(0));
-      lineAt(bob, 0).append(bob.createNode(Cell));
-      bob.forceCommit();
-      ana.undoManager.undo();
-      expect(shown(docs)).toBe("root()");
-      expect(ana.root.first?.first?.is(Cell)).toBe(true);
-    });
-
-    test("keeps their letter", async () => {
-      const { docs, setId } = await named();
-      const { ana, bob } = docs;
-      addLine(bob.root, "B");
-      bob.forceCommit();
-      setId(lineAt(bob, 0).state.body.idAt(0));
-      addLine(ana.root);
-      ana.forceCommit();
-      lineAt(bob, 0).state.body.moveTo(0, 1, lineAt(bob, 1).state.body, 0);
-      bob.forceCommit();
-      ana.undoManager.undo();
-      expect(shown(docs)).toBe("root( | B)");
-    });
-  });
-
-  test("deletes all that is in the line, with a history that does not say what it made", async () => {
-    const docs = await pair({ mergeInterval: 1e6 });
-    const { ana, bob } = docs;
-    addLine(ana.root, "a");
+    const [line, next, extra] = [
+      lineAt(ana, 0),
+      ana.createNode(Line),
+      ana.createNode(Line),
+    ];
+    line.insertAfter(next);
+    line.state.body.moveTo(2, 2, next.state.body, 0);
+    extra.state.body.insert(0, "XY");
+    ana.root.append(extra);
+    extra.state.body.moveTo(0, 1, next.state.body, 2);
     ana.forceCommit();
-    const { undoStack, ...history } = ana.undoManager.exportHistory();
-    ana.undoManager.importHistory({
-      ...history,
-      undoStack: undoStack.map(({ operations, meta }) => ({
-        operations,
-        meta,
-      })),
-    });
-    type(ana, 0, "b");
-    type(bob, 0, "bob");
+    expect(shown(docs)).toBe("root(ab | cdX | Y)");
     ana.undoManager.undo();
-    expect(shown(docs)).toBe("root()");
+    expect(shown(docs)).toBe("root(abcd)");
   });
 
   test("works with a history that goes to another document", async () => {
@@ -429,6 +337,45 @@ describe("the undo of a step that others edited in", () => {
     next.undoManager.undo();
     for (const operations of sent) bob.applyOperations(operations);
     expect(shown({ ana: next, bob })).toBe("root( bob)");
+  });
+
+  // DocSync does it each time that it gets edits of others while someone types.
+  test("takes out a step that goes on in other documents", async () => {
+    const { ana } = await pair();
+    addLine(ana.root, "[]");
+    ana.forceCommit();
+    /** A new document in the place of `doc`, as after a load. */
+    const replace = async (doc: Doc) => {
+      const next = Doc.fromJSON(
+        {
+          type: "root",
+          id: doc.root.id,
+          mode: testMode(),
+          extensions: [{ nodes: [Line, Table, Cell] }],
+          undoManager: { ...undoManager, mergeInterval: 1e6 },
+        },
+        doc.toJSON(),
+      );
+      next.undoManager.importHistory(doc.undoManager.exportHistory());
+      await Promise.resolve();
+      return next;
+    };
+    addLine(ana.root, "a");
+    type(ana, 0, "a", 1);
+    const second = await replace(ana);
+    type(second, 0, "b", 2);
+    type(second, 1, "b");
+    addLine(second.root, "b");
+    second.forceCommit();
+    const third = await replace(second);
+    type(third, 0, "c", 3);
+    type(third, 1, "c");
+    addLine(third.root, "c");
+    third.forceCommit();
+    expect(show(third.root)).toBe("root([abc] | abc | b | c)");
+    const last = await replace(third);
+    last.undoManager.undo();
+    expect(show(last.root)).toBe("root([])");
   });
 });
 

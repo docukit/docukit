@@ -1,5 +1,4 @@
-import type { Made } from "../../made.js";
-import type { Doc } from "../../main.js";
+import type { Doc, DocNode } from "../../main.js";
 import type { DocOperation } from "../../operations.js";
 import type {
   CrdtBack,
@@ -549,16 +548,12 @@ type MoveOptions = {
   /** After what others put there at the same time. */
   isLow?: boolean;
   /**
-   * An undo: what came with the items goes back with them, and what is between
-   * them now. What was deleted there stays, for a redo to find it where it was,
-   * unless it is before something that goes.
+   * An undo or a redo: what came with the items goes back with them, and what is
+   * between them now. What was deleted there stays, for a redo to find it where
+   * it was, unless it is before something that goes. It has the nodes that an
+   * undo deletes: what others typed in them after the items goes back too.
    */
-  isUndo?: boolean;
-  /**
-   * What the step that is undone made: the letters go out of a text of it with
-   * what others typed after them, as the text is deleted.
-   */
-  made?: Made | undefined;
+  gone?: ReadonlySet<string>;
   /** The ones that go with them too (see `withoutTyped`). */
   all?: readonly Run[];
 };
@@ -572,7 +567,7 @@ export function moveTo(
   taken: readonly Run[],
   seq: Seq,
   left: Run | undefined,
-  { isLow = false, isUndo = false, made, all = taken }: MoveOptions = {},
+  { isLow = false, gone, all = taken }: MoveOptions = {},
 ) {
   const { voids, stuck } = doc["_crdt"]!;
   const moves: CrdtMove[] = [];
@@ -597,9 +592,13 @@ export function moveTo(
     const next = itemsOf(doc).placeAt(at.s, at.c + 1)?.run;
     return next !== undefined && isNextOf(next) && isTaken.has(next);
   };
-  /** Whether `run` is a letter of a text that the undo deletes. */
-  const isInMade = ({ owner }: Run) =>
-    owner.key !== undefined && !!made?.has(owner.node.id);
+  /** Whether `run` is a letter of others in a text that the undo deletes. */
+  const isInGone = ({ owner, s }: Run) => {
+    if (owner.key === undefined) return false;
+    let node: DocNode | undefined = owner.node;
+    while (node && !gone!.has(node.id)) node = node.parent;
+    return node !== undefined && doc["_nodeIds"]!.split(node.id) !== s;
+  };
   /** What `runs` leave where they are: their places, and what goes with them. */
   const stayAll = (runs: readonly Run[]) => {
     for (const run of runs) {
@@ -610,11 +609,11 @@ export function moveTo(
     for (const [run, at] of followersOf(doc, runs)) {
       if (isTaken.has(run)) continue;
       const isStaying =
-        !isUndo ||
+        !gone ||
         (isSame(at, { s: run.ls, c: run.lc }) &&
           (run.gone > 0
             ? !going.has(run.target)
-            : !isInside(at) && !isInMade(run)));
+            : !isInside(at) && !isInGone(run)));
       if (isStaying) stay(run, at);
       else going.add(run);
     }
@@ -783,7 +782,7 @@ type Part = {
 export function applyBack(
   doc: Doc,
   [, items, places]: CrdtBack,
-  made: Made | undefined,
+  gone: ReadonlySet<string>,
 ) {
   const all = itemsOf(doc);
   /** The items to put back, by the runs of the places that they left. */
@@ -830,6 +829,6 @@ export function applyBack(
       owner.key !== undefined &&
       isHidden(owner) &&
       taken.some((run) => !isHidden(run.owner));
-    if (!isLost) moveTo(doc, taken, owner, left, { isUndo: true, made });
+    if (!isLost) moveTo(doc, taken, owner, left, { gone });
   }
 }

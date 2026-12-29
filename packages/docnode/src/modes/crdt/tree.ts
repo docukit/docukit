@@ -1,6 +1,6 @@
 import type { Doc, DocNode } from "../../main.js";
 import type { DocDraft, DocOperation } from "../../operations.js";
-import { noteRestored, type Made } from "../../made.js";
+import { deleteOwn } from "../../undoOwn.js";
 import type { CrdtDelete, CrdtInsertLetters } from "./types.js";
 import type { Position } from "../mode.js";
 import type { Json } from "../../types.js";
@@ -344,7 +344,6 @@ function adopt(doc: Doc, boxes: readonly DocNode[]) {
     for (const run of childrenOf(doc, box.id).tree.runs()) touch(run);
   for (const id of [...touched]) if (!ghosts.has(id)) touched.delete(id);
   sync(doc);
-  boxes.forEach(noteRestored);
 }
 
 // ### Delete and move
@@ -671,17 +670,28 @@ export function restoreNodes(
     if (!back.has(run.owner.node.id)) inverse.push([8, id, 0, 0]);
   }
   sync(doc);
-  for (const id of back) {
-    const node = doc.getNodeById(id);
-    if (node && !back.has(node.parent!.id)) noteRestored(node);
-  }
+}
+
+/** The nodes of the items of a row that are seen. */
+export function shownIn(doc: Doc, [, start, end]: CrdtDelete) {
+  const { s, c } = nameIn(doc, start);
+  const last = nameIn(doc, end || start).c;
+  return [...itemsOf(doc).within(s, c, last)].flatMap(([run, from, to]) =>
+    run.owner.key === undefined
+      ? [...idsOf(doc, { s, c: from, text: NODE.repeat(to - from) })]
+      : [],
+  );
 }
 
 /**
  * An undo of this replica deletes the items of a row: first what is seen of
- * them, but not what others put in the nodes that it made, `made`.
+ * them, but not what others put in the nodes, with `isUndo`.
  */
-export function deleteShown(doc: Doc, row: CrdtDelete, made: Made | undefined) {
+export function deleteShown(
+  doc: Doc,
+  row: CrdtDelete,
+  isUndo: boolean | undefined,
+) {
   const [, start, end, life] = row;
   const { s, c } = nameIn(doc, start);
   const last = nameIn(doc, end || start).c;
@@ -698,8 +708,8 @@ export function deleteShown(doc: Doc, row: CrdtDelete, made: Made | undefined) {
       })) {
         const node = doc.getNodeById(id);
         if (!node) rest.push([8, id, 0, life]);
-        else if (!made) node.delete();
-        else if (made.delete(node, node)) stays = true;
+        else if (!isUndo) node.delete();
+        else if (deleteOwn(node, s)) stays = true;
       }
     else
       rest.push([
