@@ -1,5 +1,18 @@
+import { syncLexicalWithDoc } from "@docukit/docnode-lexical";
 import {
+  $createListItemNode,
+  $createListNode,
+  $isListNode,
+} from "@lexical/list";
+import {
+  $create,
+  $createParagraphNode,
+  $createTextNode,
   $getRoot,
+  $getSelection,
+  $isRangeSelection,
+  createEditor,
+  DecoratorNode,
   REDO_COMMAND,
   UNDO_COMMAND,
   type RangeSelection,
@@ -7,16 +20,27 @@ import {
 import { describe, expect, test } from "vitest";
 
 import {
+  createLexicalDoc,
   createParagraphPeers,
+  createPeers,
   editAt,
   markedTextOf,
   select,
   sync,
   syncAsOne,
+  update,
+  type Peer,
 } from "../utils.js";
 
 // The selection of a person while another one edits: each point is kept by
 // the letters around it (see `letterSelection.ts`), not by its offset.
+
+/** An icon in a line: a node with no text. */
+class IconNode extends DecoratorNode<undefined> {
+  override $config() {
+    return this.config("icon", { extends: DecoratorNode });
+  }
+}
 
 /**
  * `a` selects what `selection` marks (see `markedTextOf`), `b` selects what
@@ -92,6 +116,35 @@ describe("a caret, while another person", () => {
     expect(afterRemoteEdit("Hel|lo", at, enter)).toBe(expected);
   });
 
+  test("deletes all the text of its line", () => {
+    expect(
+      afterRemoteEdit("Hello\nwor|ld\nend", "Hello\n[world]\nend", remove),
+    ).toBe("Hello\n|\nend");
+  });
+
+  test("deletes its list item: it goes to a text, not to the list", () => {
+    const [a, b] = createPeers(() => {
+      const items = ["abc", ""].map((text) =>
+        $createListItemNode().append($createTextNode(text)),
+      );
+      $getRoot().append(
+        $createListNode("bullet").append(...items),
+        $createParagraphNode().append($createTextNode("end")),
+      );
+    });
+    update(a!, () => void $getRoot().getAllTextNodes()[0]?.select(2, 2));
+    update(b!, () => {
+      const list = $getRoot().getFirstChild();
+      if ($isListNode(list)) list.getFirstChild()?.remove();
+    });
+    sync([a!, b!]);
+    update(a!, () => {
+      const selection = $getSelection();
+      if ($isRangeSelection(selection)) selection.insertText("x");
+    });
+    expect(markedTextOf(a!)).toBe("\nx|end");
+  });
+
   test("joins its paragraph to the one before", () => {
     expect(afterRemoteEdit("Hello\nWo|rld", "Hello\n|World", backspace)).toBe(
       "HelloWo|rld",
@@ -159,6 +212,50 @@ describe("a range, while another person", () => {
   });
 });
 
+test.each([
+  ["a caret", "abc|\nend", "x|\nend"],
+  ["the start of a range", "a[bc\ne]nd", "x|nd"],
+  ["the end of a range", "start\na[b]c", "start\nx|"],
+])(
+  "%s stays between the icons of a line that is emptied",
+  (_, at, expected) => {
+    const lines = at.replace(/[|[\]]/g, "").split("\n");
+    const [a, b] = createPeers(
+      () => {
+        for (const line of lines)
+          $getRoot().append(
+            $createParagraphNode().append(
+              $create(IconNode),
+              $createTextNode(line),
+              $create(IconNode),
+            ),
+          );
+      },
+      2,
+      [IconNode],
+    );
+    const iconsOf = (peer: Peer) =>
+      peer.editor.getEditorState().read(() =>
+        $getRoot()
+          .getAllTextNodes()
+          .flatMap((text) => [text.getPreviousSibling(), text.getNextSibling()])
+          .map((node) => node instanceof IconNode),
+      );
+    select(a!, at);
+    update(b!, () => {
+      for (const text of $getRoot().getAllTextNodes())
+        if (text.getTextContent().startsWith("a")) text.remove();
+    });
+    sync([a!, b!]);
+    update(a!, () => {
+      const selection = $getSelection();
+      if ($isRangeSelection(selection)) selection.insertText("x");
+    });
+    expect(markedTextOf(a!)).toBe(expected);
+    expect(iconsOf(a!)).not.toContain(false);
+  },
+);
+
 test("an empty paragraph keeps its caret while another person types in it", () => {
   const [a, b] = createParagraphPeers(["Hello", ""]);
   select(a!, "Hello\n|");
@@ -184,4 +281,12 @@ describe("undo and redo, after another person typed before the selection", () =>
     a!.editor.dispatchCommand(REDO_COMMAND, undefined);
     expect(markedTextOf(a!)).toBe("Oh HeX|o");
   });
+});
+
+test("an editor without a page can have presence", () => {
+  const editor = createEditor();
+  const unbind = syncLexicalWithDoc(editor, createLexicalDoc(), {
+    setPresence: () => undefined,
+  });
+  expect(unbind).toBeTypeOf("function");
 });

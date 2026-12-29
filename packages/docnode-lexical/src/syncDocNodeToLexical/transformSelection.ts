@@ -10,6 +10,7 @@ import {
   $setSelection,
   type EditorState,
   type LexicalNode,
+  type NodeKey,
   type TextNode,
 } from "lexical";
 
@@ -40,7 +41,8 @@ export type KeptSelection = {
 
 /**
  * Puts the selection back after a remote change by its letters or its block
- * if Lexical rebuilt it. A text point whose letters are both gone, or a
+ * if Lexical rebuilt it. A text point whose letters are both gone stays in its
+ * line if that has no text left. If it has some, or for a
  * selection not kept for `prevState` (the editor state before the change),
  * is mapped by a diff of the text of the whole document before and after
  * the change instead (see `$selectionByText`), which costs as much as the
@@ -80,9 +82,30 @@ export function $transformSelection(
         type: "element",
       };
     }
-    const text =
-      $pointOf(point, preferNext, doc, keyBinding) ??
-      (byText ??= { value: $selectionByText(prevState) }).value?.[which];
+    const byLetter = $pointOf(point, preferNext, doc, keyBinding);
+    if (byLetter) return { ...byLetter, type: "text" };
+    // Its letters are gone: in its line, if no text is left in it, after what
+    // it had before it (an icon).
+    const line = point.line
+      .map((id) =>
+        $getNodeByKey(keyBinding.docNodeIdToLexicalKey.get(id) ?? ""),
+      )
+      .find((node) => node?.isAttached());
+    if (
+      $isElementNode(line) &&
+      line.getAllTextNodes().every((text) => text.getTextContentSize() === 0)
+    ) {
+      const before = keysBefore(prevState, point.lexicalKey)
+        .map((key) => $getNodeByKey(key))
+        .find((node) => node?.getParent()?.is(line));
+      return {
+        key: line.getKey(),
+        offset: before ? before.getIndexWithinParent() + 1 : 0,
+        type: "element",
+      };
+    }
+    byText ??= { value: $selectionByText(prevState) };
+    const text = byText.value?.[which];
     return text && { ...text, type: "text" };
   };
   // A caret and the end of a range prefer the letter before them, the start of
@@ -105,6 +128,22 @@ export function $transformSelection(
   if (anchor) selection.anchor.set(anchor.key, anchor.offset, anchor.type);
   if (focus) selection.focus.set(focus.key, focus.offset, focus.type);
 }
+
+/**
+ * The nodes before the one of `key` in `state`, the closest first: its
+ * siblings, and those of what it is in.
+ */
+const keysBefore = (state: EditorState, key: NodeKey) =>
+  state.read(() => {
+    const keys: NodeKey[] = [];
+    let node = $getNodeByKey(key);
+    while (node) {
+      const before = node.getPreviousSiblings().reverse();
+      keys.push(...before.map((sibling) => sibling.getKey()));
+      node = node.getParent();
+    }
+    return keys;
+  });
 
 /**
  * Puts each point of the selection that is past the end of its text at its
