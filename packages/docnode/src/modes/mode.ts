@@ -1,4 +1,5 @@
 import type { Doc, DocNode } from "../main.js";
+import type { Made } from "../made.js";
 import type { DocDraft, Operations } from "../operations.js";
 import type { TextKit } from "../text/index.js";
 import type { Json, JsonDoc, TextEngine, TransactionFlags } from "../types.js";
@@ -25,8 +26,12 @@ export type ModeEngine = {
     operations: Operations,
     flags: TransactionFlags | undefined,
   ): void;
-  /** Applies the operations of an undo, or of a batch that `receive` decoded. */
-  applyDraft(doc: Doc, draft: DocDraft): void;
+  /**
+   * Applies the operations of an undo, or of a batch that `receive` decoded.
+   * With `made`, of the undo of a step that made it: what others put in its
+   * nodes stays.
+   */
+  applyDraft(doc: Doc, draft: DocDraft, made?: Made): void;
   /**
    * Ends the transaction, if it changed something (or if `isForced`): calls the
    * normalize listeners, then the undo manager and the change listeners.

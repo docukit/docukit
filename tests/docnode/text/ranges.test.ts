@@ -250,8 +250,8 @@ describe("the undo of a move", () => {
   const remove = (path: number, index: number) => (doc: Doc) =>
     bodyAt(doc, path).delete(index, 1);
 
-  // In crdt() an undo moves back the letters that it moved, and takes out the
-  // node that it inserted with what others put in it.
+  // In crdt() an undo moves back the letters that it moved, and what others
+  // typed after them only if it deletes the text where that is.
   test.each<[string, (doc: Doc) => void, (doc: Doc) => void, string[]]>([
     [
       "typed after the letters of a join",
@@ -260,18 +260,8 @@ describe("the undo of a move", () => {
       byMode({ ordered: ["ab", "cdefX"], crdt: ["abX", "cdef"] }),
     ],
     ["deleted the last letter of a join", join, remove(0, 5), ["ab", "cde"]],
-    [
-      "typed at the start of Enter",
-      enterAt(2, 1),
-      type(2, 0),
-      byMode({ ordered: ["ab", "cdXef"], crdt: ["ab", "cdef"] }),
-    ],
-    [
-      "typed at the end of Enter",
-      enterAt(2, 1),
-      type(2, 2),
-      byMode({ ordered: ["ab", "cdefX"], crdt: ["ab", "cdef"] }),
-    ],
+    ["typed at the start of Enter", enterAt(2, 1), type(2, 0), ["ab", "cdXef"]],
+    ["typed at the end of Enter", enterAt(2, 1), type(2, 2), ["ab", "cdefX"]],
     [
       "deleted the first letter of Enter",
       enterAt(2, 1),

@@ -112,6 +112,36 @@ describe("crdt(), an undo", () => {
     expect(other.toJSON()).toStrictEqual(author.toJSON());
   });
 
+  test("of an insert also deletes the node that is in a box that another deleted", () => {
+    const { replica, edit } = orderedServer((doc) => {
+      doc.root.append(doc.createNode(Box));
+    });
+    const undoManager = { maxUndoSteps: 10, mergeInterval: 0 };
+    const [a, b] = [replica({ undoManager }), replica()];
+    const inserted = edit(a, (doc) => {
+      const nodes = ["a", "b"].map((letters) => {
+        const node = doc.createNode(Paragraph);
+        node.state.body.set(letters);
+        return node;
+      });
+      doc.root.append(...nodes);
+    });
+    exchange([b, inserted]);
+    const byB = [
+      ...edit(b, (doc) => {
+        const [, second] = paragraphs(doc);
+        second!.move(doc.root.first!, "append");
+      }),
+      ...edit(b, (doc) => doc.root.first!.delete()),
+      ...edit(b, (doc) => bodiesOf(doc)[0]!.insert(1, "!")),
+    ];
+    exchange([a, byB]);
+    exchange([b, edit(a, (doc) => doc.undoManager.undo())]);
+    expect(texts(a)).toStrictEqual(["!"]);
+    // The others get its delete too.
+    expect(a.toJSON()).toStrictEqual(b.toJSON());
+  });
+
   test("of a move of a node that another deleted with its box does nothing", () => {
     const { replica, edit } = orderedServer((doc) => {
       const box = doc.createNode(Box);

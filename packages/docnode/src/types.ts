@@ -1,3 +1,4 @@
+import type { TextMethods } from "./text/methods.js";
 import type { Doc, DocNode } from "./main.js";
 import type { DocOperation, Operations } from "./operations.js";
 import type { JsonNodeLinks } from "./modes/crdt/types.js";
@@ -165,7 +166,16 @@ export type AdditionalState = {
  */
 export type TextEngine = {
   /** What `node.state[key]` gives for a text key. */
-  methods(node: DocNode, key: string): unknown;
+  methods(node: DocNode, key: string): TextMethods;
+  /** The letters of the text of the node's key, in order. */
+  runs(
+    node: DocNode,
+    key: string,
+  ): Iterable<{
+    readonly s: number;
+    readonly c: number;
+    readonly text: string;
+  }>;
   /**
    * The node is inserted: its texts go into the document, and `ordered`
    * gets the inserts of their letters, after the insert of the node.

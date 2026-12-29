@@ -435,6 +435,11 @@ const parts: TextParts<TextState> = {
 const engine: TextEngine = {
   methods: (node, key) => new kit.TextMethods(node, key, parts),
 
+  runs: (node, key) => {
+    const value = valueAt(node, key);
+    return value instanceof TextState ? value.tree.runs() : [];
+  },
+
   attach: (node, keys, ordered) => {
     // A node loaded in the document has its letters there already (see
     // `stateOf`); one being inserted is not in it yet.

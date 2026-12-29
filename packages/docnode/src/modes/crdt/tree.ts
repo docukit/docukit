@@ -1,6 +1,7 @@
 import type { Doc, DocNode } from "../../main.js";
 import type { DocDraft, DocOperation } from "../../operations.js";
-import type { CrdtInsertLetters } from "./types.js";
+import type { Made } from "../../made.js";
+import type { CrdtDelete, CrdtInsertLetters } from "./types.js";
 import type { Position } from "../mode.js";
 import type { Json } from "../../types.js";
 import {
@@ -20,6 +21,7 @@ import {
   isObjectEmpty,
 } from "../../utils.js";
 import {
+  deleteRow,
   insertOf,
   insertRow,
   keepMarks,
@@ -670,15 +672,32 @@ export function restoreNodes(
   sync(doc);
 }
 
-/** An undo of this replica deletes what is seen of the items of a row. */
-export function deleteShown(doc: Doc, start: string, end: string | 0) {
+/**
+ * An undo of this replica deletes the items of a row: first what is seen of
+ * them, but not what others put in the nodes that it made, `made`.
+ */
+export function deleteShown(doc: Doc, row: CrdtDelete, made: Made | undefined) {
+  const [, start, end, life] = row;
   const { s, c } = nameIn(doc, start);
   const last = nameIn(doc, end || start).c;
+  /** The nodes that a delete of others hides. */
+  const hidden: string[] = [];
+  let stays = false;
   // All of them first: a delete joins the runs.
   for (const [run, from, to] of [...itemsOf(doc).within(s, c, last)])
     if (run.owner.key === undefined)
-      for (const id of idsOf(doc, { s, c: from, text: NODE.repeat(to - from) }))
-        doc.getNodeById(id)?.delete();
+      for (const id of idsOf(doc, {
+        s,
+        c: from,
+        text: NODE.repeat(to - from),
+      })) {
+        const node = doc.getNodeById(id);
+        if (!node) hidden.push(id);
+        else if (!made) node.delete();
+        else if (made.delete(node, node)) stays = true;
+      }
+  if (!stays) deleteRow(doc, row);
+  else for (const id of hidden) deleteRow(doc, [8, id, 0, life]);
 }
 
 // ### State values

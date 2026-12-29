@@ -48,6 +48,10 @@ If `undoManager` is omitted, `maxUndoSteps` defaults to `0`.
   }}
 />
 
+## Undo with Other People
+
+An undo only takes back what its step did. If you add a line and another person types in it, your undo removes your text and keeps theirs, with the line that it is in.
+
 ## Skipping Undo History
 
 Use `skipUndo` for changes that should not become undoable, such as initial content, imports, or remote operations.

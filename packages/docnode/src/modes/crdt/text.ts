@@ -6,6 +6,7 @@ import {
   TextMethods,
   isAttached,
   replace as replaceText,
+  valueAt,
   valueOf as textValueOf,
   type TextParts,
 } from "../../text/methods.js";
@@ -188,6 +189,10 @@ export const replace = (seq: Seq, next: string) =>
 /** What `doc` asks of texts (see `TextEngine`). */
 export const crdtTexts: TextEngine = {
   methods: (node, key) => new TextMethods(node, key, parts),
+  runs: (node, key) => {
+    const value = valueAt(node, key);
+    return isSeq(value) ? value.tree.runs() : [];
+  },
   attach: (node, keys, rows) => {
     // Not the ones of a load, which is no edit (see `CrdtDoc.recorded`).
     if (!isAttached(node)) attachTexts(node, keys, rows);

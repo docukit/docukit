@@ -1,4 +1,5 @@
 import type { Doc, DocNode } from "../../main.js";
+import type { Made } from "../../made.js";
 import { Mode, type ModeEngine } from "../mode.js";
 import {
   addMovedInto,
@@ -67,7 +68,11 @@ function nodesBetween(doc: Doc, startId: string, endId: string | 0) {
  * sibling nodes: DocNode does not know that they were one, and moving the
  * pieces left texts in another order.
  */
-function applyRows(doc: Doc, ordered: readonly OrderedOperation[]) {
+function applyRows(
+  doc: Doc,
+  ordered: readonly OrderedOperation[],
+  made: Made | undefined,
+) {
   // Up to the length it has now, like `forEach`: an abort applies the inverse
   // batch, and applying it adds to that same batch.
   const length = ordered.length;
@@ -102,7 +107,9 @@ function applyRows(doc: Doc, ordered: readonly OrderedOperation[]) {
         break;
       case 1:
         const deleted = nodesBetween(doc, operation[1], operation[2]);
-        if (deleted) deleted.start.to(deleted.end).delete();
+        if (!deleted) break;
+        if (made) made.delete(deleted.start, deleted.end);
+        else deleted.start.to(deleted.end).delete();
         break;
       case 2:
         const moved = nodesBetween(doc, operation[1], operation[2]);
@@ -141,15 +148,15 @@ function applyRows(doc: Doc, ordered: readonly OrderedOperation[]) {
       case 6:
         // With `text()` only: see `letters.ts`. Its engine, not that of a
         // mode with texts of its own, which never applies these rows.
-        if (text) applyLetters(doc, operation);
+        if (text) applyLetters(doc, operation, made);
         break;
     }
   }
 }
 
 /** Applies the operations of a batch: its rows in order, then its state patch. */
-function applyDraft(doc: Doc, operations: DraftOperations) {
-  applyRows(doc, operations[0]);
+function applyDraft(doc: Doc, operations: DraftOperations, made?: Made) {
+  applyRows(doc, operations[0], made);
   // Apply state patch
   const toApplyStatePatch = operations[1];
   const currentStatePatch = doc["_operations"][1];

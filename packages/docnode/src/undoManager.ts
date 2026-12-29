@@ -2,16 +2,28 @@ import type { Doc } from "./main.js";
 import type { DocDraft, Operations } from "./operations.js";
 import type { UndoManagerConfig } from "./types.js";
 import type { ModeEngine } from "./modes/mode.js";
+import { Made, joinMade, madeIn, type MadeIds } from "./made.js";
 
 /**
  * `meta` is opaque — consumers attach arbitrary data (e.g. selection). The
  * operations are kept as the document records them: merging the steps of a
  * burst of typing needs no decoding, and only `exportHistory` writes them.
+ * `made` has what the step inserted: what others put in it stays (see
+ * `made.ts`).
  */
-type UndoStackItem = { operations: DocDraft; meta: Map<string, unknown> };
+type UndoStackItem = {
+  operations: DocDraft;
+  made: MadeIds | undefined;
+  meta: Map<string, unknown>;
+};
 
 export type UndoHistoryItem = {
   operations: Operations;
+  /**
+   * The ids that the step inserted. Without it, as in a history made from the
+   * inverses of the change events, an undo also deletes what others put there.
+   */
+  made?: MadeIds;
   meta: Record<string, unknown>;
 };
 
@@ -51,8 +63,10 @@ export class UndoManager {
     // Not a change listener: a load, which skips undo, needs no record for it.
     this._doc["_undoListener"] = (flags) => {
       if (flags.skipUndo) return;
+      const made = madeIn(this._doc);
       const item: UndoStackItem = {
         operations: this._doc["_inverseOperations"],
+        made,
         meta: new Map(),
       };
       if (this._txType === "update") {
@@ -69,6 +83,7 @@ export class UndoManager {
             item.operations,
             lastItem.operations,
           );
+          if (lastItem.made) joinMade(lastItem.made, made);
           this._notify(this._pushHandlers, lastItem, "undo");
         } else {
           if (this._undoStack.length >= this._maxUndoSteps) {
@@ -130,7 +145,8 @@ export class UndoManager {
     this._txType = type;
     this._lastUpdate = undefined;
     try {
-      this._doc["_applyDraft"](item.operations);
+      const made = item.made && new Made(this._doc, item.made);
+      this._doc["_applyDraft"](item.operations, undefined, made);
     } finally {
       // Nothing may have changed (every operation was skipped), in which case
       // no change event resets the mode. It must not leak into the next edit.
@@ -224,12 +240,17 @@ function exportStackItem(
   return {
     // Since #129 the history shares its state values with the stack: do not change them in place.
     operations: mode.encode(item.operations),
+    // A copy: the next steps can join the last one.
+    ...(item.made && { made: copyOf(item.made) }),
     // Intentionally shallow: history handoff normally disposes the source doc,
     // while persistence owns serialization of its opaque metadata values. A
     // deep clone would reject valid non-serializable editor metadata.
     meta: Object.fromEntries(item.meta),
   };
 }
+
+const copyOf = (made: MadeIds): MadeIds =>
+  made.map(([id, length]) => [id, length]);
 
 function importStack(
   items: UndoHistoryItem[],
@@ -239,6 +260,7 @@ function importStack(
   const retainedItems = maxSteps === 0 ? [] : items.slice(-maxSteps);
   return retainedItems.map((item) => ({
     operations: importOperations(item.operations, mode),
+    made: item.made && copyOf(item.made),
     meta: new Map(Object.entries(item.meta)),
   }));
 }
@@ -260,10 +282,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
+function isMadeIds(value: unknown): value is MadeIds {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry) =>
+        Array.isArray(entry) &&
+        entry.length === 2 &&
+        typeof entry[0] === "string" &&
+        Number.isInteger(entry[1]) &&
+        entry[1] > 0,
+    )
+  );
+}
+
 /** Its batch is only a list here: `importOperations` checks the rest. */
 function isHistoryItem(value: unknown): value is UndoHistoryItem {
   return (
-    isRecord(value) && Array.isArray(value.operations) && isRecord(value.meta)
+    isRecord(value) &&
+    Array.isArray(value.operations) &&
+    (value.made === undefined || isMadeIds(value.made)) &&
+    isRecord(value.meta)
   );
 }
 
