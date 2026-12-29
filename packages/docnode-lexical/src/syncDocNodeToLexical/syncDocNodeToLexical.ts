@@ -26,7 +26,7 @@ import {
   splitNormalized,
   type Normalized,
 } from "../normalization.js";
-import { $slotOf, $takeOutOfSlot, docNodeInSlot, slotOf } from "../slots.js";
+import { $slotOf, $takeOut, docNodeInSlot, slotOf } from "../slots.js";
 import type { KeyBinding } from "../types.js";
 import { $selectionBookmark } from "../letterSelection.js";
 import {
@@ -141,11 +141,14 @@ function $showChanges(
     keyBinding,
     normalized,
   );
+  // One that was hidden is shown with all that is in it.
+  const $show = (docNode: DocNode | undefined) => {
+    if (docNode && !$lexicalNodeOf(docNode, keyBinding))
+      docNode.descendants().forEach((child) => void placed.add(child));
+    if (docNode) placed.add(docNode);
+  };
   for (const ids of [inserted, moved])
-    for (const id of ids) {
-      const docNode = doc.getNodeById(id);
-      if (docNode) placed.add(docNode);
-    }
+    for (const id of ids) $show(doc.getNodeById(id));
   for (const id of updated) {
     if (id === doc.root.id) {
       $updateLexicalRoot(doc.root);
@@ -154,42 +157,41 @@ function $showChanges(
     const docNode = doc.getNodeById(id);
     if (!docNode?.is(LexicalDocNode)) continue;
     const shown = $lexicalNodeOf(docNode, keyBinding);
+    // One that is not shown can be the one that a slot hid, now in another one
+    // or in none. An empty text gets its Lexical node with its first letters.
+    if (
+      shown
+        ? $slotOf(shown) !== slotOf(docNode)
+        : docNode.state.k.get() !== "text" || docNode.state.t.length > 0
+    )
+      $show(docNode);
     if (shown && shown.getType() !== docNode.state.k.get())
       $retype(docNode, shown, keyBinding);
     else if (shown) changed.add(docNode);
-    if (shown && $slotOf(shown) !== slotOf(docNode)) placed.add(docNode);
-    // An empty text has no Lexical node: it gets one with its first letters.
-    if (!shown && docNode.state.t.length > 0) placed.add(docNode);
+  }
+  // When the node of a slot leaves it, the one that it hid is shown.
+  for (const id of [
+    ...Array.from(placed, (docNode) => docNode.id),
+    ...deleted.keys(),
+  ]) {
+    const node = $getNodeByKey(docNodeIdToLexicalKey.get(id) ?? "");
+    const host = node && $getSlotHost(node);
+    const parent =
+      host &&
+      doc.getNodeById(lexicalKeyToDocNodeId.get(host.getKey()) ?? doc.root.id);
+    if (parent) $show(docNodeInSlot(parent, $slotOf(node)));
   }
   $placeNodes(placed, keyBinding, normalized);
 
   // After the nodes that were in them have left.
-  const uncovered: DocNode[] = [];
   for (const id of deleted.keys()) {
     const key = docNodeIdToLexicalKey.get(id);
     if (key === undefined) continue;
     docNodeIdToLexicalKey.delete(id);
     lexicalKeyToDocNodeId.delete(key);
     const lexicalNode = $getNodeByKey(key);
-    if (!lexicalNode?.isAttached()) continue;
-    const host = $getSlotHost(lexicalNode);
-    if (!host) {
-      lexicalNode.remove();
-      continue;
-    }
-    // Someone else can have filled the slot too: now that node is shown.
-    const slot = $slotOf(lexicalNode);
-    $takeOutOfSlot(lexicalNode);
-    const parent = doc.getNodeById(
-      lexicalKeyToDocNodeId.get(host.getKey()) ?? doc.root.id,
-    );
-    const other = parent && docNodeInSlot(parent, slot);
-    other
-      ?.descendants({ includeSelf: true })
-      .forEach((docNode) => void uncovered.push(docNode));
+    if (lexicalNode?.isAttached()) $takeOut(lexicalNode);
   }
-
-  $placeNodes(uncovered, keyBinding, normalized);
 
   // The texts last: until then, the selection of the editor is in them.
   for (const docNode of changed) {

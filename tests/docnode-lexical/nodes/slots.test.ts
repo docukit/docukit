@@ -1,50 +1,34 @@
+import { syncLexicalWithDoc } from "@docukit/docnode-lexical";
 import { $createHeadingNode } from "@lexical/rich-text";
 import {
   $create,
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getSelection,
   $getSlot,
-  $getSlotNames,
   $isDecoratorNode,
   $isElementNode,
+  $isRangeSelection,
   $isTextNode,
   $removeSlot,
   $setSlot,
-  DecoratorNode,
-  ElementNode,
-  type LexicalNode,
+  createEditor,
 } from "lexical";
 import { describe, expect, test } from "vitest";
 
+import { CardNode, QuoteCardNode, SLOT_NODES, slotTreeOf } from "../slots.js";
 import {
+  createLexicalDoc,
   createPeer,
   createPeers,
   nodeOperationsSent,
   serverOrder,
   sync,
+  syncTo,
   update,
   type Peer,
 } from "../utils.js";
-
-/** A quote with its author in a slot, besides its children. */
-class QuoteCardNode extends ElementNode {
-  override $config() {
-    return this.config("quote-card", { extends: ElementNode });
-  }
-}
-
-/** A card with no children: all that it has is in slots. */
-class CardNode extends DecoratorNode<undefined> {
-  override $config() {
-    return this.config("card", { extends: DecoratorNode });
-  }
-  override isInline() {
-    return false;
-  }
-}
-
-const NODES = [QuoteCardNode, CardNode];
 
 const $line = (text: string) =>
   $createParagraphNode().append($createTextNode(text));
@@ -63,30 +47,11 @@ function $inSlot(name: string) {
   return node;
 }
 
-/**
- * What the editor shows, as `card[title: paragraph(a)]`: one that loads the
- * document must show the same.
- */
+/** What the editor shows: one that loads the document must show the same. */
 function shownIn(peer: Peer) {
-  const shown = (node: LexicalNode): string => {
-    if ($isTextNode(node)) return node.getTextContent();
-    const slots =
-      $isElementNode(node) || $isDecoratorNode(node)
-        ? $getSlotNames(node).map(
-            (name) => `${name}: ${shown($getSlot(node, name)!)}`,
-          )
-        : [];
-    const children = $isElementNode(node)
-      ? `(${node.getChildren().map(shown).join(" ")})`
-      : "";
-    return `${node.getType()}${slots.length > 0 ? `[${slots.join(", ")}]` : ""}${children}`;
-  };
-  const read = ({ editor }: Peer) =>
-    editor
-      .getEditorState()
-      .read(() => $getRoot().getChildren().map(shown).join(" "));
-  expect(read(createPeer(peer.doc.toJSON(), NODES))).toBe(read(peer));
-  return read(peer);
+  const shown = slotTreeOf(peer);
+  expect(slotTreeOf(createPeer(peer.doc.toJSON(), SLOT_NODES))).toBe(shown);
+  return shown;
 }
 
 const $card = () => {
@@ -105,9 +70,31 @@ const type = (name: string, at: number, text: string) => (peer: Peer) =>
 const fill = (name: string, text: string) => (peer: Peer) =>
   update(peer, () => void $setSlot($host(), name, $line(text)));
 
+const $fullCard = () => {
+  $card();
+  $setSlot($host(), "body", $line("Pack"));
+};
+
+const typeAtCaret = (peer: Peer, text: string) =>
+  update(peer, () => {
+    const selection = $getSelection();
+    if ($isRangeSelection(selection)) selection.insertText(text);
+  });
+
+/** Makes the node of the title a heading, with what is in it. */
+const retitle = (peer: Peer) =>
+  update(peer, () => {
+    const heading = $createHeadingNode("h1");
+    $setSlot(
+      $host(),
+      "title",
+      heading.append(...$inSlot("title").getChildren()),
+    );
+  });
+
 /** Both peers show the same after `edits`, one at a time. */
 function after($build: () => void, ...edits: ((peer: Peer) => void)[]) {
-  const [a, b] = createPeers($build, 2, NODES);
+  const [a, b] = createPeers($build, 2, SLOT_NODES);
   for (const edit of edits) {
     edit(a!);
     sync([a!, b!]);
@@ -141,8 +128,9 @@ describe("named slots", () => {
   });
 
   test("keep their node when it goes to another slot, or out of it", () => {
-    const [a, b] = createPeers($card, 2, NODES);
+    const [a, b] = createPeers($card, 2, SLOT_NODES);
     update(a!, () => void $setSlot($host(), "body", $inSlot("title")));
+    expect(nodeOperationsSent(a!)).toStrictEqual([]);
     sync([a!, b!]);
     expect(shownIn(b!)).toBe("card[body: paragraph(Trip)]");
     update(a!, () => {
@@ -161,13 +149,65 @@ describe("named slots", () => {
     expect(shownIn(b!)).toBe("card[title: paragraph(Trip)]");
   });
 
-  test("a node in one can change its type", () => {
-    const [a, b] = createPeers($card, 2, NODES);
-    update(a!, () => {
-      const line = $inSlot("title");
-      const heading = $createHeadingNode("h1").append(...line.getChildren());
-      $setSlot($host(), "title", heading);
+  test("two nodes change slots with each other", () => {
+    const swap = (peer: Peer) =>
+      update(peer, () => {
+        const [title, body] = [$inSlot("title"), $inSlot("body")];
+        $setSlot($host(), "title", body);
+        $setSlot($host(), "body", title);
+      });
+    expect(after($fullCard, swap, type("title", 4, "s"))).toBe(
+      "card[body: paragraph(Trip), title: paragraph(Packs)]",
+    );
+  });
+
+  test("the caret of another person in a node that leaves its slot", () => {
+    for (const edit of [
+      fill("title", "Walk"),
+      (peer: Peer) => update(peer, () => void $removeSlot($host(), "title")),
+    ]) {
+      const [a, b] = createPeers($card, 2, SLOT_NODES);
+      update(b!, () => void $inSlot("title").selectEnd());
+      edit(a!);
+      sync([a!, b!]);
+      const shown = shownIn(a!);
+      typeAtCaret(b!, "typed");
+      sync([a!, b!]);
+      expect(shownIn(a!)).toBe(shown);
+      expect(shownIn(b!)).toBe(shown);
+    }
+  });
+
+  test("the ones of the root do not go to the next document of the editor", () => {
+    const [a] = createPeers(
+      () => {
+        $getRoot().append($line("text"));
+        $setSlot($getRoot(), "title", $line("Trip"));
+      },
+      1,
+      SLOT_NODES,
+    );
+    const editor = createEditor({ nodes: SLOT_NODES });
+    const unbind = syncLexicalWithDoc(editor, a!.doc);
+    editor.update(
+      () => {
+        const title = $getSlot($getRoot(), "title");
+        if ($isElementNode(title)) title.selectEnd();
+      },
+      { discrete: true },
+    );
+    unbind();
+    const next = createLexicalDoc();
+    syncLexicalWithDoc(editor, next);
+    editor.update(() => void $getRoot().append($line("new")), {
+      discrete: true,
     });
+    expect(JSON.stringify(next.toJSON())).not.toContain("Trip");
+  });
+
+  test("a node in one can change its type", () => {
+    const [a, b] = createPeers($card, 2, SLOT_NODES);
+    retitle(a!);
     type("title", 4, "s")(b!);
     sync([a!, b!]);
     expect(shownIn(a!)).toBe("card[title: heading(Trips)]");
@@ -177,9 +217,13 @@ describe("named slots", () => {
 
 describe("two people at once", () => {
   /** What all see in the end, for each order of the server. */
-  const together = (a: (peer: Peer) => void, b: (peer: Peer) => void) =>
+  const together = (
+    a: (peer: Peer) => void,
+    b: (peer: Peer) => void,
+    $build = $card,
+  ) =>
     [false, true].map((isReversed) => {
-      const [peerA, peerB] = createPeers($card, 2, NODES);
+      const [peerA, peerB] = createPeers($build, 2, SLOT_NODES);
       a(peerA!);
       b(peerB!);
       const [first, second] = isReversed ? [peerB!, peerA!] : [peerA!, peerB!];
@@ -202,19 +246,68 @@ describe("two people at once", () => {
       );
   });
 
+  test("make the same node a heading: there is one", () => {
+    const shown = "card[body: paragraph(Pack), title: heading(Trip)]";
+    expect(together(retitle, retitle, $fullCard)).toStrictEqual([shown, shown]);
+  });
+
+  test("one makes an empty node a heading, and the other types in it", () => {
+    const $emptyCard = () => {
+      $card();
+      $setSlot($host(), "title", $createParagraphNode());
+    };
+    const typeTitle = (peer: Peer) =>
+      update(peer, () => void $inSlot("title").select().insertText("Trip"));
+    const shown = "card[title: heading(Trip)]";
+    expect(together(retitle, typeTitle, $emptyCard)).toStrictEqual([
+      shown,
+      shown,
+    ]);
+  });
+
+  test("move two nodes to the same slot: one of the two is shown", () => {
+    const toFooter = (name: string) => (peer: Peer) =>
+      update(peer, () => void $setSlot($host(), "footer", $inSlot(name)));
+    for (const shown of together(
+      toFooter("title"),
+      toFooter("body"),
+      $fullCard,
+    ))
+      expect(shown).toMatch(/^card\[footer: paragraph\((Trip|Pack)\)\]$/);
+  });
+
+  test("the one that hides another goes to another slot: both are shown", () => {
+    const [a, b, reader] = createPeers($card, 3, SLOT_NODES);
+    fill("body", "one")(a!);
+    fill("body", "two")(b!);
+    syncTo(a!, reader!);
+    syncTo(b!, reader!);
+    const [mover, moved, left] = shownIn(reader!).includes("one")
+      ? [a!, "one", "two"]
+      : [b!, "two", "one"];
+    update(mover, () => void $setSlot($host(), "footer", $inSlot("body")));
+    syncTo(mover, reader!);
+    expect(shownIn(reader!)).toBe(
+      `card[body: paragraph(${left}), footer: paragraph(${moved}), title: paragraph(Trip)]`,
+    );
+  });
+
   test("fill the same slot, and the one that is shown is undone", () => {
-    const [a, b] = createPeers($card, 2, NODES, { undo: true });
+    const [a, b] = createPeers($card, 2, SLOT_NODES, { undo: true });
     fill("body", "one")(a!);
     fill("body", "two")(b!);
     sync([a!, b!]);
     const shown = shownIn(a!);
     const [undone, left] = shown.includes("one") ? [a!, "two"] : [b!, "one"];
+    // An edit in another slot does not delete the one that is hidden.
+    fill("footer", "new")(undone === a ? b! : a!);
+    sync([a!, b!]);
     undone.doc.undoManager.undo();
     undone.doc.forceCommit();
     sync([a!, b!]);
     for (const peer of [a!, b!])
       expect(shownIn(peer)).toBe(
-        `card[body: paragraph(${left}), title: paragraph(Trip)]`,
+        `card[body: paragraph(${left}), footer: paragraph(new), title: paragraph(Trip)]`,
       );
   });
 });

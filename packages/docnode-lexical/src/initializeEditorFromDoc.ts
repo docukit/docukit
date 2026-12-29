@@ -20,12 +20,15 @@ import {
 import {
   $isHost,
   $putInSlot,
+  $slotNodesOf,
+  $takeOutOfSlot,
   docNodeInSlot,
   slotOf,
   type Host,
 } from "./slots.js";
 import type { KeyBinding } from "./types.js";
 import {
+  $fixSelection,
   $transformSelection,
   type KeptSelection,
 } from "./syncDocNodeToLexical/transformSelection.js";
@@ -70,6 +73,8 @@ export function initializeEditorFromDoc(
       () => {
         const root = $getRoot();
         root.clear();
+        for (const node of $slotNodesOf(root)) $takeOutOfSlot(node);
+        $fixSelection();
         $updateLexicalRoot(doc.root);
 
         const processChildren = (

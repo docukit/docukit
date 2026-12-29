@@ -9,6 +9,7 @@ import {
 } from "lexical";
 
 import { LexicalDocNode } from "./lexicalDocNode.js";
+import { docNodeOf } from "./normalization.js";
 import type { KeyBinding, PresenceSelection } from "./types.js";
 
 // A selection kept by its letters, as `@lexical/y` keeps it with relative
@@ -128,8 +129,7 @@ function $lettersAt(
 ): LetterPoint | undefined {
   if (point.type !== "text") return undefined;
   const none = { prev: undefined, next: undefined };
-  const id = keyBinding.lexicalKeyToDocNodeId.get(point.key);
-  const docNode = id === undefined ? undefined : doc.getNodeById(id);
+  const docNode = docNodeOf(point.key, { doc, keyBinding });
   if (!docNode?.is(LexicalDocNode)) return none;
   const text = docNode.state.t;
   // A text node that Lexical merged with the next one (see `Normalized`)

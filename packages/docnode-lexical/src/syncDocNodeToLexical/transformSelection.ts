@@ -54,7 +54,7 @@ export function $transformSelection(
   doc: Doc,
   keyBinding: KeyBinding,
 ): void {
-  $clampSelection();
+  $fixSelection();
   if (kept?.state !== prevState) {
     const byText = $selectionByText(prevState);
     if (byText) setRangeSelection(byText.anchor, byText.focus);
@@ -147,13 +147,16 @@ const keysBefore = (state: EditorState, key: NodeKey) =>
 
 /**
  * Puts each point of the selection that is past the end of its text at its
- * end: the change made the text shorter.
+ * end: the change made the text shorter. Takes away a selection in a node that
+ * left the editor: Lexical moves the one of a child that leaves to what is next
+ * to it, but not the one of a slot, and then its update fails.
  */
-function $clampSelection() {
+export function $fixSelection() {
   const selection = $getSelection();
   if (!$isRangeSelection(selection)) return;
   for (const point of [selection.anchor, selection.focus]) {
     const node = $getNodeByKey(point.key);
+    if (!node?.isAttached()) return void $setSelection(null);
     if (point.type !== "text" || !$isTextNode(node)) continue;
     const size = node.getTextContentSize();
     if (point.offset > size) point.set(point.key, size, "text");

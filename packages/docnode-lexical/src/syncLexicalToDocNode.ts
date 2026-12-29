@@ -3,6 +3,7 @@ import {
   $getNodeByKey,
   $getRoot,
   $getSelection,
+  $getSlot,
   $isElementNode,
   $isRangeSelection,
   $isTextNode,
@@ -28,10 +29,23 @@ import { SKIP_UNDO_TAG } from "./constants.js";
 import {
   $joinMerged,
   $lexicalNodeOf,
+  $lexicalParentOf,
   $recordNormalized,
+  docNodeOf,
   type Normalized,
 } from "./normalization.js";
-import { $hostOf, $isHost, $nodesIn, $slotOf, type Host } from "./slots.js";
+import {
+  $childrenOf,
+  $hostOf,
+  $isHost,
+  $nodesIn,
+  $slotNodesOf,
+  $slotOf,
+  childBeside,
+  docNodeInSlot,
+  slotOf,
+  type Host,
+} from "./slots.js";
 import type { KeyBinding } from "./types.js";
 
 // Track which editor is currently making changes to prevent reapplying own changes
@@ -227,16 +241,19 @@ function $keepReplaced(sync: Sync) {
     if (!docNode || !$isElementNode(old) || $getNodeByKey(key)?.isAttached())
       continue;
     const node = $replacementOf(docNode, sync.keyBinding);
+    const hostKey = node && $hostOf(node)?.getKey();
     if (
       !$isElementNode(node) ||
       docNodeOf(node.getKey(), sync) ||
       // What is in a new block in the place of an empty one was not in it: a
       // paste is not the block that it replaces.
-      (!docNode.first && !node.isEmpty()) ||
-      // A block can answer from its props, which it had before the update.
-      !sync.prevState.read(() => old.canBeEmpty(), { editor: sync.editor }) ||
+      (!docNode.first && $nodesIn(node).length > 0) ||
       !node.canBeEmpty() ||
-      node.getParent()?.getKey() !== old.__parent
+      // A block can answer from its props, which it had before the update.
+      !sync.prevState.read(
+        () => old.canBeEmpty() && $hostOf(old)?.getKey() === hostKey,
+        { editor: sync.editor },
+      )
     )
       continue;
     lexicalKeyToDocNodeId.delete(key);
@@ -260,22 +277,23 @@ function $replacementOf(docNode: DocNode, keyBinding: KeyBinding) {
       child;
       child = child.next
     ) {
-      const parent = $lexicalNodeOf(child, keyBinding)?.getParent();
-      if (parent) return parent;
+      const lexicalChild = $lexicalNodeOf(child, keyBinding);
+      if (lexicalChild) return $hostOf(lexicalChild);
     }
-    return null;
+    return;
   }
-  const { prev, next, parent, doc } = docNode;
-  const element =
-    parent === doc.root
-      ? $getRoot()
-      : parent && $lexicalNodeOf(parent, keyBinding);
-  if (!$isElementNode(element)) return null;
+  const element = $lexicalParentOf(docNode, keyBinding);
+  if (!$isHost(element)) return;
+  const slot = slotOf(docNode);
+  if (slot) return $getSlot(element, slot);
+  if (!$isElementNode(element)) return;
+  const prev = childBeside(docNode, "prev");
+  const next = childBeside(docNode, "next");
   const before = prev && $lexicalNodeOf(prev, keyBinding);
   if (before) return before.getNextSibling();
   const after = next && $lexicalNodeOf(next, keyBinding);
   if (after) return after.getPreviousSibling();
-  if (prev && next) return null;
+  if (prev && next) return;
   return prev ? element.getLastChild() : element.getFirstChild();
 }
 
@@ -316,11 +334,8 @@ function $syncDirtyChildren(
   const lexicalChildren = sync.dirtyChildren.get(lexicalNode.getKey()) ?? [];
   const pairs: [DocNode, LexicalNode][] = [];
   for (const lexicalChild of lexicalChildren) {
-    const docNodeId = sync.keyBinding.lexicalKeyToDocNodeId.get(
-      lexicalChild.getKey(),
-    );
-    const docNode = docNodeId && sync.doc.getNodeById(docNodeId);
-    if (!docNode || docNode.parent !== docParentNode) return false;
+    const docNode = docNodeOf(lexicalChild.getKey(), sync);
+    if (docNode?.parent !== docParentNode) return false;
     pairs.push([docNode, lexicalChild]);
   }
   for (const [docNode, lexicalChild] of pairs) {
@@ -347,7 +362,8 @@ function $dirtyChildrenByParent({ dirtyElements, dirtyLeaves }: Sync) {
 
 /**
  * Makes the DocNode children of `docParentNode` the same list as the
- * children of `lexicalNode`, and syncs the dirty ones. A child whose Lexical
+ * children of `lexicalNode`, with the nodes of its slots in any place, and
+ * syncs the dirty ones. A child whose Lexical
  * key has a DocNode keeps it, also when it comes from another parent, so
  * what other people type in it stays. Only the children that left the
  * longest run in the old order are moved: moving one paragraph is one move.
@@ -357,7 +373,8 @@ function $reconcileChildren(
   lexicalNode: Host,
   sync: Sync,
 ): void {
-  const lexicalChildren = $nodesIn(lexicalNode);
+  const lexicalChildren = $childrenOf(lexicalNode);
+  const slotNodes = $slotNodesOf(lexicalNode);
   const docNodes = lexicalChildren.map((child) =>
     docNodeOf(child.getKey(), sync),
   );
@@ -370,9 +387,18 @@ function $reconcileChildren(
   const kept = longestIncreasing(
     docNodes.map((docNode) => (docNode && oldIndex.get(docNode)) ?? -1),
   );
-  const stays = new Set(docNodes);
+  // The DocNode of each slot, under its name.
+  const inSlots = new Map(
+    slotNodes.map((node) => [$slotOf(node), docNodeOf(node.getKey(), sync)]),
+  );
+  const stays = new Set([...docNodes, ...inSlots.values()]);
   for (const child of oldIndex.keys()) {
-    if (!stays.has(child)) sync.removed.push(child);
+    if (stays.has(child)) continue;
+    // One that another one hides (see `docNodeInSlot`) stays while it does.
+    const slot = slotOf(child);
+    const hidesIt = inSlots.get(slot);
+    if (!hidesIt || hidesIt !== docNodeInSlot(docParentNode, slot))
+      sync.removed.push(child);
   }
 
   // New children next to each other are inserted together: one row.
@@ -404,12 +430,17 @@ function $reconcileChildren(
     prev = docNode;
   });
   $insertFresh();
-}
 
-/** The DocNode of a Lexical key, if it has one in the document. */
-function docNodeOf(key: NodeKey, { doc, keyBinding }: Sync) {
-  const docNodeId = keyBinding.lexicalKeyToDocNodeId.get(key);
-  return docNodeId === undefined ? undefined : doc.getNodeById(docNodeId);
+  for (const node of slotNodes) {
+    const docNode = docNodeOf(node.getKey(), sync);
+    if (!docNode)
+      $insertDocNodes([node], docParentNode, docParentNode.last, sync);
+    else {
+      if (docNode.parent !== docParentNode)
+        docNode.move(docParentNode, "append");
+      $syncNodeContent(docNode, node, sync);
+    }
+  }
 }
 
 /**
