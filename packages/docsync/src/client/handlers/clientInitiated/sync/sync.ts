@@ -187,19 +187,20 @@ async function runSyncAttempt<
   let response: SyncResponse<S, O>;
   try {
     response = await request(client["_socket"], "sync", req);
-    const { data } = response;
-    if (stored && data && "needsSerializedDoc" in data) {
+    while (stored && response.data && "needsSerializedDoc" in response.data) {
       if (!isLive()) return stale;
       if ((await client["_checkDeletion"](docId)) || !isLive()) return stale;
-      // The server saved nothing: it lost its copy, or the document changed
-      // outside the batches it pushed. Subscribe again with ours.
+      // The server saved nothing. Either it lost its copy, and needs ours, or
+      // the document has batches it never pushed here: those come with a new
+      // subscription.
+      const isLost = !subscribed || response.data.clock === 0;
       subscribed = false;
       req = {
         type: cacheEntry.type,
         clock: stored.clock,
         docId,
         operations,
-        serializedDoc: stored.serializedDoc,
+        serializedDoc: isLost ? stored.serializedDoc : null,
       };
       response = await request(client["_socket"], "sync", req);
     }

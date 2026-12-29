@@ -8,7 +8,7 @@ import { testWrapper } from "./utils.js";
 
 /**
  * The server applies a client's operations after every operation it already
- * had. DocNode operations do not commute, so a live doc that applied remote
+ * had. In `ordered()` they do not commute, so a live doc that applied remote
  * operations on top of its own unconfirmed edits would show a different
  * document than the one everyone else loads from the server.
  *
