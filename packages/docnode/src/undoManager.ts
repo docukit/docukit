@@ -249,8 +249,7 @@ function exportStackItem(
   };
 }
 
-const copyOf = (made: MadeIds): MadeIds =>
-  made.map(([id, length]) => [id, length]);
+const copyOf = (made: MadeIds): MadeIds => made.map((entry) => [...entry]);
 
 function importStack(
   items: UndoHistoryItem[],
@@ -288,10 +287,9 @@ function isMadeIds(value: unknown): value is MadeIds {
     value.every(
       (entry) =>
         Array.isArray(entry) &&
-        entry.length === 2 &&
         typeof entry[0] === "string" &&
-        Number.isInteger(entry[1]) &&
-        entry[1] > 0,
+        (entry.length === 1 ||
+          (entry.length === 2 && Number.isInteger(entry[1]) && entry[1] > 0)),
     )
   );
 }

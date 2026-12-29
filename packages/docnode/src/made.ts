@@ -8,27 +8,29 @@ import { idOf } from "./text/runs.js";
 // have put something in it since then, which is not of the step: with the ids,
 // the undo leaves it, and the nodes that it is in.
 
-/** Ids of nodes and letters: `length` ones, from `start` on. */
-export type MadeIds = [start: string, length: number][];
+/**
+ * Ids of nodes and letters: `length` ones, from `start` on. A node with an id
+ * of a custom generator is alone, without length: a letter can have that id.
+ */
+export type MadeIds = [start: string, length?: number][];
 
-/** The session of `id` and its clock, -1 for an id of a custom generator. */
+/** The session of `id` and its clock. */
 function partsOf(id: string) {
   const dot = id.lastIndexOf(".");
   return [id.slice(0, dot), clockAt(id, dot)] as const;
 }
 
 /** Adds the `length` ids from `id` on to `made`, joined with the last ones. */
-function addTo(made: MadeIds, id: string, length: number) {
+function addTo(made: MadeIds, id: string, length: number | undefined) {
+  if (length === undefined) return made.push([id]);
   const last = made.at(-1);
-  if (last) {
+  if (last?.[1]) {
     const [session, clock] = partsOf(id);
     const [lastSession, lastClock] = partsOf(last[0]);
-    if (clock > 0 && lastClock + last[1] === clock && session === lastSession) {
-      last[1] += length;
-      return;
-    }
+    if (lastClock + last[1] === clock && session === lastSession)
+      return (last[1] += length);
   }
-  made.push([id, length]);
+  return made.push([id, length]);
 }
 
 /** Adds `more`, what a step made, to `made`, what the one it joins made. */
@@ -39,26 +41,28 @@ export function joinMade(made: MadeIds, more: MadeIds) {
 /** The ids that the transaction of `doc` inserts. */
 export function madeIn(doc: Doc) {
   const made: MadeIds = [];
-  /** The nodes that come back in `crdt()`. */
-  const back = new Set<DocNode>();
+  const length = doc["_compactIds"] ? 1 : undefined;
   for (const row of doc["_operations"][0])
-    if (row[0] === 0)
-      for (const [id] of row[1]) {
-        addTo(made, id, 1);
-        const node = row[5] ? doc.getNodeById(id) : undefined;
-        if (node) back.add(node);
-      }
+    if (row[0] === 0) for (const [id] of row[1]) addTo(made, id, length);
     else if (row[0] === 4 || row[0] === 7) addTo(made, row[1], row[2].length);
-  // They bring back what is in them, which has no rows.
-  for (const node of back)
-    if (!back.has(node.parent!))
-      node.descendants().forEach((inner) => {
-        addTo(made, inner.id, 1);
-        for (const key of textKeysOf(inner))
-          for (const { s, c, text } of doc["_textEngine"]!.runs(inner, key))
-            if (text) addTo(made, idOf(doc, { s, c }, 0), text.length);
-      });
+  // What came back in them has no rows.
+  for (const [id, size] of doc["_crdt"]?.restored ?? []) addTo(made, id, size);
   return made;
+}
+
+/**
+ * Notes what is in `node`, which came back in `crdt()`: it came back with it.
+ * At once: what the same edit moves there later was seen before.
+ */
+export function noteRestored(node: DocNode) {
+  const { doc } = node;
+  const { restored } = doc["_crdt"]!;
+  node.descendants().forEach((inner) => {
+    restored.set(inner.id, 1);
+    for (const key of textKeysOf(inner))
+      for (const { s, c, text } of doc["_textEngine"]!.runs(inner, key))
+        if (text) restored.set(idOf(doc, { s, c }, 0), text.length);
+  });
 }
 
 const textKeysOf = ({ doc, type }: DocNode) =>
@@ -82,7 +86,7 @@ export class Made {
   private readonly _doc: Doc;
   /** The clocks of each session, sorted and joined. */
   private readonly _clocks = new Map<number, Clocks[]>();
-  /** The ids of a custom generator. */
+  /** The nodes with ids of a custom generator. */
   private readonly _ids = new Set<string>();
 
   constructor(doc: Doc, made: MadeIds) {
@@ -90,11 +94,13 @@ export class Made {
     for (const [id, length] of made) this._add(id, length);
   }
 
-  private _add(id: string, length: number) {
+  private _add(id: string, length: number | undefined) {
+    if (length === undefined) return this._ids.add(id);
     const ids = this._doc["_nodeIds"];
-    const s = ids ? ids.split(id) : -1;
-    if (s < 0) return this._ids.add(id);
-    let c = ids!.splitClock;
+    // A history of a document with other ids.
+    if (!ids) return;
+    const s = ids.split(id);
+    let c = ids.splitClock;
     let end = c + length;
     let own = this._clocks.get(s);
     if (!own) this._clocks.set(s, (own = []));
@@ -147,10 +153,9 @@ export class Made {
 
   /** Whether the step made the node `id`. */
   has(id: string) {
-    if (this._ids.has(id)) return true;
-    const ids = this._doc["_nodeIds"];
-    const s = ids ? ids.split(id) : -1;
-    return s >= 0 && this._next(s, ids!.splitClock, 1).isMade;
+    if (!this._doc["_compactIds"]) return this._ids.has(id);
+    const ids = this._doc["_nodeIds"]!;
+    return this._next(ids.split(id), ids.splitClock, 1).isMade;
   }
 
   /** Whether the step made `node` and all that is in it. */

@@ -1,6 +1,6 @@
 import type { Doc, DocNode } from "../../main.js";
 import type { DocDraft, DocOperation } from "../../operations.js";
-import type { Made } from "../../made.js";
+import { noteRestored, type Made } from "../../made.js";
 import type { CrdtDelete, CrdtInsertLetters } from "./types.js";
 import type { Position } from "../mode.js";
 import type { Json } from "../../types.js";
@@ -344,6 +344,7 @@ function adopt(doc: Doc, boxes: readonly DocNode[]) {
     for (const run of childrenOf(doc, box.id).tree.runs()) touch(run);
   for (const id of [...touched]) if (!ghosts.has(id)) touched.delete(id);
   sync(doc);
+  boxes.forEach(noteRestored);
 }
 
 // ### Delete and move
@@ -670,6 +671,10 @@ export function restoreNodes(
     if (!back.has(run.owner.node.id)) inverse.push([8, id, 0, 0]);
   }
   sync(doc);
+  for (const id of back) {
+    const node = doc.getNodeById(id);
+    if (node && !back.has(node.parent!.id)) noteRestored(node);
+  }
 }
 
 /**
@@ -680,8 +685,8 @@ export function deleteShown(doc: Doc, row: CrdtDelete, made: Made | undefined) {
   const [, start, end, life] = row;
   const { s, c } = nameIn(doc, start);
   const last = nameIn(doc, end || start).c;
-  /** The nodes that a delete of others hides. */
-  const hidden: string[] = [];
+  /** The letters, and the nodes that a delete of others hides. */
+  const rest: CrdtDelete[] = [];
   let stays = false;
   // All of them first: a delete joins the runs.
   for (const [run, from, to] of [...itemsOf(doc).within(s, c, last)])
@@ -692,12 +697,18 @@ export function deleteShown(doc: Doc, row: CrdtDelete, made: Made | undefined) {
         text: NODE.repeat(to - from),
       })) {
         const node = doc.getNodeById(id);
-        if (!node) hidden.push(id);
+        if (!node) rest.push([8, id, 0, life]);
         else if (!made) node.delete();
         else if (made.delete(node, node)) stays = true;
       }
-  if (!stays) deleteRow(doc, row);
-  else for (const id of hidden) deleteRow(doc, [8, id, 0, life]);
+    else
+      rest.push([
+        8,
+        idAt(doc, { s, c: from }),
+        to - from > 1 ? idAt(doc, { s, c: to - 1 }) : 0,
+        life,
+      ]);
+  for (const part of stays ? rest : [row]) deleteRow(doc, part);
 }
 
 // ### State values

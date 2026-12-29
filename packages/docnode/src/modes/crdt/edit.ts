@@ -824,11 +824,12 @@ export function applyBack(
       taken.push(...runs());
     }
     const { owner } = left!;
-    // Letters that are seen do not go back to a text that others deleted.
+    // Letters of a text that is seen do not go back to one that others deleted:
+    // not the deleted ones either, as what others typed after them goes too.
     const isLost =
       owner.key !== undefined &&
       isHidden(owner) &&
-      taken.some((run) => !run.gone && !isHidden(run.owner));
+      taken.some((run) => !isHidden(run.owner));
     if (!isLost) moveTo(doc, taken, owner, left, { isUndo: true, made });
   }
 }

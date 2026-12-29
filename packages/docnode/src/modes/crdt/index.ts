@@ -188,6 +188,8 @@ export class CrdtDoc {
   readonly allTouched = new Set<string>();
   /** The nodes that the edit brought back. */
   readonly revived = new Set<string>();
+  /** What came back in them: ids and how many follow (see `noteRestored`). */
+  readonly restored = new Map<string, number>();
   /** What undoes each change of the transaction, for an abort. */
   private _journal: (() => void)[] = [];
   /** Whether the transaction changed something that nobody sees. */
@@ -221,6 +223,7 @@ export class CrdtDoc {
     this.touched,
     this.allTouched,
     this.revived,
+    this.restored,
     this.mixed,
     this.deletes,
     this._before,
@@ -669,6 +672,7 @@ export class CrdtDoc {
       this._begin();
       this._doc["_operations"] = [[], new Map()];
       this.revived.clear();
+      this.restored.clear();
     }
   }
 
