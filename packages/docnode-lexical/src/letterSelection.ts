@@ -8,8 +8,7 @@ import {
   type PointType,
 } from "lexical";
 
-import { LexicalDocNode } from "./lexicalDocNode.js";
-import { docNodeOf } from "./normalization.js";
+import { $nodeOfId, lexicalDocNodeOf } from "./normalization.js";
 import type { KeyBinding, PresenceSelection } from "./types.js";
 
 // A selection kept by its letters, as `@lexical/y` keeps it with relative
@@ -129,8 +128,8 @@ function $lettersAt(
 ): LetterPoint | undefined {
   if (point.type !== "text") return undefined;
   const none = { prev: undefined, next: undefined };
-  const docNode = docNodeOf(point.key, { doc, keyBinding });
-  if (!docNode?.is(LexicalDocNode)) return none;
+  const docNode = lexicalDocNodeOf(point.key, { doc, keyBinding });
+  if (!docNode) return none;
   const text = docNode.state.t;
   // A text node that Lexical merged with the next one (see `Normalized`)
   // has another text: its offsets are not those of the letters.
@@ -175,8 +174,7 @@ export function $pointOf(
 function $placeOf(id: string, shift: number, doc: Doc, keyBinding: KeyBinding) {
   const letter = doc.getLetterById(id);
   if (!letter) return undefined;
-  const key = keyBinding.docNodeIdToLexicalKey.get(letter.node.id);
-  const node = key === undefined ? null : $getNodeByKey(key);
+  const node = $nodeOfId(letter.node.id, keyBinding);
   const offset = letter.index + shift;
   // A text node of the editor that does not have the text of its DocNode
   // yet: its offsets are not those of the letters.

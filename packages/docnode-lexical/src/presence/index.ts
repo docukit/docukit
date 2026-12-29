@@ -111,16 +111,17 @@ export function syncPresence(
     );
   };
 
+  /** Draws the cursors of the others again, where they are now. */
+  const redraw = () => {
+    const lastPresence = bindingByEditor.get(editor)?.lastPresence;
+    if (lastPresence) syncPresenceToSelection(binding, lastPresence);
+  };
+
   const unregisterUpdateListener = editor.registerUpdateListener(
     ({ dirtyElements, dirtyLeaves, editorState }) => {
-      if (dirtyElements.size > 0 || dirtyLeaves.size > 0) {
-        // Existing remote selections need fresh DOM ranges after document changes,
-        // even when their presence payload is unchanged.
-        const currentBinding = bindingByEditor.get(editor);
-        if (currentBinding?.lastPresence) {
-          syncPresenceToSelection(binding, currentBinding.lastPresence);
-        }
-      }
+      // Existing remote selections need fresh DOM ranges after document changes,
+      // even when their presence payload is unchanged.
+      if (dirtyElements.size > 0 || dirtyLeaves.size > 0) redraw();
 
       if (!editorHasFocus()) return;
       // Note: We have to re-render selections even if the Lexical
@@ -136,10 +137,7 @@ export function syncPresence(
   // An editor without a page (on a server, or in a test) has none.
   let resizeObserver: ResizeObserver | undefined;
   if (rootElement && typeof ResizeObserver !== "undefined") {
-    resizeObserver = new ResizeObserver(() => {
-      const { lastPresence } = bindingByEditor.get(editor) ?? {};
-      if (lastPresence) syncPresenceToSelection(binding, lastPresence);
-    });
+    resizeObserver = new ResizeObserver(redraw);
     resizeObserver.observe(rootElement);
   }
 

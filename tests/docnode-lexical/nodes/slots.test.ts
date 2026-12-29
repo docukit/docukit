@@ -7,17 +7,28 @@ import {
   $getRoot,
   $getSelection,
   $getSlot,
+  $getSlotHost,
+  $getSlotNameWithinHost,
   $isDecoratorNode,
   $isElementNode,
+  $isParagraphNode,
   $isRangeSelection,
   $isTextNode,
   $removeSlot,
   $setSlot,
   createEditor,
+  type LexicalNode,
+  type ParagraphNode,
 } from "lexical";
 import { describe, expect, test } from "vitest";
 
-import { CardNode, QuoteCardNode, SLOT_NODES, slotTreeOf } from "../slots.js";
+import {
+  $nodesUnder,
+  CardNode,
+  QuoteCardNode,
+  SLOT_NODES,
+  slotTreeOf,
+} from "../slots.js";
 import {
   createLexicalDoc,
   createPeer,
@@ -125,12 +136,17 @@ describe("named slots", () => {
     const remove = (peer: Peer) =>
       update(peer, () => void $removeSlot($host(), "title"));
     expect(after($card, remove)).toBe("card");
+    // Lexical takes any name.
+    expect(after($card, remove, fill("", "Walk"))).toBe(
+      "card[: paragraph(Walk)]",
+    );
   });
 
   test("keep their node when it goes to another slot, or out of it", () => {
     const [a, b] = createPeers($card, 2, SLOT_NODES);
     update(a!, () => void $setSlot($host(), "body", $inSlot("title")));
-    expect(nodeOperationsSent(a!)).toStrictEqual([]);
+    // The new slot, and the node that goes to it.
+    expect(nodeOperationsSent(a!)).toStrictEqual(["insert", "move"]);
     sync([a!, b!]);
     expect(shownIn(b!)).toBe("card[body: paragraph(Trip)]");
     update(a!, () => {
@@ -147,6 +163,26 @@ describe("named slots", () => {
     });
     sync([a!, b!]);
     expect(shownIn(b!)).toBe("card[title: paragraph(Trip)]");
+  });
+
+  test("several go out of them in one update", () => {
+    const $build = () => {
+      $getRoot().append($line("end"));
+      for (const name of ["a", "b", "c"])
+        $setSlot($getRoot(), name, $line(name));
+    };
+    const takeOut = (peer: Peer) =>
+      update(peer, () => {
+        const lines = ["a", "c"].flatMap((name) => {
+          const line = $getSlot($getRoot(), name);
+          $removeSlot($getRoot(), name);
+          return line ?? [];
+        });
+        $getRoot().append(...lines, $line("d"));
+      });
+    expect(after($build, takeOut)).toBe(
+      "root[b: paragraph(b)](paragraph(end) paragraph(a) paragraph(c) paragraph(d))",
+    );
   });
 
   test("two nodes change slots with each other", () => {
@@ -239,6 +275,52 @@ describe("two people at once", () => {
     ).toStrictEqual([shown, shown]);
   });
 
+  // The place of a node and its slot are one thing: the text is always shown.
+  test("move the same node into a slot, out of it, or to another place", () => {
+    const $build = () => {
+      $fullCard();
+      const quote = $create(QuoteCardNode).append($line("To be"));
+      $getRoot().append(quote, $line("end"));
+      $setSlot($getRoot(), "aside", $line("side"));
+    };
+    const $lineOf = (text: string) => {
+      const node = $nodesUnder($getRoot()).find(
+        (each) => $isParagraphNode(each) && each.getTextContent() === text,
+      );
+      if (!$isParagraphNode(node)) throw new Error(`No ${text}`);
+      return node;
+    };
+    const $out = (node: LexicalNode) => {
+      const host = $getSlotHost(node);
+      const name = $getSlotNameWithinHost(node);
+      if (host && name !== null) $removeSlot(host, name);
+      return node;
+    };
+    const $quote = () => {
+      const quote = $getRoot().getChildAtIndex(1);
+      if (!(quote instanceof QuoteCardNode)) throw new Error("No quote");
+      return quote;
+    };
+    const moves: ((node: ParagraphNode) => void)[] = [
+      (node) => void $setSlot($host(), "footer", node),
+      (node) => void $setSlot($quote(), "author", node),
+      (node) => void $quote().append($out(node)),
+      (node) => void $getRoot().append($out(node)),
+    ];
+    const move =
+      (text: string, to: (node: ParagraphNode) => void) => (peer: Peer) =>
+        update(peer, () => to($lineOf(text)));
+    for (const text of ["Trip", "side", "end"])
+      for (const [i, one] of moves.entries())
+        for (const other of moves.slice(i + 1))
+          for (const shown of together(
+            move(text, one),
+            move(text, other),
+            $build,
+          ))
+            expect(shown.split(`paragraph(${text})`)).toHaveLength(2);
+  });
+
   test("fill the same slot: one of the two is shown", () => {
     for (const shown of together(fill("body", "one"), fill("body", "two")))
       expect(shown).toMatch(
@@ -290,6 +372,24 @@ describe("two people at once", () => {
     expect(shownIn(reader!)).toBe(
       `card[body: paragraph(${left}), footer: paragraph(${moved}), title: paragraph(Trip)]`,
     );
+  });
+
+  test("one fills a slot, the other fills it again, and the first is undone", () => {
+    const [a, b] = createPeers($card, 2, SLOT_NODES, { undo: true });
+    for (const [peer, text] of [
+      [a!, "one"],
+      [b!, "two"],
+    ] as const) {
+      fill("body", text)(peer);
+      sync([a!, b!]);
+    }
+    a!.doc.undoManager.undo();
+    a!.doc.forceCommit();
+    sync([a!, b!]);
+    for (const peer of [a!, b!])
+      expect(shownIn(peer)).toBe(
+        "card[body: paragraph(two), title: paragraph(Trip)]",
+      );
   });
 
   test("fill the same slot, and the one that is shown is undone", () => {

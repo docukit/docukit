@@ -4,6 +4,7 @@ import {
   $getRoot,
   $getSelection,
   $getSlot,
+  $getSlotNames,
   $isElementNode,
   $isRangeSelection,
   $isTextNode,
@@ -31,6 +32,7 @@ import {
   $lexicalNodeOf,
   $lexicalParentOf,
   $recordNormalized,
+  bindKey,
   docNodeOf,
   type Normalized,
 } from "./normalization.js";
@@ -39,11 +41,15 @@ import {
   $hostOf,
   $isHost,
   $nodesIn,
-  $slotNodesOf,
-  $slotOf,
+  $slotsOf,
   childBeside,
+  childrenOf,
+  contentOf,
   docNodeInSlot,
-  slotOf,
+  hostOf,
+  slotIn,
+  slotName,
+  slotsOf,
   type Host,
 } from "./slots.js";
 import type { KeyBinding } from "./types.js";
@@ -112,6 +118,10 @@ export function syncLexicalToDocNode(
       isApplyingOwnChanges.set(editor, true);
 
       try {
+        const dirty = [...dirtyElements.keys(), ...dirtyLeaves];
+        editorState.read(() =>
+          $addSlots(dirty, prevEditorState, { doc, keyBinding }),
+        );
         const syncToDocNode = () => {
           // Read Lexical state and sync to DocNode
           editorState.read(
@@ -162,6 +172,28 @@ export function syncLexicalToDocNode(
   );
 
   return unregisterEditorListener;
+}
+
+/**
+ * Adds the slots that a DocNode does not have yet. Apart from what is put in
+ * them: an undo of that does not take the slot away, as others can have filled
+ * it.
+ */
+function $addSlots(
+  dirty: NodeKey[],
+  prevState: EditorState,
+  sync: Pick<Sync, "doc" | "keyBinding">,
+): void {
+  for (const key of dirty) {
+    const node = $getNodeByKey(key) ?? undefined;
+    const host = docNodeOf(key, sync);
+    // Lexical copies a node to change its slots.
+    if (!host || !$isHost(node) || prevState._nodeMap.get(key) === node)
+      continue;
+    for (const name of $getSlotNames(node))
+      if (!slotsOf(host, name)[0])
+        sync.doc.forceCommit(() => void slotIn(host, name), { skipUndo: true });
+  }
 }
 
 /** What one Lexical update changed, and where to write it. */
@@ -233,7 +265,7 @@ function $addNormalized(sync: Sync, normalized: Normalized) {
  * have one with nothing in it, which the editor does not show.
  */
 function $keepReplaced(sync: Sync) {
-  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = sync.keyBinding;
+  const { docNodeIdToLexicalKey } = sync.keyBinding;
   const keys = [...sync.dirtyElements.keys()];
   for (const key of keys) {
     const old = sync.prevState._nodeMap.get(key);
@@ -247,7 +279,7 @@ function $keepReplaced(sync: Sync) {
       docNodeOf(node.getKey(), sync) ||
       // What is in a new block in the place of an empty one was not in it: a
       // paste is not the block that it replaces.
-      (!docNode.first && $nodesIn(node).length > 0) ||
+      (contentOf(docNode).length === 0 && $nodesIn(node).length > 0) ||
       !node.canBeEmpty() ||
       // A block can answer from its props, which it had before the update.
       !sync.prevState.read(
@@ -256,12 +288,12 @@ function $keepReplaced(sync: Sync) {
       )
     )
       continue;
-    lexicalKeyToDocNodeId.delete(key);
-    lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
-    docNodeIdToLexicalKey.set(docNode.id, node.getKey());
+    bindKey(sync.keyBinding, docNode.id, node.getKey());
     // An empty one next to it can be found now.
-    for (const beside of [docNode.prev, docNode.next])
-      keys.push(docNodeIdToLexicalKey.get(beside?.id ?? "") ?? "");
+    for (const side of ["prev", "next"] as const)
+      keys.push(
+        docNodeIdToLexicalKey.get(childBeside(docNode, side)?.id ?? "") ?? "",
+      );
   }
 }
 
@@ -271,21 +303,16 @@ function $keepReplaced(sync: Sync) {
  * the editor too: it was deleted, and what is there now is something else.
  */
 function $replacementOf(docNode: DocNode, keyBinding: KeyBinding) {
-  if (docNode.first) {
-    for (
-      let child: DocNode | undefined = docNode.first;
-      child;
-      child = child.next
-    ) {
-      const lexicalChild = $lexicalNodeOf(child, keyBinding);
-      if (lexicalChild) return $hostOf(lexicalChild);
-    }
-    return;
+  const content = contentOf(docNode);
+  for (const child of content) {
+    const lexicalChild = $lexicalNodeOf(child, keyBinding);
+    if (lexicalChild) return $hostOf(lexicalChild);
   }
+  if (content.length > 0) return;
   const element = $lexicalParentOf(docNode, keyBinding);
   if (!$isHost(element)) return;
-  const slot = slotOf(docNode);
-  if (slot) return $getSlot(element, slot);
+  const slot = slotName(docNode.parent);
+  if (slot !== undefined) return $getSlot(element, slot);
   if (!$isElementNode(element)) return;
   const prev = childBeside(docNode, "prev");
   const next = childBeside(docNode, "next");
@@ -317,7 +344,7 @@ function $syncChildren(
   ) {
     return;
   }
-  $reconcileChildren(docParentNode, lexicalNode, sync);
+  $reconcile(docParentNode, lexicalNode, sync);
 }
 
 /**
@@ -335,7 +362,7 @@ function $syncDirtyChildren(
   const pairs: [DocNode, LexicalNode][] = [];
   for (const lexicalChild of lexicalChildren) {
     const docNode = docNodeOf(lexicalChild.getKey(), sync);
-    if (docNode?.parent !== docParentNode) return false;
+    if (!docNode || hostOf(docNode) !== docParentNode) return false;
     pairs.push([docNode, lexicalChild]);
   }
   for (const [docNode, lexicalChild] of pairs) {
@@ -360,46 +387,48 @@ function $dirtyChildrenByParent({ dirtyElements, dirtyLeaves }: Sync) {
   return byParent;
 }
 
+/** Makes the children and the slots of a DocNode the ones of its Lexical node. */
+function $reconcile(docParentNode: DocNode, lexicalNode: Host, sync: Sync) {
+  $reconcileChildren(docParentNode, $childrenOf(lexicalNode), sync);
+  for (const child of childrenOf(docParentNode)) {
+    const name = slotName(child);
+    if (name !== undefined && !$getSlot(lexicalNode, name))
+      sync.removed.push(...childrenOf(child));
+  }
+  for (const [name, node] of $slotsOf(lexicalNode)) {
+    const docNode = docNodeOf(node.getKey(), sync);
+    // One that it hides (see `docNodeInSlot`) stays while it does.
+    if (docNode && docNodeInSlot(docParentNode, name) === docNode)
+      $syncNodeContent(docNode, node, sync);
+    else $reconcileChildren(slotIn(docParentNode, name), [node], sync);
+  }
+}
+
 /**
- * Makes the DocNode children of `docParentNode` the same list as the
- * children of `lexicalNode`, with the nodes of its slots in any place, and
- * syncs the dirty ones. A child whose Lexical
+ * Makes the DocNode children of `docParentNode`, but its slots, the same list
+ * as `lexicalChildren`, and syncs the dirty ones. A child whose Lexical
  * key has a DocNode keeps it, also when it comes from another parent, so
  * what other people type in it stays. Only the children that left the
  * longest run in the old order are moved: moving one paragraph is one move.
  */
 function $reconcileChildren(
   docParentNode: DocNode,
-  lexicalNode: Host,
+  lexicalChildren: LexicalNode[],
   sync: Sync,
 ): void {
-  const lexicalChildren = $childrenOf(lexicalNode);
-  const slotNodes = $slotNodesOf(lexicalNode);
   const docNodes = lexicalChildren.map((child) =>
     docNodeOf(child.getKey(), sync),
   );
 
   const oldIndex = new Map<DocNode, number>();
-  let index = 0;
-  for (let child = docParentNode.first; child; child = child.next) {
-    oldIndex.set(child, index++);
-  }
+  for (const child of childrenOf(docParentNode))
+    if (slotName(child) === undefined) oldIndex.set(child, oldIndex.size);
   const kept = longestIncreasing(
     docNodes.map((docNode) => (docNode && oldIndex.get(docNode)) ?? -1),
   );
-  // The DocNode of each slot, under its name.
-  const inSlots = new Map(
-    slotNodes.map((node) => [$slotOf(node), docNodeOf(node.getKey(), sync)]),
-  );
-  const stays = new Set([...docNodes, ...inSlots.values()]);
-  for (const child of oldIndex.keys()) {
-    if (stays.has(child)) continue;
-    // One that another one hides (see `docNodeInSlot`) stays while it does.
-    const slot = slotOf(child);
-    const hidesIt = inSlots.get(slot);
-    if (!hidesIt || hidesIt !== docNodeInSlot(docParentNode, slot))
-      sync.removed.push(child);
-  }
+  const stays = new Set(docNodes);
+  for (const child of oldIndex.keys())
+    if (!stays.has(child)) sync.removed.push(child);
 
   // New children next to each other are inserted together: one row.
   let prev: DocNode | undefined;
@@ -430,17 +459,6 @@ function $reconcileChildren(
     prev = docNode;
   });
   $insertFresh();
-
-  for (const node of slotNodes) {
-    const docNode = docNodeOf(node.getKey(), sync);
-    if (!docNode)
-      $insertDocNodes([node], docParentNode, docParentNode.last, sync);
-    else {
-      if (docNode.parent !== docParentNode)
-        docNode.move(docParentNode, "append");
-      $syncNodeContent(docNode, node, sync);
-    }
-  }
 }
 
 /**
@@ -510,7 +528,6 @@ function $insertDocNodes(
   prev: DocNode | undefined,
   sync: Sync,
 ): DocNode | undefined {
-  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = sync.keyBinding;
   const created: [NodeKey, DocNode][] = [];
   const moved: Moved[] = [];
   const newDocNodes = lexicalNodes.map((lexicalNode) =>
@@ -524,10 +541,8 @@ function $insertDocNodes(
   }
 
   // A node gets its id when it is inserted: map the keys only now.
-  for (const [key, docNode] of created) {
-    lexicalKeyToDocNodeId.set(key, docNode.id);
-    docNodeIdToLexicalKey.set(docNode.id, key);
-  }
+  for (const [key, docNode] of created)
+    bindKey(sync.keyBinding, docNode.id, key);
 
   // From the top down and from left to right: a node's previous sibling is
   // in place before it. Siblings that go right after each other into the
@@ -621,9 +636,8 @@ function writeLexicalNode(
   lexicalNode: LexicalNode,
   sync: Sync,
 ): void {
-  const slot = $slotOf(lexicalNode);
   if (!$isTextNode(lexicalNode)) {
-    writeLexicalJson(docNode, lexicalNode.exportJSON(true), false, slot);
+    writeLexicalJson(docNode, lexicalNode.exportJSON(true), false);
     return;
   }
   const json = lexicalNode.exportJSON(true);
@@ -635,7 +649,7 @@ function writeLexicalNode(
       json.text ?? lexicalNode.getTextContent(),
       cursorIn(key),
     );
-  writeLexicalJson(docNode, json, true, slot);
+  writeLexicalJson(docNode, json, true);
 }
 
 /**
@@ -747,17 +761,19 @@ function createDocNodeFromLexical(
 
   // Recursively create its slots and children
   if ($isHost(lexicalNode)) {
-    let prev: DocNode | undefined;
-    for (const child of $nodesIn(lexicalNode)) {
-      const docNode = docNodeOf(child.getKey(), sync);
-      if (docNode) {
-        moved.push([child, docNode, newDocNode, prev]);
-        prev = docNode;
-      } else {
-        prev = createDocNodeFromLexical(child, created, moved, sync);
-        newDocNode.append(prev);
+    const addTo = (parent: DocNode, children: LexicalNode[]) => {
+      let prev: DocNode | undefined;
+      for (const child of children) {
+        const docNode = docNodeOf(child.getKey(), sync);
+        if (docNode) moved.push([child, docNode, parent, prev]);
+        else
+          parent.append(createDocNodeFromLexical(child, created, moved, sync));
+        prev = docNode ?? parent.last;
       }
-    }
+    };
+    addTo(newDocNode, $childrenOf(lexicalNode));
+    for (const [name, node] of $slotsOf(lexicalNode))
+      addTo(slotIn(newDocNode, name), [node]);
   }
 
   return newDocNode;

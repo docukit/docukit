@@ -43,8 +43,8 @@ type LexicalDocNode = DocNode<typeof LexicalDocNode>;
 const OWN_KEYS = new Set(["t", "k"]);
 
 /**
- * The key of the name of the slot that a node is in (see `slots.ts`). No prop
- * has it (see `keyOfProp`).
+ * The key of the name of a node that is a slot (see `slots.ts`). No prop has it
+ * (see `keyOfProp`).
  */
 export const SLOT_KEY = "_";
 
@@ -131,7 +131,6 @@ function propsOf(
   const json: SerializedPartialNode = { type };
   let nodeState: Record<string, Json> | undefined;
   for (const key of props.keys()) {
-    if (key === SLOT_KEY) continue;
     const [inState, name] = placeOf(key);
     const value = valueOf(toJson(props.get(key)) ?? null);
     setOwn(inState ? (nodeState ??= {}) : json, name, value);
@@ -192,21 +191,18 @@ export function writeLexicalJson(
   docNode: LexicalDocNode,
   json: SerializedPartialNode,
   isText: boolean,
-  slot: string,
 ) {
   const { state } = docNode;
   if (state.k.get() !== json.type) state.k.set(json.type);
-  writeProps(docNode.additionalState, json, isText, slot);
+  writeProps(docNode.additionalState, json, isText);
 }
 
 export function writeProps(
   additional: LexicalDocNode["additionalState"],
   json: SerializedPartialNode,
   isText: boolean,
-  slot = "",
 ) {
   const props = new Map<string, Json>();
-  if (slot) props.set(SLOT_KEY, slot);
   for (const [name, value] of Object.entries(json)) {
     if (name === "type" || name === "children" || name === "$slots") continue;
     if (name === "text" && isText) continue;

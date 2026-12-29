@@ -2,6 +2,7 @@ import { type Doc, type DocNode } from "@docukit/docnode";
 import {
   $getRoot,
   $isElementNode,
+  $removeSlot,
   COLLABORATION_TAG,
   type LexicalEditor,
 } from "lexical";
@@ -14,16 +15,16 @@ import {
 import {
   $recordNormalized,
   $isHidden,
+  bindKey,
   placing,
   type Normalized,
 } from "./normalization.js";
 import {
   $isHost,
   $putInSlot,
-  $slotNodesOf,
-  $takeOutOfSlot,
+  $slotsOf,
   docNodeInSlot,
-  slotOf,
+  slotName,
   type Host,
 } from "./slots.js";
 import type { KeyBinding } from "./types.js";
@@ -48,7 +49,6 @@ export function initializeEditorFromDoc(
     lexicalKeyToDocNodeId: new Map<string, string>(),
     docNodeIdToLexicalKey: new Map<string, string>(),
   };
-  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
 
   // Lexical merges neighbour text nodes with the same format when it loads
   // them: they are synced back with the next local update.
@@ -73,7 +73,7 @@ export function initializeEditorFromDoc(
       () => {
         const root = $getRoot();
         root.clear();
-        for (const node of $slotNodesOf(root)) $takeOutOfSlot(node);
+        for (const [name] of $slotsOf(root)) $removeSlot(root, name);
         $fixSelection();
         $updateLexicalRoot(doc.root);
 
@@ -81,18 +81,22 @@ export function initializeEditorFromDoc(
           parentDocNode: DocNode,
           parentLexicalNode: Host,
         ) => {
-          parentDocNode.children().forEach((child) => {
+          parentDocNode.children().forEach((docNode) => {
+            const slot = slotName(docNode);
+            const child =
+              slot === undefined ? docNode : docNodeInSlot(parentDocNode, slot);
+            // An empty slot, or the one that is hidden of two.
+            if (!child || (slot !== undefined && child.parent !== docNode))
+              return;
             if (!child.is(LexicalDocNode))
               throw new Error("Expected child to be a LexicalDocNode");
-            const slot = slotOf(child);
-            if (slot && docNodeInSlot(parentDocNode, slot) !== child) return;
             const lexicalNode = $createLexicalNode(child);
             if ($isElementNode(lexicalNode) && $isHidden(child, lexicalNode))
               return;
-            lexicalKeyToDocNodeId.set(lexicalNode.getKey(), child.id);
-            docNodeIdToLexicalKey.set(child.id, lexicalNode.getKey());
+            bindKey(keyBinding, child.id, lexicalNode.getKey());
 
-            if (slot) $putInSlot(parentLexicalNode, slot, lexicalNode);
+            if (slot !== undefined)
+              $putInSlot(parentLexicalNode, slot, lexicalNode);
             else if ($isElementNode(parentLexicalNode)) {
               placing.append.call(parentLexicalNode, lexicalNode);
             }

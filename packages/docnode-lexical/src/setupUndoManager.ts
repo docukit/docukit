@@ -1,7 +1,6 @@
 import { type Doc } from "@docukit/docnode";
 import {
   $createRangeSelection,
-  $getNodeByKey,
   $getRoot,
   $getSelection,
   $isElementNode,
@@ -22,6 +21,7 @@ import {
 import { $presencePoint, $presencePointOf } from "./letterSelection.js";
 import type { KeyBinding, PresenceSelection } from "./types.js";
 import { SKIP_UNDO_TAG } from "./constants.js";
+import { $nodeOfId } from "./normalization.js";
 
 const META_SELECTION = "selection";
 
@@ -201,27 +201,22 @@ function $resolveEndpoint(
   const byLetters = $presencePointOf(endpoint, doc, keyBinding);
   if (byLetters) return { ...byLetters, type: "text" };
 
-  const lexicalKey = keyBinding.docNodeIdToLexicalKey.get(endpoint.key);
-  if (lexicalKey) {
-    const node = $getNodeByKey(lexicalKey);
-    if (node?.isAttached()) {
-      if ($isTextNode(node)) {
-        return {
-          key: lexicalKey,
-          offset: Math.min(endpoint.offset, node.getTextContentSize()),
-          type: "text",
-        };
-      }
-      return { key: lexicalKey, offset: endpoint.offset, type: "element" };
-    }
+  const node = $nodeOfId(endpoint.key, keyBinding);
+  if (node?.isAttached()) {
+    const isText = $isTextNode(node);
+    return {
+      key: node.getKey(),
+      offset: isText
+        ? Math.min(endpoint.offset, node.getTextContentSize())
+        : endpoint.offset,
+      type: isText ? "text" : "element",
+    };
   }
 
   const tryNeighbor = (docNodeId: string): ResolvedPoint | undefined => {
-    const k = keyBinding.docNodeIdToLexicalKey.get(docNodeId);
-    if (!k) return undefined;
-    const n = $getNodeByKey(k);
+    const n = $nodeOfId(docNodeId, keyBinding);
     if (!n?.isAttached() || !$isElementNode(n)) return undefined;
-    return { key: k, offset: n.getChildrenSize(), type: "element" };
+    return { key: n.getKey(), offset: n.getChildrenSize(), type: "element" };
   };
 
   const docNode = doc.getNodeById(endpoint.key);

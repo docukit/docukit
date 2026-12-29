@@ -11,27 +11,16 @@ import {
   type EditorState,
   type LexicalNode,
   type NodeKey,
-  type TextNode,
+  type PointType,
 } from "lexical";
 
+import { $nodeOfId } from "../normalization.js";
 import { $pointOf, type SelectionBookmark } from "../letterSelection.js";
 import type { KeyBinding } from "../types.js";
-
-type TextReplacement = { start: number; oldEnd: number; newEnd: number };
 
 const BLOCK_SEPARATOR = "\n\n";
 
 type SelectionPoint = { key: string; offset: number };
-
-type DocumentTextBookmark = {
-  text: string;
-  anchorOffset: number;
-  focusOffset: number;
-};
-
-type TextSnapshot = { text: string; spans: TextSpan[] };
-
-type TextSpan = { node: TextNode; start: number; end: number };
 
 /** The selection bookmark and the editor state it was read in. */
 export type KeptSelection = {
@@ -57,13 +46,18 @@ export function $transformSelection(
   $fixSelection();
   if (kept?.state !== prevState) {
     const byText = $selectionByText(prevState);
-    if (byText) setRangeSelection(byText.anchor, byText.focus);
+    if (byText) {
+      const selection = $createRangeSelection();
+      const { anchor, focus } = byText;
+      selection.anchor.set(anchor.key, anchor.offset, "text");
+      selection.focus.set(focus.key, focus.offset, "text");
+      $setSelection(selection);
+    }
     return;
   }
   const bookmark = kept.selection;
   if (!bookmark) return;
 
-  let byText: { value: ReturnType<typeof $selectionByText> } | undefined;
   const $point = (
     point: SelectionBookmark["anchor"],
     preferNext: boolean,
@@ -71,10 +65,10 @@ export function $transformSelection(
   ): (SelectionPoint & { type: "text" | "element" }) | undefined => {
     if (!point) return undefined;
     if ("docNodeId" in point) {
-      const key = keyBinding.docNodeIdToLexicalKey.get(point.docNodeId);
+      const node = $nodeOfId(point.docNodeId, keyBinding);
+      const key = node?.getKey();
       // If the block survived in Lexical, keep its own selection adjustment.
-      if (key === undefined || key === point.lexicalKey) return undefined;
-      const node = $getNodeByKey(key);
+      if (!key || key === point.lexicalKey) return undefined;
       if (!$isElementNode(node) || !node.isAttached()) return undefined;
       return {
         key,
@@ -87,9 +81,7 @@ export function $transformSelection(
     // Its letters are gone: in its line, if no text is left in it, after what
     // it had before it (an icon).
     const line = point.line
-      .map((id) =>
-        $getNodeByKey(keyBinding.docNodeIdToLexicalKey.get(id) ?? ""),
-      )
+      .map((id) => $nodeOfId(id, keyBinding))
       .find((node) => node?.isAttached());
     if (
       $isElementNode(line) &&
@@ -104,8 +96,7 @@ export function $transformSelection(
         type: "element",
       };
     }
-    byText ??= { value: $selectionByText(prevState) };
-    const text = byText.value?.[which];
+    const text = $selectionByText(prevState)?.[which];
     return text && { ...text, type: "text" };
   };
   // A caret and the end of a range prefer the letter before them, the start of
@@ -165,244 +156,84 @@ export function $fixSelection() {
 
 /**
  * The selection of `prevState`, mapped to the current editor state by a
- * diff of the text of the whole document (see `getTextReplacement`).
+ * diff of the text of the whole document.
  */
 function $selectionByText(prevState: EditorState) {
-  const bookmark = prevState.read(() => {
+  const old = prevState.read(() => {
     const selection = $getSelection();
     if (!$isRangeSelection(selection)) return undefined;
-    return captureDocumentTextBookmark(
-      selection.anchor.key,
-      selection.anchor.offset,
-      selection.focus.key,
-      selection.focus.offset,
-    );
+    const { text, spans } = $documentText();
+    const offsetOf = ({ key, offset }: PointType) => {
+      const span = spans.find((each) => each.key === key);
+      return span && Math.min(span.start + offset, span.end);
+    };
+    const anchor = offsetOf(selection.anchor);
+    const focus = offsetOf(selection.focus);
+    if (anchor === undefined || focus === undefined) return undefined;
+    return { text, anchor, focus };
   });
-  return bookmark && resolveSelectionFromDocumentText(bookmark);
-}
+  if (!old) return undefined;
+  const { text, spans } = $documentText();
 
-function setRangeSelection(
-  anchor: SelectionPoint,
-  focus: SelectionPoint,
-): void {
-  const nextSelection = $createRangeSelection();
-  nextSelection.anchor.set(anchor.key, anchor.offset, "text");
-  nextSelection.focus.set(focus.key, focus.offset, "text");
-  $setSelection(nextSelection);
-}
-
-function captureDocumentTextBookmark(
-  anchorKey: string,
-  anchorPointOffset: number,
-  focusKey: string,
-  focusPointOffset: number,
-): DocumentTextBookmark | undefined {
-  const snapshot = getDocumentTextSnapshot();
-  const anchorOffset = getSnapshotOffset(
-    snapshot,
-    anchorKey,
-    anchorPointOffset,
-  );
-  const focusOffset = getSnapshotOffset(snapshot, focusKey, focusPointOffset);
-  if (anchorOffset === undefined || focusOffset === undefined) {
-    return;
-  }
-
-  return { text: snapshot.text, anchorOffset, focusOffset };
-}
-
-function resolveSelectionFromDocumentText(
-  bookmark: DocumentTextBookmark,
-): { anchor: SelectionPoint; focus: SelectionPoint } | undefined {
-  const snapshot = getDocumentTextSnapshot();
-  const replacement = getTextReplacement(bookmark.text, snapshot.text);
-  const selectionStart = Math.min(bookmark.anchorOffset, bookmark.focusOffset);
-  const selectionEnd = Math.max(bookmark.anchorOffset, bookmark.focusOffset);
-  const anchorOffset = remapSelectionEndpoint({
-    offset: bookmark.anchorOffset,
-    role: "anchor",
-    selectionStart,
-    selectionEnd,
-    replacement,
-  });
-  const focusOffset = remapSelectionEndpoint({
-    offset: bookmark.focusOffset,
-    role: "focus",
-    selectionStart,
-    selectionEnd,
-    replacement,
-  });
-  const isForward = bookmark.anchorOffset <= bookmark.focusOffset;
-  const anchor = pointFromSnapshotOffset(
-    snapshot,
-    anchorOffset,
-    isForward ? "forward" : "backward",
-  );
-  const focus = pointFromSnapshotOffset(
-    snapshot,
-    focusOffset,
-    isForward ? "backward" : "forward",
-  );
-  if (!anchor || !focus) {
-    return;
-  }
-
-  return { anchor, focus };
-}
-
-function getDocumentTextSnapshot(): TextSnapshot {
-  const spans: TextSpan[] = [];
-  const parts: string[] = [];
-  let offset = 0;
-
-  const appendText = (text: string) => {
-    parts.push(text);
-    offset += text.length;
-  };
-
-  const appendNode = (node: LexicalNode) => {
-    if ($isTextNode(node)) {
-      const text = node.getTextContent();
-      spans.push({ node, start: offset, end: offset + text.length });
-      appendText(text);
-      return;
-    }
-
-    if (!$isElementNode(node)) {
-      return;
-    }
-
-    for (const child of node.getChildren()) {
-      appendNode(child);
-    }
-  };
-
-  const children = $getRoot().getChildren();
-  for (const [index, child] of children.entries()) {
-    if (index > 0) {
-      appendText(BLOCK_SEPARATOR);
-    }
-    appendNode(child);
-  }
-
-  return { text: parts.join(""), spans };
-}
-
-function getSnapshotOffset(
-  snapshot: TextSnapshot,
-  key: string,
-  offset: number,
-): number | undefined {
-  for (const span of snapshot.spans) {
-    if (span.node.getKey() !== key) {
-      continue;
-    }
-
-    return span.start + Math.min(offset, span.end - span.start);
-  }
-}
-
-function pointFromSnapshotOffset(
-  snapshot: TextSnapshot,
-  offset: number,
-  affinity: "forward" | "backward",
-): SelectionPoint | undefined {
-  const boundedOffset = Math.max(0, Math.min(offset, snapshot.text.length));
-  let previous: TextSpan | undefined;
-
-  for (const span of snapshot.spans) {
-    if (boundedOffset < span.start) {
-      return affinity === "backward" && previous
-        ? pointAtEndOfSpan(previous)
-        : { key: span.node.getKey(), offset: 0 };
-    }
-
-    if (boundedOffset <= span.end) {
-      return { key: span.node.getKey(), offset: boundedOffset - span.start };
-    }
-
-    previous = span;
-  }
-
-  return previous ? pointAtEndOfSpan(previous) : undefined;
-}
-
-function pointAtEndOfSpan(span: TextSpan): SelectionPoint {
-  return { key: span.node.getKey(), offset: span.end - span.start };
-}
-
-function getTextReplacement(oldText: string, newText: string): TextReplacement {
-  // This intentionally models the update as one contiguous replacement.
+  // This intentionally models the update as one contiguous replacement, of
+  // `start` to `oldEnd` by `start` to `newEnd`.
   // That is enough for the current DocSync path where remote editor updates are
   // applied one at a time. If future batching can combine independent edits in
   // different parts of the document, this should become a multi-hunk diff or
   // leave the selection to Lexical's own node-removal selection normalization.
   let start = 0;
-  while (
-    start < oldText.length &&
-    start < newText.length &&
-    oldText[start] === newText[start]
-  ) {
-    start++;
-  }
-
-  let oldEnd = oldText.length;
-  let newEnd = newText.length;
+  let oldEnd = old.text.length;
+  let newEnd = text.length;
+  const shortest = Math.min(oldEnd, newEnd);
+  while (start < shortest && old.text[start] === text[start]) start++;
   while (
     oldEnd > start &&
     newEnd > start &&
-    oldText[oldEnd - 1] === newText[newEnd - 1]
+    old.text[oldEnd - 1] === text[newEnd - 1]
   ) {
     oldEnd--;
     newEnd--;
   }
 
-  return { start, oldEnd, newEnd };
+  const first = Math.min(old.anchor, old.focus);
+  const last = Math.max(old.anchor, old.focus);
+  const mapped = (offset: number, isAnchor: boolean) => {
+    if ((start < first && oldEnd > last) || offset === start) return start;
+    if (offset < start) return offset;
+    if (offset >= oldEnd) return offset - oldEnd + newEnd;
+    if (isAnchor) return start < first ? newEnd : start;
+    return oldEnd > last ? start : newEnd;
+  };
+  /** Between two texts, the start of a range goes to the next one. */
+  const pointAt = (offset: number, isStart: boolean) => {
+    let before: SelectionPoint | undefined;
+    for (const { key, start, end } of spans) {
+      if (offset < start && !isStart && before) break;
+      if (offset <= end) return { key, offset: Math.max(offset - start, 0) };
+      before = { key, offset: end - start };
+    }
+    return before;
+  };
+  const isForward = old.anchor <= old.focus;
+  const anchor = pointAt(mapped(old.anchor, true), isForward);
+  const focus = pointAt(mapped(old.focus, false), !isForward);
+  return anchor && focus && { anchor, focus };
 }
 
-function remapSelectionEndpoint({
-  offset,
-  role,
-  selectionStart,
-  selectionEnd,
-  replacement,
-}: {
-  offset: number;
-  role: "anchor" | "focus";
-  selectionStart: number;
-  selectionEnd: number;
-  replacement: TextReplacement;
-}): number {
-  if (replacement.start < selectionStart && replacement.oldEnd > selectionEnd) {
-    return replacement.start;
+/** The text of the document, and where each text node is in it. */
+function $documentText() {
+  const spans: { key: NodeKey; start: number; end: number }[] = [];
+  let text = "";
+  const $add = (node: LexicalNode) => {
+    if ($isElementNode(node)) node.getChildren().forEach($add);
+    if (!$isTextNode(node)) return;
+    const start = text.length;
+    text += node.getTextContent();
+    spans.push({ key: node.getKey(), start, end: text.length });
+  };
+  for (const child of $getRoot().getChildren()) {
+    if (!child.is($getRoot().getFirstChild())) text += BLOCK_SEPARATOR;
+    $add(child);
   }
-
-  const delta =
-    replacement.newEnd -
-    replacement.start -
-    (replacement.oldEnd - replacement.start);
-
-  if (offset < replacement.start) {
-    return offset;
-  }
-  if (offset > replacement.oldEnd) {
-    return offset + delta;
-  }
-
-  if (offset === replacement.start) {
-    return replacement.start;
-  }
-  if (offset === replacement.oldEnd) {
-    return replacement.newEnd;
-  }
-
-  if (role === "anchor") {
-    return replacement.start < selectionStart
-      ? replacement.newEnd
-      : replacement.start;
-  }
-
-  return replacement.oldEnd > selectionEnd
-    ? replacement.start
-    : replacement.newEnd;
+  return { text, spans };
 }

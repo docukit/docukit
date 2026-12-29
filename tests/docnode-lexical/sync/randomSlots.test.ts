@@ -8,7 +8,6 @@ import {
   $getSlot,
   $getSlotHost,
   $getSlotNames,
-  $isDecoratorNode,
   $isElementNode,
   $isParagraphNode,
   $removeSlot,
@@ -19,7 +18,13 @@ import {
 import { expect, test } from "vitest";
 import { randomBelow } from "../../utils/random.js";
 import { seedCount, seedTimeout } from "../../utils/seeds.js";
-import { CardNode, QuoteCardNode, SLOT_NODES, slotTreeOf } from "../slots.js";
+import {
+  $nodesUnder,
+  CardNode,
+  QuoteCardNode,
+  SLOT_NODES,
+  slotTreeOf,
+} from "../slots.js";
 import {
   createPeer,
   createPeers,
@@ -38,19 +43,9 @@ const SLOTS = ["title", "body", "footer"];
 const $line = (text: string) =>
   $createParagraphNode().append(...(text ? [$createTextNode(text)] : []));
 
-/** All the nodes under `node`, in its slots too. */
-function $under(node: LexicalNode): LexicalNode[] {
-  const slots =
-    $isElementNode(node) || $isDecoratorNode(node)
-      ? $getSlotNames(node).flatMap((name) => $getSlot(node, name) ?? [])
-      : [];
-  const children = $isElementNode(node) ? node.getChildren() : [];
-  return [...slots, ...children].flatMap((child) => [child, ...$under(child)]);
-}
-
 /** Whether `node` is `other`, or has it in it. */
 const $has = (node: LexicalNode, other: LexicalNode) =>
-  [node, ...$under(node)].some((each) => each.is(other));
+  [node, ...$nodesUnder(node)].some((each) => each.is(other));
 
 function edit(peer: Peer, random: (below: number) => number) {
   if (random(100) < 12) {
@@ -62,7 +57,7 @@ function edit(peer: Peer, random: (below: number) => number) {
   update(peer, () => {
     // Lexical wants no caret in what an app takes out of a slot.
     $setSelection(null);
-    const nodes = $under($getRoot());
+    const nodes = $nodesUnder($getRoot());
     const isHost = (node: LexicalNode) =>
       node instanceof CardNode || node instanceof QuoteCardNode;
     const host = pick([$getRoot(), ...nodes.filter(isHost)])!;
@@ -117,7 +112,9 @@ function edit(peer: Peer, random: (below: number) => number) {
 /** Puts the caret at the end of a random line. */
 const look = (peer: Peer, random: (below: number) => number) =>
   update(peer, () => {
-    const lines = $under($getRoot()).filter((node) => $isElementNode(node));
+    const lines = $nodesUnder($getRoot()).filter((node) =>
+      $isElementNode(node),
+    );
     lines[random(lines.length)]?.selectEnd();
   });
 

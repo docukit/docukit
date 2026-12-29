@@ -2,9 +2,6 @@ import { type Doc, type DocNode } from "@docukit/docnode";
 import {
   $getNodeByKey,
   $getRoot,
-  $getSlot,
-  $getSlotHost,
-  $getSlotNames,
   $isElementNode,
   $isRootOrShadowRoot,
   $isTextNode,
@@ -17,12 +14,13 @@ import { $createLexicalNode, LexicalDocNode } from "./lexicalDocNode.js";
 import {
   $isHost,
   $putInSlot,
-  $slotOf,
+  $slotPlaceOf,
+  $slotsOf,
   $takeOut,
   $takeOutOfSlot,
-  childBeside,
   docNodeInSlot,
-  slotOf,
+  hostOf,
+  slotName,
 } from "./slots.js";
 import type { KeyBinding } from "./types.js";
 
@@ -165,9 +163,11 @@ export function $placeNodes(
   const pending = new Set(docNodes);
   const oldParents = new Set<ElementNode>();
   const $place = (docNode: DocNode) => {
-    const { parent, doc } = docNode;
+    // A slot has no Lexical node.
+    if (slotName(docNode) !== undefined) return;
+    const parent = hostOf(docNode);
     // All that it is in goes first: one of them can still be in this one.
-    if (parent && parent !== doc.root) $place(parent);
+    if (parent && parent !== docNode.doc.root) $place(parent);
     if (!pending.has(docNode)) {
       if ($lexicalNodeOf(docNode, keyBinding)) return;
       pending.add(docNode);
@@ -210,7 +210,9 @@ export function $isHidden(docNode: DocNode, node: LexicalNode): boolean {
   let child = docNode.first;
   while (
     child &&
-    (!child.is(LexicalDocNode) || $isHidden(child, $createLexicalNode(child)))
+    (!child.is(LexicalDocNode) ||
+      slotName(child) !== undefined ||
+      $isHidden(child, $createLexicalNode(child)))
   )
     child = child.next;
   return !child;
@@ -228,16 +230,17 @@ function $placeNode(
   keyBinding: KeyBinding,
   normalized: Normalized,
 ) {
-  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
-  const { parent } = docNode;
+  const parent = hostOf(docNode);
   const element = $lexicalParentOf(docNode, keyBinding);
-  const slot = slotOf(docNode);
+  const slot = slotName(docNode.parent);
   let node = $lexicalNodeOf(docNode, keyBinding);
   if (
     !docNode.is(LexicalDocNode) ||
     !parent ||
     !$isHost(element) ||
-    (slot ? docNodeInSlot(parent, slot) !== docNode : !$isElementNode(element))
+    (slot === undefined
+      ? !$isElementNode(element)
+      : docNodeInSlot(parent, slot) !== docNode)
   ) {
     // It went where it is not shown.
     if (node) $takeOut(node);
@@ -246,31 +249,23 @@ function $placeNode(
 
   // One that was in the slot of another one that is already in its place has
   // its node, with all that is in it, out of the editor.
-  node ??=
-    $getNodeByKey(docNodeIdToLexicalKey.get(docNode.id) ?? "") ?? undefined;
+  node ??= $nodeOfId(docNode.id, keyBinding);
   if (!node) {
     node = $createLexicalNode(docNode);
     if ($isElementNode(node) && $isHidden(docNode, node)) return;
     const key = node.getKey();
-    const oldKey = docNodeIdToLexicalKey.get(docNode.id);
-    if (oldKey !== undefined) lexicalKeyToDocNodeId.delete(oldKey);
-    lexicalKeyToDocNodeId.set(key, docNode.id);
-    docNodeIdToLexicalKey.set(docNode.id, key);
+    bindKey(keyBinding, docNode.id, key);
     // Lexical removes an empty one at the end of the update, without a mark:
     // `$recordNormalized` finds it here.
     if ($isTextNode(node) && node.getTextContentSize() === 0)
       normalized.keys.add(key);
   }
 
-  if (slot) return $putInSlot(element, slot, node);
+  if (slot !== undefined) return $putInSlot(element, slot, node);
   if (!$isElementNode(element)) return;
   $takeOutOfSlot(node);
   let prev: LexicalNode | undefined;
-  for (
-    let child = childBeside(docNode, "prev");
-    child && !prev;
-    child = childBeside(child, "prev")
-  )
+  for (let child = docNode.prev; child && !prev; child = child.prev)
     prev = $lexicalNodeOf(child, keyBinding);
   if (prev) {
     if (!prev.getNextSibling()?.is(node)) placing.insertAfter.call(prev, node);
@@ -288,51 +283,69 @@ function $placeNode(
 export function $retype(
   docNode: DocNode<typeof LexicalDocNode>,
   old: LexicalNode,
-  { lexicalKeyToDocNodeId, docNodeIdToLexicalKey }: KeyBinding,
+  keyBinding: KeyBinding,
 ) {
   const node = $createLexicalNode(docNode);
   if ($isElementNode(old) && $isElementNode(node))
     placing.append.call(node, ...old.getChildren());
   if ($isHost(old) && $isHost(node))
-    for (const name of $getSlotNames(old)) {
-      const inSlot = $getSlot(old, name);
-      if (inSlot) $putInSlot(node, name, inSlot);
-    }
-  const host = $getSlotHost(old);
-  if (host) $putInSlot(host, $slotOf(old), node);
+    for (const [name, inSlot] of $slotsOf(old)) $putInSlot(node, name, inSlot);
+  const place = $slotPlaceOf(old);
+  if (place) $putInSlot(...place, node);
   else {
     placing.insertAfter.call(old, node);
     old.remove(true);
   }
-  lexicalKeyToDocNodeId.delete(old.getKey());
-  lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
-  docNodeIdToLexicalKey.set(docNode.id, node.getKey());
+  bindKey(keyBinding, docNode.id, node.getKey());
 }
 
-/** The DocNode of a Lexical key, if it has one in the document. */
+/** The DocNode of a Lexical key, as a `LexicalDocNode` (see `docNodeOf`). */
+export function lexicalDocNodeOf(
+  key: NodeKey | undefined,
+  binding: { doc: Doc; keyBinding: KeyBinding },
+) {
+  const docNode = docNodeOf(key ?? "", binding);
+  return docNode?.is(LexicalDocNode) ? docNode : undefined;
+}
+
+/** Gives a DocNode the Lexical node of `key`, and not the one that it had. */
+export function bindKey(
+  { lexicalKeyToDocNodeId, docNodeIdToLexicalKey }: KeyBinding,
+  id: string,
+  key: NodeKey,
+) {
+  const oldKey = docNodeIdToLexicalKey.get(id);
+  if (oldKey !== undefined) lexicalKeyToDocNodeId.delete(oldKey);
+  lexicalKeyToDocNodeId.set(key, id);
+  docNodeIdToLexicalKey.set(id, key);
+}
+
+/** The Lexical node of the DocNode `id`, also if it is out of the editor. */
+export const $nodeOfId = (
+  id: string,
+  { docNodeIdToLexicalKey }: KeyBinding,
+): LexicalNode | undefined =>
+  $getNodeByKey(docNodeIdToLexicalKey.get(id) ?? "") ?? undefined;
+
+/** The DocNode of a Lexical key, if it has one in the document: the root has. */
 export function docNodeOf(
   key: NodeKey,
   { doc, keyBinding }: { doc: Doc; keyBinding: KeyBinding },
 ) {
-  const id = keyBinding.lexicalKeyToDocNodeId.get(key);
-  return id === undefined ? undefined : doc.getNodeById(id);
+  const id = keyBinding.lexicalKeyToDocNodeId.get(key) ?? "";
+  return key === "root" ? doc.root : doc.getNodeById(id);
 }
 
 /** The Lexical node of the parent of a DocNode, if it has one in the editor. */
-export const $lexicalParentOf = (
-  { parent, doc }: DocNode,
-  keyBinding: KeyBinding,
-) =>
-  parent === doc.root
+export function $lexicalParentOf(docNode: DocNode, keyBinding: KeyBinding) {
+  const host = hostOf(docNode);
+  return host === docNode.doc.root
     ? $getRoot()
-    : parent && $lexicalNodeOf(parent, keyBinding);
+    : host && $lexicalNodeOf(host, keyBinding);
+}
 
 /** The Lexical node of a DocNode, if it has one in the editor. */
-export function $lexicalNodeOf(
-  docNode: DocNode,
-  { docNodeIdToLexicalKey }: KeyBinding,
-) {
-  const key = docNodeIdToLexicalKey.get(docNode.id);
-  const node = key === undefined ? null : $getNodeByKey(key);
+export function $lexicalNodeOf(docNode: DocNode, keyBinding: KeyBinding) {
+  const node = $nodeOfId(docNode.id, keyBinding);
   return node?.isAttached() ? node : undefined;
 }

@@ -40,10 +40,10 @@ export function createCursorSelection(
   const caret = document.createElement("span");
   caret.style.cssText = `position:absolute;top:0;bottom:0;right:-1px;width:2px;background-color:${color};z-index:10;`;
 
-  // Create name label
+  // Create name label (see `updateCursor` for its top)
   const name = document.createElement("span");
   name.textContent = cursor.name;
-  name.style.cssText = `position:absolute;left:-2px;top:${-NAME_HEIGHT}px;background-color:${color};color:#fff;line-height:12px;font-size:11px;padding:2px 4px;font-family:system-ui,sans-serif;font-weight:500;white-space:nowrap;border-radius:2px;pointer-events:none;`;
+  name.style.cssText = `position:absolute;left:-2px;background-color:${color};color:#fff;line-height:12px;font-size:11px;padding:2px 4px;font-family:system-ui,sans-serif;font-weight:500;white-space:nowrap;border-radius:2px;pointer-events:none;`;
   caret.appendChild(name);
 
   return {

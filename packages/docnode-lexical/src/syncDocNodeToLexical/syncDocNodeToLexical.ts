@@ -1,7 +1,6 @@
 import { type Doc, type DocNode } from "@docukit/docnode";
 import {
   $getNodeByKey,
-  $getSlotHost,
   $hasUpdateTag,
   COLLABORATION_TAG,
   COMMAND_PRIORITY_CRITICAL,
@@ -21,12 +20,14 @@ import {
 } from "../syncLexicalToDocNode.js";
 import {
   $lexicalNodeOf,
+  $nodeOfId,
+  docNodeOf,
   $placeNodes,
   $retype,
   splitNormalized,
   type Normalized,
 } from "../normalization.js";
-import { $slotOf, $takeOut, docNodeInSlot, slotOf } from "../slots.js";
+import { $slotPlaceOf, $takeOut, docNodeInSlot } from "../slots.js";
 import type { KeyBinding } from "../types.js";
 import { $selectionBookmark } from "../letterSelection.js";
 import {
@@ -157,29 +158,20 @@ function $showChanges(
     const docNode = doc.getNodeById(id);
     if (!docNode?.is(LexicalDocNode)) continue;
     const shown = $lexicalNodeOf(docNode, keyBinding);
-    // One that is not shown can be the one that a slot hid, now in another one
-    // or in none. An empty text gets its Lexical node with its first letters.
-    if (
-      shown
-        ? $slotOf(shown) !== slotOf(docNode)
-        : docNode.state.k.get() !== "text" || docNode.state.t.length > 0
-    )
-      $show(docNode);
     if (shown && shown.getType() !== docNode.state.k.get())
       $retype(docNode, shown, keyBinding);
     else if (shown) changed.add(docNode);
+    // An empty text has no Lexical node: it gets one with its first letters.
+    else if (docNode.state.t.length > 0) placed.add(docNode);
   }
   // When the node of a slot leaves it, the one that it hid is shown.
-  for (const id of [
-    ...Array.from(placed, (docNode) => docNode.id),
-    ...deleted.keys(),
-  ]) {
-    const node = $getNodeByKey(docNodeIdToLexicalKey.get(id) ?? "");
-    const host = node && $getSlotHost(node);
-    const parent =
-      host &&
-      doc.getNodeById(lexicalKeyToDocNodeId.get(host.getKey()) ?? doc.root.id);
-    if (parent) $show(docNodeInSlot(parent, $slotOf(node)));
+  for (const { id } of [...placed, ...deleted.values()]) {
+    const node = $nodeOfId(id, keyBinding);
+    const place = node && $slotPlaceOf(node);
+    if (!place) continue;
+    const [host, name] = place;
+    const parent = docNodeOf(host.getKey(), { doc, keyBinding });
+    if (parent) $show(docNodeInSlot(parent, name));
   }
   $placeNodes(placed, keyBinding, normalized);
 

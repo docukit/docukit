@@ -30,6 +30,19 @@ export class CardNode extends DecoratorNode<undefined> {
 
 export const SLOT_NODES = [QuoteCardNode, CardNode];
 
+/** All the nodes under `node`, in its slots too. */
+export function $nodesUnder(node: LexicalNode): LexicalNode[] {
+  const slots =
+    $isElementNode(node) || $isDecoratorNode(node)
+      ? $getSlotNames(node).flatMap((name) => $getSlot(node, name) ?? [])
+      : [];
+  const children = $isElementNode(node) ? node.getChildren() : [];
+  return [...slots, ...children].flatMap((child) => [
+    child,
+    ...$nodesUnder(child),
+  ]);
+}
+
 /**
  * The nodes that the editor shows, as `card[title: paragraph(a)]`. The root is
  * only written when it has slots.
