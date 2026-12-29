@@ -1,7 +1,10 @@
 import { type Doc } from "@docukit/docnode";
 import {
   $getNodeByKey,
+  $hasUpdateTag,
   COLLABORATION_TAG,
+  COMMAND_PRIORITY_CRITICAL,
+  SELECTION_CHANGE_COMMAND,
   type EditorState,
   type LexicalEditor,
 } from "lexical";
@@ -18,6 +21,7 @@ import {
 import {
   $lexicalNodeOf,
   $placeNodes,
+  $retype,
   splitNormalized,
   type Normalized,
 } from "../normalization.js";
@@ -87,9 +91,23 @@ export function syncDocNodeToLexical(
     }
   });
 
+  // Lexical says that the selection moved in another update inside the one of
+  // a remote change, and that one runs the transforms: the editor would show
+  // something else than the document. An update in it without them skips them.
+  const unregisterSkipTransforms = editor.registerCommand(
+    SELECTION_CHANGE_COMMAND,
+    () => {
+      if ($hasUpdateTag(COLLABORATION_TAG))
+        editor.update(() => undefined, { skipTransforms: true });
+      return false;
+    },
+    COMMAND_PRIORITY_CRITICAL,
+  );
+
   return {
     getSelection: () => kept,
     unsubscribe() {
+      unregisterSkipTransforms();
       unregisterDocListener();
       unregisterSelectionListener();
     },
@@ -133,7 +151,10 @@ function $showChanges(
     }
     const docNode = doc.getNodeById(id);
     if (!docNode?.is(LexicalDocNode)) continue;
-    if ($lexicalNodeOf(docNode, keyBinding)) changed.add(docNode);
+    const shown = $lexicalNodeOf(docNode, keyBinding);
+    if (shown && shown.getType() !== docNode.state.k.get())
+      $retype(docNode, shown, keyBinding);
+    else if (shown) changed.add(docNode);
     // An empty text has no Lexical node: it gets one with its first letters.
     else if (docNode.state.t.length > 0) placed.add(docNode);
   }

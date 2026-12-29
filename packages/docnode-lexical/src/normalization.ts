@@ -253,6 +253,25 @@ function $placeNode(
   else if (!first.is(node)) placing.insertBefore.call(first, node);
 }
 
+/**
+ * Puts a node of the type that `docNode` has now in the place of `old`, with
+ * its children: a Lexical node cannot change its type.
+ */
+export function $retype(
+  docNode: DocNode<typeof LexicalDocNode>,
+  old: LexicalNode,
+  { lexicalKeyToDocNodeId, docNodeIdToLexicalKey }: KeyBinding,
+) {
+  const node = $createLexicalNode(docNode);
+  placing.insertAfter.call(old, node);
+  if ($isElementNode(old) && $isElementNode(node))
+    placing.append.call(node, ...old.getChildren());
+  old.remove(true);
+  lexicalKeyToDocNodeId.delete(old.getKey());
+  lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
+  docNodeIdToLexicalKey.set(docNode.id, node.getKey());
+}
+
 /** The Lexical node of a DocNode, if it has one in the editor. */
 export function $lexicalNodeOf(
   docNode: DocNode,
