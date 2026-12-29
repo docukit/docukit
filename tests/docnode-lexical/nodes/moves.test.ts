@@ -1,5 +1,13 @@
 import { $wrapSelectionInMarkNode } from "@lexical/mark";
-import { $createParagraphNode, $createTextNode, $getRoot } from "lexical";
+import {
+  $create,
+  $createParagraphNode,
+  $createTextNode,
+  $getRoot,
+  booleanValue,
+  nodeSchema,
+  ParagraphNode,
+} from "lexical";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -8,10 +16,12 @@ import {
   createParagraphPeers,
   createPeers,
   createTextPeers,
+  editorJsonOf,
   nodeOperationsSent,
   paragraphsOf,
   replicasInServerOrders,
   sync,
+  syncAsOne,
   update,
   type Peer,
 } from "../utils.js";
@@ -145,4 +155,56 @@ describe("a node that moves keeps its DocNode", () => {
     sync([a!, b!]);
     expect(paragraphsOf(b!)).toStrictEqual(["The Peritext editor"]);
   });
+});
+
+/** A paragraph that goes to the start of the document when it is pinned. */
+class PinnedNode extends ParagraphNode {
+  __pinned = false;
+
+  override $config() {
+    return this.config("pinned", {
+      extends: ParagraphNode,
+      json: nodeSchema<PinnedNode>()({ pinned: booleanValue() }),
+    });
+  }
+
+  override afterCloneFrom(node: this) {
+    super.afterCloneFrom(node);
+    this.__pinned = node.__pinned;
+  }
+
+  getPinned() {
+    return this.getLatest().__pinned;
+  }
+
+  setPinned(pinned: boolean) {
+    const self = this.getWritable();
+    self.__pinned = pinned;
+    const first = self.getParent()?.getFirstChild();
+    if (pinned && first && !first.is(self)) first.insertBefore(self);
+    return self;
+  }
+}
+
+test("a node that moves itself is where the document has it", () => {
+  const [a, b] = createPeers(
+    () => {
+      for (const text of ["one", "two"])
+        $getRoot().append($create(PinnedNode).append($createTextNode(text)));
+    },
+    2,
+    [PinnedNode],
+  );
+  update(a!, () => {
+    const two = $getRoot().getLastChild();
+    if (two instanceof PinnedNode) two.setPinned(true);
+  });
+  update(a!, () => {
+    const title = $createParagraphNode().append($createTextNode("title"));
+    $getRoot().getFirstChild()?.insertBefore(title);
+  });
+  syncAsOne(a!, b!);
+  expect(editorJsonOf(b!, [PinnedNode])).toStrictEqual(
+    editorJsonOf(a!, [PinnedNode]),
+  );
 });

@@ -1,12 +1,15 @@
 import { type Doc } from "@docukit/docnode";
 import {
+  $getEditor,
   $getNodeByKey,
   $hasUpdateTag,
+  $isElementNode,
   COLLABORATION_TAG,
   COMMAND_PRIORITY_CRITICAL,
   SELECTION_CHANGE_COMMAND,
   type EditorState,
   type LexicalEditor,
+  type LexicalNode,
 } from "lexical";
 
 import {
@@ -19,9 +22,11 @@ import {
   setIsApplyingOwnChanges,
 } from "../syncLexicalToDocNode.js";
 import {
+  $isHidden,
   $lexicalNodeOf,
   $placeNodes,
   $retype,
+  placing,
   splitNormalized,
   type Normalized,
 } from "../normalization.js";
@@ -167,7 +172,9 @@ function $showChanges(
     docNodeIdToLexicalKey.delete(id);
     lexicalKeyToDocNodeId.delete(key);
     const lexicalNode = $getNodeByKey(key);
-    if (lexicalNode?.isAttached()) lexicalNode.remove();
+    // The `remove` of a list item joins the lists around it: the document does
+    // not have that.
+    if (lexicalNode?.isAttached()) placing.remove.call(lexicalNode);
   }
 
   // The texts last: until then, the selection of the editor is in them.
@@ -175,5 +182,39 @@ function $showChanges(
     const lexicalNode = $lexicalNodeOf(docNode, keyBinding);
     if (lexicalNode && docNode.is(LexicalDocNode))
       $updateLexicalNode(lexicalNode, docNode);
+  }
+  $matchDocument(doc, keyBinding);
+}
+
+/**
+ * Gives each element that this update touched the children that the document
+ * has in it. A Lexical node runs code of its own when it reads its props, and
+ * that code can move, join or add nodes: what the document has wins.
+ */
+function $matchDocument(
+  doc: Doc,
+  { lexicalKeyToDocNodeId, docNodeIdToLexicalKey }: KeyBinding,
+) {
+  // A copy: putting a child back touches more elements.
+  for (const [key, isTouched] of [...$getEditor()._dirtyElements]) {
+    // An element that is not touched itself has a node that is.
+    if (!isTouched) continue;
+    const element = $getNodeByKey(key);
+    const id = key === "root" ? doc.root.id : lexicalKeyToDocNodeId.get(key);
+    const docNode = id === undefined ? undefined : doc.getNodeById(id);
+    if (!docNode || !$isElementNode(element)) continue;
+    const children: LexicalNode[] = [];
+    for (let child = docNode.first; child; child = child.next) {
+      const childKey = docNodeIdToLexicalKey.get(child.id);
+      const node = childKey === undefined ? null : $getNodeByKey(childKey);
+      if (node && (node.isAttached() || !$isHidden(child, node)))
+        children.push(node);
+    }
+    const shown = element.getChildrenKeys();
+    if (
+      shown.length !== children.length ||
+      children.some((child, index) => child.getKey() !== shown[index])
+    )
+      placing.splice.call(element, 0, shown.length, children);
   }
 }

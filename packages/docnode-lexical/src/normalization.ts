@@ -207,8 +207,8 @@ export function $isHidden(docNode: DocNode, node: LexicalNode): boolean {
 }
 
 /**
- * Has the methods that only place a node. A list item has its own ones: they
- * take the children out of a paragraph, or split the list.
+ * Has the methods that only place or remove a node. A list item has its own
+ * ones: they take the children out of a paragraph, or split or join lists.
  */
 export const placing = ElementNode.prototype;
 
