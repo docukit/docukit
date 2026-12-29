@@ -151,8 +151,12 @@ export function createPeer(
 const applying = new WeakSet<Peer>();
 
 /** `count` replicas of a paragraph with one text node of `text`. */
-export function createTextPeers(text: string, count = 2): Peer[] {
-  return createParagraphPeers([text], count);
+export function createTextPeers(
+  text: string,
+  count = 2,
+  nodes: Klass<LexicalNode>[] = [],
+): Peer[] {
+  return createParagraphPeers([text], count, {}, nodes);
 }
 
 /** `count` replicas of one paragraph per text, each with one text node. */
@@ -160,6 +164,7 @@ export function createParagraphPeers(
   texts: string[],
   count = 2,
   options: PeerOptions = {},
+  nodes: Klass<LexicalNode>[] = [],
 ): Peer[] {
   return createPeers(
     () => {
@@ -170,7 +175,7 @@ export function createParagraphPeers(
       );
     },
     count,
-    [],
+    nodes,
     options,
   );
 }
@@ -612,17 +617,27 @@ export function presenceOf(peer: Peer) {
   return peer.presence;
 }
 
-/**
- * Where the peer draws the cursor of the person named `name`: the place of
- * its last highlight (see `cursorRendering.ts`).
- */
-export function drawnCursorOf(peer: Peer, name: string) {
+/** The label with the name of a cursor that the peer draws. */
+function labelOf(peer: Peer, name: string) {
   const root = peer.editor.getRootElement();
   const labels = root?.parentElement?.querySelectorAll("span") ?? [];
   const label = [...labels].find(
     (span) => span.childElementCount === 0 && span.textContent === name,
   );
-  const highlight = label?.parentElement?.parentElement;
+  if (!label) throw new Error(`No cursor of ${name}`);
+  return label;
+}
+
+/** Where the name of a cursor is in the window. */
+export const nameOf = (peer: Peer, name: string) =>
+  labelOf(peer, name).getBoundingClientRect();
+
+/**
+ * Where the peer draws the cursor of the person named `name`: the place of
+ * its last highlight (see `cursorRendering.ts`).
+ */
+export function drawnCursorOf(peer: Peer, name: string) {
+  const highlight = labelOf(peer, name).parentElement?.parentElement;
   if (!highlight) throw new Error(`No cursor of ${name}`);
   return { top: highlight.style.top, left: highlight.style.left };
 }

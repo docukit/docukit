@@ -132,6 +132,17 @@ export function syncPresence(
     },
   );
 
+  // The lines of the text are in other places in an editor of another size.
+  // An editor without a page (on a server, or in a test) has none.
+  let resizeObserver: ResizeObserver | undefined;
+  if (rootElement && typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver(() => {
+      const { lastPresence } = bindingByEditor.get(editor) ?? {};
+      if (lastPresence) syncPresenceToSelection(binding, lastPresence);
+    });
+    resizeObserver.observe(rootElement);
+  }
+
   const unregisterFocusListener = editor.registerCommand(
     FOCUS_COMMAND,
     () => {
@@ -157,6 +168,7 @@ export function syncPresence(
       syncPresenceToSelection(binding, presence);
     },
     cleanup: () => {
+      resizeObserver?.disconnect();
       unregisterUpdateListener();
       unregisterFocusListener();
       unregisterBlurListener();

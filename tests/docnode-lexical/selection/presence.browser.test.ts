@@ -22,6 +22,7 @@ import {
   createParagraphPeers,
   drawnCursorOf,
   editAt,
+  nameOf,
   presenceOf,
   select,
   syncTo,
@@ -180,5 +181,57 @@ describe("remote cursors by their letters", () => {
     expect(drawnCursorOf(viewer!, "Lost")).not.toStrictEqual(
       drawnCursorOf(viewer!, "Fresh"),
     );
+  });
+});
+
+describe("a remote cursor is drawn", () => {
+  /** A peer that shows the cursor of Ada at the end of each of `lines`. */
+  const showing = (lines: string[], style?: (root: HTMLElement) => void) => {
+    const [viewer, ...owners] = createParagraphPeers(lines, lines.length + 1, {
+      presence: true,
+    });
+    const presence = lines.map((_, index) => {
+      const marked = lines.map((line, i) => (i === index ? `${line}|` : line));
+      select(owners[index]!, marked.join("\n"));
+      return [
+        `Line ${index}`,
+        {
+          ...presenceOf(owners[index]!)!,
+          name: `Line ${index}`,
+          color: "#000",
+        },
+      ] as const;
+    });
+    style?.(viewer!.editor.getRootElement()!);
+    updatePresence(viewer!.editor, Object.fromEntries(presence));
+    return viewer!;
+  };
+
+  test("with its name in the page, also in the first line", () => {
+    const viewer = showing(["one", "two", "three"]);
+    const parent = viewer.editor.getRootElement()!.parentElement!;
+    const { top } = parent.getBoundingClientRect();
+    for (const name of ["Line 0", "Line 2"])
+      expect(nameOf(viewer, name).top).toBeGreaterThanOrEqual(top);
+  });
+
+  test("with its name over it if it does not fit under it", () => {
+    const viewer = showing(["one"], (root) => {
+      root.querySelector("p")!.style.margin = "0";
+      root.parentElement!.style.paddingTop = "17px";
+    });
+    const parent = viewer.editor.getRootElement()!.parentElement!;
+    const { bottom } = parent.getBoundingClientRect();
+    expect(nameOf(viewer, "Line 0").top).toBeLessThan(bottom);
+  });
+
+  test("in its place when the editor changes its size", async () => {
+    const viewer = showing(["some words that go to another line"]);
+    const root = viewer.editor.getRootElement()!;
+    const wide = drawnCursorOf(viewer, "Line 0");
+    root.style.width = "60px";
+    await expect
+      .poll(() => drawnCursorOf(viewer, "Line 0"))
+      .not.toStrictEqual(wide);
   });
 });
