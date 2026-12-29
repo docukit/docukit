@@ -56,6 +56,23 @@ describe("crdt(), deleted letters", () => {
     ]);
   });
 
+  test("an insert at the start of a text goes with its first letters, also after a delete there", () => {
+    const setup = (doc: Doc) => {
+      const { body } = paragraph(doc, "XHello world").state;
+      doc.forceCommit();
+      body.delete(0, 1);
+    };
+    const typeSay = (body: Body) => body.insert(0, "Say ");
+    const splitHello = (body: Body, doc: Doc) =>
+      body.moveTo(0, 5, paragraph(doc, "").state.body, 0);
+    const split = [[" world", "Say Hello"]];
+    expect(concurrent(setup, typeSay, splitHello)).toStrictEqual([
+      ...split,
+      ...split,
+      ...split,
+    ]);
+  });
+
   // The order of the two sessions does not matter.
   test.each(["first", "second"])(
     "what replaces the first word stays before what others type after it: the %s one replaces it",

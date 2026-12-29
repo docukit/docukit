@@ -726,8 +726,7 @@ export class Replica {
     const v = this.view();
     const ids = v.ids(t);
     const all = v.items.list(t);
-    const isWhole = from === 0 && to === ids.length;
-    const a = isWhole ? 0 : all.indexOf(ids[from]!);
+    const a = from === 0 ? 0 : all.indexOf(ids[from]!);
     const b = to === ids.length ? all.length : all.indexOf(ids[to - 1]!) + 1;
     this._move(all.slice(a, b), v.ids(u).at(-1) ?? "", u, true);
   }
