@@ -92,6 +92,12 @@ describe("a caret, while another person", () => {
     expect(afterRemoteEdit("Hel|lo", at, enter)).toBe(expected);
   });
 
+  test("deletes all the text of its line", () => {
+    expect(
+      afterRemoteEdit("Hello\nwor|ld\nend", "Hello\n[world]\nend", remove),
+    ).toBe("Hello\n|\nend");
+  });
+
   test("joins its paragraph to the one before", () => {
     expect(afterRemoteEdit("Hello\nWo|rld", "Hello\n|World", backspace)).toBe(
       "HelloWo|rld",

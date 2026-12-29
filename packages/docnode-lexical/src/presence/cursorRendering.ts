@@ -2,6 +2,9 @@ import { createDOMRange, createRectsFromDOMRange } from "@lexical/selection";
 import { $isLineBreakNode, type NodeKey, type NodeMap } from "lexical";
 import type { Cursor, CursorSelection, PresenceBinding } from "./types.js";
 
+/** The height of the name of a cursor, which is over its caret. */
+const NAME_HEIGHT = 18;
+
 export function createCursor(name: string, color: string): Cursor {
   return { color, name, selection: undefined };
 }
@@ -40,7 +43,7 @@ export function createCursorSelection(
   // Create name label
   const name = document.createElement("span");
   name.textContent = cursor.name;
-  name.style.cssText = `position:absolute;left:-2px;top:-18px;background-color:${color};color:#fff;line-height:12px;font-size:11px;padding:2px 4px;font-family:system-ui,sans-serif;font-weight:500;white-space:nowrap;border-radius:2px;pointer-events:none;`;
+  name.style.cssText = `position:absolute;left:-2px;top:${-NAME_HEIGHT}px;background-color:${color};color:#fff;line-height:12px;font-size:11px;padding:2px 4px;font-family:system-ui,sans-serif;font-weight:500;white-space:nowrap;border-radius:2px;pointer-events:none;`;
   caret.appendChild(name);
 
   return {
@@ -80,7 +83,7 @@ export function updateCursor(
 
   cursor.selection = nextSelection;
 
-  const { caret, color, selections, anchor, focus } = nextSelection;
+  const { caret, color, name, selections, anchor, focus } = nextSelection;
   const anchorNode = nodeMap.get(anchor.key);
   const focusNode = nodeMap.get(focus.key);
 
@@ -135,6 +138,8 @@ export function updateCursor(
 
     // Append caret to the last selection rect
     if (i === selectionRectsLength - 1) {
+      // Under it in the first line: the container hides what is out of it.
+      name.style.top = top < NAME_HEIGHT ? "100%" : `${-NAME_HEIGHT}px`;
       if (caret.parentNode !== selection) {
         selection.appendChild(caret);
       }

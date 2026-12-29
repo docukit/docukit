@@ -32,7 +32,10 @@ type ElementBookmark = {
   offset: number;
 };
 
-type PointBookmark = LetterPoint | ElementBookmark;
+/** A text point, with the ids of the nodes that its text is in, inner first. */
+type TextBookmark = LetterPoint & { blocks: string[] };
+
+type PointBookmark = TextBookmark | ElementBookmark;
 
 /** A range by its letters or, for element points, its DocNode IDs. */
 export type SelectionBookmark = {
@@ -51,7 +54,15 @@ export function $selectionBookmark(
   if (!$isRangeSelection(selection)) return undefined;
 
   const $bookmark = (point: PointType) => {
-    if (point.type === "text") return $lettersAt(point, doc, keyBinding);
+    if (point.type === "text") {
+      const letters = $lettersAt(point, doc, keyBinding);
+      const id = keyBinding.lexicalKeyToDocNodeId.get(point.key);
+      const blocks: string[] = [];
+      let block = id === undefined ? undefined : doc.getNodeById(id)?.parent;
+      for (; block && block !== doc.root; block = block.parent)
+        blocks.push(block.id);
+      return letters && { ...letters, blocks };
+    }
     const docNodeId = keyBinding.lexicalKeyToDocNodeId.get(point.key);
     if (docNodeId === undefined) return undefined;
     return { docNodeId, lexicalKey: point.key, offset: point.offset };

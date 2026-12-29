@@ -40,7 +40,8 @@ export type KeptSelection = {
 
 /**
  * Puts the selection back after a remote change by its letters or its block
- * if Lexical rebuilt it. A text point whose letters are both gone, or a
+ * if Lexical rebuilt it. A text point whose letters are both gone stays in its
+ * line if that has no text left. If it has some, or for a
  * selection not kept for `prevState` (the editor state before the change),
  * is mapped by a diff of the text of the whole document before and after
  * the change instead (see `$selectionByText`), which costs as much as the
@@ -80,9 +81,18 @@ export function $transformSelection(
         type: "element",
       };
     }
-    const text =
-      $pointOf(point, preferNext, doc, keyBinding) ??
-      (byText ??= { value: $selectionByText(prevState) }).value?.[which];
+    const byLetter = $pointOf(point, preferNext, doc, keyBinding);
+    if (byLetter) return { ...byLetter, type: "text" };
+    // Its letters are gone: in its line, if nothing is left in it.
+    const line = point.blocks
+      .map((id) =>
+        $getNodeByKey(keyBinding.docNodeIdToLexicalKey.get(id) ?? ""),
+      )
+      .find((node) => node?.isAttached());
+    if ($isElementNode(line) && line.getTextContentSize() === 0)
+      return { key: line.getKey(), offset: 0, type: "element" };
+    byText ??= { value: $selectionByText(prevState) };
+    const text = byText.value?.[which];
     return text && { ...text, type: "text" };
   };
   // A caret and the end of a range prefer the letter before them, the start of

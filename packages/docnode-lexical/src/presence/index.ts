@@ -132,6 +132,13 @@ export function syncPresence(
     },
   );
 
+  // The lines of the text are in other places in an editor of another size.
+  const resizeObserver = new ResizeObserver(() => {
+    const { lastPresence } = bindingByEditor.get(editor) ?? {};
+    if (lastPresence) syncPresenceToSelection(binding, lastPresence);
+  });
+  if (rootElement) resizeObserver.observe(rootElement);
+
   const unregisterFocusListener = editor.registerCommand(
     FOCUS_COMMAND,
     () => {
@@ -157,6 +164,7 @@ export function syncPresence(
       syncPresenceToSelection(binding, presence);
     },
     cleanup: () => {
+      resizeObserver.disconnect();
       unregisterUpdateListener();
       unregisterFocusListener();
       unregisterBlurListener();
