@@ -1,5 +1,16 @@
+import { syncLexicalWithDoc } from "@docukit/docnode-lexical";
 import {
+  $createListItemNode,
+  $createListNode,
+  $isListNode,
+} from "@lexical/list";
+import {
+  $createParagraphNode,
+  $createTextNode,
   $getRoot,
+  $getSelection,
+  $isRangeSelection,
+  createEditor,
   REDO_COMMAND,
   UNDO_COMMAND,
   type RangeSelection,
@@ -7,12 +18,15 @@ import {
 import { describe, expect, test } from "vitest";
 
 import {
+  createLexicalDoc,
   createParagraphPeers,
+  createPeers,
   editAt,
   markedTextOf,
   select,
   sync,
   syncAsOne,
+  update,
 } from "../utils.js";
 
 // The selection of a person while another one edits: each point is kept by
@@ -96,6 +110,29 @@ describe("a caret, while another person", () => {
     expect(
       afterRemoteEdit("Hello\nwor|ld\nend", "Hello\n[world]\nend", remove),
     ).toBe("Hello\n|\nend");
+  });
+
+  test("deletes its list item: it goes to a text, not to the list", () => {
+    const [a, b] = createPeers(() => {
+      const items = ["abc", ""].map((text) =>
+        $createListItemNode().append($createTextNode(text)),
+      );
+      $getRoot().append(
+        $createListNode("bullet").append(...items),
+        $createParagraphNode().append($createTextNode("end")),
+      );
+    });
+    update(a!, () => void $getRoot().getAllTextNodes()[0]?.select(2, 2));
+    update(b!, () => {
+      const list = $getRoot().getFirstChild();
+      if ($isListNode(list)) list.getFirstChild()?.remove();
+    });
+    sync([a!, b!]);
+    update(a!, () => {
+      const selection = $getSelection();
+      if ($isRangeSelection(selection)) selection.insertText("x");
+    });
+    expect(markedTextOf(a!)).toBe("\nx|end");
   });
 
   test("joins its paragraph to the one before", () => {
@@ -190,4 +227,12 @@ describe("undo and redo, after another person typed before the selection", () =>
     a!.editor.dispatchCommand(REDO_COMMAND, undefined);
     expect(markedTextOf(a!)).toBe("Oh HeX|o");
   });
+});
+
+test("an editor without a page can have presence", () => {
+  const editor = createEditor();
+  const unbind = syncLexicalWithDoc(editor, createLexicalDoc(), {
+    setPresence: () => undefined,
+  });
+  expect(unbind).toBeTypeOf("function");
 });

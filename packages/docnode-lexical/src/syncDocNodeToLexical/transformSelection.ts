@@ -84,7 +84,7 @@ export function $transformSelection(
     const byLetter = $pointOf(point, preferNext, doc, keyBinding);
     if (byLetter) return { ...byLetter, type: "text" };
     // Its letters are gone: in its line, if nothing is left in it.
-    const line = point.blocks
+    const line = point.line
       .map((id) =>
         $getNodeByKey(keyBinding.docNodeIdToLexicalKey.get(id) ?? ""),
       )

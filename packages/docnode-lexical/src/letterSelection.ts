@@ -32,8 +32,12 @@ type ElementBookmark = {
   offset: number;
 };
 
-/** A text point, with the ids of the nodes that its text is in, inner first. */
-type TextBookmark = LetterPoint & { blocks: string[] };
+/**
+ * A text point, with the ids of the nodes of its line that it is in, inner
+ * first: links, and the block. Not what the block is in: with its line gone, a
+ * caret in a list would write out of the items.
+ */
+type TextBookmark = LetterPoint & { line: string[] };
 
 type PointBookmark = TextBookmark | ElementBookmark;
 
@@ -56,12 +60,14 @@ export function $selectionBookmark(
   const $bookmark = (point: PointType) => {
     if (point.type === "text") {
       const letters = $lettersAt(point, doc, keyBinding);
-      const id = keyBinding.lexicalKeyToDocNodeId.get(point.key);
-      const blocks: string[] = [];
-      let block = id === undefined ? undefined : doc.getNodeById(id)?.parent;
-      for (; block && block !== doc.root; block = block.parent)
-        blocks.push(block.id);
-      return letters && { ...letters, blocks };
+      const line: string[] = [];
+      let node = $getNodeByKey(point.key)?.getParent();
+      while (node) {
+        const id = keyBinding.lexicalKeyToDocNodeId.get(node.getKey());
+        if (id !== undefined) line.push(id);
+        node = node.isInline() ? node.getParent() : undefined;
+      }
+      return letters && { ...letters, line };
     }
     const docNodeId = keyBinding.lexicalKeyToDocNodeId.get(point.key);
     if (docNodeId === undefined) return undefined;
