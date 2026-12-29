@@ -1,5 +1,7 @@
 import { $toggleLink } from "@lexical/link";
 import {
+  $createListItemNode,
+  $createListNode,
   $insertList,
   $isListItemNode,
   $isListNode,
@@ -84,7 +86,10 @@ function edit(peer: Peer, random: () => number) {
     const caret = () => $select(block, start, start);
     const range = () => $select(block, start, end);
     const top = block.getTopLevelElementOrThrow();
-    if (kind! < 0.25) caret().insertText("xyz");
+    if ($isListItemNode(block) && to! < 0.4) {
+      const indent = block.getIndent() + (to! < 0.25 ? 1 : -1);
+      block.setIndent(Math.max(0, indent));
+    } else if (kind! < 0.25) caret().insertText("xyz");
     else if (kind! < 0.3) caret().insertLineBreak();
     else if (kind! < 0.4) caret().insertParagraph();
     else if (kind! < 0.55) range().formatText("bold");
@@ -94,13 +99,8 @@ function edit(peer: Peer, random: () => number) {
       caret();
       $insertList(size! < 0.5 ? "bullet" : "number");
     } else if (kind! < 0.83) {
-      if ($isListItemNode(block) && size! < 0.7) {
-        const indent = block.getIndent() + (size! < 0.45 ? 1 : -1);
-        block.setIndent(Math.max(0, indent));
-      } else {
-        caret();
-        $removeList();
-      }
+      caret();
+      $removeList();
     } else if (kind! < 0.85) {
       if (start === end) return;
       range();
@@ -133,30 +133,33 @@ function shownIn({ editor }: Peer) {
   return editor.getEditorState().read(() => shown($getRoot()));
 }
 
+const starts = {
+  paragraphs: () => {
+    for (const text of ["abcdefghijkl", "mnopqrstuvwx"])
+      $getRoot().append($createParagraphNode().append($createTextNode(text)));
+  },
+  "a list": () => {
+    const items = ["one", "two", "three", "four", "five"].map((text) =>
+      $createListItemNode().append($createTextNode(text)),
+    );
+    $getRoot().append($createListNode("bullet").append(...items));
+  },
+};
+
 // A seed is one session of 3 rounds; CI runs seeds 1 to 100, `SEEDS=n`
 // runs 1 to n (see `tests/utils/seeds.ts`). More time than other tests: it
 // is many sessions.
-test(
-  "two editors always show the document they share",
+test.each(Object.entries(starts))(
+  "two editors always show the document they share: %s",
   { timeout: seedTimeout(8000) },
-  async () => {
+  async (_name, $start) => {
     for (let seed = 1; seed <= seedCount(100); seed++) {
       // Pending microtasks (DocNode and the binding queue some) keep each
       // seed's documents until they run: without a pause between seeds,
       // 5,000 seeds need over 2 GB.
       await new Promise((resolve) => setImmediate(resolve));
       const random = randomOf(seed);
-      const [peerA, peerB] = createPeers(
-        () => {
-          for (const text of ["abcdefghijkl", "mnopqrstuvwx"])
-            $getRoot().append(
-              $createParagraphNode().append($createTextNode(text)),
-            );
-        },
-        2,
-        [],
-        { undo: true },
-      );
+      const [peerA, peerB] = createPeers($start, 2, [], { undo: true });
       let [first, second] = [peerA!, peerB!];
       for (let round = 0; round < 3; round++) {
         for (const peer of [first, second])
