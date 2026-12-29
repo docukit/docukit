@@ -523,6 +523,31 @@ describe("the undo of a step that others edited in", () => {
     expect(shown(docs)).toBe("root(b | aBOB)");
   });
 
+  test.each([
+    [0, "root(a | b | cBOB)"],
+    [1, "root(a | b | cBOB)"],
+    [2, "root(a | bBOB | c)"],
+  ])(
+    "leaves the lines that it moved out of a table that they deleted, with line %i that it deleted",
+    async (deleted, expected) => {
+      const docs = await pair();
+      const { ana, bob } = docs;
+      const table = bob.createNode(Table);
+      bob.root.append(table);
+      for (const letters of ["a", "b", "c"]) addLine(table, letters);
+      bob.forceCommit();
+      const lines = linesOf(ana);
+      lines[0]!.to(lines[2]!).move(ana.root, "append");
+      lines[deleted]!.delete();
+      ana.forceCommit();
+      type(bob, 1, "BOB");
+      table.delete();
+      bob.forceCommit();
+      ana.undoManager.undo();
+      expect(shown(docs)).toBe(expected);
+    },
+  );
+
   test("leaves the letters of a line that was in a table that they deleted", async () => {
     const docs = await pair();
     const { ana, bob } = docs;

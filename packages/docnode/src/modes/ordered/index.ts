@@ -129,9 +129,11 @@ function applyRows(
           ? doc.getNodeById(operation[5])
           : undefined;
         if (!parentNode) {
-          // An undo or a redo leaves it where it is, if it did not insert it.
+          // An undo or a redo leaves it where it is, if it did not insert all of
+          // it: the step can have moved some nodes and deleted one of them.
           const isBack = doc.undoManager["_popped"] !== undefined;
-          if (!isBack || doc["_diff"].inserted.has(moved.start.id))
+          const { inserted } = doc["_diff"];
+          if (!isBack || [...moved.nodes].every(({ id }) => inserted.has(id)))
             range.delete();
           break;
         }
