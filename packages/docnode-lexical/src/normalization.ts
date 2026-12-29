@@ -231,18 +231,19 @@ function $placeNode(
   keyBinding: KeyBinding,
   normalized: Normalized,
 ) {
+  // A slot has no Lexical node.
+  if (slotName(docNode) !== undefined) return;
   const parent = hostOf(docNode);
   const element = $lexicalParentOf(docNode, keyBinding);
   const slot = slotName(docNode.parent);
   let node = $lexicalNodeOf(docNode, keyBinding);
   if (parent && slot !== undefined)
-    for (const { id } of allInSlot(parent, slot)) normalized.hidden.add(id);
+    for (const { id } of [docNode, ...allInSlot(parent, slot)])
+      normalized.hidden.add(id);
   if (
     !docNode.is(LexicalDocNode) ||
     !parent ||
     !$isHost(element) ||
-    // A slot has no Lexical node.
-    slotName(docNode) !== undefined ||
     (slot === undefined
       ? !$isElementNode(element)
       : docNodeInSlot(parent, slot) !== docNode)

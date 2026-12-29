@@ -23,7 +23,7 @@ import {
   $isHost,
   $putInSlot,
   $slotsOf,
-  childrenOf,
+  allInSlot,
   docNodeInSlot,
   slotName,
   type Host,
@@ -87,7 +87,7 @@ export function initializeEditorFromDoc(
             const child =
               slot === undefined ? docNode : docNodeInSlot(parentDocNode, slot);
             if (slot !== undefined)
-              for (const { id } of childrenOf(docNode))
+              for (const { id } of allInSlot(parentDocNode, slot))
                 normalized.hidden.add(id);
             // An empty slot, or the one that is hidden of two.
             if (!child || (slot !== undefined && child.parent !== docNode))

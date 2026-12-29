@@ -195,26 +195,34 @@ function takeOutHidden(
   doc: Doc,
   editor: LexicalEditor,
   keyBinding: KeyBinding,
-  { hidden }: Normalized,
+  normalized: Normalized,
 ) {
+  const { hidden } = normalized;
   if (hidden.size === 0) return;
+  // From the last one: each one goes right after the host.
+  const ids = [...hidden].reverse();
+  hidden.clear();
   const $takeOutAll = () => {
-    // From the last one: each one goes right after the host.
-    for (const id of [...hidden].reverse()) {
+    for (const id of ids) {
       const docNode = doc.getNodeById(id);
-      if (!docNode || slotName(docNode) !== undefined) continue;
-      if ($lexicalNodeOf(docNode, keyBinding)) continue;
-      let host: DocNode | undefined = docNode;
-      while ((slotName(host) ?? slotName(host?.parent)) !== undefined)
-        host = host?.parent;
-      if (host && host !== docNode)
-        place(docNode, host.parent ?? host, host.parent && host);
+      if (
+        !docNode ||
+        slotName(docNode.parent) === undefined ||
+        $lexicalNodeOf(docNode, keyBinding) ||
+        // What is in a hidden one goes out with it.
+        !$lexicalParentOf(docNode, keyBinding)
+      )
+        continue;
+      let host = hostOf(docNode);
+      while (host && slotName(host.parent) !== undefined) host = hostOf(host);
+      if (host) place(docNode, host.parent ?? host, host.parent && host);
     }
-    hidden.clear();
   };
   doc.forceCommit(() => editor.getEditorState().read($takeOutAll), {
     skipUndo: true,
   });
+  // One that went out can have slots that hide others.
+  takeOutHidden(doc, editor, keyBinding, normalized);
 }
 
 /** What one Lexical update changed, and where to write it. */

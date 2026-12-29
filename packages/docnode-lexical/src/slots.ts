@@ -59,8 +59,8 @@ export function slotName(docNode: DocNode | undefined) {
 }
 
 /** The DocNode that has `docNode` as a child or in a slot. */
-export const hostOf = ({ parent }: DocNode) =>
-  slotName(parent) === undefined ? parent : parent?.parent;
+export const hostOf = ({ parent }: DocNode): DocNode | undefined =>
+  parent && slotName(parent) !== undefined ? hostOf(parent) : parent;
 
 /** The slots of `host` with this name: two people can make one at once. */
 export const slotsOf = (host: DocNode, name: string) =>
@@ -76,11 +76,13 @@ export const slotsOf = (host: DocNode, name: string) =>
  * another slot: it is hidden there.
  */
 export const docNodeInSlot = (host: DocNode, name: string) =>
-  allInSlot(host, name).find((child) => slotName(child) === undefined);
+  allInSlot(host, name)[0];
 
 /** What is in the slot `name` of `host`, with what it hides. */
 export const allInSlot = (host: DocNode, name: string) =>
-  slotsOf(host, name).flatMap(childrenOf);
+  slotsOf(host, name)
+    .flatMap(childrenOf)
+    .filter((child) => slotName(child) === undefined);
 
 /**
  * The slot `name` of `host`, a new one if it has none. What goes at the start

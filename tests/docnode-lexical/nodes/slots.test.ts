@@ -360,6 +360,27 @@ describe("two people at once", () => {
     }
   });
 
+  test("fill the same slot with a node that has its own: it goes out whole", () => {
+    const fillQuote = (text: string) => (peer: Peer) =>
+      update(peer, () => {
+        const quote = $create(QuoteCardNode).append($line(text));
+        $setSlot(quote, "title", $line(`Title ${text}`));
+        $setSlot($host(), "body", quote);
+      });
+    const [a, b] = createPeers($card, 2, SLOT_NODES);
+    fillQuote("one")(a!);
+    fillQuote("two")(b!);
+    const rebased = serverOrder(a!, b!);
+    fill("footer", "new")(a!);
+    syncTo(a!, rebased);
+    const shown = shownIn(a!);
+    expect(shownIn(rebased)).toBe(shown);
+    for (const text of ["one", "two"])
+      expect(shown).toContain(
+        `quote-card[title: paragraph(Title ${text})](paragraph(${text}))`,
+      );
+  });
+
   test("make the same node a heading: there is one", () => {
     const shown = "card[body: paragraph(Pack), title: heading(Trip)]";
     expect(together(retitle, retitle, $fullCard)).toStrictEqual([shown, shown]);
