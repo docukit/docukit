@@ -147,18 +147,23 @@ function $planJoin({
     textOf(node.getParent()?.getKey());
   let last: Change | undefined;
   let found = 0;
+  let all = old;
   let each = before && after(before);
   for (; each && found < gone.size; each = after(each)) {
     const change = gone.get(each);
-    if (change) {
+    if (change?.docNode) {
       last = change;
+      last.old = change.docNode.state.t.get();
+      all += last.old;
       found++;
     } else if (each.is(LexicalDocNode) && each.state.t.length > 0) break;
   }
-  if (!last?.docNode) return;
-  last.old = last.docNode.state.t.get();
+  if (!last) return;
   const length = next.length - at;
   const start = last.old.length - length;
+  // All the letters are still there: nothing was deleted. A highlighter makes one
+  // text of a keyword and what follows it when a letter is typed in the keyword.
+  if (next.startsWith(all.slice(0, all.length - length))) return;
   // What is typed over the selection goes before the cursor.
   const end = sharedStart(old, next.slice(0, at));
   if (
