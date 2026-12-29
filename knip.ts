@@ -20,6 +20,16 @@ const config: KnipConfig = {
   ],
   ignoreBinaries: ["lsof"], // used in the package.json scripts
   workspaces: {
+    ".": {
+      // Commands of the skills. The recorder loads the last ones in the browser by their path.
+      entry: [
+        ".agents/skills/*/scripts/{prepare-demo,record-demo,serve-stage}.ts",
+        ".agents/skills/*/scripts/{accessibility-demo,WindowChrome/index,WindowChrome/sidebar}.ts",
+      ],
+      project: ["scripts/**/*.ts", ".agents/skills/*/scripts/**/*.ts"],
+    },
+    // `serve-stage.ts` of the `record-pr-demo` skill serves the stage.
+    tests: { entry: ["stage/stage.ts", "**/*.{test,bench}.{ts,tsx}"] },
     // The benchmarks run as `node <script>.ts` (or are bundled by one), so every command is an entry.
     benchmarks: {
       entry: [

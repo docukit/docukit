@@ -11,6 +11,10 @@
 - Fixing code, editing docs or running tests alone is not a request to commit. Leave those changes uncommitted.
 - Always ask first before merging or closing PRs, deleting remote branches, force-pushing the default branch, publishing releases, or discarding work (`git reset --hard`, `git restore`, `git clean`, `git checkout -- <file>`, `git stash drop`). Never use a bare `git stash` or `git stash pop`.
 
+## Pull request demos
+
+- A pull request that fixes or changes what people see or do, in an editor or in the docs site, includes a before and an after recorded with the `record-pr-demo` skill (`.agents/skills/record-pr-demo`), or before and after screenshots when a video adds nothing.
+
 ## Implementation Loop
 
 - After I decide, implement the chosen path.
