@@ -132,29 +132,70 @@ describe("letters that go to another text node keep their ids", () => {
     expect(docTextsOf(a!)).toStrictEqual([["Hello wXorld"]]);
   });
 
-  test.for([
-    ["the first text grows", "Pack light"],
-    [
-      "the first text gets shorter",
-      "Pack light clothes, shoes and a very warm hat",
-    ],
-    ["the first text keeps its length", "Pack light clothes and 2 hats"],
-  ] as const)(
-    "a delete from the middle of a line to the middle of the next: %s",
-    ([, line]) => {
-      const [a, b] = createParagraphPeers([line, "Bring sunscreen and water"]);
-      update(a!, () => {
-        const selection = $textAt(0).select(5, 5);
-        selection.focus.set($textAt(1).getKey(), 6, "text");
-        selection.removeText();
+  describe("a delete from the middle of a line to the middle of a later one", () => {
+    /** Deletes from letter `start` to letter `end` of line `last`, and types `text` there. */
+    const deleteAcross = (
+      peer: Peer,
+      { start = 5, last = 1, end = 6, text = "" } = {},
+    ) =>
+      update(peer, () => {
+        const selection = $textAt(0).select(start, start);
+        selection.focus.set($textAt(last).getKey(), end, "text");
+        if (text) selection.insertText(text);
+        else selection.removeText();
       });
-      typeIn(b!, [0, 0], 2, "X");
-      typeIn(b!, [1, 0], 15, " cream");
-      expect(letterOperationsSent(a!)).toStrictEqual(["delete", "move"]);
+
+    // `|` is where the other person types.
+    test.for([
+      ["Pack light", "Bring sunscreen| and water"],
+      ["Pack light clothes, shoes and a very warm hat", "Bring sunscreen| and"],
+      // The two lines have the same letters.
+      ["Pack light clothes.", "Bring water.|"],
+      ["Pack light water", "Bring sunscreen and water|"],
+      ["Pack light clothes", "Bring warm clo|thes"],
+      ["Pack light", "Bring lig|ht"],
+      ["Pack light", "water wat|er"],
+      ["Pack summer clothes", "Bring su|nscreen"],
+    ] as const)(
+      "keeps what others type in the rest: %s / %s",
+      ([line, next]) => {
+        const caret = next.indexOf("|");
+        const [a, b] = createParagraphPeers([line, next.replace("|", "")]);
+        deleteAcross(a!);
+        typeIn(b!, [0, 0], 2, "X");
+        typeIn(b!, [1, 0], caret, "Y");
+        expect(letterOperationsSent(a!)).toStrictEqual(["delete", "move"]);
+        sync([a!, b!]);
+        expectBoth([a!, b!], ["PaXck " + next.replace("|", "Y").slice(6)]);
+      },
+    );
+
+    test("also with lines between them, and text typed over it", () => {
+      const [a, b] = createParagraphPeers(["Pack a.", "b.", "Bring c."]);
+      deleteAcross(a!, { last: 2, text: "no " });
+      typeIn(b!, [2, 0], 8, " d.");
       sync([a!, b!]);
-      expectBoth([a!, b!], ["PaXck sunscreen cream and water"]);
-    },
-  );
+      expectBoth([a!, b!], ["Pack no c. d."]);
+    });
+
+    test("also with another text over the whole first line", () => {
+      const [a, b] = createParagraphPeers(["Pack a.", "Bring c."]);
+      deleteAcross(a!, { start: 0, text: "No " });
+      typeIn(b!, [1, 0], 8, " d.");
+      sync([a!, b!]);
+      expectBoth([a!, b!], ["No c. d."]);
+    });
+
+    test("also if the lines have other formats", () => {
+      const [a, b] = createParagraphPeers(["Pack ", "no no"]);
+      format(a!, [0, 0], 0, 5, "bold");
+      sync([a!, b!]);
+      deleteAcross(a!, { end: 3 });
+      typeIn(b!, [1, 0], 4, "X");
+      sync([a!, b!]);
+      expectBoth([a!, b!], ["Pack nXo"]);
+    });
+  });
 
   test("a text node that another person empties is deleted with the next edit", () => {
     const [a, b, c] = createTextPeers("Hello world", 3);

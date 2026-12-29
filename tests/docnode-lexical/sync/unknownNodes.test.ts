@@ -21,7 +21,7 @@ import {
 // node, and Lexical shows nothing of the update that has one.
 
 class CalloutNode extends ElementNode {
-  $config() {
+  override $config() {
     return this.config("callout", { extends: ElementNode });
   }
 }
@@ -67,6 +67,17 @@ test("the editor can be edited again with another document", () => {
   const unbind = syncLexicalWithDoc(editor, author!.doc);
   expect(editor.isEditable()).toBe(false);
   unbind();
+  expect(editor.isEditable()).toBe(true);
+});
+
+test("an `onError` that throws leaves the editor as it was", () => {
+  const [author] = createPeers($callout, 1, [CalloutNode]);
+  const editor = createEditor({
+    onError: (error) => {
+      throw error;
+    },
+  });
+  expect(() => syncLexicalWithDoc(editor, author!.doc)).toThrow("callout");
   expect(editor.isEditable()).toBe(true);
   const doc = createLexicalDoc();
   syncLexicalWithDoc(editor, doc);

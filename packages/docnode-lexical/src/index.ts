@@ -8,7 +8,7 @@ import { syncLexicalToDocNode } from "./syncLexicalToDocNode.js";
 import { syncPresence } from "./presence/index.js";
 
 import type { Normalized } from "./normalization.js";
-import type { syncLexicalWithDocPresenceOptions } from "./types.js";
+import type { KeyBinding, syncLexicalWithDocPresenceOptions } from "./types.js";
 import type { KeptSelection } from "./syncDocNodeToLexical/transformSelection.js";
 
 /**
@@ -53,13 +53,20 @@ export function bindLexicalToDoc(
   };
 
   // 1. Set Lexical content to match DocNode and build key binding
-  const keyBinding = initializeEditorFromDoc(
-    editor,
-    doc,
-    normalized,
-    onNotShown,
-    previousSelection,
-  );
+  let keyBinding: KeyBinding;
+  try {
+    keyBinding = initializeEditorFromDoc(
+      editor,
+      doc,
+      normalized,
+      onNotShown,
+      previousSelection,
+    );
+  } catch (error) {
+    // An `onError` that throws: no one gets `unbind`.
+    unbind();
+    throw error;
+  }
   if (wasEditable !== undefined)
     return { getSelection: () => undefined, unbind };
 
