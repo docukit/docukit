@@ -3,11 +3,14 @@ import { describe, expect, test } from "vitest";
 import {
   concurrent,
   docWithParagraph,
+  type first,
   paragraph,
   paragraphs,
   textDoc,
   texts,
 } from "../../text/utils.js";
+
+type Body = ReturnType<typeof first>["state"]["body"];
 
 // In `crdt()`, deleted letters keep their places (as marks), and a deleted
 // node keeps the letters that others typed in it (hidden).
@@ -52,6 +55,43 @@ describe("crdt(), deleted letters", () => {
       ["abXd"],
     ]);
   });
+
+  test("an insert at the start of a text goes with its first letters, also after a delete there", () => {
+    const setup = (doc: Doc) => {
+      const { body } = paragraph(doc, "XHello world").state;
+      doc.forceCommit();
+      body.delete(0, 1);
+    };
+    const typeSay = (body: Body) => body.insert(0, "Say ");
+    const splitHello = (body: Body, doc: Doc) =>
+      body.moveTo(0, 5, paragraph(doc, "").state.body, 0);
+    const split = [[" world", "Say Hello"]];
+    expect(concurrent(setup, typeSay, splitHello)).toStrictEqual([
+      ...split,
+      ...split,
+      ...split,
+    ]);
+  });
+
+  // The order of the two sessions does not matter.
+  test.each(["first", "second"])(
+    "what replaces the first word stays before what others type after it: the %s one replaces it",
+    (who) => {
+      const replaceHello = (body: Body) => {
+        body.delete(0, 5);
+        body.insert(0, "goodbye");
+      };
+      const typeComma = (body: Body) => body.insert(5, ",");
+      const edits = [replaceHello, typeComma] as const;
+      const [a, b] = who === "first" ? edits : [edits[1], edits[0]];
+      const setup = (doc: Doc) => paragraph(doc, "hello world");
+      expect(concurrent(setup, a, b)).toStrictEqual([
+        ["goodbye, world"],
+        ["goodbye, world"],
+        ["goodbye, world"],
+      ]);
+    },
+  );
 
   test("a letter deleted and typed again where it was is no change", () => {
     const doc = textDoc();

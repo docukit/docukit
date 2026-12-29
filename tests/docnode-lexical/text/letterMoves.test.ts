@@ -381,6 +381,18 @@ describe("text nodes that two people split at the same time", () => {
       }),
     ]);
   });
+
+  test("a format of the first word keeps what others type before it, also after a delete there", () => {
+    const peers = createTextPeers("XHello world");
+    const [a, b] = peers;
+    deleteAt(a!, 0, 1);
+    sync(peers);
+    typeIn(a!, [0, 0], 0, "Say ");
+    format(b!, [0, 0], 0, 5, "bold");
+    update(b!, () => $textAt(0, 1).select(0, 6).removeText());
+    sync(peers);
+    expectBoth(peers, ["Say Hello"]);
+  });
 });
 
 describe("text nodes that Lexical merges while it applies a change", () => {

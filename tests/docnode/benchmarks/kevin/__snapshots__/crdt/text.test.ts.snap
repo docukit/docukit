@@ -62,10 +62,10 @@ exports[`text rows > B1.6 1`] = `
 
 exports[`text rows > B1.7 1`] = `
 {
-  "bytes": 204923,
+  "bytes": 204901,
   "bytesPerUpdate": 34.15,
-  "docGzip": 16744,
-  "docRaw": 24801,
+  "docGzip": 16692,
+  "docRaw": 24730,
   "updates": 6000,
 }
 `;
@@ -102,10 +102,10 @@ exports[`text rows > B2.3 1`] = `
 
 exports[`text rows > B2.4 1`] = `
 {
-  "bytes": 387368,
-  "bytesPerUpdate": 129122.67,
-  "docGzip": 127424,
-  "docRaw": 201639,
+  "bytes": 387358,
+  "bytesPerUpdate": 129119.33,
+  "docGzip": 127390,
+  "docRaw": 201592,
   "updates": 3,
 }
 `;

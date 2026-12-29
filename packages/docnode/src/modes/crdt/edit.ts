@@ -430,8 +430,9 @@ export function deleteRow(doc: Doc, [, start, end, life]: CrdtDelete) {
 
 /**
  * The runs with the `length` items from `index` of `source`, and no others:
- * the marks after them too if they go to its end (and the ones before them if
- * they are all), unless `isExact`.
+ * the marks after them too if they go to its end, and the ones before them if
+ * they start it, unless `isExact`. So what others type at the start of a text,
+ * before those marks (see `originAt`), goes with the letters that were first.
  */
 export function takeRange(
   source: Seq,
@@ -444,7 +445,7 @@ export function takeRange(
   const start = seek(source, index);
   const head =
     index > source.before ? split(start, index - source.before) : start;
-  const first = index === 0 && toEnd ? firstRun(tree)! : head;
+  const first = index === 0 && !isExact ? firstRun(tree)! : head;
   let last: Run | undefined;
   if (!toEnd) {
     last = seek(source, index + length - 1);

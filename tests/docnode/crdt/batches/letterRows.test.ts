@@ -33,9 +33,14 @@ describe("rows of letters of crdt()", () => {
       '".2^xz","-1^y"',
     ],
     [
-      "at the start of a text without its first one, which go with the next one",
+      "at the start of a text whose first one is deleted",
       [(t) => t.delete(0, 1), (t) => t.insert(0, "x")],
-      '".1@.1|x"',
+      '".0^x"',
+    ],
+    [
+      "at the start of a text without its first one, which go with the next one",
+      [(t) => t.moveTo(0, 1, t, 3), (t) => t.insert(0, "x")],
+      '-2,".0",".3",".1",".1@.1|x"',
     ],
     [
       "with the marks of the format in them",
