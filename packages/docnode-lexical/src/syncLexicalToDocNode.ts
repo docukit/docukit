@@ -100,33 +100,37 @@ export function syncLexicalToDocNode(
       try {
         const syncToDocNode = () => {
           // Read Lexical state and sync to DocNode
-          editorState.read(() => {
-            const sync: Sync = {
-              doc,
-              keyBinding,
-              dirtyElements,
-              dirtyLeaves,
-              prevState: prevEditorState,
-              removed: [],
-              forced: new Set(),
-            };
-            if (normalized.keys.size > 0) $addNormalized(sync, normalized);
-            $keepReplaced(sync);
-            // Structure first, letters next (both DocNodes of a move must
-            // be in the document), deletes last.
-            sync.letterMoves = $planLetterMoves(sync);
-            const root = $getRoot();
-            if (sync.prevState._nodeMap.get("root") !== root)
-              writeProps(
-                doc.root.additionalState,
-                root.exportJSON(true),
-                false,
-              );
-            $syncChildren(doc.root, root, sync);
-            if (sync.letterMoves)
-              moveLetters(sync.letterMoves, (key) => docNodeOf(key, sync));
-            $deleteRemoved(sync);
-          });
+          editorState.read(
+            () => {
+              const sync: Sync = {
+                doc,
+                editor,
+                keyBinding,
+                dirtyElements,
+                dirtyLeaves,
+                prevState: prevEditorState,
+                removed: [],
+                forced: new Set(),
+              };
+              if (normalized.keys.size > 0) $addNormalized(sync, normalized);
+              $keepReplaced(sync);
+              // Structure first, letters next (both DocNodes of a move must
+              // be in the document), deletes last.
+              sync.letterMoves = $planLetterMoves(sync);
+              const root = $getRoot();
+              if (sync.prevState._nodeMap.get("root") !== root)
+                writeProps(
+                  doc.root.additionalState,
+                  root.exportJSON(true),
+                  false,
+                );
+              $syncChildren(doc.root, root, sync);
+              if (sync.letterMoves)
+                moveLetters(sync.letterMoves, (key) => docNodeOf(key, sync));
+              $deleteRemoved(sync);
+            },
+            { editor },
+          );
         };
 
         if (tags.has(SKIP_UNDO_TAG)) {
@@ -149,6 +153,7 @@ export function syncLexicalToDocNode(
 /** What one Lexical update changed, and where to write it. */
 type Sync = {
   doc: Doc;
+  editor: LexicalEditor;
   keyBinding: KeyBinding;
   dirtyElements: Map<NodeKey, boolean>;
   dirtyLeaves: Set<NodeKey>;
@@ -215,7 +220,8 @@ function $addNormalized(sync: Sync, normalized: Normalized) {
  */
 function $keepReplaced(sync: Sync) {
   const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = sync.keyBinding;
-  for (const key of sync.dirtyElements.keys()) {
+  const keys = [...sync.dirtyElements.keys()];
+  for (const key of keys) {
     const old = sync.prevState._nodeMap.get(key);
     const docNode = docNodeOf(key, sync);
     if (!docNode || !$isElementNode(old) || $getNodeByKey(key)?.isAttached())
@@ -228,7 +234,7 @@ function $keepReplaced(sync: Sync) {
       // paste is not the block that it replaces.
       (!docNode.first && !node.isEmpty()) ||
       // A block can answer from its props, which it had before the update.
-      !sync.prevState.read(() => old.canBeEmpty()) ||
+      !sync.prevState.read(() => old.canBeEmpty(), { editor: sync.editor }) ||
       !node.canBeEmpty() ||
       node.getParent()?.getKey() !== old.__parent
     )
@@ -236,6 +242,9 @@ function $keepReplaced(sync: Sync) {
     lexicalKeyToDocNodeId.delete(key);
     lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
     docNodeIdToLexicalKey.set(docNode.id, node.getKey());
+    // An empty one next to it can be found now.
+    for (const beside of [docNode.prev, docNode.next])
+      keys.push(docNodeIdToLexicalKey.get(beside?.id ?? "") ?? "");
   }
 }
 

@@ -3,6 +3,7 @@ import {
   $create,
   $createParagraphNode,
   $createTextNode,
+  $getEditor,
   $getRoot,
   $isElementNode,
   type LexicalNode,
@@ -33,15 +34,17 @@ class TagNode extends TextNode {
   }
 }
 
-/** A block that can be empty only without indent. */
+/** A block that asks its props and the editor if it can be empty. */
 class IndentedNode extends ParagraphNode {
   override $config() {
     return this.config("indented", { extends: ParagraphNode });
   }
   override canBeEmpty() {
-    return this.getIndent() === 0;
+    return $getEditor().isEditable() && this.getIndent() === 0;
   }
 }
+
+const NODES = [TagNode, IndentedNode];
 
 /** What the editor shows, as `h1(a tag:b)`, and a new one that loads it. */
 function shownIn(peer: Peer) {
@@ -57,7 +60,7 @@ function shownIn(peer: Peer) {
     editor
       .getEditorState()
       .read(() => $getRoot().getChildren().map(shown).join(" "));
-  expect(read(createPeer(peer.doc.toJSON(), [TagNode]))).toBe(read(peer));
+  expect(read(createPeer(peer.doc.toJSON(), NODES))).toBe(read(peer));
   return read(peer);
 }
 
@@ -121,11 +124,12 @@ describe("a block that changes its type is the same block", () => {
     );
   });
 
-  test("a block that answers from its props if it can be empty changes too", () => {
+  test("a block that asks its props and the editor if it can be empty changes too", () => {
     const [a, b] = createPeers(
       () => {
-        const block = $create(IndentedNode).append($createTextNode("title"));
-        $getRoot().append(block);
+        $getRoot().append(
+          $create(IndentedNode).append($createTextNode("title")),
+        );
       },
       2,
       [IndentedNode],
@@ -136,6 +140,13 @@ describe("a block that changes its type is the same block", () => {
     expect(nodeOperationsSent(a!)).toStrictEqual([]);
     sync([a!, b!]);
     expect(shownIn(b!)).toBe("heading(title)");
+    update(b!, () => {
+      const block = $getRoot().getFirstChildOrThrow();
+      block.replace($create(IndentedNode), true);
+    });
+    expect(nodeOperationsSent(b!)).toStrictEqual([]);
+    sync([a!, b!]);
+    expect(shownIn(a!)).toBe("indented(title)");
   });
 
   test("the first and the last one of several change too", () => {
@@ -147,6 +158,22 @@ describe("a block that changes its type is the same block", () => {
     expect(nodeOperationsSent(a!)).toStrictEqual([]);
     sync([a!, b!]);
     expect(shownIn(b!)).toBe("quote() quote() quote()");
+  });
+
+  test("empty ones change in any order", () => {
+    const change = (peer: Peer) =>
+      update(peer, () => {
+        const blocks = $getRoot().getChildren();
+        for (const i of [2, 3, 1, 4, 0])
+          blocks[i]?.replace($createQuoteNode(), true);
+      });
+    const type = (peer: Peer) =>
+      update(peer, () => {
+        $paragraphAt(2).select().insertText("middle");
+      });
+    expect(together("\n\n\n", change, type)).toBe(
+      "quote() quote() quote(middle) quote() quote(end)",
+    );
   });
 });
 
