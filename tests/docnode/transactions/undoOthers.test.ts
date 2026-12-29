@@ -220,8 +220,7 @@ describe("the undo of a step that others edited in", () => {
     expect(shown(docs)).toBe("root([bob])");
   });
 
-  // The ids say who typed a letter, and not in which step.
-  test("also deletes its older letters that they moved to the new line", async () => {
+  test("leaves its older letters that they moved to the new line", async () => {
     const docs = await pair();
     const { ana, bob } = docs;
     addLine(ana.root, "one two");
@@ -233,9 +232,20 @@ describe("the undo of a step that others edited in", () => {
     first.delete();
     bob.forceCommit();
     ana.undoManager.undo();
-    expect(shown(docs)).toBe("root()");
-    ana.undoManager.redo();
     expect(shown(docs)).toBe("root(one two)");
+  });
+
+  test("takes out a line that was made before the step", async () => {
+    const docs = await pair({ mergeInterval: 1e6 });
+    const { ana } = docs;
+    const line = ana.createNode(Line);
+    addLine(ana.root, "a");
+    ana.forceCommit();
+    ana.root.append(line);
+    ana.forceCommit();
+    expect(shown(docs)).toBe("root(a | )");
+    ana.undoManager.undo();
+    expect(shown(docs)).toBe("root()");
   });
 
   // Those ids do not say who made the node.
@@ -379,12 +389,18 @@ describe("the undo of a step that others edited in", () => {
   });
 });
 
-/** The letters of Bob in the document. */
-const byBob = (doc: Doc) => [...show(doc.root).replace(/[^A-Z0-9]/g, "")];
+/** The ids of the letters in the document. */
+function lettersOf(doc: Doc) {
+  const ids = new Set<string>();
+  for (const { state } of linesOf(doc))
+    for (let i = 0; i < state.body.length; i++) ids.add(state.body.idAt(i));
+  return ids;
+}
 
 /**
- * Random edits of two people online, from `seed`: Ana types in lower case and
- * Bob in upper case, and no undo of Ana takes out a letter of Bob.
+ * Random edits of two people online, from `seed`: an undo of Ana takes out only
+ * letters that its step inserted, or the ones after it that she undid too, and not
+ * the older ones nor the ones of Bob.
  */
 async function randomUndos(seed: number) {
   const random = randomBelow(seed);
@@ -393,20 +409,23 @@ async function randomUndos(seed: number) {
   addLine(bob.root, "0123");
   addLine(bob.root, "456789");
   bob.forceCommit();
+  /** The letters that each step of Ana inserted. */
+  const steps: Set<string>[] = [];
+  /** The ones of the steps that she undid: others can have moved them. */
+  const undone = new Set<string>();
   const undo = () => {
-    const before = byBob(ana);
+    const before = lettersOf(ana);
     ana.undoManager.undo();
-    const now = byBob(ana);
-    // The undo of a delete brings letters back.
-    for (const letter of before) {
-      const at = now.indexOf(letter);
-      expect(at, `seed ${seed}: ${letter} is lost`).not.toBe(-1);
-      now.splice(at, 1);
-    }
+    const now = lettersOf(ana);
+    steps.pop()?.forEach((id) => undone.add(id));
+    for (const id of before)
+      if (!now.has(id))
+        expect(undone.has(id), `seed ${seed}: ${id} is lost`).toBe(true);
   };
   for (let step = 0; step < 14; step++) {
     const isBob = random(2) === 1;
     const doc = isBob ? bob : ana;
+    const before = lettersOf(ana);
     const lines = linesOf(doc);
     const line = lines[random(lines.length)];
     const { body } = line?.state ?? {};
@@ -435,6 +454,9 @@ async function randomUndos(seed: number) {
     } else if (kind === 5) line.delete();
     else undo();
     doc.forceCommit();
+    // An edit that changes nothing has no step.
+    if (ana.undoManager["_undoStack"].length > steps.length)
+      steps.push(new Set([...lettersOf(ana)].filter((id) => !before.has(id))));
   }
   while (ana.undoManager.canUndo()) undo();
   while (ana.undoManager.canRedo()) ana.undoManager.redo();
@@ -443,7 +465,7 @@ async function randomUndos(seed: number) {
 
 // CI runs 200 seeds; a big run is `SEEDS=20000` (see `seedCount`).
 test(
-  "random undos keep the letters of others",
+  "random undos take out only what their step inserted",
   { timeout: seedTimeout(6000) },
   async () => {
     for (let seed = 0; seed < seedCount(200); seed++) await randomUndos(seed);

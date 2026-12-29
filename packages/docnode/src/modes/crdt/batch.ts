@@ -1,4 +1,5 @@
 import type { Doc } from "../../main.js";
+import type { Undone } from "../../undoOwn.js";
 import type { DocDraft, Operations } from "../../operations.js";
 import type { CrdtDraft, SeqRef } from "./types.js";
 import { clockAt, numberToBase64 } from "../../idGenerator.js";
@@ -436,7 +437,7 @@ function applyRemote(doc: Doc, draft: CrdtDraft, { s, t, p }: Head) {
 export function applyLocal(
   doc: Doc,
   [ordered, patch]: DocDraft,
-  isUndo?: boolean,
+  undone?: Undone,
 ) {
   /** The nodes that its inserts bring back with their values. */
   const inserted = new Set<string>();
@@ -451,7 +452,7 @@ export function applyLocal(
   };
   /** The nodes that an undo deletes. */
   const gone = new Set<string>();
-  if (isUndo)
+  if (undone)
     for (const op of ordered)
       if (op[0] === 8) for (const id of shownIn(doc, op)) gone.add(id);
   for (const op of ordered) {
@@ -464,7 +465,7 @@ export function applyLocal(
     if (op[0] === 7) insertRow(doc, op);
     if (op[0] === 8) {
       const act = () => {
-        deleteShown(doc, op, isUndo);
+        deleteShown(doc, op, undone);
         sync(doc);
       };
       if (find(doc, op[1])!.run.owner.key === undefined) deletes.push(act);

@@ -1,5 +1,5 @@
 import type { Doc, DocNode } from "../../main.js";
-import { deleteOwnRange } from "../../undoOwn.js";
+import type { Undone } from "../../undoOwn.js";
 import { Mode, type ModeEngine } from "../mode.js";
 import {
   addMovedInto,
@@ -71,7 +71,7 @@ function nodesBetween(doc: Doc, startId: string, endId: string | 0) {
 function applyRows(
   doc: Doc,
   ordered: readonly OrderedOperation[],
-  isUndo: boolean | undefined,
+  undone: Undone | undefined,
 ) {
   // Up to the length it has now, like `forEach`: an abort applies the inverse
   // batch, and applying it adds to that same batch.
@@ -108,7 +108,7 @@ function applyRows(
       case 1:
         const deleted = nodesBetween(doc, operation[1], operation[2]);
         if (!deleted) break;
-        if (isUndo) deleteOwnRange(deleted.start, deleted.end);
+        if (undone) undone.deleteRange(deleted.start, deleted.end);
         else deleted.start.to(deleted.end).delete();
         break;
       case 2:
@@ -148,15 +148,15 @@ function applyRows(
       case 6:
         // With `text()` only: see `letters.ts`. Its engine, not that of a
         // mode with texts of its own, which never applies these rows.
-        if (text) applyLetters(doc, operation, isUndo);
+        if (text) applyLetters(doc, operation, undone);
         break;
     }
   }
 }
 
 /** Applies the operations of a batch: its rows in order, then its state patch. */
-function applyDraft(doc: Doc, operations: DraftOperations, isUndo?: boolean) {
-  applyRows(doc, operations[0], isUndo);
+function applyDraft(doc: Doc, operations: DraftOperations, undone?: Undone) {
+  applyRows(doc, operations[0], undone);
   // Apply state patch
   const toApplyStatePatch = operations[1];
   const currentStatePatch = doc["_operations"][1];

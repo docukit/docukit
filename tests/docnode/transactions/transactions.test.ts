@@ -559,6 +559,7 @@ describe("undoManager", () => {
       { ...valid, undoStack: null },
       { ...valid, undoStack: [null] },
       { ...valid, undoStack: [{ operations: [""], meta: [] }] },
+      { ...valid, undoStack: [{ operations: [""], first: 1, meta: {} }] },
       { ...valid, redoStack: null },
       { ...valid, lastUpdate: "now" },
       { ...valid, lastUpdate: Number.NaN },

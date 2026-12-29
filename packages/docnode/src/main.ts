@@ -55,6 +55,7 @@ import {
   ulid,
 } from "./idGenerator.js";
 import { UndoManager } from "./undoManager.js";
+import type { Undone } from "./undoOwn.js";
 import type { Run } from "./modes/ordered/text.js";
 import type { Letters } from "./text/runs.js";
 import type { Splice } from "./text/methods.js";
@@ -1166,7 +1167,7 @@ export class Doc {
   protected _applyDraft(
     operations: ops.DocDraft,
     flags?: TransactionFlags,
-    isUndo?: boolean,
+    undone?: Undone,
   ) {
     if (operations[0].length === 0 && operations[1].size === 0)
       return checkWritable(this);
@@ -1176,7 +1177,7 @@ export class Doc {
     withTransaction(
       this,
       () => {
-        this._mode.applyDraft(this, operations, isUndo);
+        this._mode.applyDraft(this, operations, undone);
         didApplyOperations = true;
       },
       true,

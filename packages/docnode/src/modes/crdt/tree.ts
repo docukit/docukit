@@ -1,6 +1,6 @@
 import type { Doc, DocNode } from "../../main.js";
 import type { DocDraft, DocOperation } from "../../operations.js";
-import { deleteOwn } from "../../undoOwn.js";
+import type { Undone } from "../../undoOwn.js";
 import type { CrdtDelete, CrdtInsertLetters } from "./types.js";
 import type { Position } from "../mode.js";
 import type { Json } from "../../types.js";
@@ -685,12 +685,12 @@ export function shownIn(doc: Doc, [, start, end]: CrdtDelete) {
 
 /**
  * An undo of this replica deletes the items of a row: first what is seen of
- * them, but not what others put in the nodes, with `isUndo`.
+ * them, but not what others put in the nodes, with `undone`.
  */
 export function deleteShown(
   doc: Doc,
   row: CrdtDelete,
-  isUndo: boolean | undefined,
+  undone: Undone | undefined,
 ) {
   const [, start, end, life] = row;
   const { s, c } = nameIn(doc, start);
@@ -708,8 +708,8 @@ export function deleteShown(
       })) {
         const node = doc.getNodeById(id);
         if (!node) rest.push([8, id, 0, life]);
-        else if (!isUndo) node.delete();
-        else if (deleteOwn(node, s)) stays = true;
+        else if (!undone) node.delete();
+        else if (undone.delete(node, s)) stays = true;
       }
     else
       rest.push([

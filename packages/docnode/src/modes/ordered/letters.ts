@@ -1,4 +1,4 @@
-import { ownParts } from "../../undoOwn.js";
+import type { Undone } from "../../undoOwn.js";
 import type { Doc } from "../../main.js";
 import type {
   DeleteLetters,
@@ -138,22 +138,22 @@ function rangeBetween(
 function applyDelete(
   doc: Doc,
   [, start, end]: DeleteLetters,
-  isUndo: boolean | undefined,
+  undone: Undone | undefined,
 ) {
   const from = indexOf(doc, start);
   const range = rangeBetween(from, end === 0 ? from : indexOf(doc, end));
   if (!range) return;
   const { state, index, length } = range;
-  if (!isUndo) return deleteLetters(state, index, length);
-  const runs: { s: number; text: string }[] = [];
+  if (!undone) return deleteLetters(state, index, length);
+  const runs: { s: number; c: number; text: string }[] = [];
   for (let at = index; at < index + length; ) {
-    const { s, text } = seek(state, at);
+    const { s, c, text } = seek(state, at);
     const from = at - state.before;
     const part = text.slice(from, from + index + length - at);
-    runs.push({ s, text: part });
+    runs.push({ s, c: c + from, text: part });
     at += part.length;
   }
-  for (const part of ownParts(runs, runs[0]!.s, index))
+  for (const part of undone.partsIn(runs, runs[0]!.s, index))
     deleteLetters(state, part.index, part.size);
 }
 
@@ -190,9 +190,9 @@ function applyMove(doc: Doc, operation: MoveLetters) {
 export function applyLetters(
   doc: Doc,
   operation: InsertLetters | DeleteLetters | MoveLetters,
-  isUndo?: boolean,
+  undone?: Undone,
 ) {
   if (operation[0] === 4) applyInsert(doc, operation);
-  else if (operation[0] === 5) applyDelete(doc, operation, isUndo);
+  else if (operation[0] === 5) applyDelete(doc, operation, undone);
   else applyMove(doc, operation);
 }

@@ -15,7 +15,7 @@ import {
   $isParagraphNode,
   UNDO_COMMAND,
 } from "lexical";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   $paragraphAt,
   $textAt,
@@ -32,8 +32,11 @@ import {
 const $paragraph = (text: string) =>
   $createParagraphNode().append($createTextNode(text));
 
-/** What both editors show after `$ana`, `$bob` and an undo of Ana. */
-function afterUndo($ana: () => void, $bob: () => void) {
+/**
+ * What both editors show after `$ana`, `$bob` and an undo of Ana, who did
+ * `$before` in another step.
+ */
+function afterUndo($ana: () => void, $bob: () => void, $before?: () => void) {
   const peers = createPeers(
     () => {
       const root = $getRoot().clear();
@@ -44,6 +47,11 @@ function afterUndo($ana: () => void, $bob: () => void) {
     { undo: true },
   );
   const [ana, bob] = peers as [Peer, Peer];
+  if ($before) {
+    update(ana, $before);
+    sync(peers);
+    vi.setSystemTime(Date.now() + 1000);
+  }
   update(ana, $ana);
   sync(peers);
   update(bob, $bob);
@@ -60,6 +68,8 @@ function $bold(isBold: boolean) {
   selection.setFormat(isBold ? 1 : 0);
   selection.formatText("bold");
 }
+
+afterEach(() => void vi.useRealTimers());
 
 describe("an undo keeps what another person", () => {
   test.each<[string, () => void, () => void, string[]]>([
@@ -90,6 +100,17 @@ describe("an undo keeps what another person", () => {
   ])("%s", (_, $ana, $bob, expected) => {
     for (const peer of afterUndo($ana, $bob))
       expect(paragraphsOf(peer)).toStrictEqual(expected);
+  });
+
+  // Lexical joins the texts again: the letters go to the one that the undo deletes.
+  test("took out of bold, also if the first one wrote it", () => {
+    const peers = afterUndo(
+      () => $bold(false),
+      () => $bold(true),
+      () => $textAt(1).spliceText(5, 5, "heavy"),
+    );
+    for (const peer of peers)
+      expect(paragraphsOf(peer)).toStrictEqual(["Intro", "Pack heavy", "End"]);
   });
 
   test("wrote in a cell of the new table, with its other cells", () => {

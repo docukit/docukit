@@ -2,16 +2,24 @@ import type { Doc } from "./main.js";
 import type { DocDraft, Operations } from "./operations.js";
 import type { UndoManagerConfig } from "./types.js";
 import type { ModeEngine } from "./modes/mode.js";
+import { Undone, firstId, firstOf } from "./undoOwn.js";
 
 /**
  * `meta` is opaque — consumers attach arbitrary data (e.g. selection). The
  * operations are kept as the document records them: merging the steps of a
  * burst of typing needs no decoding, and only `exportHistory` writes them.
+ * `first` is the first id that the step inserted (see `undoOwn.ts`).
  */
-type UndoStackItem = { operations: DocDraft; meta: Map<string, unknown> };
+type UndoStackItem = {
+  operations: DocDraft;
+  first: string | undefined;
+  meta: Map<string, unknown>;
+};
 
 export type UndoHistoryItem = {
   operations: Operations;
+  /** The first id that the step inserted: its undo leaves what is older. */
+  first?: string;
   meta: Record<string, unknown>;
 };
 
@@ -53,6 +61,10 @@ export class UndoManager {
       if (flags.skipUndo) return;
       const item: UndoStackItem = {
         operations: this._doc["_inverseOperations"],
+        // A redo inserts again what the step inserted.
+        first: this._popped
+          ? this._popped.item.first
+          : firstOf(this._doc, this._doc["_operations"]),
         meta: new Map(),
       };
       if (this._txType === "update") {
@@ -69,6 +81,8 @@ export class UndoManager {
             item.operations,
             lastItem.operations,
           );
+          if (item.first)
+            lastItem.first = firstId(this._doc, item.first, lastItem.first);
           this._notify(this._pushHandlers, lastItem, "undo");
         } else {
           if (this._undoStack.length >= this._maxUndoSteps) {
@@ -130,7 +144,9 @@ export class UndoManager {
     this._txType = type;
     this._lastUpdate = undefined;
     try {
-      this._doc["_applyDraft"](item.operations, undefined, type === "undo");
+      const undone =
+        type === "undo" ? new Undone(this._doc, item.first) : undefined;
+      this._doc["_applyDraft"](item.operations, undefined, undone);
     } finally {
       // Nothing may have changed (every operation was skipped), in which case
       // no change event resets the mode. It must not leak into the next edit.
@@ -224,6 +240,7 @@ function exportStackItem(
   return {
     // Since #129 the history shares its state values with the stack: do not change them in place.
     operations: mode.encode(item.operations),
+    ...(item.first !== undefined && { first: item.first }),
     // Intentionally shallow: history handoff normally disposes the source doc,
     // while persistence owns serialization of its opaque metadata values. A
     // deep clone would reject valid non-serializable editor metadata.
@@ -239,6 +256,7 @@ function importStack(
   const retainedItems = maxSteps === 0 ? [] : items.slice(-maxSteps);
   return retainedItems.map((item) => ({
     operations: importOperations(item.operations, mode),
+    first: item.first,
     meta: new Map(Object.entries(item.meta)),
   }));
 }
@@ -263,7 +281,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** Its batch is only a list here: `importOperations` checks the rest. */
 function isHistoryItem(value: unknown): value is UndoHistoryItem {
   return (
-    isRecord(value) && Array.isArray(value.operations) && isRecord(value.meta)
+    isRecord(value) &&
+    Array.isArray(value.operations) &&
+    (value.first === undefined || typeof value.first === "string") &&
+    isRecord(value.meta)
   );
 }
 
