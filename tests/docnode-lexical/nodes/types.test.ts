@@ -1,9 +1,12 @@
 import { $createHeadingNode, $createQuoteNode } from "@lexical/rich-text";
 import {
   $create,
+  $createParagraphNode,
+  $createTextNode,
   $getRoot,
   $isElementNode,
   type LexicalNode,
+  ParagraphNode,
   TextNode,
 } from "lexical";
 import { describe, expect, test } from "vitest";
@@ -13,7 +16,9 @@ import {
   $textAt,
   createParagraphPeers,
   createPeer,
+  createPeers,
   createTextPeers,
+  editAt,
   nodeOperationsSent,
   serverOrder,
   sync,
@@ -25,6 +30,16 @@ import {
 class TagNode extends TextNode {
   override $config() {
     return this.config("tag", { extends: TextNode });
+  }
+}
+
+/** A block that can be empty only without indent. */
+class IndentedNode extends ParagraphNode {
+  override $config() {
+    return this.config("indented", { extends: ParagraphNode });
+  }
+  override canBeEmpty() {
+    return this.getIndent() === 0;
   }
 }
 
@@ -51,14 +66,14 @@ const heading = (peer: Peer) =>
     $paragraphAt(0).replace($createHeadingNode("h1"), true);
   });
 
-/** `a` and `b` edit the same line at once: what all see, in each order. */
+/** `a` and `b` edit the lines of `text` at once: what all see, in each order. */
 function together(
   text: string,
   a: (peer: Peer) => void,
   b: (peer: Peer) => void,
 ) {
   const shown = [false, true].map((isReversed) => {
-    const [peerA, peerB] = createParagraphPeers([text, "end"]);
+    const [peerA, peerB] = createParagraphPeers([...text.split("\n"), "end"]);
     a(peerA!);
     b(peerB!);
     const [first, second] = isReversed ? [peerB!, peerA!] : [peerA!, peerB!];
@@ -106,6 +121,23 @@ describe("a block that changes its type is the same block", () => {
     );
   });
 
+  test("a block that answers from its props if it can be empty changes too", () => {
+    const [a, b] = createPeers(
+      () => {
+        const block = $create(IndentedNode).append($createTextNode("title"));
+        $getRoot().append(block);
+      },
+      2,
+      [IndentedNode],
+    );
+    update(a!, () => {
+      $paragraphAt(0).replace($createHeadingNode("h1"), true);
+    });
+    expect(nodeOperationsSent(a!)).toStrictEqual([]);
+    sync([a!, b!]);
+    expect(shownIn(b!)).toBe("heading(title)");
+  });
+
   test("the first and the last one of several change too", () => {
     const [a, b] = createParagraphPeers(["", "", ""]);
     update(a!, () => {
@@ -115,6 +147,31 @@ describe("a block that changes its type is the same block", () => {
     expect(nodeOperationsSent(a!)).toStrictEqual([]);
     sync([a!, b!]);
     expect(shownIn(b!)).toBe("quote() quote() quote()");
+  });
+});
+
+describe("what is pasted in an empty line is not that line", () => {
+  const paste = (peer: Peer) =>
+    editAt(peer, "start\n|\nend", (selection) => {
+      selection.insertNodes(
+        ["one", "two"].map((text) =>
+          $createParagraphNode().append($createTextNode(text)),
+        ),
+      );
+    });
+
+  test("it stays when another person deletes the line", () => {
+    const remove = (peer: Peer) => update(peer, () => $paragraphAt(1).remove());
+    expect(together("start\n", paste, remove)).toBe(
+      "paragraph(start) paragraph(one) paragraph(two) paragraph(end)",
+    );
+  });
+
+  test("two people who paste there do not write in the same line", () => {
+    const pasted = "paragraph(one) paragraph(two)";
+    expect(together("start\n", paste, paste)).toBe(
+      `paragraph(start) ${pasted} ${pasted} paragraph(end)`,
+    );
   });
 });
 
