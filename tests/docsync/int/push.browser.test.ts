@@ -10,7 +10,7 @@ import {
   startOwnServer,
 } from "./serverCommands.js";
 import { ChildNode } from "./docConfig.js";
-import { testWrapper } from "./utils.js";
+import { orderIn, testWrapper } from "./utils.js";
 
 type Clients = Parameters<Parameters<typeof testWrapper>[0]>[0];
 type Device = Clients["reference"];
@@ -197,16 +197,17 @@ describe("Ordered push", () => {
         prependChild(otherDevice, "Remote");
         await reference.assertIDBDoc({ doc: ["Remote"], ops: ["Local"] });
         // Rebased: the local edit goes on top of the remote one, as the server
-        // will apply it. Applying the push on top would give the reverse.
-        await reference.assertMemoryDoc(["Remote", "Local"]);
+        // will apply it. In ordered(), the push on top would give the reverse.
+        await orderIn(reference, ["Remote", "Local"]);
         slowRequest.release();
       } finally {
         slowRequest.restore();
       }
 
       await expectLiveDocsToMatchServer(clients, [reference, otherDevice]);
-      await reference.assertIDBDoc({ doc: ["Remote", "Local"], ops: [] });
-      await otherDevice.assertMemoryDoc(["Remote", "Local"]);
+      const doc = await orderIn(reference, ["Remote", "Local"]);
+      await reference.assertIDBDoc({ doc, ops: [] });
+      await otherDevice.assertMemoryDoc(doc);
       reference.doc?.undoManager.undo();
       await reference.assertMemoryDoc(["Remote"]);
     });
@@ -354,8 +355,8 @@ describe("Ordered push", () => {
       slowStorage.release();
       // Rebuilt from storage, with the tab's own edit applied after "Remote",
       // as the server will: "Own" goes right before "Sibling", where it was
-      // inserted.
-      await otherTab.assertMemoryDoc(["Remote", "Own", "Sibling"]);
+      // inserted. In crdt(), the order of both is the same for everyone.
+      await orderIn(otherTab, ["Remote", "Own", "Sibling"]);
 
       syncFast([otherTab]);
       void otherTab.client["_sync"](clients.docId);
@@ -414,6 +415,7 @@ describe("Ordered push", () => {
       prependChild(reference, "Before");
       await otherDevice.assertIDBDoc({ doc: ["Before"], ops: [] });
 
+      const syncsBefore = devices.map((device) => sentSyncs(device).length);
       const saved = editServerDocDuringDeletion(
         docId,
         prependOperations(reference, "Server"),
@@ -430,6 +432,11 @@ describe("Ordered push", () => {
       await expect.poll(() => texts(reference)).toContain("Server");
       await expectLiveDocsToMatchServer(clients, devices);
       expect(texts(otherDevice)).toHaveLength(10);
+      // Subscribing again costs what the device lacks, not the document.
+      const copiesSent = devices
+        .flatMap((device, index) => sentSyncs(device).slice(syncsBefore[index]))
+        .filter((payload) => payload.serializedDoc);
+      expect(copiesSent).toStrictEqual([]);
     });
   });
 

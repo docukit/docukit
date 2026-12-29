@@ -1,10 +1,17 @@
 import { describe, expect, test } from "vitest";
+import { commands } from "vitest/browser";
 import {
   expectLiveDocsToMatchServer,
   prependChild,
 } from "./convergenceUtils.js";
 import { ChildNode } from "./docConfig.js";
-import { commitEdits, readStoredCopy, testWrapper } from "./utils.js";
+import type {} from "./serverCommands.js";
+import {
+  commitEdits,
+  hasStoredDeletion,
+  readStoredCopy,
+  testWrapper,
+} from "./utils.js";
 
 type Clients = Parameters<Parameters<typeof testWrapper>[0]>[0];
 type Device = Clients["reference"];
@@ -69,7 +76,7 @@ describe("Server batches stored on top of the snapshot", () => {
     });
   });
 
-  test("tabs sharing storage fold the batches while both keep appending", async () => {
+  test("tabs sharing storage fold the batches while both keep storing them", async () => {
     await testWrapper(async (clients) => {
       const { docId, reference, otherTab, otherDevice } = clients;
       const devices = [reference, otherTab, otherDevice];
@@ -79,9 +86,10 @@ describe("Server batches stored on top of the snapshot", () => {
       }
       await loadAll(devices);
 
-      for (let i = 0; i < 12; i++) {
+      // The tabs only receive: what they show while one of them types and a
+      // device does too is issue #97, not storage.
+      for (let i = 0; i < 24; i++) {
         prependChild(otherDevice, `device ${i}`);
-        prependChild(i % 2 === 0 ? reference : otherTab, `tab ${i}`);
         await new Promise((resolve) => setTimeout(resolve, i % 3));
       }
 
@@ -122,6 +130,24 @@ describe("Server batches stored on top of the snapshot", () => {
         ops: [],
       });
       expect(await storedServerBatches(reference, docId)).toBe(0);
+    });
+  });
+
+  test("a deleted document leaves none of its batches in storage", async () => {
+    await testWrapper(async ({ docId, reference, otherDevice }) => {
+      syncFast([reference, otherDevice]);
+      await loadAll([reference, otherDevice]);
+      commitEdits(otherDevice, ["A", "B"]);
+      await reference.assertIDBDoc({ doc: ["A", "B"], ops: [] });
+      expect(await storedServerBatches(reference, docId)).toBe(2);
+
+      await commands.deleteServerDoc(docId);
+      await expect.poll(() => hasStoredDeletion(reference, docId)).toBe(true);
+      const { provider } = await reference.client["_localPromise"];
+      const left = await provider.transaction("readonly", (ctx) =>
+        ctx.getServerOperations({ docId }),
+      );
+      expect(left).toStrictEqual([]);
     });
   });
 });

@@ -196,26 +196,26 @@ async function runSyncAttempt<
   let response: SyncResponse<S, O>;
   try {
     response = await request(client["_socket"], "sync", req);
-    const { data } = response;
-    const copy =
-      data && "needsSerializedDoc" in data
-        ? (stored ??
-          (await provider.transaction("readonly", (ctx) =>
-            readStoredDoc(ctx, docId),
-          )))
-        : undefined;
-    if (copy) {
+    while (response.data && "needsSerializedDoc" in response.data) {
+      const copy =
+        stored ??
+        (await provider.transaction("readonly", (ctx) =>
+          readStoredDoc(ctx, docId),
+        ));
       if (!isLive()) return stale;
       if ((await client["_checkDeletion"](docId)) || !isLive()) return stale;
-      // The server saved nothing: it lost its copy, or the document changed
-      // outside the batches it pushed. Subscribe again with ours.
+      if (!copy) break;
+      // The server saved nothing. Either it lost its copy, and needs ours, or
+      // the document has batches it never pushed here: those come with a new
+      // subscription.
+      const isLost = !subscribed || response.data.clock === 0;
       subscribed = false;
       req = {
         type: cacheEntry.type,
         clock: copy.clock,
         docId,
         operations,
-        serializedDoc: serializeStoredDoc(client, docId, copy),
+        serializedDoc: isLost ? serializeStoredDoc(client, docId, copy) : null,
       };
       response = await request(client["_socket"], "sync", req);
     }

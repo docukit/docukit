@@ -90,9 +90,10 @@ export type LiveSyncData<S, O> = {
   serializedDoc: S | null;
   clock: number;
   /**
-   * Nothing was saved: the client must subscribe again from its stored clock,
-   * with its `serializedDoc`. The server has no copy of a doc the client
-   * already synced, or it changed outside the batches the client received.
+   * Nothing was saved: the client must subscribe again from its stored clock.
+   * Either the server has no copy of a doc the client already synced, and needs
+   * its `serializedDoc`, or the client lacks a batch that was never pushed to
+   * it. A subscribed sync tells them apart by `clock`: it is 0 in the first.
    */
   needsSerializedDoc?: true;
 };

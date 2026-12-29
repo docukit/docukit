@@ -188,7 +188,11 @@ test("confirmed deletion leaves only the ID and status in docs", async () => {
   });
   const db = await openTestDatabase(`docsync:v7:${userId}`);
   expect(db.version).toBe(1);
-  expect([...db.objectStoreNames]).toStrictEqual(["docs", "operations"]);
+  expect([...db.objectStoreNames]).toStrictEqual([
+    "docs",
+    "operations",
+    "serverOperations",
+  ]);
   const read = db.transaction(["docs", "operations"]);
   expect([...read.objectStore("docs").indexNames]).toStrictEqual([
     "clock_idx",
