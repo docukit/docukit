@@ -342,6 +342,24 @@ describe("two people at once", () => {
       );
   });
 
+  test("fill the same slot: the next edit shows the other one after the host", () => {
+    for (const isReversed of [false, true]) {
+      const [a, b] = createPeers($card, 2, SLOT_NODES);
+      fill("body", "one")(a!);
+      fill("body", "two")(b!);
+      const [first, second] = isReversed ? [b!, a!] : [a!, b!];
+      const rebased = serverOrder(first, second);
+      fill("footer", "new")(first);
+      syncTo(first, rebased);
+      const shown = shownIn(first);
+      expect(shownIn(rebased)).toBe(shown);
+      expect([
+        "card[body: paragraph(one), footer: paragraph(new), title: paragraph(Trip)] paragraph(two)",
+        "card[body: paragraph(two), footer: paragraph(new), title: paragraph(Trip)] paragraph(one)",
+      ]).toContain(shown);
+    }
+  });
+
   test("make the same node a heading: there is one", () => {
     const shown = "card[body: paragraph(Pack), title: heading(Trip)]";
     expect(together(retitle, retitle, $fullCard)).toStrictEqual([shown, shown]);
@@ -413,21 +431,16 @@ describe("two people at once", () => {
     sync([a!, b!]);
     const shown = shownIn(a!);
     const [undone, left] = shown.includes("one") ? [a!, "two"] : [b!, "one"];
-    // An edit in another slot does not delete the one that is hidden.
-    fill("footer", "new")(undone === a ? b! : a!);
-    sync([a!, b!]);
     undone.doc.undoManager.undo();
     undone.doc.forceCommit();
     sync([a!, b!]);
     for (const peer of [a!, b!])
       expect(shownIn(peer)).toBe(
-        `card[body: paragraph(${left}), footer: paragraph(new), title: paragraph(Trip)]`,
+        `card[body: paragraph(${left}), title: paragraph(Trip)]`,
       );
   });
 
-  // Enter leaves the text after the caret in a new paragraph, after the one
-  // that goes to the slot.
-  test("one moves a line to a slot, the other presses Enter in it", () => {
+  describe("one moves a line to a slot", () => {
     const $build = () => {
       $getRoot().append($create(CardNode), $line("Trip to Rome"));
     };
@@ -436,18 +449,57 @@ describe("two people at once", () => {
       if (!$isParagraphNode(node)) throw new Error("No line");
       return node;
     };
+    const $text = () => {
+      const text = $moved().getFirstChild();
+      if (!$isTextNode(text)) throw new Error("No text");
+      return text;
+    };
     const toTitle = (peer: Peer) =>
       update(peer, () => void $setSlot($host(), "title", $moved()));
-    const enter = (peer: Peer) =>
-      update(peer, () => {
-        const text = $moved().getFirstChild();
-        if (!$isTextNode(text)) throw new Error("No text");
-        text.select(4, 4).insertParagraph();
-      });
-    for (const shown of together(toTitle, enter, $build)) {
-      expect(shown).toContain("title: paragraph(Trip)");
-      expect(shown).toContain("paragraph( to Rome)");
-    }
+
+    // The new line, with the text after the caret, goes to the slot with the
+    // one before it, and a slot shows one.
+    test("the other presses Enter in it: the next edit shows the new line", () => {
+      const enter = (peer: Peer) =>
+        update(peer, () => void $text().select(4, 4).insertParagraph());
+      for (const isReversed of [false, true])
+        for (const [name, title] of [
+          ["title", "New"],
+          ["footer", "Trip"],
+        ] as const) {
+          const [a, b] = createPeers($build, 2, SLOT_NODES);
+          toTitle(a!);
+          enter(b!);
+          const [first, second] = isReversed ? [b!, a!] : [a!, b!];
+          const rebased = serverOrder(first, second);
+          fill(name, "New")(rebased);
+          syncTo(rebased, first);
+          for (const peer of [first, rebased]) {
+            expect(shownIn(peer)).toContain(`title: paragraph(${title})`);
+            expect(shownIn(peer)).toMatch(/\] paragraph\( to Rome\)$/);
+          }
+        }
+    });
+
+    test("the other also does: it is there", () => {
+      const shown = "card[title: paragraph(Trip to Rome)]";
+      expect(together(toTitle, toTitle, $build)).toStrictEqual([shown, shown]);
+    });
+
+    test("the other changes its format, or its own slot: it goes with it", () => {
+      const bold = (peer: Peer) =>
+        update(peer, () => void $text().select(0, 4).formatText("bold"));
+      const fillMoved = (peer: Peer) =>
+        update(peer, () => void $setSlot($moved(), "note", $line("New")));
+      for (const shown of together(toTitle, bold, $build)) {
+        expect(shown).toContain("Trip");
+        expect(shown).toContain(" to Rome");
+      }
+      for (const shown of together(toTitle, fillMoved, $build))
+        expect(shown).toBe(
+          "card[title: paragraph[note: paragraph(New)](Trip to Rome)]",
+        );
+    });
   });
 
   test("a new heading gets a slot, the other fills it, and the first is undone", () => {

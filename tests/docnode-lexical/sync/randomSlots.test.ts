@@ -1,3 +1,4 @@
+import { LexicalDocNode } from "@docukit/docnode-lexical";
 import { $createListItemNode, $createListNode } from "@lexical/list";
 import { $createHeadingNode } from "@lexical/rich-text";
 import {
@@ -117,6 +118,20 @@ function edit(peer: Peer, random: (below: number) => number) {
   });
 }
 
+/** Once a person edits, what the slots hid is shown: no text is missing. */
+function expectNothingHidden(peer: Peer) {
+  update(peer, () => void $getRoot().append($line("new")));
+  const stored: string[] = [];
+  peer.doc.root.descendants().forEach((docNode) => {
+    if (docNode.is(LexicalDocNode)) stored.push(docNode.state.t.get());
+  });
+  const shown = peer.editor
+    .getEditorState()
+    .read(() => $nodesUnder($getRoot()).filter($isTextNode))
+    .map((node) => node.__text);
+  expect(shown.join("")).toHaveLength(stored.join("").length);
+}
+
 /** Puts the caret at the end of a random line. */
 const look = (peer: Peer, random: (below: number) => number) =>
   update(peer, () => {
@@ -151,8 +166,10 @@ test(
       let [first, second] = [peers[0]!, peers[1]!];
       const reader = peers[2]!;
       for (let round = 0; round < 3; round++) {
-        for (const peer of [first, second])
+        for (const peer of [first, second]) {
           for (let i = 0; i < 3; i++) edit(peer, random);
+          expectNothingHidden(peer);
+        }
         for (const peer of [first, reader]) look(peer, random);
         if (random(2) === 0) [first, second] = [second, first];
         // One that was away gets all that each one did in one message.

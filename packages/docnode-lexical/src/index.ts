@@ -32,7 +32,11 @@ export function bindLexicalToDoc(
   assertLexicalConfig(doc);
 
   // The text nodes Lexical normalized while applying the document.
-  const normalized: Normalized = { keys: new Set(), merges: new Map() };
+  const normalized: Normalized = {
+    keys: new Set(),
+    merges: new Map(),
+    hidden: new Set(),
+  };
 
   // Lexical shows nothing of a document, or of a change, with a node that it
   // cannot create: an app of an older version does not have its class, and

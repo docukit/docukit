@@ -10,6 +10,7 @@ import {
   BLUR_COMMAND,
   COMMAND_PRIORITY_EDITOR,
   FOCUS_COMMAND,
+  type EditorState,
   type LexicalEditor,
 } from "lexical";
 import type {
@@ -19,7 +20,7 @@ import type {
 } from "../types.js";
 import { destroyCursor } from "./cursorRendering.js";
 import { resolvePresenceUser } from "./resolvePresenceUser.js";
-import { syncSelectionToPresence } from "./syncSelectionToPresence.js";
+import { $presenceSelection } from "../letterSelection.js";
 import { syncPresenceToSelection } from "./syncPresenceToSelection.js";
 import type { Presence, PresenceBinding, PresenceHandle } from "./types.js";
 
@@ -117,6 +118,10 @@ export function syncPresence(
     if (lastPresence) syncPresenceToSelection(binding, lastPresence);
   };
 
+  // TODO: handle node selection
+  const sendSelection = (state: EditorState) =>
+    setPresence(state.read(() => $presenceSelection(doc, keyBinding)));
+
   const unregisterUpdateListener = editor.registerUpdateListener(
     ({ dirtyElements, dirtyLeaves, editorState }) => {
       // Existing remote selections need fresh DOM ranges after document changes,
@@ -127,9 +132,7 @@ export function syncPresence(
       // Note: We have to re-render selections even if the Lexical
       // selection hasn't changed. For example, when pressing enter
       // at the beginning of a non-empty paragraph.
-      editorState.read(() => {
-        syncSelectionToPresence(doc, keyBinding, setPresence);
-      });
+      sendSelection(editorState);
     },
   );
 
@@ -144,9 +147,7 @@ export function syncPresence(
   const unregisterFocusListener = editor.registerCommand(
     FOCUS_COMMAND,
     () => {
-      editor.getEditorState().read(() => {
-        syncSelectionToPresence(doc, keyBinding, setPresence);
-      });
+      sendSelection(editor.getEditorState());
       return false;
     },
     COMMAND_PRIORITY_EDITOR,
@@ -174,9 +175,7 @@ export function syncPresence(
         destroyCursor(binding, cursor);
       }
       binding.cursors.clear();
-      if (cursorsContainer?.parentElement) {
-        cursorsContainer.parentElement.removeChild(cursorsContainer);
-      }
+      cursorsContainer?.remove();
       bindingByEditor.delete(editor);
     },
   };

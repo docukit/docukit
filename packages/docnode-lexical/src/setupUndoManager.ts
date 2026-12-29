@@ -2,9 +2,7 @@ import { type Doc } from "@docukit/docnode";
 import {
   $createRangeSelection,
   $getRoot,
-  $getSelection,
   $isElementNode,
-  $isRangeSelection,
   $isTextNode,
   $setSelection,
   BLUR_COMMAND,
@@ -18,7 +16,7 @@ import {
   type LexicalEditor,
 } from "lexical";
 
-import { $presencePoint, $presencePointOf } from "./letterSelection.js";
+import { $presencePointOf, $presenceSelection } from "./letterSelection.js";
 import type { KeyBinding, PresenceSelection } from "./types.js";
 import { SKIP_UNDO_TAG } from "./constants.js";
 import { $nodeOfId } from "./normalization.js";
@@ -81,7 +79,7 @@ export function setupUndoManager(
       pending = {
         targetStack: "undo",
         selection: prevEditorState.read(() =>
-          captureSelection(doc, keyBinding),
+          $presenceSelection(doc, keyBinding),
         ),
       };
     },
@@ -126,7 +124,7 @@ export function setupUndoManager(
       if (!undoManager.canUndo()) return false;
       pending = {
         targetStack: "redo",
-        selection: captureSelection(doc, keyBinding),
+        selection: $presenceSelection(doc, keyBinding),
       };
       undoManager.undo();
       return true;
@@ -142,7 +140,7 @@ export function setupUndoManager(
       if (!undoManager.canRedo()) return false;
       pending = {
         targetStack: "undo",
-        selection: captureSelection(doc, keyBinding),
+        selection: $presenceSelection(doc, keyBinding),
       };
       undoManager.redo();
       return true;
@@ -159,22 +157,6 @@ export function setupUndoManager(
     offPush();
     offPop();
   };
-}
-
-/**
- * Reads the current Lexical selection as stable positions: DocNode IDs, and
- * the letters around each point (see `PresenceSelection`). An undo puts
- * deleted letters back with their ids, so the letters find the place again.
- */
-function captureSelection(
-  doc: Doc,
-  keyBinding: KeyBinding,
-): PresenceSelection | undefined {
-  const sel = $getSelection();
-  if (!$isRangeSelection(sel)) return undefined;
-  const anchor = $presencePoint(sel.anchor, doc, keyBinding);
-  const focus = $presencePoint(sel.focus, doc, keyBinding);
-  return anchor && focus && { anchor, focus };
 }
 
 type ResolvedPoint = { key: string; offset: number; type: "text" | "element" };

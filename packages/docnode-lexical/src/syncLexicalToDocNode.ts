@@ -45,7 +45,6 @@ import {
   childBeside,
   childrenOf,
   contentOf,
-  docNodeInSlot,
   hostOf,
   slotIn,
   slotName,
@@ -57,18 +56,7 @@ import type { KeyBinding } from "./types.js";
 // Track which editor is currently making changes to prevent reapplying own changes
 // without this, a change in lexical would trigger a change in docnode,
 // which would trigger a change in lexical, etc.
-const isApplyingOwnChanges = new WeakMap<LexicalEditor, boolean>();
-
-export function getIsApplyingOwnChanges(editor: LexicalEditor): boolean {
-  return isApplyingOwnChanges.get(editor) === true;
-}
-
-export function setIsApplyingOwnChanges(
-  editor: LexicalEditor,
-  value: boolean,
-): void {
-  isApplyingOwnChanges.set(editor, value);
-}
+export const applyingOwnChanges = new WeakSet<LexicalEditor>();
 
 export function syncLexicalToDocNode(
   doc: Doc,
@@ -105,7 +93,7 @@ export function syncLexicalToDocNode(
       }
 
       // Skip if this editor is currently applying its own changes
-      if (isApplyingOwnChanges.get(editor)) {
+      if (applyingOwnChanges.has(editor)) {
         return;
       }
 
@@ -115,7 +103,7 @@ export function syncLexicalToDocNode(
       }
 
       // Mark that this editor is making changes
-      isApplyingOwnChanges.set(editor, true);
+      applyingOwnChanges.add(editor);
 
       try {
         const sync: Sync = {
@@ -168,8 +156,9 @@ export function syncLexicalToDocNode(
         }
       } finally {
         // Clear the flag synchronously after doc.forceCommit() completes
-        isApplyingOwnChanges.set(editor, false);
+        applyingOwnChanges.delete(editor);
       }
+      takeOutHidden(doc, editor, keyBinding, normalized);
     },
   );
 
@@ -180,26 +169,52 @@ export function syncLexicalToDocNode(
  * Adds the slots that a DocNode does not have yet. Apart from what is put in
  * them: an undo of that does not take the slot away, as others can have filled
  * it.
- *
- * A block that comes from the text to a slot gets a new DocNode, and only what
- * is in it moves: a line that another person puts after it at the same time
- * would go with it, and a slot shows one node.
  */
 function $addSlots(sync: Sync) {
-  const { doc, keyBinding, prevState } = sync;
+  const { doc, prevState } = sync;
   for (const node of $dirtyNodes(sync)) {
     const key = node.getKey();
     // Lexical copies a node to change its slots.
     if (!$isHost(node) || prevState._nodeMap.get(key) === node) continue;
     const host = docNodeOf(key, sync);
-    for (const [name, { __key }] of $slotsOf(node)) {
-      const docNode = docNodeOf(__key, sync);
-      if (docNode && slotName(docNode.parent) === undefined)
-        unbind(keyBinding, docNode.id);
+    for (const [name] of $slotsOf(node))
       if (host && !slotsOf(host, name)[0])
         doc.forceCommit(() => void slotIn(host, name), { skipUndo: true });
-    }
   }
+}
+
+/**
+ * Takes the nodes that a slot hides out of it, right after its host, where the
+ * editor shows them: a slot shows one node, and gets others when two people
+ * fill it at once, or when one adds a line after the one that another puts in
+ * it. It is a change of its own, which the editor shows as one of another
+ * person, and it waits for a local update, as `Normalized`: who only looks
+ * does not write.
+ */
+function takeOutHidden(
+  doc: Doc,
+  editor: LexicalEditor,
+  keyBinding: KeyBinding,
+  { hidden }: Normalized,
+) {
+  if (hidden.size === 0) return;
+  const $takeOutAll = () => {
+    // From the last one: each one goes right after the host.
+    for (const id of [...hidden].reverse()) {
+      const docNode = doc.getNodeById(id);
+      if (!docNode || slotName(docNode) !== undefined) continue;
+      if ($lexicalNodeOf(docNode, keyBinding)) continue;
+      let host: DocNode | undefined = docNode;
+      while ((slotName(host) ?? slotName(host?.parent)) !== undefined)
+        host = host?.parent;
+      if (host && host !== docNode)
+        place(docNode, host.parent ?? host, host.parent && host);
+    }
+    hidden.clear();
+  };
+  doc.forceCommit(() => editor.getEditorState().read($takeOutAll), {
+    skipUndo: true,
+  });
 }
 
 /** What one Lexical update changed, and where to write it. */
@@ -399,17 +414,24 @@ const $dirtyNodes = ({ dirtyElements, dirtyLeaves }: Sync) =>
 /** Makes the children and the slots of a DocNode the ones of its Lexical node. */
 function $reconcile(docParentNode: DocNode, lexicalNode: Host, sync: Sync) {
   $reconcileChildren(docParentNode, $childrenOf(lexicalNode), sync);
-  for (const child of childrenOf(docParentNode)) {
-    const name = slotName(child);
-    if (name !== undefined && !$getSlot(lexicalNode, name))
-      sync.removed.push(...childrenOf(child));
-  }
+  // What was in the slots, but not what they hide: nobody saw it.
+  for (const child of childrenOf(docParentNode))
+    if (slotName(child) !== undefined)
+      sync.removed.push(
+        ...childrenOf(child).filter(({ id }) =>
+          sync.prevState._nodeMap.has(
+            sync.keyBinding.docNodeIdToLexicalKey.get(id) ?? "",
+          ),
+        ),
+      );
   for (const [name, node] of $slotsOf(lexicalNode)) {
     const docNode = docNodeOf(node.getKey(), sync);
-    // One that it hides (see `docNodeInSlot`) stays while it does.
-    if (docNode && docNodeInSlot(docParentNode, name) === docNode)
+    const slot = slotIn(docParentNode, name);
+    if (!docNode) $insertDocNodes([node], slot, undefined, sync);
+    else {
+      place(docNode, slot);
       $syncNodeContent(docNode, node, sync);
-    else $reconcileChildren(slotIn(docParentNode, name), [node], sync);
+    }
   }
 }
 
@@ -481,8 +503,8 @@ function $reconcileChildren(
 function place(
   start: DocNode,
   parent: DocNode,
-  prev: DocNode | undefined,
-  follows: (next: DocNode, k: number, last: DocNode) => boolean,
+  prev?: DocNode,
+  follows = (_next: DocNode, _k: number, _last: DocNode) => false,
 ) {
   let end = start;
   let count = 0;

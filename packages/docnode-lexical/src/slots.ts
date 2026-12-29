@@ -69,15 +69,18 @@ export const slotsOf = (host: DocNode, name: string) =>
 /**
  * The DocNode of the slot `name` of `host`. Two people can fill it at once,
  * and the editor shows one: the first one. The other one is hidden, with all
- * that is in it, and has no Lexical node.
+ * that is in it, and has no Lexical node, until someone edits: it goes out of
+ * the slot then (see `takeOutHidden`).
  *
  * A slot made next to a node that another person moves goes with it, maybe into
  * another slot: it is hidden there.
  */
 export const docNodeInSlot = (host: DocNode, name: string) =>
-  slotsOf(host, name)
-    .flatMap(childrenOf)
-    .find((child) => slotName(child) === undefined);
+  allInSlot(host, name).find((child) => slotName(child) === undefined);
+
+/** What is in the slot `name` of `host`, with what it hides. */
+export const allInSlot = (host: DocNode, name: string) =>
+  slotsOf(host, name).flatMap(childrenOf);
 
 /**
  * The slot `name` of `host`, a new one if it has none. What goes at the start

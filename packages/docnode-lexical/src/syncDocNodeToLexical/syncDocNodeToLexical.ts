@@ -13,10 +13,7 @@ import {
   $updateLexicalRoot,
   LexicalDocNode,
 } from "../lexicalDocNode.js";
-import {
-  getIsApplyingOwnChanges,
-  setIsApplyingOwnChanges,
-} from "../syncLexicalToDocNode.js";
+import { applyingOwnChanges } from "../syncLexicalToDocNode.js";
 import {
   $lexicalNodeOf,
   $nodeOfId,
@@ -61,12 +58,12 @@ export function syncDocNodeToLexical(
   const unregisterDocListener = doc.onChange(({ diff }) => {
     // Skip if this editor is currently applying its own changes to Doc
     // This prevents reapplying changes when using a shared Doc
-    if (getIsApplyingOwnChanges(editor)) {
+    if (applyingOwnChanges.has(editor)) {
       return;
     }
 
     // Mark that we're applying remote changes to prevent loops
-    setIsApplyingOwnChanges(editor, true);
+    applyingOwnChanges.add(editor);
 
     try {
       const prevState = editor.getEditorState();
@@ -90,7 +87,7 @@ export function syncDocNodeToLexical(
       );
     } finally {
       // Reset flag after update completes (including any triggered updates)
-      setIsApplyingOwnChanges(editor, false);
+      applyingOwnChanges.delete(editor);
     }
   });
 

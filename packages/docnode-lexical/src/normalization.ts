@@ -18,6 +18,7 @@ import {
   $slotsOf,
   $takeOut,
   $takeOutOfSlot,
+  allInSlot,
   docNodeInSlot,
   hostOf,
   slotName,
@@ -41,6 +42,8 @@ export type Normalized = {
    * of the DocNodes merged in each one, in order (its own first).
    */
   merges: Map<NodeKey, string[]>;
+  /** The ids of DocNodes that a slot can hide (see `takeOutHidden`). */
+  hidden: Set<string>;
 };
 
 /**
@@ -160,10 +163,7 @@ export function $placeNodes(
   keyBinding: KeyBinding,
   normalized: Normalized,
 ): void {
-  // A slot has no Lexical node.
-  const pending = new Set(
-    [...docNodes].filter((docNode) => slotName(docNode) === undefined),
-  );
+  const pending = new Set(docNodes);
   const oldParents = new Set<ElementNode>();
   const $place = (docNode: DocNode) => {
     const parent = hostOf(docNode);
@@ -235,10 +235,14 @@ function $placeNode(
   const element = $lexicalParentOf(docNode, keyBinding);
   const slot = slotName(docNode.parent);
   let node = $lexicalNodeOf(docNode, keyBinding);
+  if (parent && slot !== undefined)
+    for (const { id } of allInSlot(parent, slot)) normalized.hidden.add(id);
   if (
     !docNode.is(LexicalDocNode) ||
     !parent ||
     !$isHost(element) ||
+    // A slot has no Lexical node.
+    slotName(docNode) !== undefined ||
     (slot === undefined
       ? !$isElementNode(element)
       : docNodeInSlot(parent, slot) !== docNode)

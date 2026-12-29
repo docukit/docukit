@@ -186,3 +186,19 @@ function $placeOf(id: string, shift: number, doc: Doc, keyBinding: KeyBinding) {
     return undefined;
   return { key: node.getKey(), offset };
 }
+
+/**
+ * Reads the current Lexical selection as stable positions: DocNode IDs, and
+ * the letters around each point (see `PresenceSelection`). An undo puts
+ * deleted letters back with their ids, so the letters find the place again.
+ */
+export function $presenceSelection(
+  doc: Doc,
+  keyBinding: KeyBinding,
+): PresenceSelection | undefined {
+  const sel = $getSelection();
+  if (!$isRangeSelection(sel)) return undefined;
+  const anchor = $presencePoint(sel.anchor, doc, keyBinding);
+  const focus = $presencePoint(sel.focus, doc, keyBinding);
+  return anchor && focus && { anchor, focus };
+}
