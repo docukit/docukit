@@ -781,13 +781,24 @@ type Part = {
   size: number;
 };
 
-/** Applies what undoes a move (see `CrdtBack`). */
+/**
+ * Applies what undoes a move (see `CrdtBack`), in an undo or a redo that inserts
+ * the nodes `inserted`, and `coming` after this.
+ */
 export function applyBack(
   doc: Doc,
   [, items, places]: CrdtBack,
+  inserted: ReadonlySet<string>,
+  coming: ReadonlySet<string>,
   undone: Undone | undefined,
 ) {
   const all = itemsOf(doc);
+  /** Whether nobody sees `seq`, not even after this undo. */
+  const isLeftOut = (seq: Seq) => {
+    let { node } = seq;
+    while (node.parent && !doc.getNodeById(node.parent.id)) node = node.parent;
+    return isHidden(seq) && !coming.has(node.id);
+  };
   /** The items to put back, by the runs of the places that they left. */
   const parts = items.flatMap(([id, length], i) => {
     const { s, c } = nameIn(doc, id);
@@ -826,12 +837,13 @@ export function applyBack(
       taken.push(...runs());
     }
     const { owner } = left!;
-    // Letters of a text that is seen do not go back to one that others deleted:
-    // not the deleted ones either, as what others typed after them goes too.
+    // What is seen does not go back to a place that others deleted: not the
+    // deleted letters either, as what others typed after them goes too.
     const isLost =
-      owner.key !== undefined &&
-      isHidden(owner) &&
-      taken.some((run) => !isHidden(run.owner));
+      isLeftOut(owner) &&
+      taken.some(
+        (run) => !isHidden(run.owner) && !inserted.has(idAt(doc, run)),
+      );
     if (!isLost) moveTo(doc, taken, owner, left, { isBack: true, undone });
   }
 }
