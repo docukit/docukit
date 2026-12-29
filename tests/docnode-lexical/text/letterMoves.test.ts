@@ -197,6 +197,24 @@ describe("letters that go to another text node keep their ids", () => {
     });
   });
 
+  test("a letter that makes one text of two is not a delete across them", () => {
+    // As in highlighted code: "const" has a type of its own, and "consty" is
+    // plain, so the highlighter puts it in one new text with what follows.
+    const [a, b] = createTextPeers("const total");
+    format(a!, [0, 0], 0, 5, "bold");
+    sync([a!, b!]);
+    update(a!, () => {
+      const merged = $createTextNode("consty total");
+      $textAt(0, 1).remove();
+      $textAt(0, 0).replace(merged);
+      merged.select(6, 6);
+    });
+    typeIn(b!, [0, 0], 0, "x");
+    expect(letterOperationsSent(a!)).not.toContain("delete");
+    sync([a!, b!]);
+    expectBoth([a!, b!], ["xconsty total"]);
+  });
+
   test("a text node that another person empties is deleted with the next edit", () => {
     const [a, b, c] = createTextPeers("Hello world", 3);
     enter(a!, [0, 0], 6);
