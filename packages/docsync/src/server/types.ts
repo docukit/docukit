@@ -1,11 +1,13 @@
 import type {
   ClientToServerEvents,
+  DeletedSyncData,
   DocBinding,
   DocSyncEventName,
   MaybePromise,
   ServerToClientEvents,
   SerializedDocPayload,
   SyncRequest,
+  SyncResponse,
 } from "../shared/types.js";
 import type { IncomingMessage } from "node:http";
 import type { Server, Socket } from "socket.io";
@@ -61,17 +63,20 @@ export type SyncRequestEvent<O = unknown, S = unknown> = {
 
   req: SyncRequest<S, O>;
 
-  res?: { operations: O[]; clock: number | null; serializedDoc: S | null };
+  res?:
+    | {
+        deleted?: never;
+        operations: O[];
+        clock: number | null;
+        serializedDoc: S | null;
+      }
+    | DeletedSyncData;
 
   durationMs?: number;
   devicesCount?: number;
   clientsCount?: number;
 
-  error?: {
-    type: "AuthorizationError" | "DatabaseError" | "ValidationError";
-    message: string;
-    stack: string | null;
-  };
+  error?: NonNullable<SyncResponse["error"]> & { stack: string | null };
 };
 
 export type ClientConnectEventListener<TContext = unknown> = (
@@ -147,9 +152,17 @@ export type ServerConfig<
  */
 // prettier-ignore
 export type ServerProviderContext<S extends object, O extends object> = {
-  getSerializedDoc(arg: { docId: string }): Promise<{ serializedDoc: S; clock: number } | undefined>;
+  /** No snapshot may still mean a live log. Only a tombstone is terminal. */
+  getSerializedDoc(arg: { docId: string }): Promise<
+    | { serializedDoc: S; clock: number; deleted?: false }
+    | { deleted: true }
+    | undefined
+  >;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
-  deleteOperations(arg: { docId: string; count: number }): Promise<void>;
+  /** Whether `deleteSerializedDoc` was called, without loading the document. */
+  isDeleted(arg: { docId: string }): Promise<boolean>;
+  /** Remove the oldest batches after compaction, or all of them. */
+  deleteOperations(arg: { docId: string; count: number | "all" }): Promise<void>;
   /**
    * Saves a batch and returns its clock: exactly one more than the greatest
    * clock of the document, counting its snapshot. Pushed batches carry no
@@ -158,22 +171,34 @@ export type ServerProviderContext<S extends object, O extends object> = {
    */
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
   saveSerializedDoc(arg: SerializedDocPayload<S>): Promise<void>;
+  /** Replace the document with a tombstone, even if it was never stored. */
+  deleteSerializedDoc(arg: { docId: string }): Promise<void>;
+  /**
+   * Your app's rules, called before a deletion: which of the documents can this
+   * user delete? Include the ones that are already deleted, for retries. If
+   * your app changes other documents here, return their IDs in `changed`:
+   * their subscribers sync.
+   */
+  prepareDeletion(arg: { userId: string; docIds: readonly string[] }): Promise<{
+    allowed: readonly string[];
+    changed?: readonly string[];
+  }>;
 };
 
 /**
  * Storage provider for the server.
  * All operations must be performed within a transaction.
  *
- * Each transaction works on one document, `docId`. `readwrite` transactions
- * on the same document must run one at a time, from their start until they
- * commit. DocSync reads the snapshot and the log and then rewrites both, so an
- * interleaved write could be lost without an error. An isolation level alone
- * is not enough: in a database, a write can take a lower clock and commit
- * after a higher one was already read.
+ * Sync and compaction pass one document, a deletion can pass several. Lock
+ * them always in the same order. `readwrite` transactions on the same document
+ * must run one at a time, from their start until they commit. DocSync reads the
+ * snapshot and the log and then rewrites both, so an interleaved write could be
+ * lost without an error. An isolation level alone is not enough: in a database,
+ * a write can take a lower clock and commit after a higher one was already read.
  */
 export type ServerProvider<S extends object, O extends object> = {
   transaction<T>(
-    options: { mode: "readonly" | "readwrite"; docId: string },
+    options: { mode: "readonly" | "readwrite"; docIds: readonly string[] },
     callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,
   ): Promise<T>;
 };
@@ -185,6 +210,8 @@ export type ServerProvider<S extends object, O extends object> = {
 export type AuthenticatedSocketData<TContext = unknown> = {
   userId: string;
   deviceId: string;
+  /** Both tabs must support local presence before the server skips a relay. */
+  supportsLocalPresence: boolean;
   /** Client-generated id for presence (set from auth or socket.id in connection flow) */
   clientId: string;
   context: TContext;

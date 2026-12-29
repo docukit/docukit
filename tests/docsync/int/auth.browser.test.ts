@@ -10,10 +10,12 @@ import {
 } from "@docukit/docsync/client";
 import { DocNodeBinding } from "@docukit/docsync/docnode";
 import { defineNode, string, type Doc } from "@docukit/docnode";
+import { testMode } from "../../utils/mode.js";
 
 const docBinding = DocNodeBinding([
   {
     type: "t",
+    mode: testMode(),
     extensions: [
       { nodes: [defineNode({ type: "c", state: { v: string("") } })] },
     ],

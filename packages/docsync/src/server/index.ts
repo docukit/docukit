@@ -16,12 +16,13 @@ import type {
   ServerSocket,
   SyncRequestEventListener,
 } from "./types.js";
-import { handleDeleteDoc } from "./handlers/deleteDoc.js";
 import { handleDisconnect } from "./handlers/disconnect.js";
 import { handlePresence } from "./handlers/presence.js";
 import { handleSync } from "./handlers/sync.js";
 import { handleUnsubscribeDoc } from "./handlers/unsubscribe.js";
 import { startupLog } from "./utils/startupLog.js";
+import { VERSION, VERSION_MISMATCH } from "../shared/version.js";
+import { localPresenceRoom } from "./utils/applyPresenceUpdate.js";
 
 // TODO: valibot schema
 type HandshakeAuth = {
@@ -29,6 +30,8 @@ type HandshakeAuth = {
   deviceId?: unknown;
   clientId?: unknown;
   claimedUserId?: unknown;
+  version?: unknown;
+  supportsLocalPresence?: unknown;
 };
 const isHandshakeAuth = (value: unknown): value is HandshakeAuth =>
   typeof value === "object" && value !== null;
@@ -48,8 +51,11 @@ export class DocSyncServer<
   private _LRUCache = new Map<string, { deviceId: string; clock: number }>();
   // Track presence state per document: docId -> Record<clientId, presence data>
   private _presenceByDoc = new Map<string, Presence>();
-  // Track which sockets are subscribed to which documents (for cleanup on disconnect)
-  private _socketToDocsMap = new Map<string, Set<string>>();
+  /**
+   * The documents each socket subscribed to, with the clock of the last batch
+   * it was sent. A batch is only pushed to a socket that has the one before.
+   */
+  private _socketToDocsMap = new Map<string, Map<string, number>>();
   /** The last task queued per document; see `_inDocOrder`. */
   private _docQueues = new Map<string, Promise<void>>();
 
@@ -94,7 +100,21 @@ export class DocSyncServer<
         return;
       }
 
-      const { token, deviceId, clientId, claimedUserId } = handshakeAuth;
+      const {
+        token,
+        deviceId,
+        clientId,
+        claimedUserId,
+        version,
+        supportsLocalPresence,
+      } = handshakeAuth;
+      // Before authentication: a client of another version (0.4.x sends none)
+      // would store data of another format, which breaks the doc for everyone.
+      if (version !== VERSION) {
+        next(new Error(VERSION_MISMATCH));
+        return;
+      }
+
       if (token !== undefined && typeof token !== "string") {
         next(new Error("Authentication failed: invalid token"));
         return;
@@ -139,6 +159,7 @@ export class DocSyncServer<
           socket.data = {
             userId: authResult.userId,
             deviceId,
+            supportsLocalPresence: supportsLocalPresence === true,
             clientId,
             context: authResult.context ?? ({} as TContext),
           } satisfies AuthenticatedSocketData<TContext>;
@@ -167,6 +188,9 @@ export class DocSyncServer<
 
     this._io.on("connection", (socket) => {
       const { userId, deviceId, clientId, context } = socket.data;
+      if (socket.data.supportsLocalPresence) {
+        void socket.join(localPresenceRoom(socket.data));
+      }
 
       socket.emit("identity", { userId });
 
@@ -184,8 +208,79 @@ export class DocSyncServer<
       handleSync({ server, socket, userId, deviceId, clientId, context });
       handleUnsubscribeDoc({ server, socket, userId, deviceId, clientId });
       handlePresence({ server, socket, userId, clientId, context });
-      handleDeleteDoc({ server, socket, userId, context });
     });
+  }
+
+  /** Delete one batch under the application's policy, then notify subscribers. */
+  async deleteDocs({
+    docIds,
+    userId,
+  }: {
+    docIds: readonly string[];
+    userId: string;
+  }) {
+    if (!Array.isArray(docIds))
+      throw new TypeError("Expected an array of document IDs");
+    const requested = new Set<string>(docIds);
+    const ids = [...requested];
+    if (ids.some((id) => typeof id !== "string" || !id))
+      throw new TypeError("Invalid document IDs");
+    if (!ids.length || typeof userId !== "string" || !userId)
+      return { deleted: [], denied: ids };
+
+    const result = await this._provider.transaction(
+      { mode: "readwrite", docIds: ids },
+      async (ctx) => {
+        const { allowed, changed } = await ctx.prepareDeletion({
+          userId,
+          docIds: ids,
+        });
+        const docIds = [...new Set(allowed)];
+        if (docIds.some((id) => !requested.has(id)))
+          throw new Error("Unexpected document ID");
+        for (const docId of docIds) {
+          await ctx.deleteSerializedDoc({ docId });
+          const stored = await ctx.getSerializedDoc({ docId });
+          if (!stored?.deleted) throw new Error("Deletion was not recorded");
+          await ctx.deleteOperations({ docId, count: "all" });
+        }
+        return { allowed: new Set(docIds), changed: new Set(changed) };
+      },
+    );
+
+    // Nothing leaves the server before commit. Retries repair missed messages.
+    const { allowed, changed } = result;
+    const deleted = ids.filter((id) => allowed.has(id));
+    for (const id of deleted) this._notifyDeleted(id);
+    for (const docId of changed) {
+      if (!allowed.has(docId))
+        this._io.to(`doc:${docId}`).emit("dirty", { docId });
+    }
+    return { deleted, denied: ids.filter((id) => !allowed.has(id)) };
+  }
+
+  private _notifyDeleted(docId: string) {
+    const room = `doc:${docId}`;
+    this._io.to(room).emit("doc-deleted", { docId });
+    const subscribers = [];
+    for (const id of this._io.sockets.adapter.rooms.get(room) ?? []) {
+      const data = this._io.sockets.sockets.get(id)?.data;
+      const docs = this._socketToDocsMap.get(id);
+      if (docs?.delete(docId) && data) subscribers.push(data);
+      if (!docs?.size) this._socketToDocsMap.delete(id);
+    }
+    this._io.in(room).socketsLeave(room);
+    this._presenceByDoc.delete(docId);
+    this._LRUCache.delete(docId);
+    for (const { userId, deviceId, clientId } of subscribers) {
+      this._emit(this._docUnsubscribeEventListeners, {
+        userId,
+        deviceId,
+        clientId,
+        docId,
+        reason: "doc-deleted",
+      });
+    }
   }
 
   /**
@@ -289,7 +384,12 @@ export class DocSyncServer<
 
   protected _emit<T>(listeners: Set<(event: T) => void>, event: T) {
     for (const listener of listeners) {
-      listener(event);
+      // Observers must not turn a committed write into a retryable error.
+      try {
+        listener(event);
+      } catch (error) {
+        console.error("DocSync observer failed", error);
+      }
     }
   }
 }

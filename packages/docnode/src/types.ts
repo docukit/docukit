@@ -1,5 +1,8 @@
-import { type Doc, type DocNode } from "./main.js";
-import type { Operations } from "./operations.js";
+import type { TextMethods } from "./text/methods.js";
+import type { Doc, DocNode } from "./main.js";
+import type { DocOperation, Operations } from "./operations.js";
+import type { JsonNodeLinks } from "./modes/crdt/types.js";
+import type { Mode } from "./modes/mode.js";
 
 // For convention, we are not goint to uppercase all letters in Json (JSON),
 // except in fromJSON and toJSON functions (for compatibility with the web standard).
@@ -68,6 +71,22 @@ export type DefaultStateMethods<V> = {
   set(this: void, value: V | ((prev: V) => V)): void;
 };
 
+/**
+ * What `node.additionalState` gives: the keys of the node that its type does
+ * not declare, each a key of its own.
+ */
+export type AdditionalStateMethods<V> = {
+  /** The value of `name`, or the default if it has none. */
+  get(this: void, name: string): DeepImmutable<V>;
+  /**
+   * Sets the value of `name`. The default removes it. There is no updater
+   * function: a function is stored as the value.
+   */
+  set(this: void, name: string, value: V): void;
+  /** The names that have a value that is not the default. */
+  keys(this: void): string[];
+};
+
 export type StateRecord = Record<string, StateDefinition>;
 
 export type NodeDefinition<
@@ -78,8 +97,8 @@ export type NodeDefinition<
 /** @internal */
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace NodeState {
-  export type Stringified<T extends NodeDefinition> = {
-    [K in keyof T["state"]]?: string;
+  export type Jsonified<T extends NodeDefinition> = {
+    [K in keyof T["state"]]?: Json;
   };
 
   export type State<T extends NodeDefinition> = {
@@ -100,28 +119,151 @@ export namespace NodeState {
       ? M
       : never;
   };
+
+  /** `node.additionalState`, which only a type with one can use. */
+  export type Additional<T extends NodeDefinition> = T extends {
+    additionalState: StateDefinition<infer V, infer _J, infer _M>;
+  }
+    ? AdditionalStateMethods<V>
+    : never;
 }
 
-export type UnsafeDefinition = NodeDefinition<string, StateRecord>;
+export type UnsafeDefinition = NodeDefinition<string, StateRecord> & {
+  /** The definition of each key that `state` does not declare. */
+  additionalState?: StateDefinition;
+};
 
 export type ResolvedNodeDefinition = UnsafeDefinition & {
   defaultState: NodeState.State<UnsafeDefinition>;
-  defaultStrings: NodeState.Stringified<UnsafeDefinition>;
+  /** The JSON of each default value, to leave it out of stored documents. */
+  defaultJson: Record<string, Json>;
   methods: (node: DocNode) => NodeState.Methods<UnsafeDefinition>;
+  /** Its keys of `text()`, if it has any. */
+  textKeys: string[] | undefined;
+  /** Its `additionalState`, if it has one (see `AdditionalState`). */
+  additional: AdditionalState | undefined;
+};
+
+/**
+ * The keys a type does not declare, which its `additionalState` defines.
+ * They are not in `state`: each has the same definition.
+ */
+export type AdditionalState = {
+  definition: StateDefinition;
+  defaultJson: Json;
+  /**
+   * Whether `key` of a node's state is one of these, with a value that is
+   * not the default: a stored document lists those with the type's keys.
+   */
+  stores: (key: string, value: unknown) => boolean;
+  /** What `node.additionalState` gives. */
+  methods: (node: DocNode) => AdditionalStateMethods<unknown>;
+};
+
+/**
+ * What a document and its mode ask of `text()` (see `text/index.ts`). The document
+ * has one of its mode (see `ModeEngine.text`) if a definition is of `text()`.
+ */
+export type TextEngine = {
+  /** What `node.state[key]` gives for a text key. */
+  methods(node: DocNode, key: string): TextMethods;
+  /** The letters of the text of the node's key, in order. */
+  runs(
+    node: DocNode,
+    key: string,
+  ): Iterable<{
+    readonly s: number;
+    readonly c: number;
+    readonly text: string;
+  }>;
+  /**
+   * The node is inserted: its texts go into the document, and `ordered`
+   * gets the inserts of their letters, after the insert of the node.
+   */
+  attach(node: DocNode, keys: string[], ordered: DocOperation[]): void;
+  /**
+   * The node is deleted: its texts leave the document, and with `inverse`,
+   * the inserts that put their letters back after the node. Only `ordered()`
+   * calls it.
+   */
+  detach?(node: DocNode, keys: string[], inverse?: DocOperation[]): void;
+  /** Where the letter `id` is (see `Doc.getLetterById`). */
+  letter(
+    doc: Doc,
+    id: string,
+  ): { node: DocNode; key: string; index: number } | undefined;
+  /**
+   * Writes the `letters` column of a stored document (see `JsonDoc`), one
+   * text at a time. `sessionIndex` gives the index in the stored `sessions`
+   * of a session of `NodeIds`.
+   */
+  lettersWriter(sessionIndex: (session: number) => number): {
+    /** Writes the id runs of the non-empty text of the node's key. */
+    write(node: DocNode, key: string): void;
+    /** A session, a clock and a length for each run (see `writeIdColumns`). */
+    readonly runs: number[];
+    /**
+     * Whether a text with the default value is written anyway: in `crdt()`,
+     * an empty text can keep the marks of its deleted letters.
+     */
+    keeps?(value: unknown): boolean;
+    /** In `crdt()`, writes the sequences that are not texts of the tree. */
+    links?(doc: Doc): JsonNodeLinks;
+  };
+  /**
+   * Reads the `letters` column of a stored document, one text at a time.
+   * `sessions` has the index in `NodeIds` of each stored session.
+   */
+  lettersReader(
+    column: unknown,
+    sessions: number[],
+    stored?: JsonNodeLinks,
+  ): {
+    /** The text of the node's key, `text` with the ids of its runs. */
+    read(node: DocNode, key: string, text: string): unknown;
+    /** Throws if the column has runs left. */
+    end(): void;
+    /** Whether an empty text is read too (see `keeps`). */
+    readonly empty?: boolean;
+    /**
+     * In `crdt()`, reads the texts of deleted nodes and the links, once the
+     * nodes are read, and throws if the column has runs left. Returns
+     * whether the column has letters.
+     */
+    finish?(doc: Doc): boolean;
+  };
 };
 
 export type JsonDocNode<T extends NodeDefinition = NodeDefinition> = [
   id: string,
   type: T["type"],
-  state: NodeState.Stringified<T>,
+  state: NodeState.Jsonified<T>,
 ];
 
-export type JsonDoc = [
-  id: string,
-  type: string,
-  state: Record<string, string>,
-  children?: [JsonDoc, ...JsonDoc[]],
-];
+/**
+ * A document saved with `doc.toJSON()`, ready to load with `Doc.fromJSON`.
+ * It is plain JSON. Its layout is internal, so store it as it is.
+ *
+ * It does not have the document id: store the id next to it, as the key you
+ * look it up by, and give it back to `Doc.fromJSON`.
+ */
+export type JsonDoc =
+  | [type: string, state: Record<string, Json>]
+  | [
+      type: string,
+      state: Record<string, Json>,
+      types: [name: string, ...keys: string[]][],
+      typeColumn: string,
+      children: string,
+      states: string,
+      values: Json[],
+      sessions: string,
+      ids: string,
+      ints?: string,
+      custom?: string[],
+      letters?: string,
+      nodeLinks?: JsonNodeLinks,
+    ];
 
 /**
  * Information about nodes deleted, inserted, or updated during the transaction.
@@ -185,12 +327,12 @@ export type NodeIdGenerator = {
   /** Returns true if the given string is a valid ID. */
   validate: (id: string) => boolean;
   /**
-   * Extracts the creation timestamp (in milliseconds) from an ID.
-   * If defined, non-root nodes will use an optimized compact ID system
-   * based on the elapsed time since the root node's creation.
-   * If omitted, `generate` is used for all nodes.
+   * If true, all nodes use this generator. If false, only the root (the
+   * document id) uses it, and the other nodes use DocNode's compact ids
+   * (`session.clock`). `crdt()` needs it false.
+   * @default false
    */
-  extractTime?: ((id: string) => number) | undefined;
+  allNodes?: boolean | undefined;
 };
 
 export type UndoManagerConfig = {
@@ -231,15 +373,32 @@ export type DocConfig = {
    * If not provided, defaults to lowercase ULID generation with the optimized
    * Lamport Timestamp system for non-root nodes.
    *
-   * If `extractTime` is defined, non-root nodes will use an optimized compact ID
-   * system based on the root node's timestamp. If `extractTime` is omitted,
-   * `generate` will be used for all nodes (root and non-root).
+   * A custom generator makes only the root's id, or the ids of all nodes if
+   * it has `allNodes: true`.
    */
   nodeIdGenerator?: NodeIdGenerator;
   /**
    * Configures the document's built-in undo manager.
    */
   undoManager?: UndoManagerConfig;
+  /**
+   * How the document syncs with other replicas. It has no default, so an app
+   * downloads only the mode it uses. Every replica of a document must use the
+   * same mode.
+   *
+   * - `ordered()`: a server puts the operations of all replicas in one
+   *   order, and each replica applies them in that order.
+   * - `crdt()`: each replica applies the operations of the others in any
+   *   order, with a server or without one, and all end the same.
+   *   Experimental.
+   *
+   * @example
+   * ```ts
+   * import { ordered } from "@docukit/docnode";
+   * const doc = new Doc({ type: "root", extensions: [], mode: ordered() });
+   * ```
+   */
+  mode: Mode;
 };
 
 // https://github.com/microsoft/TypeScript/issues/13923#issuecomment-2191862501

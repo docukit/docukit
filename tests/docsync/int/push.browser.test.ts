@@ -2,10 +2,15 @@ import { describe, expect, test, vi } from "vitest";
 import {
   expectLiveDocsToMatchServer,
   prependChild,
+  prependOperations,
   waitForOwnSubscription,
 } from "./convergenceUtils.js";
-import { startOwnServer } from "./serverCommands.js";
-import { ChildNode, testWrapper } from "./utils.js";
+import {
+  editServerDocDuringDeletion,
+  startOwnServer,
+} from "./serverCommands.js";
+import { ChildNode } from "./docConfig.js";
+import { testWrapper } from "./utils.js";
 
 type Clients = Parameters<Parameters<typeof testWrapper>[0]>[0];
 type Device = Clients["reference"];
@@ -396,6 +401,35 @@ describe("Ordered push", () => {
       await expectLiveDocsToMatchServer(clients, [otherTab, otherDevice]);
       deadStorage.abandon();
       ownRequest.restore();
+    });
+  });
+
+  test("a batch saved while deleting another document reaches the subscribers in its place", async () => {
+    await testWrapper(async (clients) => {
+      const { docId, reference, otherDevice } = clients;
+      const devices = [reference, otherDevice];
+      for (const device of devices) await device.loadDoc();
+      syncFast(devices);
+      await waitForSubscriptions(clients, devices);
+      prependChild(reference, "Before");
+      await otherDevice.assertIDBDoc({ doc: ["Before"], ops: [] });
+
+      const saved = editServerDocDuringDeletion(
+        docId,
+        prependOperations(reference, "Server"),
+      );
+      // Both keep typing over the subscription they already had.
+      for (let round = 0; round < 4; round++) {
+        devices.forEach((device, index) => {
+          prependChild(device, `${index}:${round}`);
+        });
+        await tick();
+      }
+      await saved;
+
+      await expect.poll(() => texts(reference)).toContain("Server");
+      await expectLiveDocsToMatchServer(clients, devices);
+      expect(texts(otherDevice)).toHaveLength(10);
     });
   });
 

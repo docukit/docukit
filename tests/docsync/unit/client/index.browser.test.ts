@@ -33,6 +33,7 @@ import {
   readCachedLocalIdentity,
   subscribeToDoc,
 } from "./utils.js";
+import { testMode } from "../../../utils/mode.js";
 
 type SocketAuthPayload = {
   deviceId: string;
@@ -203,6 +204,9 @@ describe("DocSyncClient", () => {
     > = {
       transaction: (_mode, callback) =>
         callback({
+          isDeleted: () => Promise.resolve(false),
+          deleteSerializedDoc: () =>
+            Promise.reject(new Error("Unexpected deletion")),
           getSerializedDoc: ({ docId }) =>
             Promise.resolve({ serializedDoc: { docId }, clock: 0 }),
           getOperations: () => Promise.resolve([]),
@@ -408,8 +412,16 @@ describe("DocSyncClient", () => {
 
       expect(() =>
         DocNodeBinding([
-          { type: "test", extensions: [{ nodes: [TestNode] }] },
-          { type: "test", extensions: [{ nodes: [DuplicateNode] }] },
+          {
+            type: "test",
+            mode: testMode(),
+            extensions: [{ nodes: [TestNode] }],
+          },
+          {
+            type: "test",
+            mode: testMode(),
+            extensions: [{ nodes: [DuplicateNode] }],
+          },
         ]),
       ).toThrow("Duplicate doc type: test");
     });
@@ -439,7 +451,11 @@ describe("DocSyncClient", () => {
             auth: { mode: "token", getToken },
           },
           docBinding: DocNodeBinding([
-            { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
+            {
+              type: "test",
+              mode: testMode(),
+              extensions: [{ nodes: [TestNode, ChildNode] }],
+            },
           ]),
           local: { provider: indexedDBProvider },
         });
@@ -488,7 +504,11 @@ describe("DocSyncClient", () => {
           },
         },
         docBinding: DocNodeBinding([
-          { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
+          {
+            type: "test",
+            mode: testMode(),
+            extensions: [{ nodes: [TestNode, ChildNode] }],
+          },
         ]),
         local: { provider: indexedDBProvider },
       });
@@ -691,10 +711,10 @@ describe("DocSyncClient", () => {
         );
 
         await expect.poll(() => constructorSpy.mock.calls.length).toBe(1);
-        // BroadcastChannel name should be user-specific: "docsync:{userId}"
+        // BroadcastChannel name has the version and the user: "docsync/v{VERSION}:{userId}"
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         const channelName = constructorSpy.mock.calls[0]?.[0];
-        expect(channelName).toBe("docsync:mock-user");
+        expect(channelName).toBe("docsync/v6:mock-user");
         expect(client).toBeInstanceOf(DocSyncClient);
       } finally {
         globalThis.BroadcastChannel = originalBroadcastChannel;
@@ -739,6 +759,7 @@ describe("DocSyncClient", () => {
         }
 
         bcHelper.close();
+        postMessageSpy.mockClear();
         bcHelper.broadcast({
           type: "PRESENCE",
           docId: "doc-id",
@@ -960,7 +981,7 @@ describe("DocSyncClient", () => {
       );
       await expect.poll(() => latestResult?.status).toBe("success");
       await expect.poll(() => changeListeners.size).toBe(1);
-      if (latestResult?.status !== "success") {
+      if (latestResult?.status !== "success" || !latestResult.data.doc) {
         throw new Error("Expected fake document to load successfully");
       }
       const doc = latestResult.data.doc;
@@ -2093,8 +2114,8 @@ describe("DocSyncClient", () => {
         await expect
           .poll(() => {
             const latest = callback.mock.calls.at(-1)?.[0];
-            return latest?.status === "success" && latest.data
-              ? latest.data.doc.toJSON()
+            return latest?.status === "success"
+              ? latest.data?.doc?.toJSON()
               : undefined;
           })
           .toStrictEqual(serverDoc.doc.toJSON());
@@ -2292,8 +2313,8 @@ describe("DocSyncClient", () => {
         await expect
           .poll(() => {
             const latest = callback.mock.calls.at(-1)?.[0];
-            return latest?.status === "success" && latest.data
-              ? latest.data.doc.toJSON()
+            return latest?.status === "success"
+              ? latest.data?.doc?.toJSON()
               : undefined;
           })
           .toStrictEqual(serverDoc.doc.toJSON());
@@ -2344,7 +2365,7 @@ describe("DocSyncClient", () => {
         )?.[0];
         if (
           optimisticResult?.status !== "success" ||
-          optimisticResult.data === undefined
+          !optimisticResult.data?.doc
         ) {
           throw new Error("Expected optimistic doc result");
         }
@@ -3270,17 +3291,16 @@ describe("DocSyncClient", () => {
         // Trigger a document change
         doc.root.append(doc.createNode(ChildNode));
         await expect
-          .poll(() => postMessageSpy.mock.calls.length)
-          .toBeGreaterThan(0);
-        expect(postMessageSpy).toHaveBeenCalledWith({
-          type: "OPERATIONS",
-          docId,
-          source: "local-broadcast",
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-          operations: expect.anything(),
-          flags: {},
-          presence: {},
-        });
+          .poll(() => postMessageSpy)
+          .toHaveBeenCalledWith({
+            type: "OPERATIONS",
+            docId,
+            source: "local-broadcast",
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+            operations: expect.anything(),
+            flags: {},
+            presence: {},
+          });
       } finally {
         globalThis.BroadcastChannel = originalBroadcastChannel;
       }
@@ -3340,13 +3360,13 @@ describe("DocSyncClient", () => {
         await expect.poll(() => messageHandler !== null).toBe(true);
 
         // Simulate a message from BroadcastChannel with empty operations
-        // Operations format is [OrderedOperation[], StatePatch] - empty is [[], {}]
+        // Operations format is [head, ...rows] - empty is [""]
         messageHandler!({
           data: {
             type: "OPERATIONS",
             docId,
             source: "local-broadcast",
-            operations: [[], {}],
+            operations: [""],
             flags: {},
             presence: {},
           },
@@ -3399,13 +3419,13 @@ describe("DocSyncClient", () => {
         postMessageSpy.mockClear();
 
         // Simulate receiving operations from another tab (empty operations)
-        // Operations format is [OrderedOperation[], StatePatch] - empty is [[], {}]
+        // Operations format is [head, ...rows] - empty is [""]
         messageHandler!({
           data: {
             type: "OPERATIONS",
             docId,
             source: "local-broadcast",
-            operations: [[], {}],
+            operations: [""],
             flags: {},
             presence: {},
           },

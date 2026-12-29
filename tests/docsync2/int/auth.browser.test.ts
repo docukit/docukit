@@ -1,3 +1,4 @@
+import { ordered } from "@docukit/docnode";
 import { describe, expect, inject, test } from "vitest";
 import {
   DocSyncClient,
@@ -20,7 +21,11 @@ const createClient = ({ auth }: { auth: ClientAuthConfig }) => {
   const docArgs = createTestDocArgs();
   return new DocSyncClient({
     docBinding: DocNodeBinding([
-      { type: docArgs.type, extensions: [{ nodes: [TestNode] }] },
+      {
+        type: docArgs.type,
+        mode: ordered(),
+        extensions: [{ nodes: [TestNode] }],
+      },
     ]),
     server: { url: testServerUrl(), auth },
     local: { provider: indexedDBProvider },

@@ -1,34 +1,66 @@
-import { type Doc, type Operations } from "@docukit/docnode";
+import { type Doc } from "@docukit/docnode";
 import {
+  $getEditor,
   $getNodeByKey,
-  $getRoot,
+  $hasUpdateTag,
   $isElementNode,
-  $parseSerializedNode,
   COLLABORATION_TAG,
+  COMMAND_PRIORITY_CRITICAL,
+  SELECTION_CHANGE_COMMAND,
+  type EditorState,
   type LexicalEditor,
   type LexicalNode,
-  type NodeKey,
-  type SerializedLexicalNode,
 } from "lexical";
 
-import { LexicalDocNode } from "../lexicalDocNode.js";
+import {
+  $updateLexicalNode,
+  $updateLexicalRoot,
+  LexicalDocNode,
+} from "../lexicalDocNode.js";
 import {
   getIsApplyingOwnChanges,
   setIsApplyingOwnChanges,
 } from "../syncLexicalToDocNode.js";
-import type { KeyBinding } from "../types.js";
 import {
-  captureSelectionTransformState,
-  transformSelection,
+  $isHidden,
+  $lexicalNodeOf,
+  $placeNodes,
+  $retype,
+  placing,
+  splitNormalized,
+  type Normalized,
+} from "../normalization.js";
+import type { KeyBinding } from "../types.js";
+import { $selectionBookmark } from "../letterSelection.js";
+import {
+  $transformSelection,
+  type KeptSelection,
 } from "./transformSelection.js";
 
 export function syncDocNodeToLexical(
   doc: Doc,
   editor: LexicalEditor,
   keyBinding: KeyBinding,
+  normalized: Normalized,
+  onNotShown: () => void,
 ) {
-  // Sync DocNode → Lexical using operations
-  const unregisterDocListener = doc.onChange(({ operations }) => {
+  // The selection bookmark, read after each update of the editor,
+  // once its changes are in the document (this listener comes after the one
+  // of `syncLexicalToDocNode`). A remote change puts it back (see
+  // `$transformSelection`): the document has changed by then.
+  const keepSelection = (state: EditorState): KeptSelection => ({
+    state,
+    selection: state.read(() => $selectionBookmark(doc, keyBinding)),
+  });
+  let kept = keepSelection(editor.getEditorState());
+  const unregisterSelectionListener = editor.registerUpdateListener(
+    ({ editorState }) => {
+      kept = keepSelection(editorState);
+    },
+  );
+
+  // Sync DocNode → Lexical
+  const unregisterDocListener = doc.onChange(({ diff }) => {
     // Skip if this editor is currently applying its own changes to Doc
     // This prevents reapplying changes when using a shared Doc
     if (getIsApplyingOwnChanges(editor)) {
@@ -39,13 +71,17 @@ export function syncDocNodeToLexical(
     setIsApplyingOwnChanges(editor, true);
 
     try {
-      const selectionState = editor
-        .getEditorState()
-        .read(() => captureSelectionTransformState());
+      const prevState = editor.getEditorState();
 
       editor.update(
         () => {
-          $applyDocNodeOperations(doc, operations, keyBinding, selectionState);
+          try {
+            $showChanges(doc, diff, keyBinding, normalized);
+          } catch (error) {
+            onNotShown();
+            throw error;
+          }
+          $transformSelection(kept, prevState, doc, keyBinding);
         },
         {
           discrete: true,
@@ -60,229 +96,125 @@ export function syncDocNodeToLexical(
     }
   });
 
-  return unregisterDocListener;
+  // Lexical says that the selection moved in another update inside the one of
+  // a remote change, and that one runs the transforms: the editor would show
+  // something else than the document. An update in it without them skips them.
+  const unregisterSkipTransforms = editor.registerCommand(
+    SELECTION_CHANGE_COMMAND,
+    () => {
+      if ($hasUpdateTag(COLLABORATION_TAG))
+        editor.update(() => undefined, { skipTransforms: true });
+      return false;
+    },
+    COMMAND_PRIORITY_CRITICAL,
+  );
+
+  return {
+    getSelection: () => kept,
+    unsubscribe() {
+      unregisterSkipTransforms();
+      unregisterDocListener();
+      unregisterSelectionListener();
+    },
+  };
 }
 
 /**
- * Apply DocNode operations to Lexical editor
- * Processes operations in order: inserts, deletes, moves, then state updates
+ * Shows the changes of a transaction: each node that was inserted or moved
+ * goes where the document has it now, the deleted ones leave the editor, and
+ * the ones whose state changed are read again. It does not replay the
+ * operations: they say where a node was next to others as they were then,
+ * and the editor may show those as one node, or not at all (see
+ * `Normalized`).
  */
-function $applyDocNodeOperations(
+function $showChanges(
   doc: Doc,
-  operations: Operations,
+  {
+    inserted,
+    moved,
+    deleted,
+    updated,
+  }: Parameters<Parameters<Doc["onChange"]>[0]>[0]["diff"],
   keyBinding: KeyBinding,
-  selectionState: ReturnType<typeof captureSelectionTransformState>,
+  normalized: Normalized,
 ): void {
   const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
-  const [orderedOps, statePatch] = operations;
-  const lexicalRoot = $getRoot();
-
-  // Helper: Get Lexical node by DocNode ID
-  const getLexicalNode = (docNodeId: string | 0) => {
-    if (docNodeId === 0) {
-      return lexicalRoot;
+  const { missing: placed, merged: changed } = splitNormalized(
+    doc,
+    keyBinding,
+    normalized,
+  );
+  for (const ids of [inserted, moved])
+    for (const id of ids) {
+      const docNode = doc.getNodeById(id);
+      if (docNode) placed.add(docNode);
     }
-    const lexicalKey = docNodeIdToLexicalKey.get(docNodeId);
-    if (!lexicalKey) {
-      return null;
+  for (const id of updated) {
+    if (id === doc.root.id) {
+      $updateLexicalRoot(doc.root);
+      continue;
     }
-    return $getNodeByKey(lexicalKey);
-  };
+    const docNode = doc.getNodeById(id);
+    if (!docNode?.is(LexicalDocNode)) continue;
+    const shown = $lexicalNodeOf(docNode, keyBinding);
+    if (shown && shown.getType() !== docNode.state.k.get())
+      $retype(docNode, shown, keyBinding);
+    else if (shown) changed.add(docNode);
+    // An empty text has no Lexical node: it gets one with its first letters.
+    else if (docNode.state.t.length > 0) placed.add(docNode);
+  }
+  $placeNodes(placed, keyBinding, normalized);
 
-  // Helper: Create Lexical nodes from DocNode (NON-recursive, children are inserted via separate operations)
-  const createLexicalNodes = (docNodeIds: string[]): LexicalNode[] => {
-    const nodes: LexicalNode[] = [];
-
-    for (const docNodeId of docNodeIds) {
-      const docNode = doc.getNodeById(docNodeId);
-
-      // Skip if node doesn't exist (may have been deleted)
-      if (!docNode?.is(LexicalDocNode)) {
-        continue;
-      }
-
-      const serialized = docNode.state.j.get();
-      const lexicalNode = $parseSerializedNode(serialized);
-
-      // Update mappings
-      const lexicalKey = lexicalNode.getKey();
-      lexicalKeyToDocNodeId.set(lexicalKey, docNodeId);
-      docNodeIdToLexicalKey.set(docNodeId, lexicalKey);
-
-      nodes.push(lexicalNode);
-    }
-
-    return nodes;
-  };
-
-  // Process ordered operations
-  for (const op of orderedOps) {
-    switch (op[0]) {
-      // INSERT: [0, nodes, parent, prev, next]
-      case 0: {
-        const [, nodeInfos, parentId, prevId, nextId] = op;
-        const nodeIds = nodeInfos.map(([id]) => id);
-        const lexicalNodes = createLexicalNodes(nodeIds);
-
-        // Determine insertion point
-        if (prevId !== 0) {
-          const prevNode = getLexicalNode(prevId);
-          if (prevNode) {
-            // Insert each node after the previous one
-            let insertAfter = prevNode;
-            lexicalNodes.forEach((node) => {
-              insertAfter.insertAfter(node);
-              insertAfter = node;
-            });
-          }
-        } else if (nextId !== 0) {
-          const nextNode = getLexicalNode(nextId);
-          if (nextNode) {
-            // Insert all nodes before nextNode (in reverse order)
-            lexicalNodes.reverse().forEach((node) => {
-              nextNode.insertBefore(node);
-            });
-          }
-        } else {
-          // Append to parent
-          const parent = getLexicalNode(parentId);
-          if (parent && $isElementNode(parent)) {
-            parent.append(...lexicalNodes);
-          }
-        }
-        break;
-      }
-
-      // DELETE: [1, start, end]
-      case 1: {
-        const [, startId, endId] = op;
-        const startKey = docNodeIdToLexicalKey.get(startId);
-        if (!startKey) {
-          break;
-        }
-
-        const startNode = $getNodeByKey(startKey);
-        if (!startNode) {
-          break;
-        }
-
-        // Delete range from start to end (inclusive)
-        if (endId === 0) {
-          // Single node delete
-          lexicalKeyToDocNodeId.delete(startKey);
-          docNodeIdToLexicalKey.delete(startId);
-          startNode.remove();
-        } else {
-          // Range delete
-          const endKey = docNodeIdToLexicalKey.get(endId);
-          if (!endKey) {
-            break;
-          }
-
-          // Collect all nodes to delete
-          const nodesToDelete: NodeKey[] = [startKey];
-          let current = startNode.getNextSibling();
-          while (current && current.getKey() !== endKey) {
-            nodesToDelete.push(current.getKey());
-            current = current.getNextSibling();
-          }
-          if (current) {
-            nodesToDelete.push(endKey);
-          }
-
-          // Delete and clean up mappings
-          nodesToDelete.forEach((key) => {
-            const node = $getNodeByKey(key);
-            const docNodeId = lexicalKeyToDocNodeId.get(key);
-            if (docNodeId) {
-              lexicalKeyToDocNodeId.delete(key);
-              docNodeIdToLexicalKey.delete(docNodeId);
-            }
-            node?.remove();
-          });
-        }
-        break;
-      }
-
-      // MOVE: [2, start, end, parent, prev, next]
-      case 2: {
-        const [, startId, endId, parentId, prevId, nextId] = op;
-        const startKey = docNodeIdToLexicalKey.get(startId);
-        if (!startKey) {
-          break;
-        }
-
-        const startNode = $getNodeByKey(startKey);
-        if (!startNode) {
-          break;
-        }
-
-        // Collect nodes to move
-        const nodesToMove: LexicalNode[] = [startNode];
-        if (endId !== 0) {
-          const endKey = docNodeIdToLexicalKey.get(endId);
-          let current = startNode.getNextSibling();
-          while (current && current.getKey() !== endKey) {
-            nodesToMove.push(current);
-            current = current.getNextSibling();
-          }
-          if (current) {
-            nodesToMove.push(current);
-          }
-        }
-
-        // Determine new position
-        if (prevId !== 0) {
-          const prevNode = getLexicalNode(prevId);
-          if (prevNode) {
-            nodesToMove.forEach((node) => {
-              node.remove();
-              prevNode.insertAfter(node);
-            });
-          }
-        } else if (nextId !== 0) {
-          const nextNode = getLexicalNode(nextId);
-          if (nextNode) {
-            nodesToMove.reverse().forEach((node) => {
-              node.remove();
-              nextNode.insertBefore(node);
-            });
-          }
-        } else {
-          // Append to parent
-          const parent = getLexicalNode(parentId);
-          if (parent && $isElementNode(parent)) {
-            nodesToMove.forEach((node) => {
-              node.remove();
-              parent.append(node);
-            });
-          }
-        }
-        break;
-      }
-    }
+  // After the nodes that were in them have left.
+  for (const id of deleted.keys()) {
+    const key = docNodeIdToLexicalKey.get(id);
+    if (key === undefined) continue;
+    docNodeIdToLexicalKey.delete(id);
+    lexicalKeyToDocNodeId.delete(key);
+    const lexicalNode = $getNodeByKey(key);
+    // The `remove` of a list item joins the lists around it: the document does
+    // not have that.
+    if (lexicalNode?.isAttached()) placing.remove.call(lexicalNode);
   }
 
-  // Apply state patches (update node properties)
-  // updateFromJSON() safely updates properties while preserving children
-  for (const docNodeId in statePatch) {
-    const lexicalKey = docNodeIdToLexicalKey.get(docNodeId);
-    if (!lexicalKey) {
-      continue;
-    }
-
-    const lexicalNode = $getNodeByKey(lexicalKey);
-    if (!lexicalNode) {
-      continue;
-    }
-
-    const docNode = doc.getNodeById(docNodeId);
-    if (!docNode?.is(LexicalDocNode)) {
-      continue;
-    }
-    const serialized = docNode.state.j.get() as SerializedLexicalNode;
-    lexicalNode.getWritable().updateFromJSON(serialized);
+  // The texts last: until then, the selection of the editor is in them.
+  for (const docNode of changed) {
+    const lexicalNode = $lexicalNodeOf(docNode, keyBinding);
+    if (lexicalNode && docNode.is(LexicalDocNode))
+      $updateLexicalNode(lexicalNode, docNode);
   }
+  $matchDocument(doc, keyBinding);
+}
 
-  transformSelection(selectionState);
+/**
+ * Gives each element that this update touched the children that the document
+ * has in it. A Lexical node runs code of its own when it reads its props, and
+ * that code can move, join or add nodes: what the document has wins.
+ */
+function $matchDocument(
+  doc: Doc,
+  { lexicalKeyToDocNodeId, docNodeIdToLexicalKey }: KeyBinding,
+) {
+  // A copy: putting a child back touches more elements.
+  for (const [key, isTouched] of [...$getEditor()._dirtyElements]) {
+    // An element that is not touched itself has a node that is.
+    if (!isTouched) continue;
+    const element = $getNodeByKey(key);
+    const id = key === "root" ? doc.root.id : lexicalKeyToDocNodeId.get(key);
+    const docNode = id === undefined ? undefined : doc.getNodeById(id);
+    if (!docNode || !$isElementNode(element)) continue;
+    const children: LexicalNode[] = [];
+    for (let child = docNode.first; child; child = child.next) {
+      const childKey = docNodeIdToLexicalKey.get(child.id);
+      const node = childKey === undefined ? null : $getNodeByKey(childKey);
+      if (node && (node.isAttached() || !$isHidden(child, node)))
+        children.push(node);
+    }
+    const shown = element.getChildrenKeys();
+    if (
+      shown.length !== children.length ||
+      children.some((child, index) => child.getKey() !== shown[index])
+    )
+      placing.splice.call(element, 0, shown.length, children);
+  }
 }

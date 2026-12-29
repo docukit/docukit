@@ -18,10 +18,14 @@ import type {
 import type { ClientEventMap, ClientEventName } from "./utils/events.js";
 import { createClientEventEmitter } from "./utils/events.js";
 import { handleConnect } from "./handlers/connection/connect.js";
-import { handleDeleteDoc } from "./handlers/clientInitiated/deleteDoc.js";
 import { handleDisconnect } from "./handlers/connection/disconnect.js";
 import { handleCollaboration } from "./handlers/serverInitiated/collaboration.js";
 import { handleOperations } from "./handlers/serverInitiated/operations.js";
+import {
+  receiveDeletion,
+  invalidateDeletedDoc,
+} from "./handlers/serverInitiated/deleted.js";
+import { handleDirty } from "./handlers/serverInitiated/dirty.js";
 import { handlePresence } from "./handlers/clientInitiated/presence.js";
 import { handlePresence as handleServerPresence } from "./handlers/serverInitiated/presence.js";
 import { handleSync } from "./handlers/clientInitiated/sync/sync.js";
@@ -43,6 +47,7 @@ import { setupLocalPromise } from "./utils/setupLocalPromise.js";
 import { clearSyncRetry, type SyncRetryState } from "./utils/syncRetry.js";
 import type { DocStream } from "./utils/docStream.js";
 import { DocSyncError } from "./utils/DocSyncError.js";
+import { VERSION } from "../shared/version.js";
 
 // TODO: review this type!
 type LocalResolved<S extends object, O extends object> = {
@@ -77,6 +82,7 @@ type DocCacheEntry<D, O> = {
   promisedDoc: Promise<D | undefined>;
   refCount: number;
   localVersion: number;
+  deleted?: boolean;
   closing?: symbol;
   type: string;
   localLoadMode?: LocalLoadMode;
@@ -97,6 +103,8 @@ export class DocSyncClient<
   O extends object = object,
 > {
   protected _docBinding: DocBinding<D, S, O>;
+  // A failed local purge still blocks loading and sync until it can be retried.
+  protected _deletions = new Map<string, Promise<void> | "retry">();
   protected _docsCache = new Map<string, DocCacheEntry<D, O>>();
   /**
    * How long a server batch may wait for another tab of this device to store
@@ -108,6 +116,9 @@ export class DocSyncClient<
   protected _localPromise: Promise<LocalResolved<S, O>>;
   /** Client-generated id for presence (works offline; sent in auth so server uses same key) */
   protected _clientId: string;
+  protected _verifiedUserId?: string;
+  /** Sent at login and part of the BroadcastChannel name. See `VERSION`. */
+  protected _version = VERSION;
   protected _bcHelper?: BCHelper<D, S, O>;
   protected _socket: ClientSocket<S, O>;
   protected _connectionError: Error | undefined;
@@ -161,6 +172,7 @@ export class DocSyncClient<
         const connectionAttempt = Symbol();
         this._connectionAttempt = connectionAttempt;
         const auth = config.server.auth;
+        const verifiedUserId = this._verifiedUserId;
 
         void metadata
           .then(async ({ deviceId, identity }) => {
@@ -168,7 +180,9 @@ export class DocSyncClient<
             const authPayload = {
               deviceId,
               clientId: this._clientId,
-              claimedUserId: identity?.userId ?? null,
+              claimedUserId: identity?.userId ?? verifiedUserId ?? null,
+              version: this._version,
+              supportsLocalPresence: true,
             };
             if (auth.mode === "request") {
               cb(authPayload);
@@ -215,6 +229,10 @@ export class DocSyncClient<
     handleDisconnect({ client: this });
     handleCollaboration({ client: this });
     handleOperations({ client: this });
+    handleDirty({ client: this });
+    this._socket.on("doc-deleted", ({ docId }) => {
+      void receiveDeletion(this, docId);
+    });
     handleServerPresence({ client: this });
   }
 
@@ -265,16 +283,12 @@ export class DocSyncClient<
   /**
    * Observe a document query with a stable snapshot and reactive updates.
    *
-   * The behavior depends on which fields are provided:
-   * - `{ type, id }` → Try to get an existing doc. Returns `undefined` if not found.
-   * - `{ type, id, createIfMissing: true }` → Get existing doc or create it if not found.
+   * A successful query returns the document, or undefined if it wasn't found.
+   * With `createIfMissing: true`, a local copy is created when needed.
+   * In both modes, a confirmed deletion returns `{ docId, deleted: true }`
+   * and prevents recreating that ID.
    *
-   * `getSnapshot()` returns one of these states:
-   * 1. `{ status: "pending" }` - Initial state while fetching
-   * 2. `{ status: "success", data: { doc, docId } }` - Document loaded successfully
-   * 3. `{ status: "error", error }` - Failed to load document
-   *
-   * To observe document content changes, use `doc.onChange()` directly on the returned doc.
+   * To observe content changes, use `doc.onChange()` on the returned doc.
    *
    * @example
    * ```ts
@@ -301,14 +315,21 @@ export class DocSyncClient<
       ? DocData<D>
       : DocData<D> | undefined;
 
-    let currentResult = (this._docsCache.get(args.id)?.queryResult ??
-      this._initialQueryResult()) as QueryResult<ObserverData>;
+    // Another observer may have found no document. Keep a stable pending
+    // snapshot until this observer has created its local copy.
+    const creating = { status: "pending", fetchStatus: "fetching" } as const;
+    const paused = { status: "pending", fetchStatus: "paused" } as const;
+    let currentResult =
+      this._docsCache.get(args.id)?.queryResult ?? this._initialQueryResult();
     const listeners = new Set<() => void>();
     let unsubscribeFromDoc: (() => void) | undefined;
 
-    const getSnapshot = () =>
-      (this._docsCache.get(args.id)?.queryResult ??
-        currentResult) as QueryResult<ObserverData>;
+    const getSnapshot = () => {
+      const result = this._docsCache.get(args.id)?.queryResult ?? currentResult;
+      if (args.createIfMissing && result.status === "success" && !result.data)
+        return result.fetchStatus === "paused" ? paused : creating;
+      return result as QueryResult<ObserverData>;
+    };
     const subscribe = (listener: () => void) => {
       listeners.add(listener);
 
@@ -316,7 +337,7 @@ export class DocSyncClient<
         let isStartingSubscription = true;
         unsubscribeFromDoc = this._subscribeDoc(args, (nextResult) => {
           if (nextResult === currentResult) return;
-          currentResult = nextResult as QueryResult<ObserverData>;
+          currentResult = nextResult;
           // External-store consumers read the snapshot again immediately after
           // subscribing, so the initial synchronous update needs no callback.
           if (isStartingSubscription) return;
@@ -368,6 +389,7 @@ export class DocSyncClient<
       const hasDoc = existingCacheEntry.queryResult.data !== undefined;
 
       if (
+        !existingCacheEntry.deleted &&
         createIfMissing &&
         existingCacheEntry.localLoadMode !== "loadOrCreate" &&
         !hasDoc
@@ -384,7 +406,7 @@ export class DocSyncClient<
         createIfMissing ? type : undefined,
       );
       const queryResult = this._initialQueryResult();
-      this._docsCache.set(docId, {
+      const cacheEntry: DocCacheEntry<D, O> = {
         promisedDoc,
         refCount: 1,
         localVersion: 0,
@@ -394,7 +416,16 @@ export class DocSyncClient<
         queryListeners: new Set([listener]),
         presence: {},
         presenceListeners: new Set(),
-      });
+      };
+      this._docsCache.set(docId, cacheEntry);
+      void this._localPromise.then(
+        () => {
+          if (this._docsCache.get(docId) === cacheEntry) {
+            this._bcHelper?.broadcast({ type: "PRESENCE_REQUEST", docId });
+          }
+        },
+        () => undefined,
+      );
       listener(queryResult);
       this._observePromisedDoc(docId, promisedDoc, localLoadMode);
     }
@@ -428,6 +459,7 @@ export class DocSyncClient<
     for (const { docId, result } of updates) {
       const cacheEntry = this._docsCache.get(docId);
       if (!cacheEntry || result === cacheEntry.queryResult) continue;
+      if (cacheEntry.queryResult.data?.deleted) continue;
       cacheEntry.queryResult = result;
       notifications.push({ listeners: [...cacheEntry.queryListeners], result });
     }
@@ -549,13 +581,20 @@ export class DocSyncClient<
     const local = await this._localPromise;
     if (!local) return undefined;
 
-    return local.provider.transaction("readwrite", async (ctx) => {
+    if (this._deletions.has(docId)) {
+      invalidateDeletedDoc(this, docId);
+      void receiveDeletion(this, docId);
+      return undefined;
+    }
+    const { provider } = local;
+    const loaded = await provider.transaction("readwrite", async (ctx) => {
+      if (await ctx.isDeleted({ docId })) return "deleted" as const;
       // Try to load existing doc
       const stored = await ctx.getSerializedDoc({ docId });
       const localOperations = await ctx.getOperations({ docId });
 
       if (stored) {
-        const doc = this._docBinding.deserialize(stored.serializedDoc);
+        const doc = this._docBinding.deserialize(stored.serializedDoc, docId);
         this._liveClocks.set(doc, stored.clock);
         localOperations.forEach(({ operations: operationsBatch }) => {
           operationsBatch.forEach((operations) => {
@@ -586,6 +625,18 @@ export class DocSyncClient<
 
       return undefined;
     });
+    if (loaded !== "deleted") return loaded;
+    invalidateDeletedDoc(this, docId);
+    return undefined;
+  }
+
+  protected _clearDocState(docId: string) {
+    clearSyncRetry(this, docId);
+    clearTimeout(this._syncDebounceState.get(docId)?.timeout);
+    this._syncDebounceState.delete(docId);
+    clearTimeout(this._presenceDebounceState.get(docId)?.timeout);
+    this._presenceDebounceState.delete(docId);
+    this._collabDocIds.delete(docId);
   }
 
   /**
@@ -633,14 +684,14 @@ export class DocSyncClient<
       const doc = await cacheEntry.promisedDoc;
       if (canDispose()) {
         this._docsCache.delete(docId);
-        const syncState = this._syncDebounceState.get(docId);
-        clearTimeout(syncState?.timeout);
-        this._syncDebounceState.delete(docId);
-        const presenceState = this._presenceDebounceState.get(docId);
-        clearTimeout(presenceState?.timeout);
-        this._presenceDebounceState.delete(docId);
-        this._collabDocIds.delete(docId);
-        clearSyncRetry(this, docId);
+        if (this._presenceDebounceState.has(docId)) {
+          this._bcHelper?.broadcast({
+            type: "PRESENCE",
+            docId,
+            presence: { [this._clientId]: null },
+          });
+        }
+        this._clearDocState(docId);
         if (doc) {
           await handleUnsubscribe(this._socket, { docId });
           this._docBinding.dispose(doc);
@@ -650,6 +701,7 @@ export class DocSyncClient<
   }
 
   onLocalOperations({ docId, operations }: { docId: string; operations: O[] }) {
+    if (this._docsCache.get(docId)?.deleted) return;
     // Get or create the batch state for this document
     let state = this._localOpsBatchState.get(docId);
     const now = Date.now();
@@ -732,14 +784,22 @@ export class DocSyncClient<
     if (opsToSave.length > 0) {
       const write = (async () => {
         const local = await this._localPromise;
-        await local?.provider.transaction("readwrite", (ctx) =>
-          ctx.saveOperations({ docId, operations: opsToSave }),
+        const deleted = await local.provider.transaction(
+          "readwrite",
+          async (ctx) => {
+            // A disconnected tab may have missed another tab's deletion.
+            if (await ctx.isDeleted({ docId })) return true;
+            await ctx.saveOperations({ docId, operations: opsToSave });
+            return false;
+          },
         );
+        if (deleted) await receiveDeletion(this, docId);
       })();
       this._localWrites.set(docId, write);
       try {
         await write;
       } catch (error) {
+        if (this._docsCache.get(docId)?.deleted) return false;
         const newer = this._localOpsBatchState.get(docId);
         this._localOpsBatchState.set(docId, {
           ...newer,
@@ -757,8 +817,16 @@ export class DocSyncClient<
     return false;
   }
 
-  protected async _deleteDoc(docId: string): Promise<boolean> {
-    return handleDeleteDoc(this._socket, { docId });
+  protected async _checkDeletion(docId: string) {
+    const { provider } = await this._localPromise;
+    const isDeleted = await provider.transaction("readonly", (ctx) =>
+      ctx.isDeleted({ docId }),
+    );
+    if (!isDeleted) return false;
+    // The socket may already have invalidated this entry while we read the marker.
+    if (invalidateDeletedDoc(this, docId))
+      this._events.emit("deletion", { docId, status: "deleted" });
+    return true;
   }
 
   /**

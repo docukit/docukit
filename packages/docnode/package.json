@@ -1,8 +1,8 @@
 {
   "name": "@docukit/docnode",
-  "version": "0.4.1",
+  "version": "0.5.1",
   "license": "MIT",
-  "description": "Type-safe documents with conflict resolution. Faster than any CRDT.",
+  "description": "Type-safe documents with conflict resolution, with or without a server.",
   "type": "module",
   "homepage": "https://docukit.dev",
   "repository": {
@@ -12,7 +12,8 @@
   },
   "scripts": {
     "dev": "tsc -p tsconfig.build.json --watch",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node ../../scripts/docnode-error-codes.ts build",
+    "errors": "node ../../scripts/docnode-error-codes.ts update",
     "clean": "rm -rf .next node_modules .turbo dist tsconfig.build.tsbuildinfo || rmdir /s /q .next node_modules .turbo dist tsconfig.build.tsbuildinfo",
     "typecheck": "tsc --noEmit"
   },
@@ -26,11 +27,14 @@
       "vitest": "./src/exports/index.ts",
       "types": "./dist/src/exports/index.d.ts",
       "default": "./dist/src/exports/index.js"
+    },
+    "./internal": {
+      "vitest": "./src/exports/internal.ts",
+      "types": "./dist/src/exports/internal.d.ts",
+      "default": "./dist/src/exports/internal.js"
     }
   },
-  "dependencies": {
-    "ulid": "^3.0.1"
-  },
+  "dependencies": {},
   "keywords": [
     "real-time",
     "collaborative",

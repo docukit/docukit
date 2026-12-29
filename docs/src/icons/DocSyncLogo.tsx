@@ -9,18 +9,25 @@ const OUTER_CIRCLE_RADIUS = VIEWBOX_SIZE * 0.11;
 const ARM_LENGTH =
   VIEWBOX_SIZE / 2 - CENTER_CIRCLE_RADIUS - OUTER_CIRCLE_RADIUS;
 const GRAPH_LINES_WIDTH = VIEWBOX_SIZE * 0.09;
-const COLOR = BLUE;
 
 // Derived values
 const CENTER = VIEWBOX_SIZE / 2;
 const OUTER_DISTANCE = ARM_LENGTH + CENTER_CIRCLE_RADIUS;
 
-export default function DocSyncLogo({ className }: { className?: string }) {
+export default function DocSyncLogo({
+  className,
+  color = BLUE,
+  height = VIEWBOX_SIZE,
+}: {
+  className?: string;
+  color?: string;
+  height?: number;
+}) {
   return (
     <svg
       viewBox={`0 0 ${VIEWBOX_SIZE} ${VIEWBOX_SIZE}`}
-      width={VIEWBOX_SIZE}
-      height={VIEWBOX_SIZE}
+      width={height}
+      height={height}
       xmlns="http://www.w3.org/2000/svg"
       className={className}
     >
@@ -31,7 +38,7 @@ export default function DocSyncLogo({ className }: { className?: string }) {
         y1={CENTER}
         x2={CENTER}
         y2={CENTER - OUTER_DISTANCE}
-        stroke={COLOR}
+        stroke={color}
         strokeWidth={GRAPH_LINES_WIDTH}
       />
       {/* Down */}
@@ -40,7 +47,7 @@ export default function DocSyncLogo({ className }: { className?: string }) {
         y1={CENTER}
         x2={CENTER}
         y2={CENTER + OUTER_DISTANCE}
-        stroke={COLOR}
+        stroke={color}
         strokeWidth={GRAPH_LINES_WIDTH}
       />
       {/* Left */}
@@ -49,7 +56,7 @@ export default function DocSyncLogo({ className }: { className?: string }) {
         y1={CENTER}
         x2={CENTER - OUTER_DISTANCE}
         y2={CENTER}
-        stroke={COLOR}
+        stroke={color}
         strokeWidth={GRAPH_LINES_WIDTH}
       />
       {/* Right */}
@@ -58,7 +65,7 @@ export default function DocSyncLogo({ className }: { className?: string }) {
         y1={CENTER}
         x2={CENTER + OUTER_DISTANCE}
         y2={CENTER}
-        stroke={COLOR}
+        stroke={color}
         strokeWidth={GRAPH_LINES_WIDTH}
       />
 
@@ -67,29 +74,29 @@ export default function DocSyncLogo({ className }: { className?: string }) {
         cx={CENTER}
         cy={CENTER - OUTER_DISTANCE}
         r={OUTER_CIRCLE_RADIUS}
-        fill={COLOR}
+        fill={color}
       />
       <circle
         cx={CENTER}
         cy={CENTER + OUTER_DISTANCE}
         r={OUTER_CIRCLE_RADIUS}
-        fill={COLOR}
+        fill={color}
       />
       <circle
         cx={CENTER - OUTER_DISTANCE}
         cy={CENTER}
         r={OUTER_CIRCLE_RADIUS}
-        fill={COLOR}
+        fill={color}
       />
       <circle
         cx={CENTER + OUTER_DISTANCE}
         cy={CENTER}
         r={OUTER_CIRCLE_RADIUS}
-        fill={COLOR}
+        fill={color}
       />
 
       {/* Central circle (drawn last to be on top) */}
-      <circle cx={CENTER} cy={CENTER} r={CENTER_CIRCLE_RADIUS} fill={COLOR} />
+      <circle cx={CENTER} cy={CENTER} r={CENTER_CIRCLE_RADIUS} fill={color} />
     </svg>
   );
 }

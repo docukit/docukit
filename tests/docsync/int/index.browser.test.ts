@@ -1,13 +1,47 @@
 import { describe, test, expect, vi } from "vitest";
+import type { Presence } from "@docukit/docsync/client";
 import {
   afterInitialLocalRead,
-  ChildNode,
   emptyIDB,
+  orderIn,
   testWrapper,
   waitForLocalBroadcast,
 } from "./utils.js";
+import { ChildNode } from "./docConfig.js";
+import { byMode, isCrdt } from "../../utils/mode.js";
 
 describe("Local-First", () => {
+  test("shares presence across devices of the same account", async () => {
+    await testWrapper(async ({ docId, reference, addNewDevice }) => {
+      const { userId } = (await reference.client["_localPromise"]).identity;
+      const peer = await addNewDevice({ userId });
+      // Separate browsers cannot exchange presence over BroadcastChannel.
+      peer.client["_bcHelper"]?.close();
+      await reference.loadDoc();
+      const cursor = { anchor: 3, focus: 7 };
+      reference.client.setPresence({ docId, presence: cursor });
+      await peer.loadDoc();
+
+      let received: Presence | undefined;
+      const unsubscribe = peer.client.getPresence({ docId }, (presence) => {
+        received = presence;
+      });
+      try {
+        await expect
+          .poll(() => received)
+          .toEqual({ [reference.client["_clientId"]]: cursor });
+        reference.client.setPresence({ docId, presence: null });
+        await expect.poll(() => received).toEqual({});
+      } finally {
+        unsubscribe();
+      }
+      peer.disconnect();
+      await expect
+        .poll(() => reference.client["_collabDocIds"].has(docId))
+        .toBe(false);
+    });
+  });
+
   test.each([false, true])(
     "loads a copy downloaded between local load and sync (pending edits: %s)",
     async (pendingEdits) => {
@@ -41,7 +75,7 @@ describe("Local-First", () => {
           const result = observer.getSnapshot();
           expect(result.status).toBe("success");
           expect(result.data).toBeDefined();
-          if (!result.data || !otherTab.doc)
+          if (!result.data?.doc || !otherTab.doc)
             throw new Error("Document not loaded");
           const binding = reference.client["_docBinding"];
           expect(binding.serialize(result.data.doc)).toStrictEqual(
@@ -256,7 +290,7 @@ describe("Local-First", () => {
 
       reference.connect();
 
-      await reference.assertMemoryDoc(["Earlier", "Local", "Remote"]);
+      await orderIn(reference, ["Earlier", "Local", "Remote"]);
       expect(reference.doc).not.toBe(liveDoc);
       await reference.assertCanUndo(true);
 
@@ -308,15 +342,12 @@ describe("Local-First", () => {
       try {
         reference.connect();
 
-        await reference.assertMemoryDoc([
-          "Remote",
-          "Local",
-          "During reconciliation",
-        ]);
+        const all = ["Remote", "Local", "During reconciliation"];
+        const order = await orderIn(reference, all);
         expect(reference.doc).not.toBe(liveDoc);
 
         reference.doc?.undoManager.undo();
-        await reference.assertMemoryDoc(["Remote", "Local"]);
+        await reference.assertMemoryDoc(order.filter((it) => it !== all[2]));
         reference.doc?.undoManager.undo();
         await reference.assertMemoryDoc(["Remote"]);
       } finally {
@@ -356,7 +387,13 @@ describe("Local-First", () => {
       expect(reference.doc?.undoManager.canRedo()).toBe(true);
 
       reference.doc?.undoManager.redo();
-      await otherTab.assertMemoryDoc(["Other tab", "Hello"]);
+      // In crdt() a redo puts it back in its place.
+      await otherTab.assertMemoryDoc(
+        byMode({
+          ordered: ["Other tab", "Hello"],
+          crdt: ["Hello", "Other tab"],
+        }),
+      );
       otherTab.doc?.undoManager.undo();
       await reference.assertMemoryDoc(["Hello"]);
       await reference.assertCanUndo(true);
@@ -455,13 +492,13 @@ describe("Local-First", () => {
       reference.connect();
       otherTab.connect();
       otherDevice.connect();
-      await reference.assertMemoryDoc(["A", "B"]);
-      await otherTab.assertMemoryDoc(["A", "B"]);
-      await otherDevice.assertMemoryDoc(["A", "B"]);
+      const doc = await orderIn(reference, ["A", "B"]);
+      await otherTab.assertMemoryDoc(doc);
+      await otherDevice.assertMemoryDoc(doc);
 
-      await reference.assertIDBDoc({ doc: ["A", "B"], ops: [] });
-      await otherTab.assertIDBDoc({ doc: ["A", "B"], ops: [] });
-      await otherDevice.assertIDBDoc({ doc: ["A", "B"], ops: [] });
+      await reference.assertIDBDoc({ doc, ops: [] });
+      await otherTab.assertIDBDoc({ doc, ops: [] });
+      await otherDevice.assertIDBDoc({ doc, ops: [] });
     });
   });
 
@@ -484,8 +521,9 @@ describe("Local-First", () => {
       await otherDevice.assertMemoryDoc(["C"]);
       await reference.assertIDBDoc({ doc: [], ops: [] });
 
-      await reference.assertMemoryDoc(["A", "B"]);
-      await otherTab.assertMemoryDoc(["B", "A"]);
+      const tabs = await orderIn(reference, ["A", "B"]);
+      // In ordered() each tab has its own first. In crdt() both have the same.
+      await otherTab.assertMemoryDoc(isCrdt() ? tabs : ["B", "A"]);
       await otherDevice.assertMemoryDoc(["C"]);
       // IDB has ops persisted (throttle); doc is only updated after sync
       await reference.assertIDBDoc({ doc: [], ops: ["A", "B"] });
@@ -494,8 +532,8 @@ describe("Local-First", () => {
 
       // without connecting, ws doesn't work
       await otherDevice.assertMemoryDoc(["C"]);
-      await reference.assertMemoryDoc(["A", "B"]);
-      await otherTab.assertMemoryDoc(["B", "A"]);
+      await reference.assertMemoryDoc(tabs);
+      await otherTab.assertMemoryDoc(isCrdt() ? tabs : ["B", "A"]);
 
       // connecting
       reference.connect();
@@ -503,13 +541,13 @@ describe("Local-First", () => {
       otherDevice.connect();
       // Each tab follows the server's order once it syncs, whatever order its
       // own edits and the other tab's reached it in.
-      await reference.assertMemoryDoc(["A", "B", "C"]);
-      await otherTab.assertMemoryDoc(["A", "B", "C"]);
-      await otherDevice.assertMemoryDoc(["A", "B", "C"]);
+      const doc = await orderIn(reference, ["A", "B", "C"]);
+      await otherTab.assertMemoryDoc(doc);
+      await otherDevice.assertMemoryDoc(doc);
 
-      await reference.assertIDBDoc({ doc: ["A", "B", "C"], ops: [] });
-      await otherTab.assertIDBDoc({ doc: ["A", "B", "C"], ops: [] });
-      await otherDevice.assertIDBDoc({ doc: ["A", "B", "C"], ops: [] });
+      await reference.assertIDBDoc({ doc, ops: [] });
+      await otherTab.assertIDBDoc({ doc, ops: [] });
+      await otherDevice.assertIDBDoc({ doc, ops: [] });
     });
   });
 

@@ -1,16 +1,35 @@
-import { type Doc } from "./main.js";
-import {
-  mergeOperations,
-  type Operations,
-  type OrderedOperation,
-} from "./operations.js";
+import type { Doc } from "./main.js";
+import type { DocDraft, Operations } from "./operations.js";
 import type { UndoManagerConfig } from "./types.js";
+import type { ModeEngine } from "./modes/mode.js";
+import {
+  Undone,
+  decodeStarts,
+  encodeStarts,
+  joinStarts,
+  startsOf,
+  type Starts,
+} from "./undoOwn.js";
 
-/** `meta` is opaque — consumers attach arbitrary data (e.g. selection). */
-type UndoStackItem = { operations: Operations; meta: Map<string, unknown> };
+/**
+ * `meta` is opaque — consumers attach arbitrary data (e.g. selection). The
+ * operations are kept as the document records them: merging the steps of a
+ * burst of typing needs no decoding, and only `exportHistory` writes them.
+ * `starts` says which ids the step inserted (see `undoOwn.ts`).
+ */
+type UndoStackItem = {
+  operations: DocDraft;
+  starts: Starts | undefined;
+  meta: Map<string, unknown>;
+};
 
 export type UndoHistoryItem = {
   operations: Operations;
+  /**
+   * The first id that the step inserted, of each session: its undo leaves what
+   * is older and what is of others. Without it, all that is in a node goes.
+   */
+  starts?: string[];
   meta: Record<string, unknown>;
 };
 
@@ -27,12 +46,16 @@ type UndoManagerEvent = { meta: UndoStackItem["meta"]; type: "undo" | "redo" };
 type Handler = (event: UndoManagerEvent) => void;
 
 export class UndoManager {
-  private readonly _doc: Doc;
+  protected readonly _doc: Doc;
   private readonly _maxUndoSteps: number;
   private readonly _mergeInterval: number;
   protected _undoStack: UndoStackItem[] = [];
   protected _redoStack: UndoStackItem[] = [];
-  private _txType: "undo" | "redo" | "update" = "update";
+  protected _txType: "undo" | "redo" | "update" = "update";
+  /** What is undone or redone now, and its stack. `crdt()` can refuse it. */
+  protected _popped:
+    | { stack: UndoStackItem[]; item: UndoStackItem; isRefused: boolean }
+    | undefined;
   private _lastUpdate: number | undefined;
   private _pushHandlers = new Set<Handler>();
   private _popHandlers = new Set<Handler>();
@@ -43,48 +66,66 @@ export class UndoManager {
     this._mergeInterval = options?.mergeInterval ?? 500;
     if (!this.isEnabled) return;
 
-    this._doc.onChange((event) => {
-      if (event.flags?.skipUndo) return;
+    // Not a change listener: a load, which skips undo, needs no record for it.
+    this._doc["_undoListener"] = (flags) => {
+      const starts = startsOf(this._doc, !flags.skipUndo && !this._popped);
+      if (flags.skipUndo) return;
       const item: UndoStackItem = {
-        operations: event.inverseOperations,
+        operations: this._doc["_inverseOperations"],
+        // A redo inserts again what the step inserted.
+        starts: this._popped ? this._popped.item.starts : starts,
         meta: new Map(),
       };
       if (this._txType === "update") {
         const now = Date.now();
         const lastItem = this._undoStack.at(-1);
-        if (
-          lastItem &&
+        const isMerged =
           this._lastUpdate !== undefined &&
-          now - this._lastUpdate < this._mergeInterval
-        ) {
-          lastItem.operations = mergeOperations(
+          now - this._lastUpdate < this._mergeInterval;
+        // Before the handlers, as one can throw. In `ordered()`, only after
+        // them: they still see there what could be redone.
+        if (this._doc["_crdt"]) this._edited(now);
+        if (lastItem && isMerged) {
+          lastItem.operations = this._doc["_mode"].mergeUndo(
             item.operations,
             lastItem.operations,
           );
-          this._pushHandlers.forEach((h) =>
-            h({ meta: lastItem.meta, type: "undo" }),
-          );
+          if (lastItem.starts && starts) joinStarts(lastItem.starts, starts);
+          this._notify(this._pushHandlers, lastItem, "undo");
         } else {
           if (this._undoStack.length >= this._maxUndoSteps) {
             this._undoStack.shift();
           }
-          this._undoStack.push(item);
-          this._pushHandlers.forEach((h) =>
-            h({ meta: item.meta, type: "undo" }),
-          );
+          this._push("undo", item);
         }
-        this._redoStack = [];
-        this._lastUpdate = now;
-      } else if (this._txType === "undo") {
-        this._redoStack.push(item);
-        this._txType = "update";
-        this._pushHandlers.forEach((h) => h({ meta: item.meta, type: "redo" }));
-      } else {
-        this._undoStack.push(item);
-        this._txType = "update";
-        this._pushHandlers.forEach((h) => h({ meta: item.meta, type: "undo" }));
-      }
-    });
+        this._edited(now);
+      } else this._push(this._txType === "undo" ? "redo" : "undo", item);
+    };
+  }
+
+  private _notify(
+    handlers: Set<Handler>,
+    { meta }: UndoStackItem,
+    type: "undo" | "redo",
+  ) {
+    handlers.forEach((handler) => handler({ meta, type }));
+  }
+
+  /** Adds `item` to the stack of `type`. */
+  private _push(type: "undo" | "redo", item: UndoStackItem) {
+    this._stackOf(type).push(item);
+    this._txType = "update";
+    this._notify(this._pushHandlers, item, type);
+  }
+
+  private _stackOf(type: "undo" | "redo") {
+    return type === "undo" ? this._undoStack : this._redoStack;
+  }
+
+  /** An edit at `now` has its undo: there is nothing to redo any more. */
+  private _edited(now: number) {
+    this._redoStack = [];
+    this._lastUpdate = now;
   }
 
   get isEnabled() {
@@ -92,33 +133,35 @@ export class UndoManager {
   }
 
   undo() {
+    this._pop("undo");
+  }
+
+  redo() {
+    this._pop("redo");
+  }
+
+  /** Undoes or redoes the last item of its stack. */
+  private _pop(type: "undo" | "redo") {
+    // First: the commit of an edit empties the redo stack.
     this._doc.forceCommit();
-    const item = this._undoStack.pop();
+    const stack = this._stackOf(type);
+    const item = stack.pop();
     if (!item) return;
-    this._txType = "undo";
+    const popped = { stack, item, isRefused: false };
+    this._popped = popped;
+    this._txType = type;
     this._lastUpdate = undefined;
     try {
-      this._doc.applyOperations(item.operations);
+      const undone =
+        type === "undo" && item.starts ? new Undone(item.starts) : undefined;
+      this._doc["_applyDraft"](item.operations, undefined, undone);
     } finally {
       // Nothing may have changed (every operation was skipped), in which case
       // no change event resets the mode. It must not leak into the next edit.
       this._txType = "update";
+      this._popped = undefined;
     }
-    this._popHandlers.forEach((h) => h({ meta: item.meta, type: "undo" }));
-  }
-
-  redo() {
-    this._doc.forceCommit();
-    const item = this._redoStack.pop();
-    if (!item) return;
-    this._txType = "redo";
-    this._lastUpdate = undefined;
-    try {
-      this._doc.applyOperations(item.operations);
-    } finally {
-      this._txType = "update";
-    }
-    this._popHandlers.forEach((h) => h({ meta: item.meta, type: "redo" }));
+    if (!popped.isRefused) this._notify(this._popHandlers, item, type);
   }
 
   canUndo() {
@@ -142,8 +185,12 @@ export class UndoManager {
     return {
       docId: this._doc.root.id,
       docType: this._doc.root.type,
-      undoStack: this._undoStack.map(exportStackItem),
-      redoStack: this._redoStack.map(exportStackItem),
+      undoStack: this._undoStack.map((item) =>
+        exportStackItem(item, this._doc),
+      ),
+      redoStack: this._redoStack.map((item) =>
+        exportStackItem(item, this._doc),
+      ),
       ...(this._lastUpdate !== undefined && { lastUpdate: this._lastUpdate }),
     };
   }
@@ -164,8 +211,11 @@ export class UndoManager {
     }
 
     const maxSteps = this._maxUndoSteps;
-    this._undoStack = importStack(history.undoStack, maxSteps);
-    this._redoStack = importStack(history.redoStack, maxSteps);
+    // Both stacks first: one that does not decode changes neither.
+    const undoStack = importStack(history.undoStack, maxSteps, this._doc);
+    const redoStack = importStack(history.redoStack, maxSteps, this._doc);
+    this._undoStack = undoStack;
+    this._redoStack = redoStack;
     this._lastUpdate = history.lastUpdate;
     this._txType = "update";
   }
@@ -193,40 +243,11 @@ export class UndoManager {
   }
 }
 
-function cloneOperations(operations: Operations): Operations {
-  const orderedOperations = operations[0].map(cloneOrderedOperation);
-  const statePatch = Object.fromEntries(
-    Object.entries(operations[1]).map(([id, state]) => [id, { ...state }]),
-  );
-  return [orderedOperations, statePatch];
-}
-
-function cloneOrderedOperation(operation: OrderedOperation): OrderedOperation {
-  if (operation[0] === 0) {
-    return [
-      0,
-      operation[1].map(([id, type]) => [id, type]),
-      operation[2],
-      operation[3],
-      operation[4],
-    ];
-  }
-  if (operation[0] === 1) {
-    return [1, operation[1], operation[2]];
-  }
-  return [
-    2,
-    operation[1],
-    operation[2],
-    operation[3],
-    operation[4],
-    operation[5],
-  ];
-}
-
-function exportStackItem(item: UndoStackItem): UndoHistoryItem {
+function exportStackItem(item: UndoStackItem, doc: Doc): UndoHistoryItem {
   return {
-    operations: cloneOperations(item.operations),
+    // Since #129 the history shares its state values with the stack: do not change them in place.
+    operations: doc["_mode"].encode(item.operations),
+    ...(item.starts && { starts: encodeStarts(doc, item.starts) }),
     // Intentionally shallow: history handoff normally disposes the source doc,
     // while persistence owns serialization of its opaque metadata values. A
     // deep clone would reject valid non-serializable editor metadata.
@@ -234,12 +255,22 @@ function exportStackItem(item: UndoStackItem): UndoHistoryItem {
   };
 }
 
-function importStack(items: UndoHistoryItem[], maxSteps: number) {
+function importStack(items: UndoHistoryItem[], maxSteps: number, doc: Doc) {
   const retainedItems = maxSteps === 0 ? [] : items.slice(-maxSteps);
   return retainedItems.map((item) => ({
-    operations: cloneOperations(item.operations),
+    operations: importOperations(item.operations, doc["_mode"]),
+    starts: item.starts && decodeStarts(doc, item.starts),
     meta: new Map(Object.entries(item.meta)),
   }));
+}
+
+/** The draft of an item's batch: the mode's `decode` checks its format. */
+function importOperations(operations: Operations, mode: ModeEngine) {
+  try {
+    return mode.decode(operations);
+  } catch (cause) {
+    throw new TypeError("Invalid undo history", { cause });
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -250,68 +281,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-function isStringRecord(value: unknown): value is Record<string, string> {
-  return isRecord(value) && Object.values(value).every(isString);
-}
-
-function isString(value: unknown): value is string {
-  return typeof value === "string";
-}
-
-function isNodeReference(value: unknown): value is string | 0 {
-  return value === 0 || typeof value === "string";
-}
-
-function isOrderedOperation(value: unknown): boolean {
-  if (!Array.isArray(value)) return false;
-  if (value[0] === 0) {
-    return (
-      value.length === 5 &&
-      Array.isArray(value[1]) &&
-      value[1].every(
-        (node) =>
-          Array.isArray(node) && node.length === 2 && node.every(isString),
-      ) &&
-      isNodeReference(value[2]) &&
-      isNodeReference(value[3]) &&
-      isNodeReference(value[4])
-    );
-  }
-  if (value[0] === 1) {
-    return (
-      value.length === 3 &&
-      typeof value[1] === "string" &&
-      isNodeReference(value[2])
-    );
-  }
-  if (value[0] === 2) {
-    return (
-      value.length === 6 &&
-      typeof value[1] === "string" &&
-      isNodeReference(value[2]) &&
-      isNodeReference(value[3]) &&
-      isNodeReference(value[4]) &&
-      isNodeReference(value[5])
-    );
-  }
-  return false;
-}
-
-function isOperations(value: unknown): value is Operations {
-  if (!Array.isArray(value) || value.length !== 2) return false;
-  const orderedOperations: unknown = value[0];
-  const statePatch: unknown = value[1];
-  return (
-    Array.isArray(orderedOperations) &&
-    orderedOperations.every(isOrderedOperation) &&
-    isRecord(statePatch) &&
-    Object.values(statePatch).every(isStringRecord)
-  );
-}
-
+/** Its batch is only a list here: `importOperations` checks the rest. */
 function isHistoryItem(value: unknown): value is UndoHistoryItem {
   return (
-    isRecord(value) && isOperations(value.operations) && isRecord(value.meta)
+    isRecord(value) &&
+    Array.isArray(value.operations) &&
+    (value.starts === undefined ||
+      (Array.isArray(value.starts) &&
+        value.starts.every((id) => typeof id === "string"))) &&
+    isRecord(value.meta)
   );
 }
 

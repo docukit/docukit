@@ -19,6 +19,7 @@ import {
   type LexicalEditor,
 } from "lexical";
 
+import { $presencePoint, $presencePointOf } from "./letterSelection.js";
 import type { KeyBinding, PresenceSelection } from "./types.js";
 import { SKIP_UNDO_TAG } from "./constants.js";
 
@@ -79,7 +80,9 @@ export function setupUndoManager(
       if (dirtyElements.size === 0 && dirtyLeaves.size === 0) return;
       pending = {
         targetStack: "undo",
-        selection: prevEditorState.read(() => captureSelection(keyBinding)),
+        selection: prevEditorState.read(() =>
+          captureSelection(doc, keyBinding),
+        ),
       };
     },
   );
@@ -123,7 +126,7 @@ export function setupUndoManager(
       if (!undoManager.canUndo()) return false;
       pending = {
         targetStack: "redo",
-        selection: captureSelection(keyBinding),
+        selection: captureSelection(doc, keyBinding),
       };
       undoManager.undo();
       return true;
@@ -139,7 +142,7 @@ export function setupUndoManager(
       if (!undoManager.canRedo()) return false;
       pending = {
         targetStack: "undo",
-        selection: captureSelection(keyBinding),
+        selection: captureSelection(doc, keyBinding),
       };
       undoManager.redo();
       return true;
@@ -158,19 +161,20 @@ export function setupUndoManager(
   };
 }
 
-/** Reads the current Lexical selection as DocNode-ID-based stable positions. */
+/**
+ * Reads the current Lexical selection as stable positions: DocNode IDs, and
+ * the letters around each point (see `PresenceSelection`). An undo puts
+ * deleted letters back with their ids, so the letters find the place again.
+ */
 function captureSelection(
+  doc: Doc,
   keyBinding: KeyBinding,
 ): PresenceSelection | undefined {
   const sel = $getSelection();
   if (!$isRangeSelection(sel)) return undefined;
-  const anchorId = keyBinding.lexicalKeyToDocNodeId.get(sel.anchor.key);
-  const focusId = keyBinding.lexicalKeyToDocNodeId.get(sel.focus.key);
-  if (!anchorId || !focusId) return undefined;
-  return {
-    anchor: { key: anchorId, offset: sel.anchor.offset },
-    focus: { key: focusId, offset: sel.focus.offset },
-  };
+  const anchor = $presencePoint(sel.anchor, doc, keyBinding);
+  const focus = $presencePoint(sel.focus, doc, keyBinding);
+  return anchor && focus && { anchor, focus };
 }
 
 type ResolvedPoint = { key: string; offset: number; type: "text" | "element" };
@@ -179,6 +183,7 @@ type ResolvedPoint = { key: string; offset: number; type: "text" | "element" };
  * Resolves a saved endpoint (`{ key, offset }` from `PresenceSelection`) to a
  * live Lexical position. Returns `null` when nothing usable can be found.
  *
+ * 0. By its letters (see `$presencePointOf`), if one of them is there.
  * 1. Direct lookup: if the docNodeId is still mapped, use it (clamping the
  *    offset for text nodes).
  * 2. If the node was deleted, walk the DocNode tree `prev sibling → parent`
@@ -189,10 +194,13 @@ type ResolvedPoint = { key: string; offset: number; type: "text" | "element" };
  * 3. Last resort: caller falls back to root.start.
  */
 function $resolveEndpoint(
-  endpoint: { key: string; offset: number },
+  endpoint: PresenceSelection["anchor"],
   keyBinding: KeyBinding,
   doc: Doc,
 ): ResolvedPoint | undefined {
+  const byLetters = $presencePointOf(endpoint, doc, keyBinding);
+  if (byLetters) return { ...byLetters, type: "text" };
+
   const lexicalKey = keyBinding.docNodeIdToLexicalKey.get(endpoint.key);
   if (lexicalKey) {
     const node = $getNodeByKey(lexicalKey);

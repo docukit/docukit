@@ -1,43 +1,111 @@
-import {
-  type DocConfig,
-  type IntersectionOf,
-  type JsonDoc,
-  type JsonDocNode,
-  type NodeDefinition,
-  type ResolvedNodeDefinition,
-  type Json,
-  type IterableOptions,
-  type UnsafeDefinition,
-  type Find,
-  type Diff,
-  type NodeState,
-  type DefaultStateMethods,
-  type ChangeEvent,
-  type NodeIdGenerator,
-  type TransactionFlags,
-  type StateDefinition,
+import type {
+  DocConfig,
+  IntersectionOf,
+  JsonDoc,
+  JsonDocNode,
+  NodeDefinition,
+  ResolvedNodeDefinition,
+  Json,
+  IterableOptions,
+  UnsafeDefinition,
+  Find,
+  Diff,
+  NodeState,
+  DefaultStateMethods,
+  ChangeEvent,
+  NodeIdGenerator,
+  TransactionFlags,
+  StateDefinition,
+  TextEngine,
+  AdditionalState,
+  AdditionalStateMethods,
 } from "./types.js";
 import {
+  attachRange,
   detachRange,
+  isListed,
+  nextIn,
+  checkWritable,
   withTransaction,
-  isObjectEmpty,
+  freezeInDev,
   ULID_REGEX,
   defineNode,
+  ownId,
+  ownKey,
+  textKits,
+  updatedId,
+  invalidStored,
 } from "./utils.js";
 import * as ops from "./operations.js";
-import { NodeIds } from "./idGenerator.js";
-import { decodeTime, ulid } from "ulid";
+import { readInts, writeInts } from "./ints.js";
+import {
+  MAX_STORED_NODES,
+  readColumn,
+  readSessions,
+  readIdColumns,
+  writeColumn,
+  writeSessions,
+  writeIdColumns,
+} from "./columns.js";
+import {
+  MAX_CLOCK,
+  MAX_SESSION_LENGTH,
+  NodeIds,
+  numberToBase64,
+  ulid,
+} from "./idGenerator.js";
 import { UndoManager } from "./undoManager.js";
+import type { Undone } from "./undoOwn.js";
+import type { Run } from "./modes/ordered/text.js";
+import type { Letters } from "./text/runs.js";
+import type { Splice } from "./text/methods.js";
+import type { ModeEngine } from "./modes/mode.js";
+import type { CrdtDoc } from "./modes/crdt/index.js";
 
 /** Where a node keeps its document (see `DocNode.doc`). */
 const DOC: unique symbol = Symbol("doc");
 /** Where a node's `state` keeps the node (see `Doc`). */
 const STATE_NODE: unique symbol = Symbol("node");
+/**
+ * The state of a node without values: it gets its own object (`_values`)
+ * only when one is set, so a node without state does not carry an empty one.
+ */
+const NO_STATE = Object.freeze({});
+/** The class of the state objects of each type, shared by all documents. */
+const stateClasses = new Map<string, new () => Record<string, unknown>>();
+const stateClass = (type: string) => {
+  let Values = stateClasses.get(type);
+  if (!Values) {
+    Values = class {
+      [key: string]: unknown;
+    };
+    stateClasses.set(type, Values);
+  }
+  return Values;
+};
 /** What `node.state[key]` gives. */
 type StateKeyMethods = NodeState.Methods<UnsafeDefinition>[string];
 
+/** Where `position` of `target` is: in `parent`, before `next` or at its end. */
+function placeAt(
+  target: DocNode,
+  position: "append" | "prepend" | "before" | "after",
+) {
+  switch (position) {
+    case "append":
+      return { parent: target, next: undefined };
+    case "prepend":
+      return { parent: target, next: target.first };
+    case "before":
+      return { parent: target.parent, next: target };
+    case "after":
+      return { parent: target.parent, next: target.next };
+  }
+}
+
 export class DocNode<T extends NodeDefinition = NodeDefinition> {
-  readonly id: string;
+  /** The node's id, or undefined until it is inserted into the document. */
+  protected _id: string | undefined;
   readonly type: string;
   // It needs to be `protected` instead of `privated` to be compiled so that
   // ts does not infer `Record<never, string>` outside this package. See:
@@ -53,33 +121,97 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
   // nothing, it stays out of `Object.keys` and JSON, and unlike a private
   // field (`#doc`) it can be read through a Proxy (Vue, MobX, Valtio).
   readonly [DOC]: Doc;
+  /**
+   * The index of the node's session in the document's table (`NodeIds`), or
+   * -1 when its id is of another form. With `_clock`, it is the id as numbers.
+   */
+  protected _session: number;
+  protected _clock: number;
 
-  private constructor(doc: Doc, type: string, id?: string) {
+  private constructor(
+    doc: Doc,
+    type: string,
+    id?: string,
+    session = -1,
+    clock = 0,
+  ) {
     this.type = type;
-    this._state = {};
+    this._state = NO_STATE;
     this[DOC] = doc;
-    this.id = id ?? doc["_nodeIdGenerator"](doc);
+    this._id = id;
+    this._session = session;
+    this._clock = clock;
+  }
+
+  /**
+   * The node's id. A node gets it when it is inserted into the document, not
+   * when `createNode` makes it: a batch writes only its first new id and the
+   * receiver counts the rest, so new ids must follow the order of the rows.
+   *
+   * @throws if the node was never inserted.
+   */
+  get id() {
+    const id = this._id;
+    if (id === undefined)
+      throw new Error(
+        `A node of type '${this.type}' has no id until it is inserted into the document.`,
+      );
+    return id;
   }
 
   get doc() {
     return this[DOC];
   }
 
+  /** Gives the node the next id of the document, if it has none yet. */
+  private _takeId() {
+    if (this._id !== undefined) return;
+    const doc = this[DOC];
+    const ids = doc["_nodeIds"];
+    if (ids && doc["_compactIds"]) {
+      this._session = ids["_index"];
+      this._clock = ids["_made"];
+      this._id = ids.generate();
+    } else this._id = ownId(doc["_idGen"].generate());
+  }
+
   /**
-   * Links the node between `prev` and `next` under `parent`, and with
-   * `attached` (a parent in the document) puts it and its descendants in the
-   * document's map.
+   * Whether the node is in the document. In `crdt()`, not if another object is
+   * the node of its id there: an undo of its delete makes a new one.
    */
-  private _attachNode(
-    parent: DocNode,
-    prev: DocNode | undefined,
-    next: DocNode | undefined,
-    attached: boolean,
-  ) {
-    if (attached) this._register(this.doc["_nodeMap"]);
-    this._set("parent", parent);
-    this._set("prev", prev);
-    this._set("next", next);
+  private _isAttached() {
+    const id = this._id;
+    const doc = this[DOC];
+    if (id === undefined) return false;
+    return doc["_crdt"]
+      ? doc["_nodeMap"].get(id) === this
+      : doc["_nodeMap"].has(id);
+  }
+
+  /**
+   * The document's own object of this node: when an undo puts a deleted node
+   * back, the document has a new object with its id. This one if it has none.
+   * Not in `ModeEngine`: every `set` calls it, and a call through that is slower.
+   */
+  private _current(): DocNode {
+    const id = this._id;
+    const own = id === undefined ? undefined : this[DOC]["_nodeMap"].get(id);
+    return own ?? this;
+  }
+
+  /**
+   * The node's state to write to. Its first value gives it an object of the
+   * class of its type (`stateClass`): V8 then fits that object to the keys
+   * its type uses (slack tracking), where an object literal always reserves
+   * 4 of them.
+   */
+  private _values(): Record<string, unknown> {
+    if (this._state === NO_STATE) {
+      const Values = stateClass(this.type);
+      // @ts-expect-error - read-only property
+      this._state = new Values();
+    }
+    return this._state;
   }
 
   /** Puts the node and its descendants in `map`, without an iterator. */
@@ -93,6 +225,19 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
     return this.doc["_resolvedNodeDefs"]
       .get(this.type)!
       .methods(this) as NodeState.Methods<T>;
+  }
+
+  /**
+   * The keys of the node that its type does not declare in `state`, each
+   * read and written with the type's `additionalState` definition.
+   *
+   * @throws if the node's type has no `additionalState`.
+   */
+  get additionalState(): NodeState.Additional<T> {
+    const additional = this.doc["_resolvedNodeDefs"].get(this.type)!.additional;
+    if (!additional)
+      throw new Error(`Node type '${this.type}' has no additionalState.`);
+    return additional.methods(this) as NodeState.Additional<T>;
   }
 
   private _set(
@@ -241,7 +386,13 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
         withTransaction(doc, () => {
           if (this === this.doc.root)
             throw new Error("Root node cannot be deleted");
-          ops.onDeleteRange(this.doc, this, laterSibling);
+          const first = doc["_live"](this);
+          const last = doc["_live"](laterSibling);
+          if (first !== this || last !== laterSibling) {
+            first.to(last).delete();
+            return;
+          }
+          doc["_mode"].delete(doc, this, laterSibling);
           this.to(laterSibling).forEach((node) => {
             node.descendants({ includeSelf: true }).forEach((node) => {
               void this.doc["_nodeMap"].delete(node.id);
@@ -254,6 +405,13 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
       replace: (...nodes: DocNode[]) => {
         // TODO: Possible micro-optimization: make delete depend on
         // replace to avoid changing siblings' prev and next twice
+        const first = doc["_live"](this);
+        const last = doc["_live"](laterSibling);
+        if (first !== this || last !== laterSibling) {
+          first.to(last).replace(...nodes);
+          return;
+        }
+        doc["_crdt"]?.checkReplace(this, laterSibling, nodes);
         this.to(laterSibling).delete();
         if (this.prev) this.prev.insertAfter(...nodes);
         else if (laterSibling.next) laterSibling.next.insertBefore(...nodes);
@@ -269,6 +427,14 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
       ) =>
         withTransaction(doc, () => {
           // PART 1: Validations
+          const first = doc["_live"](this);
+          const last = doc["_live"](laterSibling);
+          const to = doc["_live"](target);
+          if (first !== this || last !== laterSibling || to !== target) {
+            first.to(last).move(to, position);
+            return;
+          }
+          doc["_crdt"]?.checkMove(this, laterSibling, target);
           if (
             (position === "before" && target.prev === laterSibling) ||
             (position === "after" && target.next === this) ||
@@ -286,26 +452,11 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
           if (target.ancestors().find((node) => nodes.has(node)))
             throw new Error("Target is descendant of the range");
 
-          const newPrev =
-            position === "append"
-              ? target.last
-              : position === "before"
-                ? target.prev
-                : position === "after"
-                  ? target
-                  : undefined;
-          const newNext =
-            position === "prepend"
-              ? target.first
-              : position === "after"
-                ? target.next
-                : position === "before"
-                  ? target
-                  : undefined;
-          const newParent =
-            position === "append" || position === "prepend"
-              ? target
-              : target.parent!;
+          const { parent: newParent, next: newNext } = placeAt(
+            target,
+            position,
+          );
+          const newPrev = newNext ? newNext.prev : newParent?.last;
 
           if (!newParent)
             throw new Error("You can't move before or after the root");
@@ -314,15 +465,18 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
           detachRange(this, laterSibling);
 
           // PART 3: Insert the range
-          ops.onMoveRange(doc, this, laterSibling, newParent, newPrev, newNext);
+          doc["_mode"].move(
+            doc,
+            this,
+            laterSibling,
+            newParent,
+            newPrev,
+            newNext,
+            position,
+            target,
+          );
 
-          this["_set"]("prev", newPrev);
-          if (newPrev) newPrev["_set"]("next", this);
-          else newParent["_set"]("first", this);
-          laterSibling["_set"]("next", newNext);
-          if (newNext) newNext["_set"]("prev", laterSibling);
-          else newParent["_set"]("last", laterSibling);
-
+          attachRange(this, laterSibling, newParent, newPrev, newNext);
           if (this.parent !== newParent) {
             this.to(laterSibling).forEach((node) => {
               node["_set"]("parent", newParent);
@@ -337,36 +491,26 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
         position: "append" | "prepend" | "before" | "after",
       ) => {
         withTransaction(doc, () => {
-          const clone = (node: DocNode) => {
+          /** A copy of `node` and its descendants, not in the document. */
+          const clone = (node: DocNode): DocNode => {
             const newNode = new DocNode(doc, node.type);
             for (const key in node["_state"]) {
-              const stringified = ops.stringifyStateKey(node, key);
-              const parsed = ops.parseStateKey(newNode, key, stringified);
-              (newNode as DocNode<UnsafeDefinition>)["_state"][key] = parsed;
+              // A copy, through its JSON text.
+              const copy = JSON.parse(
+                JSON.stringify(ops.stateKeyToJson(node, key)),
+              ) as Json;
+              const parsed = ops.parseStateKey(newNode, key, copy);
+              newNode["_values"]()[key] = parsed;
             }
+            const children: DocNode[] = [];
+            node.children().forEach((child) => children.push(clone(child)));
+            doc["_insertRange"](newNode, "append", children);
             return newNode;
           };
 
-          const traverse = (parent: DocNode, newParent: DocNode): void => {
-            if (!parent.first) return;
-
-            const clonedChildren: DocNode[] = [];
-            let current: DocNode | undefined = parent.first;
-            while (current) {
-              const newNode = clone(current);
-              clonedChildren.push(newNode);
-              traverse(current, newNode);
-              current = current.next;
-            }
-
-            doc["_insertRange"](newParent, "append", clonedChildren);
-          };
-
           const topLevelClonedNodes: DocNode[] = [];
-          this.to(laterSibling).forEach((topLevelNode) => {
-            const newTopLevelNode = clone(topLevelNode);
-            topLevelClonedNodes.push(newTopLevelNode);
-            traverse(topLevelNode, newTopLevelNode);
+          this.to(laterSibling).forEach((node) => {
+            topLevelClonedNodes.push(clone(node));
           });
 
           doc["_insertRange"](target, position, topLevelClonedNodes);
@@ -525,25 +669,31 @@ export class DocNode<T extends NodeDefinition = NodeDefinition> {
   }
 
   toJSON(): JsonDocNode<T> {
-    return [this.id, this.type, this._stateToJson()];
+    return [this.id, this.type, this._stateJson() as NodeState.Jsonified<T>];
   }
 
-  private _stateToJson(): NodeState.Stringified<T> {
-    const jsonState: Record<string, string> = {};
-    const resolvedNodeDef = this.doc["_resolvedNodeDefs"].get(this.type);
-    const defaultString = resolvedNodeDef?.defaultStrings;
+  /**
+   * Each value that is not the default, as JSON (see `ops.stateKeyToJson`).
+   * Without `withText`, it leaves out the texts: operations insert their
+   * letters instead (see `modes/ordered/text.ts`).
+   */
+  private _stateJson(withText = true): Record<string, Json> {
+    const jsonState: Record<string, Json> = {};
+    const definition = this.doc["_resolvedNodeDefs"].get(this.type)!;
+    const textKeys = withText ? undefined : definition.textKeys;
+    const { isDefault } = this.doc["_mode"];
     for (const key in this._state) {
-      const stringifiedState = ops.stringifyStateKey(this, key);
-      if (stringifiedState === defaultString?.[key]) continue;
-      const stateDefinition = resolvedNodeDef?.state[key];
-      const json = stateDefinition?.toJSON
-        ? stateDefinition.toJSON(this._state[key])
-        : this._state[key];
-      jsonState[key] = JSON.stringify(json);
+      if (textKeys?.includes(key)) continue;
+      const json = ops.stateKeyToJson(this, key);
+      if (!isDefault(json, ops.defaultJsonOf(definition, key)))
+        jsonState[key] = json;
     }
-    return jsonState as NodeState.Stringified<T>;
+    return jsonState;
   }
 }
+
+/** Whether `fromJSON` makes the next document (see its constructor). */
+let isLoading = false;
 
 export class Doc {
   // private readonly _subDocs = new Map<string, Doc>();
@@ -553,6 +703,13 @@ export class Doc {
   private _strictMode: boolean;
   protected _nodeMap = new Map<string, DocNode>();
   protected _changeListeners = new Set<(ev: ChangeEvent) => void>();
+  /**
+   * The listener of an enabled undo manager. It is not in `_changeListeners`:
+   * it needs only the flags (it reads `_inverseOperations` itself) and it
+   * ignores a load, so a load with no other listener is not recorded (see
+   * `_recordLoad`).
+   */
+  protected _undoListener: ((flags: TransactionFlags) => void) | undefined;
   private _normalizeListeners = new Set<(ev: { diff: Diff }) => void>();
   private _lifeCycleStage:
     | "init"
@@ -562,24 +719,67 @@ export class Doc {
     | "normalize2"
     | "change"
     | "disposed" = "idle";
-  protected _operations: ops.Operations = [[], {}];
-  protected _inverseOperations: ops.Operations = [[], {}];
+  protected _operations: ops.DocDraft = [[], new Map()];
+  protected _inverseOperations: ops.DocDraft = [[], new Map()];
   protected _transactionFlags: TransactionFlags;
   private _isForceCommitCallback = false;
+  /**
+   * The microtask that commits a transaction: one function per document, not
+   * a closure per transaction. A forceCommit can put the stage into idle mode
+   * and there is no need to commit again.
+   */
+  private readonly _commitTask = () => {
+    if (this._lifeCycleStage === "update") this.forceCommit();
+  };
+  /** Whether `fromJSON` loaded nodes that `_recordLoad` did not record yet. */
+  protected _unrecordedLoad = false;
   protected _diff: Diff = {
     deleted: new Map(),
     inserted: new Set(),
     moved: new Set(),
     updated: new Set(),
   };
-  protected _nodeIdGenerator: (doc: Doc) => string;
   protected _idGen: NodeIdGenerator;
-  /** The ids of this document's session, unless a generator without time makes them. */
+  /** What texts need, if a registered node has a `text()` key. */
+  protected _textEngine: TextEngine | undefined;
+  /** The letters of the texts by id, made when needed (see `modes/ordered/text.ts`). */
+  protected _letters: Letters<Run> | undefined;
+  /** The changes of each text in the transaction (see `modes/ordered/text.ts`). */
+  protected _textChanges: Map<DocNode, Map<string, Splice[]>> | undefined;
+  /** The new nodes that others were moved into (see `addMovedInto`). */
+  protected _movedInto: Set<DocNode> | undefined;
+  /** The ids of the nodes that the transaction inserted and deleted. */
+  protected _deletedNew: Set<string> | undefined;
+  /**
+   * The nodes that the transaction deleted and inserted again, as they were
+   * when it deleted them (see `copyDeletedToDiff`).
+   */
+  protected _reinserted: Map<string, DocNode> | undefined;
+  /**
+   * The ids `session.clock` of this document's session: of its nodes, unless
+   * a generator with `allNodes` makes them, and of the letters of its texts.
+   */
   protected _nodeIds: NodeIds | undefined;
+  /** Whether nodes take their ids from `_nodeIds` (see `_takeId`). */
+  protected _compactIds = false;
+  /** How operations travel and are applied (see `DocConfig.mode`). */
+  protected readonly _mode: ModeEngine;
+  /** What a document of `crdt()` keeps (see `modes/crdt/index.ts`). */
+  protected _crdt: CrdtDoc | undefined;
   readonly root: DocNode;
   readonly undoManager: UndoManager;
 
   constructor(config: DocConfig) {
+    const isLoad = isLoading;
+    isLoading = false;
+    // A config written for 0.5, or in JavaScript, may leave it out or give
+    // `ordered` without calling it: say so, not that `_engine` is missing.
+    const engine = config.mode?.["_engine"];
+    if (!engine)
+      throw new Error(
+        "A Doc needs a mode in its config: mode: ordered() or crdt().",
+      );
+    this._mode = engine;
     this._nodeDefs = new Set();
     this._resolvedNodeDefs = new Map();
     const RootNode = defineNode({ type: config.type });
@@ -594,35 +794,47 @@ export class Doc {
         type: nodeDef.type,
         state: {},
         defaultState: {},
-        defaultStrings: {},
+        defaultJson: {},
         methods: undefined as unknown as ResolvedNodeDefinition["methods"],
+        textKeys: undefined,
+        additional: undefined,
       };
 
       for (const key in nodeDef.state) {
         const state = nodeDef.state[key]!;
-        if (resolvedNodeDef.state[key] !== undefined) {
+        if (resolvedNodeDef.state[key] !== undefined)
           throw new Error(
-            [
-              `Collision error: attempt to register 2 node definitions of type`,
-              `'${nodeDef.type}' that share the state property ${key}. Remove`,
-              `that and any other repeated states in either of the two node definitions.`,
-            ].join(" "),
+            `Collision error: attempt to register 2 node definitions of type '${nodeDef.type}' that share the state property ${key}. Remove that and any other repeated states in either of the two node definitions.`,
           );
-        } else {
-          resolvedNodeDef.state[key] = state;
-          const defaultState = state.fromJSON(undefined);
-          resolvedNodeDef.defaultState[key] = defaultState;
-          const defaultJson = state.toJSON
-            ? state.toJSON(defaultState)
-            : defaultState;
-          const stringified = JSON.stringify(defaultJson);
-          if (stringified === undefined) {
+        resolvedNodeDef.state[key] = state;
+        const defaults = defaultOf(state, nodeDef.type, key);
+        resolvedNodeDef.defaultState[key] = defaults.value;
+        resolvedNodeDef.defaultJson[key] = defaults.json;
+        const kit = textKits.get(state);
+        if (kit) {
+          // An insert at the start of a text names the key:
+          // `next@node,key|text`, after the `N>` of letters that start
+          // elsewhere.
+          if (/[,|>]/.test(key))
             throw new Error(
-              `JSON serialization of the default value for state '${key}' of node type '${nodeDef.type}' is 'undefined', which is not allowed.`,
+              `The text key '${key}' of node type '${nodeDef.type}' cannot contain ',', '|' or '>'.`,
             );
-          }
-          resolvedNodeDef.defaultStrings[key] = stringified;
+          (resolvedNodeDef.textKeys ??= []).push(key);
+          this._textEngine = this._mode.text(kit);
         }
+      }
+
+      if (nodeDef.additionalState) {
+        if (resolvedNodeDef.additional)
+          throw new Error(
+            `Node type '${nodeDef.type}' has two definitions of additionalState.`,
+          );
+        resolvedNodeDef.additional = additionalStateOf(
+          this,
+          nodeDef.type,
+          nodeDef.additionalState,
+          resolvedNodeDef.state,
+        );
       }
 
       this._resolvedNodeDefs.set(nodeDef.type, resolvedNodeDef);
@@ -641,11 +853,11 @@ export class Doc {
         }
       }
       for (const key in resolvedNodeDef.state) {
-        const methodsOf = stateKeyMethods(
-          key,
-          resolvedNodeDef.state[key]!,
-          resolvedNodeDef.defaultState[key],
-        );
+        const definition = resolvedNodeDef.state[key]!;
+        const textEngine = textKits.has(definition) && this._textEngine;
+        const methodsOf = textEngine
+          ? (node: DocNode) => textEngine.methods(node, key)
+          : stateKeyMethods(key, definition, resolvedNodeDef.defaultState[key]);
         Object.defineProperty(State.prototype, key, {
           enumerable: true,
           get(this: State) {
@@ -658,9 +870,8 @@ export class Doc {
     });
 
     const idGen: NodeIdGenerator = config.nodeIdGenerator ?? {
-      generate: () => ulid().toLowerCase(),
+      generate: ulid,
       validate: (id) => ULID_REGEX.test(id),
-      extractTime: (id) => decodeTime(id.toUpperCase()),
     };
 
     this._idGen = idGen;
@@ -669,22 +880,25 @@ export class Doc {
       throw new Error(`Invalid document id: ${config.id}.`);
     }
 
-    const id = config.id ?? idGen.generate();
+    const id = ownId(config.id ?? idGen.generate());
     // @ts-expect-error - private constructor
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     this.root = new DocNode(this, config.type, id);
     this._nodeMap.set(id, this.root);
-    this._nodeIds = idGen.extractTime
-      ? new NodeIds(this, idGen.extractTime)
-      : undefined;
-    this._nodeIdGenerator = this._nodeIds?.generate ?? idGen.generate;
+    // Letters have ids `session.clock` even when the nodes do not.
+    this._compactIds = idGen.allNodes !== true;
+    if (this._compactIds || this._textEngine) this._nodeIds = new NodeIds();
+    this._mode.init?.(this);
 
     this._lifeCycleStage = "init";
     config.extensions.forEach((extension) => {
       extension.register?.(this);
     });
     this._lifeCycleStage = "idle";
-    this._forceCommit(true);
+    // What an extension makes in a document that a load replaces is of no
+    // document: in `crdt()` the others would get it.
+    if (isLoad && this._crdt) this._reset();
+    else this._forceCommit(true);
     this.undoManager = new UndoManager(this, config.undoManager);
     this._transactionFlags = { skipUndo: true };
     // If the first tx happens in the same microtask the doc is created,
@@ -699,16 +913,42 @@ export class Doc {
   }
 
   /**
-   * A node another replica inserted. If its id is of this document's session
-   * but past what it made, another replica has the same session, so this one
-   * takes a new one (see `NodeIds`).
+   * A node another replica inserted (or an undo inserts again). If its id is
+   * of this document's session but past what it made, another replica has
+   * the same session, so this one takes a new one (see `NodeIds`).
    */
-  private _checkSession(id: string) {
-    if (this._nodeIds?.collides(id)) this._nodeIds.renew();
+  private _insertedNode(id: string, type: string) {
+    const ids = this._nodeIds;
+    if (!ids || !this._compactIds) {
+      this._validateNodeId(id);
+      return this._storedNode(id, type, -1, 0);
+    }
+    if (ids.collides(id)) ids.renew();
+    const session = ids.split(id);
+    return this._storedNode(id, type, session, ids.splitClock);
   }
 
   getNodeById(docNodeId: string): DocNode | undefined {
     return this._nodeMap.get(docNodeId);
+  }
+
+  /**
+   * Where the letter of `id` (see `TextMethods.idAt`) is now: the node and
+   * the key of its text, and its index there. It follows the letter when it
+   * moves to another text. `undefined` if the letter is not in the document
+   * (deleted, or never received).
+   *
+   * @example
+   * ```ts
+   * // A cursor after the letter at 4, kept while other people type.
+   * const after = p.state.body.idAt(4);
+   * // ...later
+   * const letter = doc.getLetterById(after);
+   * const cursor = letter && letter.index + 1;
+   * ```
+   */
+  getLetterById(id: string) {
+    return this._textEngine?.letter(this, id);
   }
 
   // TODO: Subdocs. This is not implemented yet
@@ -732,6 +972,16 @@ export class Doc {
     return node;
   }
 
+  /**
+   * The document's own object of `node` (see `_current`). In `ordered()`,
+   * throws if it is not in the document: a deleted node still names the parent
+   * and siblings it had, and a change next to them would break the tree.
+   * `crdt()` checks it after.
+   */
+  private _live(node: DocNode) {
+    return this._mode.live?.(this, node) ?? node["_current"]();
+  }
+
   /** Internal utility used for all the high level insert methods. */
   private _insertRange(
     target: DocNode,
@@ -745,65 +995,69 @@ export class Doc {
         target === this.root
       )
         throw new Error("Root node cannot have siblings");
+      target = target["_current"]();
+      this._crdt?.checkInsert(target, position);
       // One pass per node and its descendants: inserting many nodes at once
       // (pasting, importing) costs the same per node as inserting one.
-      for (const node of nodes) this._checkInsertable(node);
-      switch (position) {
-        case "append": {
-          const attached = this._nodeMap.has(target.id);
-          if (attached) ops.onInsertRange(this, target, position, nodes);
-          let current = target.last;
-          for (const node of nodes) {
-            node["_attachNode"](target, current, undefined, attached);
-            if (current) current["_set"]("next", node);
-            else target["_set"]("first", node);
-            current = node;
-          }
-          target["_set"]("last", current);
-          break;
-        }
-        case "prepend": {
-          if (target.first) this._insertRange(target.first, "before", nodes);
-          else this._insertRange(target, "append", nodes);
-          break;
-        }
-        case "before": {
-          ops.onInsertRange(this, target, position, nodes);
-          let current = target;
-          const parent = target.parent!;
-          const attached = this._nodeMap.has(parent.id);
-          for (let i = nodes.length - 1; i >= 0; i--) {
-            const node = nodes[i]!;
-            node["_attachNode"](parent, current.prev, current, attached);
-            if (current.prev) current.prev["_set"]("next", node);
-            current["_set"]("prev", node);
-            current = node;
-          }
-          if (parent.first === target) parent["_set"]("first", nodes[0]);
-          break;
-        }
-        case "after": {
-          if (target.next) this._insertRange(target.next, "before", nodes);
-          else this._insertRange(target.parent!, "append", nodes);
-          break;
-        }
+      for (const node of nodes) this._checkNode(node);
+      this._crdt?.checkOnce(nodes);
+      // A node that is not in the document can be inside one of the nodes.
+      if (!target["_isAttached"]())
+        for (let node: DocNode | undefined = target; node; node = node.parent)
+          if (nodes.includes(node))
+            throw new Error("A node cannot be inserted inside itself");
+      // A node in a node that is not in the document (a new or a deleted one)
+      // leaves it, as with the DOM's `appendChild`. A deleted node still
+      // names the parent and siblings it had: it is no longer among them.
+      for (const node of nodes) {
+        const { parent } = node;
+        if (
+          parent &&
+          !parent["_isAttached"]() &&
+          (this._crdt?.isIn ?? isListed)(node, parent)
+        )
+          detachRange(node, node);
+      }
+      // Next to a node of the document, or in one: its own object. Nodes
+      // that are not in it (new or deleted) can still be filled.
+      const isBeside = position === "before" || position === "after";
+      if (
+        target["_isAttached"]() ||
+        (isBeside && target.parent?.["_isAttached"]())
+      )
+        target = this._live(target);
+      const { parent, next } = placeAt(target, position);
+      const attached = parent!["_isAttached"]();
+      if (attached)
+        this._mode.insert(this, nodes, parent!, next, position, target);
+      let prev = next ? next.prev : parent!.last;
+      for (const node of nodes) {
+        if (attached) node["_register"](this._nodeMap);
+        node["_set"]("parent", parent);
+        attachRange(node, node, parent!, prev, next);
+        prev = node;
       }
     });
   }
 
-  /** Throws unless `node` and its descendants can be inserted in this document. */
-  private _checkInsertable(node: DocNode) {
+  /**
+   * Throws unless `node` and its descendants can be inserted in this document,
+   * without the nodes `gone`.
+   */
+  private _checkNode(node: DocNode, gone?: ReadonlySet<string>) {
     if (this !== node.doc) throw new Error("Node is from a different doc");
-    if (this._nodeMap.has(node.id))
+    // By its id: also if it is another object of a node that is there.
+    const id = node["_id"];
+    if (id !== undefined && this._nodeMap.has(id) && !gone?.has(id))
       // TODO: replace node.id with ${JSON.stringify(this.toJSON())). But for that,
-      // I should probably setState in onApplyOperations, otherwise the state will not appear yet.
+      // I should probably setState in applyDraft, otherwise the state will not appear yet.
       throw new Error(
         `Node '${node.id}' cannot be inserted because it already exists in the doc.`,
       );
     if (node.type === this.root.type)
       throw new Error("You cannot insert nodes of type 'root'");
     for (let child = node.first; child; child = child.next)
-      this._checkInsertable(child);
+      this._checkNode(child, gone);
   }
 
   /**
@@ -888,6 +1142,11 @@ export class Doc {
    * @throws
    * - If strict mode is enabled and the callback mutates the document on the second pass.
    * - If onNormalize is invoked outside the register of an Extension.
+   *
+   * An error in the callback rolls back the transaction, as `abort` does, and
+   * is thrown again: in the load of `fromJSON`, by `fromJSON`. In `crdt()`, what
+   * others made (`applyOperations`, `fromJSON`) stays: only the edits of the
+   * callbacks are rolled back.
    */
   onNormalize(callback: (ev: { diff: Diff }) => void) {
     if (this._lifeCycleStage !== "init")
@@ -898,30 +1157,27 @@ export class Doc {
   }
 
   applyOperations(operations: ops.Operations, flags?: TransactionFlags) {
-    const hasOperations =
-      operations[0].length > 0 || !isObjectEmpty(operations[1]);
-    if (!hasOperations) {
-      if (
-        this._lifeCycleStage === "change" ||
-        this._lifeCycleStage === "disposed"
-      )
-        throw new Error(
-          `You can't trigger an update inside a ${this._lifeCycleStage} stage`,
-        );
-      if (this._lifeCycleStage === "normalize2") {
-        throw new Error(
-          "Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass.",
-        );
-      }
-      return;
-    }
+    this._mode.receive(this, operations, flags);
+  }
+
+  /**
+   * `applyOperations` of operations as this document records them, or of an
+   * undo, which leaves what others put in what it takes out.
+   */
+  protected _applyDraft(
+    operations: ops.DocDraft,
+    flags?: TransactionFlags,
+    undone?: Undone,
+  ) {
+    if (operations[0].length === 0 && operations[1].size === 0)
+      return checkWritable(this);
     if (this._lifeCycleStage === "update") this.forceCommit();
     let didApplyOperations = false;
     if (flags) this._transactionFlags = flags;
     withTransaction(
       this,
       () => {
-        ops.onApplyOperations(this, operations);
+        this._mode.applyDraft(this, operations, undone);
         didApplyOperations = true;
       },
       true,
@@ -943,6 +1199,7 @@ export class Doc {
         "You can't call forceCommit inside a forceCommit callback",
       );
     }
+    this._crdt?.checkCommit();
     this._forceCommit();
     if (!callback) return;
     this._transactionFlags = flags;
@@ -956,17 +1213,30 @@ export class Doc {
     }
   }
 
-  private _forceCommit(ignoreEmptyDiff = false) {
+  protected _forceCommit(ignoreEmptyDiff = false) {
     if (this._lifeCycleStage === "change")
       throw new Error("You can't trigger an update inside a change event");
-    // push + reverse is more performant than unshift at insertion time
-    this._inverseOperations[0].reverse();
+    if (this._unrecordedLoad) {
+      this._unrecordedLoad = false;
+      if (this._normalizeListeners.size > 0 || this._changeListeners.size > 0)
+        this._mode.recordLoad(this);
+    }
     // End update stage before normalization
     this._lifeCycleStage = "idle";
-    ops.maybeTriggerListeners(this, ignoreEmptyDiff);
-    this._operations = [[], {}];
-    this._inverseOperations = [[], {}];
+    this._mode.commit(this, ignoreEmptyDiff);
+    this._reset();
+  }
+
+  /** Clears what the transaction recorded, to start the next one. */
+  protected _reset() {
+    this._operations = [[], new Map()];
+    this._inverseOperations = [[], new Map()];
     this._transactionFlags = {};
+    this._textChanges = undefined;
+    this._movedInto = undefined;
+    this._deletedNew = undefined;
+    this._reinserted = undefined;
+    this._crdt?.reset();
     this._diff = {
       deleted: new Map(),
       inserted: new Set(),
@@ -980,24 +1250,8 @@ export class Doc {
    * Aborts the current transaction and rolls back all changes.
    */
   abort() {
-    const inverseOps: ops.Operations = [...this["_inverseOperations"]];
-    withTransaction(
-      this,
-      () => {
-        ops.onApplyOperations(this, inverseOps);
-      },
-      true,
-    );
-    this["_operations"] = [[], {}];
-    this["_inverseOperations"] = [[], {}];
-    this["_transactionFlags"] = {};
-    this["_diff"] = {
-      deleted: new Map(),
-      inserted: new Set(),
-      moved: new Set(),
-      updated: new Set(),
-    };
-    this["_lifeCycleStage"] = "idle";
+    withTransaction(this, () => this._mode.abort(this), true);
+    this._reset();
   }
 
   /**
@@ -1015,35 +1269,163 @@ export class Doc {
     this._lifeCycleStage = "disposed";
   }
 
+  /**
+   * The document as plain JSON (see `JsonDoc`), to store it or send it.
+   *
+   * State values are not copied: the result shares them with the document,
+   * so do not change them in place. Use `set` to change a value.
+   */
   toJSON(options?: { unsafe?: boolean }): JsonDoc {
-    if (
-      !options?.unsafe &&
-      this._lifeCycleStage !== "idle" &&
-      this._lifeCycleStage !== "change"
-    ) {
+    if (!options?.unsafe) this._checkSettled();
+    return this._writeJson();
+  }
+
+  /** Throws while a transaction is open: what it changed can still be undone. */
+  private _checkSettled() {
+    if (this._lifeCycleStage !== "idle" && this._lifeCycleStage !== "change")
       throw new Error(
-        [
-          "Cannot serialize a document during an active transaction.",
-          "Its state may still change or be rolled back, so the output",
-          "is not reliable for persistence. Prefer calling toJSON when",
-          "the document is idle or in a change stage. Alternatively, use",
-          "`toJSON({ unsafe: true })` for debugging.",
-        ].join(" "),
+        "Cannot serialize a document during an active transaction. Its state may still change or be rolled back, so the output is not reliable for persistence. Prefer calling toJSON when the document is idle or in a change stage. Alternatively, use `toJSON({ unsafe: true })` for debugging.",
       );
-    }
-    const nodeToJsonDoc = (node: DocNode): JsonDoc => {
-      const jsonDoc: JsonDoc = node.toJSON();
-      if (node.first) {
-        const children: JsonDoc[] = [];
-        node.children().forEach((childNode) => {
-          children.push(nodeToJsonDoc(childNode));
-        });
-        jsonDoc[3] = children as [JsonDoc, ...JsonDoc[]];
+  }
+
+  /**
+   * The stored document: the root, then the other nodes in preorder as
+   * columns (see `JsonDoc`): the type of each, how many children it has, the
+   * masks of its state keys (see `writeValues`), the values of those keys,
+   * and its id (see `IdsWriter`). Columns of numbers are text (see
+   * `writeColumn`). In `values`, a run of places of the integer column is one
+   * negative number: `[0, 0, 0]` is `[-3]`. The test "a stored document of
+   * 4 nodes, column by column" shows one whole.
+   *
+   * It is written in one pass, like the encoders of lib0 (Yjs): the runs are
+   * decided as the nodes come, without looking ahead.
+   */
+  private _writeJson(): JsonDoc {
+    const root = this.root;
+    const storedNames = this._storedNames();
+    const rootType = this._storedType(root.type, storedNames);
+    const ids = new IdsWriter(this._nodeIds);
+    const letters = this._textEngine?.lettersWriter((session) =>
+      ids.index(session),
+    );
+    const rootState = writeRootState(root, rootType, letters);
+    // The letters of a text of the root are in a column of the long form.
+    if (!root.first && !letters?.runs.length && !this._crdt?.stores())
+      return [root.type, rootState];
+    const values: Json[] = [];
+    const ints: Ints = { list: [], bits: 0 };
+    const types: StoredType[] = [];
+    const typeIndexes = new Map<string, number>();
+    const typeColumn: number[] = [];
+    const children: number[] = [0];
+    const states: number[] = [];
+    let lastTypeName = "";
+    let lastType = rootType;
+    let lastTypeIndex = 0;
+    // A walk along the links, not a recursive closure: V8 can keep the
+    // context of a closure it optimized, and with it the last document
+    // written. `open` has the slot in `children` of each parent left open.
+    const open = [0];
+    let node: DocNode | undefined = root.first;
+    while (node) {
+      const at = open[open.length - 1]!;
+      children[at] = children[at]! + 1;
+      ids.write(node);
+      const typeName = node.type;
+      if (typeName !== lastTypeName) {
+        let index = typeIndexes.get(typeName);
+        if (index === undefined) {
+          index = types.length;
+          types.push(this._storedType(typeName, storedNames));
+          typeIndexes.set(typeName, index);
+        }
+        lastTypeName = typeName;
+        lastType = types[index]!;
+        lastTypeIndex = index;
       }
-      return jsonDoc;
+      typeColumn.push(lastTypeIndex);
+      writeValues(node, lastType, values, states, letters, ints);
+      children.push(0);
+      if (node.first) {
+        open.push(children.length - 1);
+        node = node.first;
+        continue;
+      }
+      while (node !== root && !node.next) {
+        node = node.parent!;
+        open.pop();
+      }
+      node = node === root ? undefined : node.next;
+    }
+    ids.flush();
+    const end = this._crdt?.write(letters, ids);
+    const json = writeLongForm(
+      root.type,
+      rootState,
+      types,
+      typeColumn,
+      children,
+      states,
+      values,
+      ints,
+      ids,
+      letters,
+    );
+    end?.(json);
+    return json;
+  }
+
+  /**
+   * A registered type as stored documents write it: its state keys in order,
+   * then the names of its `additionalState` that its nodes store (see
+   * `_storedNames`), in alphabetical order. Replicas with the same nodes
+   * write the same keys, whatever order their names came in, and a name no
+   * node has any more is not written.
+   */
+  private _storedType(
+    name: string,
+    storedNames: Map<string, Set<string>>,
+  ): StoredType {
+    const definition = this._resolvedNodeDefs.get(name)!;
+    const names: string[] = [];
+    for (const key of storedNames.get(name) ?? []) names.push(key);
+    const keys = Object.keys(definition.state).concat(names.sort());
+    const textKeys = definition.textKeys;
+    return {
+      name,
+      keys,
+      texts: textKeys && keys.map((key) => textKeys.includes(key)),
+      definitions: keys.map((key) => ops.definitionOf(definition, key)!),
+      defaults: keys.map((key) => ops.defaultJsonOf(definition, key)!),
+      isDefault: this._mode.isDefault,
     };
-    const jsonDoc = nodeToJsonDoc(this.root);
-    return jsonDoc;
+  }
+
+  /**
+   * The names of `additionalState` that the nodes store (not at the
+   * default), by type. `known` has the declared keys of a type and the names
+   * already found, which are not checked again. Empty when no type has
+   * `additionalState`, without a walk.
+   */
+  private _storedNames() {
+    const stored = new Map<string, Set<string>>();
+    const definitions = this._resolvedNodeDefs;
+    let additional = false;
+    for (const definition of definitions.values())
+      if (definition.additional) additional = true;
+    if (!additional) return stored;
+    const root = this.root;
+    let node: DocNode | undefined = root;
+    for (; node; node = nextIn(root, node)) {
+      const stores = definitions.get(node.type)!.additional?.stores;
+      if (!stores) continue;
+      let names = stored.get(node.type);
+      if (!names) stored.set(node.type, (names = new Set()));
+      const state: Record<string, unknown> = node["_state"];
+      for (const key in state)
+        if (!names.has(key) && stores(key, state[key])) names.add(key);
+    }
+    return stored;
   }
 
   // NOTE: Maybe someday, if I find it necessary, I can make a non-static method.
@@ -1054,74 +1436,695 @@ export class Doc {
   /**
    * Creates a new doc from the given JSON.
    *
-   * The initial JSON import starts a transaction, allowing updates made
-   * immediately afterward to be batched with it.
+   * The import is a transaction that inserts the stored nodes, and it commits
+   * before `fromJSON` returns: the normalize and change listeners that
+   * extensions register see them. That record is made only when one of them
+   * will use it (see `ModeEngine.recordLoad`). Updates made right afterward are a
+   * transaction of their own, which skips undo if it starts in the same
+   * microtask, as after `new Doc`.
+   *
+   * State values are not copied: the document keeps the values of `jsonDoc`
+   * (each through its definition's `fromJSON`), so do not change them in
+   * place afterwards.
+   *
+   * `config.id` is required: a stored document does not have its id (see
+   * `JsonDoc`), and the ids of its nodes are read from it.
    */
-  static fromJSON(config: DocConfig, jsonDoc: JsonDoc): Doc {
-    const id = jsonDoc[0];
-    if (config.id && config.id !== id) {
-      throw new Error(
-        `Attempted to create a document with id '${config.id}' that does not match the root node id '${id}'.`,
-      );
-    }
-    const doc = new Doc({ ...config, id });
-    const jsonDocToDocNode = (node: DocNode, childrenJsonDoc: JsonDoc[]) => {
-      const childrenNodes = childrenJsonDoc?.map((child) => {
-        const childNode = doc._createNodeFromJson(child);
-        return childNode;
-      });
-      if (childrenNodes) node.append(...childrenNodes);
-      childrenJsonDoc?.forEach((childNode, index) => {
-        const children = childNode[3];
-        if (children) {
-          jsonDocToDocNode(childrenNodes[index]!, children);
-        }
-      });
-    };
-    withTransaction(doc, () => {
-      const root = doc._createNodeFromJson(jsonDoc);
-      doc._nodeMap.delete(doc.root.id);
-      // @ts-expect-error - read-only property
-      doc.root = root;
-      doc._nodeMap.set(doc.root.id, doc.root);
-      if (jsonDoc[3]) jsonDocToDocNode(root, jsonDoc[3]);
-    });
+  static fromJSON(config: DocConfig & { id: string }, jsonDoc: JsonDoc): Doc {
+    isLoading = true;
+    const doc = new Doc(config);
+    // The load is a transaction of its own: an edit after it is never one
+    // with it, where a delete of a loaded node would leave no operation and
+    // the other replicas would keep the node. What changes the document in
+    // the same microtask still skips undo, as after `new Doc`.
+    doc._mode.load(doc, jsonDoc);
+    doc._transactionFlags = { skipUndo: true };
     return doc;
   }
 
-  private _createNodeFromJson(jsonNode: JsonDoc): DocNode {
-    const [id, type] = jsonNode;
-    if (!this._idGen.extractTime && !this._idGen.validate(id)) {
-      throw new Error(`Invalid node id: ${id}.`);
-    }
-    // @ts-expect-error - private constructor
-    const node = new DocNode(this, type, id) as DocNode;
-    const state = this["_createStateFromJson"](jsonNode);
+  /**
+   * Builds the stored nodes of `json` (see `JsonDoc`) into this document. It
+   * does not record them as inserts yet: `_recordLoad` does, if someone will
+   * use the record.
+   *
+   * The new root and node map replace the document's only at the end, so a
+   * load that throws halfway leaves the document as it was.
+   */
+  protected _readJson(json: JsonDoc) {
+    const id = this.root.id;
+    const [rootType, rootState] = json;
+    const root = this._storedNode(id, rootType, -1, 0);
+    const nodes = json.length === 2 ? undefined : json;
+    const sessions = nodes ? readStoredSessions(nodes[7]) : [];
+    // The index in `NodeIds` of each stored session.
+    const nodeIds = this._nodeIds;
+    nodeIds?.avoid(sessions);
+    const sessionIndexes = sessions.map(
+      (session) => nodeIds?.register(session) ?? -1,
+    );
+    const letters = this._textEngine?.lettersReader(
+      nodes?.[11],
+      sessionIndexes,
+      nodes?.[12],
+    );
+    const rootDefinition = this._resolvedNodeDefs.get(rootType)!;
+    for (const key in rootState)
+      root["_values"]()[key] = storedValue(
+        this._storedStateDefinition(rootDefinition, key).fromJSON(
+          rootState[key],
+        ),
+        root,
+        key,
+        rootDefinition.textKeys,
+        letters,
+      );
+    const map = new Map([[id, root]]);
+    if (nodes)
+      this._readNodes(nodes, root, map, sessions, sessionIndexes, letters);
+    letters?.end();
     // @ts-expect-error - read-only property
-    node["_state"] = state;
-    return node;
+    this.root = root;
+    this._nodeMap = map;
+    this._crdt?.read(nodes, sessionIndexes, letters);
+    // Columns without nodes (not what `toJSON` writes) insert nothing.
+    this._unrecordedLoad = root.first !== undefined;
   }
 
-  private _createStateFromJson(jsonNode: JsonDoc): Record<string, Json> {
-    const [, type, stringifiedState] = jsonNode;
-    const resolvedNodeDef = this._resolvedNodeDefs.get(type);
-    if (!resolvedNodeDef)
+  /**
+   * Builds the nodes below `root` of a stored document into `map`.
+   * `sessions` are the stored sessions, and `sessionIndexes` the index in
+   * `NodeIds` of each.
+   */
+  private _readNodes(
+    json: Exclude<JsonDoc, { length: 2 }>,
+    root: DocNode,
+    map: Map<string, DocNode>,
+    sessions: string[],
+    sessionIndexes: number[],
+    letters: LettersReader | undefined,
+  ) {
+    const [rootType, , storedTypes, , , , values, , idColumns] = json;
+    // Each column is read up to the numbers its nodes need, so a stored
+    // document cannot ask for more than `MAX_STORED_NODES`.
+    const typeColumn = readColumn(json[3], MAX_STORED_NODES);
+    const [, , , , , , , , , intColumn, custom = []] = json;
+    const ints =
+      intColumn === undefined || intColumn === ""
+        ? undefined
+        : readInts(intColumn);
+    const count = typeColumn.length;
+    const children = readColumn(json[4], count + 1);
+    if (children.length !== count + 1)
+      throw invalidStored("its columns do not have matching lengths");
+    const types = storedTypes.map(([name, ...keys]) => {
+      if (name === rootType)
+        throw new Error("You cannot insert nodes of type 'root'");
+      return { name, definition: this._definitionOf(name), keys };
+    });
+    // A node takes one mask per `MASK_BITS` keys of its type.
+    let masksPerNode = 1;
+    for (const { keys } of types)
+      masksPerNode = Math.max(masksPerNode, Math.ceil(keys.length / MASK_BITS));
+    const states = readColumn(json[5], count * masksPerNode);
+    const nodeIds = this._nodeIds;
+    const [runSessions, runClocks, runLengths] = readIds(idColumns, count);
+    if (!Array.isArray(custom))
+      throw invalidStored("it has an id that is not valid");
+    // The clock that follows the last one read of each stored session.
+    const nextClocks = sessions.map(() => 0);
+    let run = 0;
+    let customAt = 0;
+    let valueAt = 0;
+    /** How many more places of the integer column the last value holds. */
+    let places = 0;
+    let maskAt = 0;
+    let intAt = 0;
+    let runPrefix = "";
+    let runSession = 0;
+    let runClock = 0;
+    let runLeft = 0;
+    let runStep = 1;
+    let index = 0;
+    // A loop with a stack of the parents left open, not a recursive closure:
+    // V8 can keep the context of a closure it optimized, and with it every
+    // array of the load.
+    const open: [DocNode, number, DocNode | undefined][] = [];
+    let parent = root;
+    let left = children[0]!;
+    let prev: DocNode | undefined;
+    for (;;) {
+      if (left === 0) {
+        parent["_set"]("last", prev);
+        const frame = open.pop();
+        if (!frame) break;
+        [parent, left, prev] = frame;
+        continue;
+      }
+      left--;
+      if (index === count)
+        throw invalidStored("it counts more children than it has nodes");
+      let nodeId: string;
+      let session = -1;
+      let clock = 0;
+      if (runLeft === 0) {
+        if (run === runLengths!.length)
+          throw invalidStored("it has fewer ids than nodes");
+        const length = runLengths![run]!;
+        if (length === 0) {
+          // An id written as it is (see `IdsWriter`).
+          if (customAt === custom.length)
+            throw invalidStored("it has fewer ids than nodes");
+          const entry: unknown = custom[customAt++];
+          if (typeof entry !== "string")
+            throw invalidStored("it has an id that is not valid");
+          nodeId = entry;
+          if (nodeIds) {
+            session = nodeIds.split(entry);
+            clock = nodeIds.splitClock;
+          }
+        } else {
+          runSession += runSessions![run]!;
+          if (!(runSession in sessions))
+            throw invalidStored("it has an id run that is not valid");
+          runPrefix = `${sessions[runSession]}.`;
+          runClock = nextClocks[runSession]! + runClocks![run]!;
+          runStep = length < 0 ? -1 : 1;
+          runLeft = length * runStep;
+          const lastClock = runClock + runStep * (runLeft - 1);
+          // Both ends, before any id is written: a run going down starts
+          // at its largest clock.
+          if (
+            runClock < 0 ||
+            lastClock < 0 ||
+            runClock > MAX_CLOCK ||
+            lastClock > MAX_CLOCK
+          )
+            throw invalidStored("it has an id run that is not valid");
+          nextClocks[runSession] = lastClock + 1;
+        }
+        run++;
+      }
+      if (runLeft > 0) {
+        session = sessionIndexes[runSession]!;
+        clock = runClock;
+        nodeId = runPrefix + numberToBase64(clock);
+        runClock += runStep;
+        runLeft--;
+      }
+      if (!this._compactIds) this._validateNodeId(nodeId!);
+      if (map.has(nodeId!))
+        throw new Error(
+          `Node '${nodeId!}' cannot be inserted because it already exists in the doc.`,
+        );
+      const type = types[typeColumn[index]!];
+      if (!type)
+        throw invalidStored(
+          `node '${nodeId!}' has type ${typeColumn[index]}, which is not in its types`,
+        );
+      // @ts-expect-error - private constructor
+      const node = new DocNode(
+        this,
+        type.name,
+        nodeId!,
+        session,
+        clock,
+      ) as DocNode;
+      index++;
+      const keyCount = type.keys.length;
+      const textKeys = type.definition.textKeys;
+      for (let base = 0; ; base += MASK_BITS) {
+        if (maskAt === states.length)
+          throw invalidStored("it has fewer masks than its nodes need");
+        let mask = states[maskAt++]!;
+        if (mask !== 0) {
+          if (mask >= 2 ** Math.min(MASK_BITS, keyCount - base))
+            throw invalidStored(
+              `node '${nodeId!}' has a mask that is not valid`,
+            );
+          const state = node["_values"]();
+          for (let k = base; mask > 0; k++, mask >>>= 1) {
+            if ((mask & 1) === 0) continue;
+            const key = type.keys[k]!;
+            let json: Json | undefined;
+            if (places === 0) {
+              if (valueAt === values.length)
+                throw invalidStored("it has fewer values than its masks say");
+              json = values[valueAt++];
+              // `0` holds the place of the next value of the integer column,
+              // and `-n` of the next n (see `_writeJson`).
+              if (
+                ints &&
+                typeof json === "number" &&
+                json <= 0 &&
+                (json | 0) === json
+              )
+                places = json === 0 ? 1 : -json;
+            }
+            if (places > 0) {
+              places--;
+              if (intAt === ints!.length)
+                throw invalidStored(
+                  "it has fewer integers than its values say",
+                );
+              json = ints![intAt++]!;
+            }
+            state[key] = storedValue(
+              this._storedStateDefinition(type.definition, key).fromJSON(json),
+              node,
+              key,
+              textKeys,
+              letters,
+            );
+          }
+        }
+        if (base + MASK_BITS >= keyCount) break;
+      }
+      map.set(nodeId!, node);
+      node["_set"]("parent", parent);
+      if (prev) {
+        node["_set"]("prev", prev);
+        prev["_set"]("next", node);
+      } else parent["_set"]("first", node);
+      prev = node;
+      const grandchildren = children[index]!;
+      if (grandchildren > 0) {
+        open.push([parent, left, prev]);
+        parent = node;
+        left = grandchildren;
+        prev = undefined;
+      }
+    }
+    if (index !== count)
+      throw invalidStored("it has nodes that no parent counts");
+    if (
+      run !== runLengths!.length ||
+      runLeft !== 0 ||
+      customAt !== custom.length
+    )
+      throw invalidStored("it has more ids than nodes");
+    if (valueAt !== values.length || places !== 0)
+      throw invalidStored("it has more values than its masks say");
+    if (maskAt !== states.length)
+      throw invalidStored("it has more masks than its nodes need");
+    if (ints && intAt !== ints.length)
+      throw invalidStored("it has more integers than its values say");
+    nodeIds?.forgetIndexes();
+  }
+
+  /**
+   * The definition of a stored state, which must be registered: a declared
+   * key, or a name of the type's `additionalState`, which the document then
+   * has used.
+   */
+  private _storedStateDefinition(
+    definition: ResolvedNodeDefinition,
+    key: string,
+  ) {
+    if (Object.hasOwn(definition.state, key)) return definition.state[key]!;
+    const additional = definition.additional;
+    if (!additional)
+      throw new Error(
+        `Attempted to create a node of type '${definition.type}' with a state that is not registered: ${key}`,
+      );
+    ownKey(key);
+    return additional.definition;
+  }
+
+  /** The definition of a type, which must be registered. */
+  private _definitionOf(type: string) {
+    const definition = this._resolvedNodeDefs.get(type);
+    if (!definition)
       throw new Error(
         `Attempted to create a node of type '${type}' that was not registered.`,
       );
-    const state: Record<string, Json> = {};
-    for (const key in stringifiedState) {
-      const stateString = stringifiedState[key]!;
-      const stateJson = JSON.parse(stateString) as Json;
-      const stateDefinition = resolvedNodeDef.state[key];
-      if (!stateDefinition)
-        throw new Error(
-          `Attempted to create a node of type '${type}' with a state that is not registered: ${key}`,
-        );
-      state[key] = stateDefinition.fromJSON(stateJson) as Json;
-    }
-    return state;
+    return definition;
   }
+
+  /**
+   * Throws if `id` is not valid for the document's generator. Only for a
+   * generator with `allNodes`: `NodeIds` reads the others.
+   */
+  private _validateNodeId(id: string) {
+    if (!this._idGen.validate(ownId(id)))
+      throw new Error(`Invalid node id: ${id}.`);
+  }
+
+  /** A node of a stored document or of an operation, without state yet. */
+  private _storedNode(
+    id: string,
+    type: string,
+    session: number,
+    clock: number,
+  ) {
+    this._definitionOf(type);
+    // @ts-expect-error - private constructor
+    return new DocNode(this, type, id, session, clock) as DocNode;
+  }
+}
+
+/**
+ * Writes the ids of a stored document as runs, in one pass like the encoders
+ * of lib0 (Yjs): a run is decided as the nodes come, without looking ahead.
+ *
+ * `sessions` has each session once, in the order the nodes first use it.
+ * The ids are runs of nodes of one session with consecutive clocks, up or
+ * down, in three columns (see `writeIdColumns`), one number of each per
+ * run:
+ *
+ * - its session, minus the previous run's (0 before the first run);
+ * - its first clock, minus the clock that follows the last one written of
+ *   its session (0 before any);
+ * - its length, negative if it goes down.
+ *
+ * The columns `[0, 0]`, `[0, 2]` and `[2, 1]` are clocks 0 and 1, then
+ * clock 4 of the same session (2 after the 2 that follows clock 1). A run
+ * of length 0 is the
+ * next id of `custom`: an id of a custom generator, written as it is.
+ */
+class IdsWriter {
+  readonly sessions: string[] = [];
+  readonly custom: string[] = [];
+  /** The three numbers of each run, one run after the other. */
+  readonly runs: number[] = [];
+  /**
+   * The index in `sessions` of each session of `NodeIds`, and the clock that
+   * follows the last one written of each session.
+   */
+  private readonly _indexes: number[] = [];
+  private readonly _nextClocks: number[] = [];
+  private _lastSession = 0;
+  /** The run being written: its session, first and last clock, length, step. */
+  private _session = -1;
+  private _start = 0;
+  private _last = 0;
+  private _count = 0;
+  private _step = 1;
+
+  constructor(private readonly _nodeIds: NodeIds | undefined) {}
+
+  write(node: DocNode) {
+    const session = node["_session"];
+    if (session < 0) {
+      this.flush();
+      this.custom.push(node.id);
+      this.runs.push(0, 0, 0);
+      return;
+    }
+    const clock = node["_clock"];
+    if (session === this._session && this._count > 0) {
+      const last = this._last;
+      if (this._count === 1 && (clock === last + 1 || clock === last - 1))
+        this._step = clock - last;
+      if (clock === last + this._step) {
+        this._count++;
+        this._last = clock;
+        return;
+      }
+    }
+    this.flush();
+    this._session = session;
+    this._start = this._last = clock;
+    this._count = 1;
+    this._step = 1;
+  }
+
+  /**
+   * The index in `sessions` of a session of `NodeIds`, which `sessions` gets
+   * if it is new. Texts use it too, for the `letters` column.
+   */
+  index(session: number) {
+    let index = this._indexes[session];
+    if (index === undefined) {
+      index = this._indexes[session] = this.sessions.length;
+      this.sessions.push(this._nodeIds!.session(session));
+      this._nextClocks.push(0);
+    }
+    return index;
+  }
+
+  flush() {
+    if (this._count === 0) return;
+    const index = this.index(this._session);
+    this.runs.push(
+      index - this._lastSession,
+      this._start - this._nextClocks[index]!,
+      this._count * this._step,
+    );
+    this._lastSession = index;
+    this._nextClocks[index] = this._last + 1;
+    this._count = 0;
+  }
+}
+
+/** A type as `Doc.toJSON` writes it (see `Doc._storedType`). */
+type StoredType = {
+  name: string;
+  keys: string[];
+  definitions: StateDefinition[];
+  defaults: Json[];
+  /** The one of the mode, here so that `writeMask` finds it at once. */
+  isDefault: ModeEngine["isDefault"];
+  /** Whether each key is a text, if the type has texts. */
+  texts: boolean[] | undefined;
+};
+
+/**
+ * The bits of one mask: a node's keys take one mask per `MASK_BITS` of its
+ * type's keys (at least one), so a type has no limit of keys. 30 bits keep
+ * every mask a small integer of V8, which bit operations handle fastest.
+ */
+const MASK_BITS = 30;
+
+/** The integers of the integer column, and the bits they need (see `writeInts`). */
+type Ints = { list: number[]; bits: number };
+
+/** What writes the `letters` column (see `TextEngine.lettersWriter`). */
+type LettersWriter = ReturnType<TextEngine["lettersWriter"]>;
+
+/** What reads the `letters` column (see `TextEngine.lettersReader`). */
+type LettersReader = ReturnType<TextEngine["lettersReader"]>;
+
+/**
+ * A value of a stored document as the node keeps it. The value is the stored
+ * document's, not a copy: frozen, like a value set with `set`. A text gets
+ * the ids of its letters from `letters`.
+ */
+function storedValue(
+  value: unknown,
+  node: DocNode,
+  key: string,
+  textKeys: string[] | undefined,
+  letters: LettersReader | undefined,
+) {
+  if (
+    letters &&
+    typeof value === "string" &&
+    (value !== "" || letters.empty) &&
+    textKeys?.includes(key)
+  )
+    return letters.read(node, key, value);
+  return freezeInDev(value);
+}
+
+/**
+ * The long form of a stored document, from the columns `Doc._writeJson`
+ * filled. Apart from the walk over the nodes, so that V8 can inline what each
+ * node calls (`writeValues`, `writeMask`, `stateValueToJson`) into the walk:
+ * with these calls in it too, `_writeJson` ran out of V8's inlining budget and
+ * saved 9 % slower in `ordered()`.
+ */
+function writeLongForm(
+  rootType: string,
+  rootState: Record<string, Json>,
+  types: StoredType[],
+  typeColumn: number[],
+  children: number[],
+  states: number[],
+  values: Json[],
+  ints: Ints,
+  ids: IdsWriter,
+  letters: LettersWriter | undefined,
+) {
+  const json: JsonDoc = [
+    rootType,
+    rootState,
+    types.map((type) => [type.name, ...type.keys]),
+    writeColumn(typeColumn),
+    writeColumn(children),
+    writeColumn(states),
+    ints.list.length > 0 ? joinPlaces(values) : values,
+    writeSessions(ids.sessions),
+    writeIdColumns(ids.runs),
+  ];
+  const custom = ids.custom;
+  const letterRuns = letters?.runs ?? [];
+  // Empty integer and custom id columns before `letters`, if it is there.
+  if (ints.list.length > 0) json.push(writeInts(ints.list, ints.bits));
+  else if (custom.length > 0 || letterRuns.length > 0) json.push("");
+  if (custom.length > 0 || letterRuns.length > 0) json.push(custom);
+  if (letterRuns.length > 0) json.push(writeIdColumns(letterRuns));
+  return json;
+}
+
+/**
+ * The state of the root, as a stored document writes it. Apart from
+ * `Doc._writeJson` for the same reason as `writeLongForm`.
+ */
+function writeRootState(
+  root: DocNode,
+  type: StoredType,
+  letters: LettersWriter | undefined,
+) {
+  const values: Json[] = [];
+  const masks: number[] = [];
+  writeValues(root, type, values, masks, letters);
+  const state: Record<string, Json> = {};
+  let at = 0;
+  // Not `forEach`: a closure that reads `values` is slower.
+  for (let k = 0; k < type.keys.length; k++)
+    if ((masks[Math.floor(k / MASK_BITS)]! >> (k % MASK_BITS)) & 1)
+      state[type.keys[k]!] = values[at++]!;
+  return state;
+}
+
+/**
+ * Pushes to `values` the node's state values that are not the default, as
+ * plain JSON, and to `masks` the masks of their keys: bit `k` of mask `c`
+ * stands for `type.keys[c * MASK_BITS + k]`. With `ints`, 32-bit integers go
+ * to `ints` instead, and `values` holds `0`. With `letters`, a text that is
+ * not empty writes the ids of its letters there too.
+ */
+function writeValues(
+  node: DocNode,
+  type: StoredType,
+  values: Json[],
+  masks: number[],
+  letters: LettersWriter | undefined,
+  ints?: Ints,
+) {
+  // One mask at least, also for a type without keys.
+  let k = 0;
+  do {
+    const to = Math.min(k + MASK_BITS, type.keys.length);
+    masks.push(writeMask(node, type, values, k, to, ints, letters));
+    k += MASK_BITS;
+  } while (k < type.keys.length);
+}
+
+/** The mask of the keys `from` up to `to` (see `writeValues`). */
+function writeMask(
+  node: DocNode,
+  type: StoredType,
+  values: Json[],
+  from: number,
+  to: number,
+  ints?: Ints,
+  letters?: LettersWriter,
+) {
+  const state: Record<string, unknown> = node["_state"];
+  if (state === NO_STATE) return 0;
+  let mask = 0;
+  let bit = 1;
+  const { keys, definitions, defaults, isDefault } = type;
+  for (let k = from; k < to; k++, bit <<= 1) {
+    const key = keys[k]!;
+    if (!(key in state)) continue;
+    const value = state[key];
+    const json = ops.stateValueToJson(type.name, key, definitions[k], value);
+    const fallback = defaults[k];
+    // Most values are primitives: compared without a call.
+    if (json === fallback && !letters?.keeps?.(value)) continue;
+    if (typeof json === "object" && isDefault(json, fallback)) continue;
+    if (ints && typeof json === "number" && (json | 0) === json) {
+      values.push(0);
+      ints.list.push(json);
+      ints.bits |= json ^ (json >> 31);
+    } else values.push(json);
+    mask += bit;
+    // A text that is not empty: the ids of its letters.
+    if (letters && type.texts?.[k]) letters.write(node, key);
+  }
+  return mask;
+}
+
+/**
+ * The default of a state definition, and its JSON, which cannot be
+ * `undefined`.
+ */
+function defaultOf(definition: StateDefinition, type: string, key: string) {
+  const value = definition.fromJSON(undefined);
+  const stringified = JSON.stringify(
+    definition.toJSON ? definition.toJSON(value) : value,
+  );
+  if (stringified === undefined) {
+    throw new Error(
+      `JSON serialization of the default value for state '${key}' of node type '${type}' is 'undefined', which is not allowed.`,
+    );
+  }
+  return { value, json: JSON.parse(stringified) as Json };
+}
+
+/**
+ * The `additionalState` of a node type (see `AdditionalState`). `declared`
+ * is the type's declared keys: a name cannot be one of them. A name is a key
+ * of the node's state, written with the operations of a declared key.
+ */
+function additionalStateOf(
+  doc: Doc,
+  type: string,
+  definition: StateDefinition,
+  declared: Record<string, StateDefinition>,
+): AdditionalState {
+  if (textKits.has(definition))
+    throw new Error(
+      `The additionalState of node type '${type}' cannot be a text().`,
+    );
+  const defaults = defaultOf(definition, type, "additionalState");
+  const defaultValue = defaults.value;
+  const defaultJson = defaults.json;
+  const checked = (name: string) => {
+    if (Object.hasOwn(declared, ownKey(name)))
+      throw new Error(
+        `'${name}' is a declared key of node type '${type}': it is not additional state.`,
+      );
+    return name;
+  };
+  const methods = (
+    node: DocNode<UnsafeDefinition>,
+  ): AdditionalStateMethods<unknown> => ({
+    get: (name) => {
+      const state = node["_state"];
+      return checked(name) in state ? state[name] : defaultValue;
+    },
+    // Only a value, never an updater: a function is a value like any other.
+    // A missing name is at the default, but one that holds another value
+    // (the `null` of a definition whose default is not `null`) is not.
+    set: (name, value) =>
+      withTransaction(node.doc, () => {
+        const current = node["_current"]();
+        const state = current["_values"]();
+        if (
+          checked(name) in state
+            ? state[name] === value
+            : value === defaultValue
+        )
+          return;
+        node.doc["_mode"].set(current, name, value);
+      }),
+    keys: () => {
+      const keys: string[] = [];
+      const state = node["_state"];
+      for (const key in state) if (stores(key, state[key])) keys.push(key);
+      return keys;
+    },
+  });
+  const stores = (key: string, value: unknown) =>
+    !Object.hasOwn(declared, key) &&
+    !doc["_mode"].isDefault(
+      ops.stateValueToJson(type, key, definition, value),
+      defaultJson,
+    );
+  return { definition, defaultJson, stores, methods };
 }
 
 /**
@@ -1134,11 +2137,20 @@ function stateKeyMethods(
   definition: StateDefinition,
   defaultValue: unknown,
 ) {
+  const methods = defaultMethods(key, defaultValue);
+  // Called through `definition` (it may use `this`); `?.` only narrows the
+  // type, the branch already checked it.
+  if (definition.methods)
+    return (node: DocNode<UnsafeDefinition>): StateKeyMethods =>
+      definition.methods?.(methods(node));
+  return methods;
+}
+
+/** The default methods of one state key (see `stateKeyMethods`). */
+function defaultMethods(key: string, defaultValue: unknown) {
   // The logic is written inside each method instead of calling a shared
   // helper: an extra call per read measured ~50% slower once optimized.
-  const methods = (
-    node: DocNode<UnsafeDefinition>,
-  ): DefaultStateMethods<unknown> => ({
+  return (node: DocNode<UnsafeDefinition>): DefaultStateMethods<unknown> => ({
     get: () => {
       const state = node["_state"];
       return key in state ? state[key] : defaultValue;
@@ -1163,22 +2175,18 @@ function stateKeyMethods(
      */
     set: (valueOrUpdaterFn) =>
       withTransaction(node.doc, () => {
-        const state = node["_state"];
-        state[key] ??= defaultValue;
+        // After an undo, the node the document has (see `_current`).
+        const current = node["_current"]();
+        const state = current["_values"]();
+        // In `crdt()`, `null` can be the value that was set, not only none.
+        if (!node.doc["_crdt"] || !(key in state)) state[key] ??= defaultValue;
         if (state[key] === valueOrUpdaterFn) return;
 
         const value =
           typeof valueOrUpdaterFn === "function"
             ? (valueOrUpdaterFn as (prev: unknown) => unknown)(state[key])
             : valueOrUpdaterFn;
-
-        // [#4GOSK] we update patchState only when setting state for an attached
-        // node or when inserting a node, but not when setting state for a node
-        // that is not attached yet
-        const isAttached = node.doc["_nodeMap"].has(node.id);
-        if (isAttached) ops.onSetState.inverseOps(node, key);
-        state[key] = value;
-        if (isAttached) ops.onSetState.operations(node, key);
+        node.doc["_mode"].set(current, key, value);
 
         // TODO: Subdocs. This is not implemented yet
         // if (valueOrUpdaterFn instanceof Doc) {
@@ -1199,25 +2207,66 @@ function stateKeyMethods(
       // It means the user is likely dirty-checking all nodes.
       // But shouldn't it still not throw an error and leave it up to the user's decision?
       const doc = node.doc;
-      if (!doc["_diff"].updated.has(node.id))
-        throw new Error(
-          [
-            "getPrev cannot be used on nodes that are not attached or that",
-            "have been inserted in the current transaction. Usually, you",
-            "will want to use getPrev with nodes from diff.updated.",
-          ].join(" "),
-        );
-      const maybePrevState = doc["_inverseOperations"][1][node.id]?.[key];
-      return maybePrevState
-        ? [true, ops.parseStateKey(node, key, maybePrevState)]
-        : [false, node["_state"][key]];
+      const id = updatedId(node);
+      const crdt = doc["_crdt"];
+      const maybePrevState = crdt
+        ? crdt.prevOf(node, key)
+        : doc["_inverseOperations"][1].get(id)?.[key];
+      if (maybePrevState !== undefined)
+        return [true, ops.parseStateKey(node, key, maybePrevState)];
+      const state = node["_state"];
+      return [false, crdt && !(key in state) ? defaultValue : state[key]];
     },
   });
+}
 
-  // Called through `definition` (it may use `this`); `?.` only narrows the
-  // type, the branch already checked it.
-  if (definition.methods)
-    return (node: DocNode<UnsafeDefinition>): StateKeyMethods =>
-      definition.methods?.(methods(node));
-  return methods;
+/**
+ * The sessions of a stored document (see `writeSessions`), checked: the
+ * same sessions an id read as text could have (see `clockAt`), before any is
+ * registered.
+ */
+function readStoredSessions(text: unknown) {
+  const sessions = readSessions(text);
+  if (
+    !sessions ||
+    sessions.some(
+      (session) => session === "" || session.length > MAX_SESSION_LENGTH,
+    )
+  )
+    // With a code of its own, so that production says it too.
+    throw new Error(
+      "Invalid stored document: it has a session that is not valid. If DocNode 0.5 saved it, convert it with `fromV05Json` from `@docukit/compat/docnode`.",
+    );
+  return sessions;
+}
+
+/** The three columns of the ids of a stored document (see `IdsWriter`). */
+function readIds(columns: unknown, count: number) {
+  // At most one run per node.
+  const ids = readIdColumns(columns, count);
+  if (!ids) throw invalidStored("it has a column that is not valid");
+  return ids;
+}
+
+/**
+ * `values` with each run of places of the integer column, `0`s, as one
+ * negative number: `[0, 0, 0]` is `[-3]`. One loop over the values once they
+ * are all written, not a check per value while they are.
+ */
+function joinPlaces(values: Json[]) {
+  let to = 0;
+  for (let at = 0; at < values.length; ) {
+    const value = values[at]!;
+    if (value !== 0) {
+      values[to++] = value;
+      at++;
+      continue;
+    }
+    let end = at + 1;
+    while (end < values.length && values[end] === 0) end++;
+    values[to++] = end - at === 1 ? 0 : at - end;
+    at = end;
+  }
+  values.length = to;
+  return values;
 }

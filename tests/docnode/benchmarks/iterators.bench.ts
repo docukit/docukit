@@ -16,6 +16,7 @@ import { Doc, defineNode, string } from "@docukit/docnode";
 import { children, descendants, nextSiblings } from "./shared.js";
 import { assert, bench, describe, wrapper } from "./utils.js";
 import { TextExtension } from "../utils.js";
+import { testMode } from "../../utils/mode.js";
 
 void (await wrapper(() => {
   const Text = defineNode({ type: "text", state: { value: string("") } });
@@ -28,7 +29,11 @@ void (await wrapper(() => {
       return node;
     });
 
-  const doc = new Doc({ type: "root", extensions: [TextExtension] });
+  const doc = new Doc({
+    type: "root",
+    mode: testMode(),
+    extensions: [TextExtension],
+  });
   let count = 0;
   const EXPECTED = 100_000;
   const increment = () => {

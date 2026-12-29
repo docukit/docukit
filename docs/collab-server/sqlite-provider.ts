@@ -90,7 +90,7 @@ export function sqliteProvider({
 
   return {
     transaction<T>(
-      { mode }: { mode: "readonly" | "readwrite"; docId: string },
+      { mode }: { mode: "readonly" | "readwrite"; docIds: readonly string[] },
       callback: (ctx: ServerProviderContext<JsonDoc, Operations>) => Promise<T>,
     ): Promise<T> {
       const runTransaction = async () => {
@@ -135,7 +135,7 @@ export function sqliteProvider({
                   from ${schema.operations}
                   where ${schema.operations.docId} = ${docId}
                   order by ${schema.operations.clock}
-                  limit ${count}
+                  limit ${count === "all" ? -1 : count}
                 )
             `);
           },
@@ -177,6 +177,12 @@ export function sqliteProvider({
               .run();
             return nextClock;
           },
+
+          // The demo does not delete documents.
+          isDeleted: () => Promise.resolve(false),
+          prepareDeletion: () => Promise.resolve({ allowed: [] }),
+          deleteSerializedDoc: () =>
+            Promise.reject(new Error("The demo does not delete documents")),
 
           // eslint-disable-next-line @typescript-eslint/require-await -- sync SQLite implementation of async provider interface
           saveSerializedDoc: async ({ docId, serializedDoc, clock }) => {

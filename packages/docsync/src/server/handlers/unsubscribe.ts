@@ -35,26 +35,31 @@ export function handleUnsubscribeDoc<
 
   socket.on(
     "unsubscribe-doc",
-    (
+    async (
       { docId }: UnsubscribeDocRequest,
       cb: (res: UnsubscribeDocResponse) => void,
-    ): Promise<void> =>
-      // In the document's order, so a push never reaches a subscription that
-      // a later sync of this same connection opens again.
-      server["_inDocOrder"](docId, async () => {
-        await socket.leave(`doc:${docId}`);
+    ): Promise<void> => {
+      const room = `doc:${docId}`;
+      // Its first sync is still running: leaving the room now keeps that sync
+      // from ever counting this socket as a subscriber.
+      if (!socketToDocsMap.get(socket.id)?.has(docId)) void socket.leave(room);
+
+      // The rest goes in the document's order: the syncs this connection sent
+      // before still need the subscription, and a later one opens it again.
+      await server["_inDocOrder"](docId, async () => {
+        await socket.leave(room);
 
         const subscribedDocs = socketToDocsMap.get(socket.id);
-        if (subscribedDocs) {
-          subscribedDocs.delete(docId);
-          if (subscribedDocs.size === 0) {
-            socketToDocsMap.delete(socket.id);
-          }
+        if (!subscribedDocs?.delete(docId)) {
+          cb({ success: true });
+          return;
         }
+        if (!subscribedDocs.size) socketToDocsMap.delete(socket.id);
 
         applyPresenceUpdate(presenceByDoc, socket, clientId, {
           docId,
           presence: null,
+          localTabsNotified: true,
         });
         broadcastCollaborationState(server, docId);
 
@@ -67,6 +72,7 @@ export function handleUnsubscribeDoc<
         });
 
         cb({ success: true });
-      }),
+      });
+    },
   );
 }

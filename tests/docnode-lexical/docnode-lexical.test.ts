@@ -1,15 +1,77 @@
 import { test, expect, describe } from "vitest";
 import { Doc } from "@docukit/docnode";
-import { syncLexicalWithDoc, LexicalDocNode } from "@docukit/docnode-lexical";
-import { assertJson } from "../docnode/utils.js";
-import { createLexicalDoc } from "./utils.js";
 import {
+  createLexicalDocNodeConfig,
+  syncLexicalWithDoc,
+  LexicalDocNode,
+} from "@docukit/docnode-lexical";
+import { assertJson } from "../docnode/utils.js";
+import { createLexicalDoc, setLexicalJson } from "./utils.js";
+import {
+  $createParagraphNode,
+  $createTextNode,
+  $getRoot,
   createEditor,
   type SerializedParagraphNode,
   type SerializedTextNode,
 } from "lexical";
+import { testMode } from "../utils/mode.js";
 
 describe("docnode to lexical", () => {
+  test("an incomplete config fails before the binding touches the editor", () => {
+    const editor = createEditor();
+    editor.update(
+      () => {
+        $getRoot().append(
+          $createParagraphNode().append($createTextNode("Draft")),
+        );
+      },
+      { discrete: true },
+    );
+    const before = editor.getEditorState();
+    const manual = new Doc({
+      type: "note",
+      mode: testMode(),
+      extensions: [{ nodes: [LexicalDocNode] }],
+    });
+    expect(() => syncLexicalWithDoc(editor, manual)).toThrow(
+      /createLexicalDocNodeConfig/,
+    );
+    expect(editor.getEditorState()).toBe(before);
+
+    const doc = new Doc(
+      createLexicalDocNodeConfig({ type: "note", mode: testMode() }),
+    );
+    const unbind = syncLexicalWithDoc(editor, doc);
+    editor.update(
+      () => {
+        $getRoot().setDirection("rtl");
+      },
+      { discrete: true },
+    );
+    doc.forceCommit();
+    expect(doc.toJSON()[1]).toStrictEqual({ direction: "rtl" });
+    unbind();
+  });
+
+  test("the document type must be passed to the factory", () => {
+    const doc = new Doc({
+      ...createLexicalDocNodeConfig({ mode: testMode() }),
+      type: "note",
+    });
+    expect(() => syncLexicalWithDoc(createEditor(), doc)).toThrow(
+      /createLexicalDocNodeConfig/,
+    );
+  });
+
+  test("a call of 0.5, without a config, says that a mode is needed", () => {
+    // @ts-expect-error the config, with its `mode`, is required.
+    const config = createLexicalDocNodeConfig();
+    expect(() => new Doc(config)).toThrowError(
+      "A Doc needs a mode in its config: mode: ordered() or crdt().",
+    );
+  });
+
   test.todo("no doc provided", () => {
     const editor = createEditor({
       namespace: "MyEditor",
@@ -27,6 +89,8 @@ describe("docnode to lexical", () => {
         direction: null,
         format: "",
         indent: 0,
+        textFormat: undefined,
+        textStyle: undefined,
         type: "root",
         version: 1,
       },
@@ -35,7 +99,6 @@ describe("docnode to lexical", () => {
     expect(rootJson).toStrictEqual(
       '{"children":[],"direction":null,"format":"","indent":0,"type":"root","version":1}',
     );
-    assertJson(doc, ["root", {}, [["l", { j: rootJson }]]]);
   });
 
   test("doc provided", () => {
@@ -65,10 +128,10 @@ describe("docnode to lexical", () => {
     const dnText1 = doc.createNode(LexicalDocNode);
     const dnText2 = doc.createNode(LexicalDocNode);
 
-    dnParagraph1.state.j.set(paragraphJson);
-    dnParagraph2.state.j.set(paragraphJson);
-    dnText1.state.j.set(textJson);
-    dnText2.state.j.set(textJson);
+    setLexicalJson(dnParagraph1, paragraphJson);
+    setLexicalJson(dnParagraph2, paragraphJson);
+    setLexicalJson(dnText1, textJson);
+    setLexicalJson(dnText2, textJson);
 
     dnParagraph1.append(dnText1);
     dnParagraph2.append(dnText2);
@@ -80,13 +143,13 @@ describe("docnode to lexical", () => {
       [
         [
           "l",
-          { j: JSON.stringify(paragraphJson) },
-          [["l", { j: JSON.stringify(textJson) }]],
+          { k: '"paragraph"', direction: '"ltr"' },
+          [["l", { t: '"Hello, world!"' }]],
         ],
         [
           "l",
-          { j: JSON.stringify(paragraphJson) },
-          [["l", { j: JSON.stringify(textJson) }]],
+          { k: '"paragraph"', direction: '"ltr"' },
+          [["l", { t: '"Hello, world!"' }]],
         ],
       ],
     ]);
@@ -109,6 +172,8 @@ describe("docnode to lexical", () => {
         direction: null,
         format: "",
         indent: 0,
+        textFormat: undefined,
+        textStyle: undefined,
         type: "root",
         version: 1,
       },

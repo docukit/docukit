@@ -1,16 +1,13 @@
 import { openDB, type DBSchema } from "idb";
 import type { SerializedDocPayload } from "../../shared/types.js";
+import { VERSION } from "../../shared/version.js";
 import type { ClientProvider, Identity } from "../types.js";
-
-// Bump when stores or indexes change. For migration policies, see
-// https://github.com/docukit/docukit/pull/81
-const SCHEMA = 2;
 
 interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
   docs: {
-    key: string; // docId
-    value: SerializedDocPayload<S>;
-    indexes: { clock_idx: number };
+    key: string;
+    value: SerializedDocPayload<S> | { docId: string; status: "deleted" };
+    indexes: { clock_idx: number; deletion_idx: [string, string] };
   };
   operations: {
     key: number;
@@ -25,12 +22,13 @@ interface DocNodeIDB<S extends object, O extends object> extends DBSchema {
 export function indexedDBProvider<S extends object, O extends object>(
   identity: Identity,
 ): ClientProvider<S, O> {
-  // Each user gets their own database for isolation and performance.
-  const dbName = `docsync:v${SCHEMA}:${identity.userId}`;
+  // A new database lets older tabs keep their connections open.
+  const dbName = `docsync:v${VERSION}:${identity.userId}`;
   const dbPromise = openDB<DocNodeIDB<S, O>>(dbName, 1, {
     upgrade(db) {
       const docs = db.createObjectStore("docs", { keyPath: "docId" });
       docs.createIndex("clock_idx", "clock");
+      docs.createIndex("deletion_idx", ["docId", "status"]);
       const operationsStore = db.createObjectStore("operations", {
         autoIncrement: true,
       });
@@ -47,6 +45,11 @@ export function indexedDBProvider<S extends object, O extends object>(
 
       try {
         const result = await callback({
+          async isDeleted({ docId }) {
+            const index = tx.objectStore("docs").index("deletion_idx");
+            return (await index.getKey([docId, "deleted"])) !== undefined;
+          },
+
           async listClocks(arg) {
             const wanted = arg?.docIds && new Set(arg.docIds);
             const clocks: Array<{ docId: string; clock: number }> = [];
@@ -63,8 +66,8 @@ export function indexedDBProvider<S extends object, O extends object>(
           },
 
           async getSerializedDoc({ docId }) {
-            const store = tx.objectStore("docs");
-            return await store.get(docId);
+            const row = await tx.objectStore("docs").get(docId);
+            if (row && "serializedDoc" in row) return row;
           },
 
           async saveSerializedDoc(payload) {
@@ -72,8 +75,14 @@ export function indexedDBProvider<S extends object, O extends object>(
             await store.put(payload);
           },
 
+          async deleteSerializedDoc({ docId }) {
+            await tx.objectStore("docs").put({ docId, status: "deleted" });
+          },
+
           async getOperations({ docId }) {
-            // TODO: maybe I should add a docbinding.mergeOperations call here?
+            // TODO: maybe the binding should join these batches here, to send
+            // less. For DocNode, see `mergeOperations` in its `operations.ts`:
+            // `crdt()` needs a new format for it first.
             const store = tx.objectStore("operations");
             const index = store.index("docId_idx");
             // A cursor reads each batch together with the key the store gave
@@ -103,7 +112,12 @@ export function indexedDBProvider<S extends object, O extends object>(
         await tx.done;
         return result;
       } catch (error) {
-        // Transaction auto-aborts on error; swallow tx.done rejection
+        // A thrown callback does not abort IDB.
+        try {
+          tx.abort();
+        } catch {
+          /* Already finished or aborted by IDB. */
+        }
         tx.done.catch(() => void 0);
         throw error;
       }

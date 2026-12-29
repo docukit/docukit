@@ -121,6 +121,7 @@ export const rootEslintConfig = tseslint.config(
             "**/*.config.ts",
             "**/benchmarks/**",
             "scripts/**",
+            ".agents/**",
           ],
         },
       ],
@@ -199,6 +200,69 @@ export const rootEslintConfig = tseslint.config(
     },
     ignores: ["**/*.test.ts", "**/docsync*/**"],
   },
+  // Every test runs in the two modes (see `tests/utils/mode.ts`). One that needs a mode by name disables this rule with
+  // its reason, or goes in a folder with the name of the mode.
+  {
+    files: ["tests/**"],
+    ignores: [
+      "tests/**/{ordered,crdt}/**",
+      "tests/utils/modes.ts",
+      // Not maintained.
+      "tests/docsync2/**",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@docukit/docnode",
+              importNames: ["ordered", "crdt"],
+              message:
+                "Use `testMode()` of `tests/utils/mode.ts`: every test runs in the two modes.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  // Adapted from another repository (see its LICENSE.md), in its style so that it is easy to compare.
+  {
+    files: [".agents/skills/record-pr-demo/scripts/**"],
+    rules: {
+      "@typescript-eslint/no-empty-function": "off",
+      "@typescript-eslint/no-restricted-types": "off",
+      "import/no-duplicates": "off",
+      "prefer-inline-types/prefer-inline-type-parameters": "off",
+    },
+  },
+  // Pending a decision: measured benchmark code that cannot be typed without a check inside the measured windows (see
+  // "Typing" in benchmarks/kevin-fair/README.md). The crdt-benchmarks adapter is the branch's file unchanged: it is
+  // bundled against DocNode trees with other APIs and reads node state with no runtime narrowing.
+  {
+    files: ["benchmarks/kevin-fair/scripts/docnodeAdapter.ts"],
+    rules: {
+      "@typescript-eslint/no-explicit-any": "off",
+      "@typescript-eslint/no-unsafe-argument": "off",
+      "@typescript-eslint/no-unsafe-assignment": "off",
+      "@typescript-eslint/no-unsafe-call": "off",
+      "@typescript-eslint/no-unsafe-member-access": "off",
+      "@typescript-eslint/no-unsafe-return": "off",
+      "@typescript-eslint/no-unnecessary-type-assertion": "off",
+      "@typescript-eslint/naming-convention": "off",
+    },
+  },
+  // These read back, inside a load window, the JSON they wrote themselves, straight into `Doc.fromJSON`.
+  {
+    files: [
+      "benchmarks/kevin-fair/scripts/fair/docs-entry.ts",
+      "benchmarks/lexical-fair/src/adapters/docnode.ts",
+    ],
+    rules: {
+      "@typescript-eslint/no-unsafe-argument": "off",
+      "@typescript-eslint/no-unsafe-assignment": "off",
+    },
+  },
   ...nextVitals.map((config) => ({ ...config, files: ["**/*.{jsx,tsx}"] })),
   {
     files: ["**/*.{jsx,tsx}"],
@@ -214,6 +278,11 @@ export const rootEslintConfig = tseslint.config(
       "**/.test-results",
       "**/.source",
       "**/next-env.d.ts",
+      // Upstream crdt-benchmarks files, kept in upstream's style so the patches apply (see benchmarks/kevin-fair/README.md).
+      "benchmarks/kevin-fair/harness",
+      // Work folders of the benchmarks (git-ignored): upstream checkout, DocuKit checkouts, bundles and outputs.
+      "benchmarks/kevin-fair/{cb,bundles,trees,out,tmp}",
+      "benchmarks/lexical-fair/out",
     ],
   },
 );

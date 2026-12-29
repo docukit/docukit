@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { sitePageMetadata } from "@/lib/metadata";
+
+export const metadata = sitePageMetadata("/examples");
 
 const examples = [
   {

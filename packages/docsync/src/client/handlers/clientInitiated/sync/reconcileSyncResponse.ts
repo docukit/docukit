@@ -1,9 +1,10 @@
 import type {
-  SubscriptionData,
+  LiveSyncData,
   TransactionFlags,
 } from "../../../../shared/types.js";
 import type { DocSyncClient } from "../../../index.js";
 import type { ClientProvider, OperationsBatch } from "../../../types.js";
+import { receiveDeletion } from "../../serverInitiated/deleted.js";
 import { getLocalDocVersion } from "../../../utils/localDocVersion.js";
 
 export type ReconcileSyncResult<D extends object, O extends object> =
@@ -45,7 +46,7 @@ export async function prepareSyncReconciliation<
     docId: string;
     operationsBatches: OperationsBatch<O>[];
     localOperations: O[];
-    data: SubscriptionData<S, O>;
+    data: LiveSyncData<S, O>;
     isCurrent: () => boolean;
   },
 ): Promise<PreparedSyncReconciliation<D, O>> {
@@ -64,8 +65,9 @@ export async function prepareSyncReconciliation<
 
   const acknowledgedIds = new Set(operationsBatches.map((batch) => batch.id));
 
-  await provider.transaction("readwrite", async (ctx) => {
+  const blocked = await provider.transaction("readwrite", async (ctx) => {
     if (!isCurrent()) return;
+    if (await ctx.isDeleted({ docId })) return "deleted";
     const stored = await ctx.getSerializedDoc({ docId });
     if (!isCurrent()) return;
     // A newer sync already updated IndexedDB; this response must not rewind it.
@@ -103,7 +105,7 @@ export async function prepareSyncReconciliation<
       .filter((batch) => !acknowledgedIds.has(batch.id))
       .flatMap((batch) => batch.operations);
 
-    const doc = client["_docBinding"].deserialize(baseSerializedDoc);
+    const doc = client["_docBinding"].deserialize(baseSerializedDoc, docId);
     applyOperations(client, doc, data.operations, { skipUndo: true });
     applyOperations(client, doc, localOperations, { skipUndo: true });
     const serializedDoc = client["_docBinding"].serialize(doc);
@@ -125,6 +127,7 @@ export async function prepareSyncReconciliation<
     didConsolidate = true;
   });
 
+  if (blocked === "deleted") await receiveDeletion(client, docId);
   return {
     didConsolidate,
     shouldReplaceDoc:

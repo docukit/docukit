@@ -1,0 +1,534 @@
+[
+  {
+    "title": "handles concurrent deletion and insertion",
+    "initialText": "abrxabra",
+    "preOps": [],
+    "inputOps1": [
+      { "action": "delete", "index": 3, "count": 1 },
+      { "action": "insert", "index": 4, "values": ["c", "a"] }
+    ],
+    "inputOps2": [{ "action": "insert", "index": 5, "values": ["d", "a"] }],
+    "expectedResult": [{ "marks": {}, "text": "abracadabra" }],
+    "tieBreak": false
+  },
+  {
+    "title": "merges concurrent overlapping bold and italic",
+    "initialText": "The Peritext editor",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 0,
+        "endIndex": 12,
+        "markType": "strong"
+      }
+    ],
+    "inputOps2": [
+      { "action": "addMark", "startIndex": 4, "endIndex": 19, "markType": "em" }
+    ],
+    "expectedResult": [
+      { "marks": { "strong": { "active": true } }, "text": "The " },
+      {
+        "marks": { "strong": { "active": true }, "em": { "active": true } },
+        "text": "Peritext"
+      },
+      { "marks": { "em": { "active": true } }, "text": " editor" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "merges insert at end of doc and italic to end of doc",
+    "initialText": "The Peritext editor",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 0,
+        "endIndex": 12,
+        "markType": "strong"
+      },
+      { "action": "insert", "index": 19, "values": [" is great!"] }
+    ],
+    "inputOps2": [
+      { "action": "addMark", "startIndex": 4, "endIndex": 19, "markType": "em" }
+    ],
+    "expectedResult": [
+      { "marks": { "strong": { "active": true } }, "text": "The " },
+      {
+        "marks": { "strong": { "active": true }, "em": { "active": true } },
+        "text": "Peritext"
+      },
+      { "marks": { "em": { "active": true } }, "text": " editor is great!" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "merges concurrent bold and unbold",
+    "initialText": "The Peritext editor",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 0,
+        "endIndex": 12,
+        "markType": "strong"
+      }
+    ],
+    "inputOps2": [
+      {
+        "action": "removeMark",
+        "startIndex": 4,
+        "endIndex": 19,
+        "markType": "strong"
+      }
+    ],
+    "expectedResult": [
+      { "marks": { "strong": { "active": true } }, "text": "The " },
+      { "marks": {}, "text": "Peritext editor" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "merges concurrent bold and unbold where unbold is inside the bold",
+    "initialText": "The Peritext editor",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 0,
+        "endIndex": 19,
+        "markType": "strong"
+      }
+    ],
+    "inputOps2": [
+      {
+        "action": "removeMark",
+        "startIndex": 4,
+        "endIndex": 12,
+        "markType": "strong"
+      }
+    ],
+    "expectedResult": [
+      { "marks": { "strong": { "active": true } }, "text": "The " },
+      { "marks": {}, "text": "Peritext" },
+      { "marks": { "strong": { "active": true } }, "text": " editor" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "merges concurrent bold and unbold where unbold is one character",
+    "initialText": "The Peritext editor",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 0,
+        "endIndex": 19,
+        "markType": "strong"
+      }
+    ],
+    "inputOps2": [
+      {
+        "action": "removeMark",
+        "startIndex": 4,
+        "endIndex": 5,
+        "markType": "strong"
+      }
+    ],
+    "expectedResult": [
+      { "marks": { "strong": { "active": true } }, "text": "The " },
+      { "marks": {}, "text": "P" },
+      { "marks": { "strong": { "active": true } }, "text": "eritext editor" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "span growing behavior with concurrent edits / merges concurrent bold and insertion at the mark boundary",
+    "initialText": "The Peritext editor",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 4,
+        "endIndex": 12,
+        "markType": "strong"
+      }
+    ],
+    "inputOps2": [
+      { "action": "insert", "index": 4, "values": ["*"] },
+      { "action": "insert", "index": 13, "values": ["*"] }
+    ],
+    "expectedResult": [
+      { "marks": {}, "text": "The *" },
+      { "marks": { "strong": { "active": true } }, "text": "Peritext*" },
+      { "marks": {}, "text": " editor" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "span growing behavior with concurrent edits / handles insertion where one mark ends and another begins",
+    "initialText": "The Peritext editor",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 4,
+        "endIndex": 12,
+        "markType": "strong"
+      },
+      {
+        "action": "addMark",
+        "startIndex": 12,
+        "endIndex": 19,
+        "markType": "em"
+      }
+    ],
+    "inputOps2": [
+      { "action": "insert", "index": 12, "values": ["[", "1", "]"] }
+    ],
+    "expectedResult": [
+      { "marks": {}, "text": "The " },
+      { "marks": { "strong": { "active": true } }, "text": "Peritext[1]" },
+      { "marks": { "em": { "active": true } }, "text": " editor" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "span growing behavior with concurrent edits / handles an insertion at a boundary between bold and unbolded spans",
+    "initialText": "AC",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 0,
+        "endIndex": 2,
+        "markType": "strong"
+      },
+      {
+        "action": "removeMark",
+        "startIndex": 1,
+        "endIndex": 2,
+        "markType": "strong"
+      }
+    ],
+    "inputOps2": [{ "action": "insert", "index": 1, "values": ["B"] }],
+    "expectedResult": [
+      { "marks": { "strong": { "active": true } }, "text": "AB" },
+      { "marks": {}, "text": "C" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "span growing behavior with concurrent edits / handles an insertion at boundary between unbolded and bold spans",
+    "initialText": "AC",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 0,
+        "endIndex": 2,
+        "markType": "strong"
+      },
+      {
+        "action": "removeMark",
+        "startIndex": 0,
+        "endIndex": 1,
+        "markType": "strong"
+      }
+    ],
+    "inputOps2": [{ "action": "insert", "index": 1, "values": ["B"] }],
+    "expectedResult": [
+      { "marks": {}, "text": "AB" },
+      { "marks": { "strong": { "active": true } }, "text": "C" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "span growing behavior with concurrent edits / handles concurrent adjacent formatting ops",
+    "initialText": "ABCDE",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 1,
+        "endIndex": 2,
+        "markType": "strong"
+      }
+    ],
+    "inputOps2": [
+      {
+        "action": "addMark",
+        "startIndex": 2,
+        "endIndex": 3,
+        "markType": "strong"
+      }
+    ],
+    "expectedResult": [
+      { "marks": {}, "text": "A" },
+      { "marks": { "strong": { "active": true } }, "text": "BC" },
+      { "marks": {}, "text": "DE" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "handles an addMark boundary that is a tombstone",
+    "initialText": "The *Peritext* editor",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 4,
+        "endIndex": 14,
+        "markType": "strong"
+      },
+      { "action": "delete", "index": 4, "count": 1 },
+      { "action": "delete", "index": 12, "count": 1 }
+    ],
+    "inputOps2": [
+      { "action": "insert", "index": 5, "values": ["_"] },
+      { "action": "insert", "index": 14, "values": ["_"] }
+    ],
+    "expectedResult": [
+      { "marks": {}, "text": "The " },
+      { "marks": { "strong": { "active": true } }, "text": "_Peritext_" },
+      { "marks": {}, "text": " editor" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "handles an insertion into a deleted span with mark",
+    "initialText": "The Peritext editor",
+    "preOps": [
+      {
+        "action": "addMark",
+        "startIndex": 4,
+        "endIndex": 12,
+        "markType": "strong"
+      }
+    ],
+    "inputOps1": [{ "action": "delete", "index": 4, "count": 8 }],
+    "inputOps2": [
+      { "action": "delete", "index": 5, "count": 3 },
+      { "action": "insert", "index": 5, "values": ["a", "r", "a"] }
+    ],
+    "expectedResult": [
+      { "marks": {}, "text": "The " },
+      { "marks": { "strong": { "active": true } }, "text": "ara" },
+      { "marks": {}, "text": " editor" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "handles formatting on a deleted span",
+    "initialText": "The Peritext editor",
+    "preOps": [],
+    "inputOps1": [{ "action": "delete", "index": 4, "count": 9 }],
+    "inputOps2": [
+      {
+        "action": "addMark",
+        "startIndex": 5,
+        "endIndex": 11,
+        "markType": "strong"
+      }
+    ],
+    "expectedResult": [{ "marks": {}, "text": "The editor" }],
+    "tieBreak": false
+  },
+  {
+    "title": "handles formatting on a single deleted character",
+    "initialText": "ABCDE",
+    "preOps": [],
+    "inputOps1": [{ "action": "delete", "index": 2, "count": 1 }],
+    "inputOps2": [
+      {
+        "action": "addMark",
+        "startIndex": 2,
+        "endIndex": 3,
+        "markType": "link",
+        "attrs": { "url": "inkandswitch.com" }
+      }
+    ],
+    "expectedResult": [{ "marks": {}, "text": "ABDE" }],
+    "tieBreak": false
+  },
+  {
+    "title": "handles adding a mark which starts and ends after the visible sequence",
+    "initialText": "ABCDE",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 2,
+        "endIndex": 4,
+        "markType": "link",
+        "attrs": { "url": "A.com" }
+      },
+      { "action": "delete", "index": 1, "count": 2 },
+      { "action": "delete", "index": 2, "count": 1 }
+    ],
+    "inputOps2": [
+      {
+        "action": "addMark",
+        "startIndex": 3,
+        "endIndex": 5,
+        "markType": "link",
+        "attrs": { "url": "A.com" }
+      }
+    ],
+    "expectedResult": [
+      { "marks": {}, "text": "A" },
+      { "marks": { "link": { "url": "A.com" } }, "text": "D" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "handles adding a mark which starts within the visible sequence but ends after visible sequence",
+    "initialText": "ABCDE",
+    "preOps": [],
+    "inputOps1": [{ "action": "delete", "index": 4, "count": 1 }],
+    "inputOps2": [
+      {
+        "action": "addMark",
+        "startIndex": 3,
+        "endIndex": 5,
+        "markType": "link",
+        "attrs": { "url": "A.com" }
+      }
+    ],
+    "expectedResult": [
+      { "marks": {}, "text": "ABC" },
+      { "marks": { "link": { "url": "A.com" } }, "text": "D" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "comments / overlaps two comments from different users",
+    "initialText": "The Peritext editor",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 0,
+        "endIndex": 12,
+        "markType": "comment",
+        "attrs": { "id": "abc-123" }
+      }
+    ],
+    "inputOps2": [
+      {
+        "action": "addMark",
+        "startIndex": 4,
+        "endIndex": 19,
+        "markType": "comment",
+        "attrs": { "id": "def-789" }
+      }
+    ],
+    "expectedResult": [
+      { "marks": { "comment": [{ "id": "abc-123" }] }, "text": "The " },
+      {
+        "marks": { "comment": [{ "id": "abc-123" }, { "id": "def-789" }] },
+        "text": "Peritext"
+      },
+      { "marks": { "comment": [{ "id": "def-789" }] }, "text": " editor" }
+    ],
+    "tieBreak": false
+  },
+  {
+    "title": "links / arbitrarily chooses one link as the winner when fully overlapping",
+    "initialText": "The Peritext editor",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 4,
+        "endIndex": 12,
+        "markType": "link",
+        "attrs": { "url": "https://inkandswitch.com" }
+      }
+    ],
+    "inputOps2": [
+      {
+        "action": "addMark",
+        "startIndex": 4,
+        "endIndex": 12,
+        "markType": "link",
+        "attrs": { "url": "https://google.com" }
+      }
+    ],
+    "expectedResult": [
+      { "marks": {}, "text": "The " },
+      {
+        "marks": { "link": { "url": "https://google.com" } },
+        "text": "Peritext"
+      },
+      { "marks": {}, "text": " editor" }
+    ],
+    "tieBreak": true
+  },
+  {
+    "title": "links / arbitrarily chooses one link as the winner when partially overlapping",
+    "initialText": "The Peritext editor",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 0,
+        "endIndex": 12,
+        "markType": "link",
+        "attrs": { "url": "https://inkandswitch.com" }
+      }
+    ],
+    "inputOps2": [
+      {
+        "action": "addMark",
+        "startIndex": 4,
+        "endIndex": 19,
+        "markType": "link",
+        "attrs": { "url": "https://google.com" }
+      }
+    ],
+    "expectedResult": [
+      {
+        "marks": { "link": { "url": "https://inkandswitch.com" } },
+        "text": "The "
+      },
+      {
+        "marks": { "link": { "url": "https://google.com" } },
+        "text": "Peritext editor"
+      }
+    ],
+    "tieBreak": true
+  },
+  {
+    "title": "links / converges when two concurrent links end at the same place",
+    "initialText": "The Peritext editor",
+    "preOps": [],
+    "inputOps1": [
+      {
+        "action": "addMark",
+        "startIndex": 11,
+        "endIndex": 12,
+        "markType": "link",
+        "attrs": { "url": "https://inkandswitch.com" }
+      }
+    ],
+    "inputOps2": [
+      {
+        "action": "addMark",
+        "startIndex": 4,
+        "endIndex": 12,
+        "markType": "link",
+        "attrs": { "url": "https://google.com" }
+      }
+    ],
+    "expectedResult": [
+      { "marks": {}, "text": "The " },
+      {
+        "marks": { "link": { "url": "https://google.com" } },
+        "text": "Peritext"
+      },
+      { "marks": {}, "text": " editor" }
+    ],
+    "tieBreak": true
+  }
+]

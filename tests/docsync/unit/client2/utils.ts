@@ -13,6 +13,7 @@ import {
 } from "@docukit/docnode";
 import { ulid } from "ulid";
 import { vi, type Mock } from "vitest";
+import { testMode } from "../../../utils/mode.js";
 
 // ============================================================================
 // Node Definitions
@@ -40,19 +41,42 @@ export const generateDocId = () => ulid().toLowerCase();
 
 const createDocBinding = () =>
   DocNodeBinding([
-    { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
+    {
+      type: "test",
+      mode: testMode(),
+      extensions: [{ nodes: [TestNode, ChildNode] }],
+    },
   ]);
 
 // ============================================================================
 // Operations Factory
 // ============================================================================
 
-/** Creates test operations - the content doesn't matter for sync tests */
-export const ops = (data?: Record<string, string>): Operations =>
-  [[], data ? { testNode: data } : {}] as Operations;
+/**
+ * Creates test operations - the content doesn't matter for sync tests: values of
+ * a node that is not there. Its head names the edit by its data: crdt() needs one.
+ */
+export const ops = (data: Record<string, string> = {}): Operations => {
+  const sets = Object.entries(data).flatMap(([key, value]) => [
+    "node.0",
+    key,
+    value,
+  ]);
+  const session = Object.entries(data).flat().join("-");
+  return [`${session}.0`, [3, ...sets]];
+};
 
-/** Empty operations */
-export const emptyOps = (): Operations => [[], {}] as Operations;
+/**
+ * The part of a sync request a test checks. Typed loosely: TypeScript gives up
+ * matching the type of the operations (recursive JSON) deep inside `expect`.
+ */
+export const syncRequest = (
+  docId: string,
+  operations: Operations[],
+): Record<string, unknown> => ({ docId, operations });
+
+/** Empty operations: a batch with only its head. */
+export const emptyOps = (): Operations => [""];
 
 // ============================================================================
 // Client Factory

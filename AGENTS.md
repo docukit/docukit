@@ -3,15 +3,17 @@
 - When I ask a question or describe a problem, start by brainstorming a few potential solutions.
 - Show example code for each and help me compare them.
 - Ask which one we should try together.
-- Git commands that only read information are allowed, such as `git status`, `git diff`, `git show`, `git log`, and `git branch --show-current`.
-- Do not perform any git action that mutates state unless I explicitly ask for that exact action in the current conversation. This includes staging, unstaging, committing, pushing, branching, switching branches, rebasing, stashing, restoring files, or any other command that mutates git state.
 
-## Git Safety Rules
+## Git Rules
 
-- Read-only git commands are allowed when they help inspect work, review staged files, compare changes, or understand history.
-- Never run `git add`, `git commit`, `git push`, or any other git command that mutates git state unless I explicitly ask for that exact git action in the current conversation.
-- Updating a PR, editing documentation, fixing code, or running tests does not imply permission to stage, commit, push, branch, rebase, stash, restore, checkout, or mutate git state.
-- If a change is ready but I did not explicitly ask for a git action, leave it unstaged.
+- Read-only git commands are always allowed, such as `git status`, `git diff`, `git show`, `git log`, and `git branch --show-current`.
+- When I ask for work to land in a branch or PR (for example "commit it", "push it", "put it in #123", "open a PR"), you may stage, commit, push, create branches, open draft PRs and rebase the PRs above it in a stack, without asking for each git command. Fix forward: add new commits, never amend or squash unless I ask, and force-push only with `--force-with-lease` on PR branches after a rebase.
+- Fixing code, editing docs or running tests alone is not a request to commit. Leave those changes uncommitted.
+- Always ask first before merging or closing PRs, deleting remote branches, force-pushing the default branch, publishing releases, or discarding work (`git reset --hard`, `git restore`, `git clean`, `git checkout -- <file>`, `git stash drop`). Never use a bare `git stash` or `git stash pop`.
+
+## Pull request demos
+
+- A pull request that fixes or changes what people see or do, in an editor or in the docs site, includes a before and an after recorded with the `record-pr-demo` skill (`.agents/skills/record-pr-demo`), or before and after screenshots when a video adds nothing.
 
 ## Implementation Loop
 
@@ -26,6 +28,12 @@
 **CRDT Agnostic:** DocSync must remain completely CRDT-agnostic. It should work with Yjs, Loro, DocNode, or any other CRDT library without inspecting or understanding the structure of operations or documents.
 
 - **NEVER** inspect node IDs, operation contents, or document structure
+
+### DocSync migrations
+
+- In `packages/docsync`, bump `VERSION` in `src/shared/version.ts` for breaking changes to the wire protocol, stored format or IndexedDB schema. Use that same version for the handshake, BroadcastChannel and per-account database name (`docsync:v<VERSION>:<userId>`).
+- Start each version with a fresh IndexedDB database at schema version 1. Leave previous databases untouched so an older tab or worker can stay open without blocking the new version.
+- Local storage covers temporary disconnects. After a version change, clients rebuild from the server. Unsent edits stay in the old database and do not carry over. Document this in upgrade notes and test with the old database open and edits pending.
 
 ### DocSync Cleanup Rules
 
@@ -47,7 +55,7 @@
 - Do your best to ensure that `await tick()` uses the default value of 3ms, or 10ms in some suites. If a longer wait time is required anywhere, it's a sign that there's something that needs optimization.
 - The pattern for exporting private APIs is to use class methods and properties prefixed with `private`. TypeScript allows access to these from outside the class using bracket notation. If you don't recognize the method, you may need to change it to `protected` in your source code. Never export top-level internal modules, nor use assertions to cast an internal property.
   - **IMPORTANT**: When writing tests that need to access internal class properties, ALWAYS change those properties from `private` to `protected` in the source code. Then use bracket notation (e.g., `instance["_property"]`) in tests WITHOUT any type assertions (`as`, `as any`, `as unknown as`). Never use type assertions to access private/internal properties - change them to `protected` instead.
-  - **Accepted exception:** `@docukit/docnode-lexical` may export `_INTERNAL_setupUndoManager` for tests that need to validate the undo binding without mounting React.
+  - **Accepted exception:** `@docukit/docnode-lexical/internal` may export `_INTERNAL_setupUndoManager` for tests that need to validate the undo binding without mounting React.
 
 ## TypeScript Rules
 
@@ -62,7 +70,7 @@
 - Do not export types only because implementation code uses them internally.
 - Export a type only when it is used by public docs, public tests, or a real user-facing API.
 - Export as little runtime API as possible. Internal helpers should stay internal.
-- If a rare test needs a complex internal runtime helper, export it with the `_INTERNAL_` prefix and add a JSDoc `@internal` note on the source symbol.
+- If a rare test (or another DocuKit package) needs a complex internal runtime helper, export it from the package's `/internal` entry point (`src/exports/internal.ts`), never from its main entry, with the `_INTERNAL_` prefix and a JSDoc `@internal` note on the source symbol.
 
 ## Critical Rules for Agents
 

@@ -1,0 +1,594 @@
+import type { Doc, DocNode } from "../../main.js";
+import type { InsertLetters, TextRef } from "../../operations.js";
+import type { TextEngine } from "../../types.js";
+import { MAX_CLOCK, clockAt } from "../../idGenerator.js";
+import { MAX_STORED_NODES, readIdColumns } from "../../columns.js";
+import { addMovedInto, isAllNew } from "../../operations.js";
+import { invalidStored } from "../../utils.js";
+import type { TextKit } from "../../text/index.js";
+import type { Leaf, TextTree } from "../../text/tree.js";
+import {
+  codeAt,
+  idOf,
+  letterAt,
+  seek,
+  startOf,
+  textOf,
+} from "../../text/runs.js";
+import {
+  isAttached,
+  valueAt,
+  type Splice,
+  type TextParts,
+} from "../../text/methods.js";
+
+// The texts of `ordered()` (see `text()` in `text/index.ts`): a string whose
+// letters have ids, so that an edit of one replica lands in the same place on
+// the others. The server orders the edits: there are no tombstones, and a
+// letter that is deleted is gone. What `node.state[key]` gives for it, the
+// same in both modes, is in `text/methods.ts`.
+//
+// - A letter's id is `session.clock`, like a node's: nodes and letters take
+//   the clock of the document's session (`NodeIds.take`).
+// - A text keeps its letters as runs (`Run`): letters of one session with
+//   consecutive clocks, so only the first id of a run is kept (as Yjs's
+//   `ContentString` and Loro's `TextChunk`), in a B-tree (`TextTree`) to go
+//   from an index to a run and back, and a saved cursor, since edits are
+//   usually in the run of the one before.
+// - The id of a letter leads to its run through `Letters`, the runs of each
+//   session sorted by clock (as Yjs's `findIndexSS`). It is built the first
+//   time an operation names a letter by its id: a replica that only types
+//   never builds it.
+// - Operations: see the table in `wire.ts`. Deleting letters (`5`) is apart
+//   from deleting nodes (`1`): a custom node id can be the id of a letter, so
+//   each row says which one it names. An undo puts letters back with their
+//   own ids. `ordered()` applies the rows of other replicas with
+//   `engine.applyLetters` (see `letters.ts`): that is what a mode
+//   without a server does otherwise.
+// - Moving letters (`moveTo`, for Enter and for Backspace at the start of a
+//   paragraph, see `MoveLetters`) is apart from moving nodes (`2`) for the
+//   same reason: the letters keep their ids, so the edits of other replicas
+//   follow them. Its undo is a move back. Like Loro's `MovableList`, a
+//   letter's id does not change when it moves; without concurrent moves to
+//   settle (the server orders them), no other place is kept for it.
+// - A stored document keeps a text as its string, in `values`, and the id
+//   runs of its letters in the `letters` column (see `engine.lettersWriter`).
+
+/**
+ * What `text()` gives (see `TextKit`). Not imported: `ordered()` bundles this
+ * file, and the kit only with texts.
+ */
+let kit: TextKit;
+
+/** Letters of one session with consecutive clocks, the first at `c`. */
+export class Run {
+  /** The index of its session in the document's `NodeIds`. */
+  s: number;
+  c: number;
+  text: string;
+  readonly owner: TextState;
+  /** Its leaf in the owner's tree, while it is there. */
+  leaf: Leaf<Run> | undefined = undefined;
+
+  constructor(s: number, c: number, text: string, owner: TextState) {
+    this.s = s;
+    this.c = c;
+    this.text = text;
+    this.owner = owner;
+  }
+}
+
+/** The text of a node's key: its runs in order. */
+export class TextState {
+  readonly node: DocNode;
+  readonly key: string;
+  readonly tree: TextTree<Run>;
+  /**
+   * The saved cursor: the run `at` and the letters before it. Each edit
+   * moves it or clears it.
+   */
+  at: Run | undefined = undefined;
+  before = 0;
+  /** The text, until it changes. */
+  cached: string | undefined;
+
+  /** A text of `runs`, whose letters are `text`. */
+  constructor(node: DocNode, key: string, runs: readonly Run[], text: string) {
+    this.node = node;
+    this.key = key;
+    this.tree = new kit.TextTree(runs, text.length);
+    this.cached = text;
+  }
+
+  get length() {
+    return this.tree.length;
+  }
+}
+
+/** Whether a state value is a text of `ordered()`, not a string yet. */
+const isState = (value: unknown) => value instanceof TextState;
+
+/** The letters of `doc`, which it builds the first time (see `Letters`). */
+export const lettersOf = (doc: Doc) =>
+  (doc["_letters"] ??= kit.Letters.of(doc, isState));
+
+/**
+ * The text of the node's key, which must be in the document or being
+ * inserted. A text that was never edited there is a string (the default, the
+ * string of a copy, or one edited before the node was inserted): it becomes a
+ * `TextState` here, its letters taking new ids of the document's session.
+ * The document does not have those letters yet: `engine.attach` adds them.
+ */
+export function stateOf(node: DocNode, key: string) {
+  const value = valueAt(node, key);
+  if (value instanceof TextState) return value;
+  const text = typeof value === "string" ? value : "";
+  const state = new TextState(node, key, [], text);
+  if (text !== "") {
+    const ids = node.doc["_nodeIds"]!;
+    state.tree.insert(
+      undefined,
+      new Run(ids["_index"], ids.take(text.length), text, state),
+    );
+  }
+  node["_values"]()[key] = state;
+  return state;
+}
+
+/** The letter of `id` in a text of the document: its run and offset. */
+function find(doc: Doc, id: string) {
+  const ids = doc["_nodeIds"]!;
+  const session = ids.split(id);
+  if (session < 0) return undefined;
+  const clock = ids.splitClock;
+  const run = lettersOf(doc).find(session, clock);
+  return run && { run, offset: clock - run.c };
+}
+
+/** The index of the letter of `id` in its text, if it is in the document. */
+export function indexOf(doc: Doc, id: string) {
+  const letter = find(doc, id);
+  if (!letter) return undefined;
+  const { run, offset } = letter;
+  return { state: run.owner, index: startOf(run.owner, run) + offset };
+}
+
+/**
+ * Cuts `run` in two: the second part, which it returns, starts at letter
+ * `offset`. The cursor stays right: no letter moves.
+ */
+function split(state: TextState, run: Run, offset: number) {
+  const right = new Run(run.s, run.c + offset, run.text.slice(offset), state);
+  run.text = run.text.slice(0, offset);
+  state.tree.resize(run, -right.text.length);
+  state.tree.insert(run, right);
+  state.node.doc["_letters"]?.add(right);
+  return right;
+}
+
+/** Puts `text`, letters of session `s` from clock `c`, at `index`. */
+function place(
+  state: TextState,
+  index: number,
+  text: string,
+  s: number,
+  c: number,
+) {
+  const tree = state.tree;
+  const run = new Run(s, c, text, state);
+  const left = index > 0 ? seek(state, index - 1) : undefined;
+  const offset = index - state.before;
+  if (left?.s === s && left.c + offset === c && offset === left.text.length) {
+    // Typing after the letter typed before, the most common edit: the cursor
+    // stays on the run.
+    left.text += text;
+    tree.resize(left, text.length);
+  } else {
+    if (left && offset < left.text.length) split(state, left, offset);
+    tree.insert(left, run);
+    state.node.doc["_letters"]?.add(run);
+    state.at = run;
+    state.before = index;
+  }
+  state.cached = undefined;
+}
+
+/**
+ * Takes `length` letters from `index` out of the text. Returns them as runs,
+ * in order, the ones that follow in clock joined.
+ */
+function cut(state: TextState, index: number, length: number) {
+  const tree = state.tree;
+  const letters = state.node.doc["_letters"];
+  let run = seek(state, index);
+  const offset = index - state.before;
+  if (offset > 0) run = split(state, run, offset);
+  const taken: Run[] = [];
+  for (let left = length; left > 0; ) {
+    if (run.text.length > left) split(state, run, left);
+    left -= run.text.length;
+    tree.remove(run);
+    letters?.remove(run);
+    const last = taken[taken.length - 1];
+    if (last?.s === run.s && last.c + last.text.length === run.c)
+      last.text += run.text;
+    else taken.push(run);
+    // The letters after the ones taken start at `index` now.
+    if (left > 0) run = tree.find(index);
+  }
+  state.at = undefined;
+  state.cached = undefined;
+  return taken;
+}
+
+/** The text `state` as an operation names it. */
+const textRef = ({ node, key }: TextState): TextRef => [
+  node === node.doc.root ? 0 : node.id,
+  key,
+];
+
+/**
+ * The inserts that put `runs` back with their ids, in order: the first
+ * between `prev` and `next` (or, if `prev` is `0`, at the start of the
+ * node's text, before `next`), each other one after the one before.
+ */
+function insertsOf(
+  state: TextState,
+  runs: readonly Run[],
+  prev: string | 0,
+  next: string | 0,
+) {
+  const doc = state.node.doc;
+  const inserts: InsertLetters[] = [];
+  for (const run of runs) {
+    const start = idOf(doc, run, 0);
+    inserts.push(
+      prev === 0
+        ? [4, start, run.text, textRef(state), 0, next]
+        : [4, start, run.text, 0, prev, next],
+    );
+    prev = idOf(doc, run, run.text.length - 1);
+  }
+  return inserts;
+}
+
+/** Adds a node whose text changes to `diff.updated`, if it is not new. */
+function addUpdated(node: DocNode) {
+  const { inserted, updated } = node.doc["_diff"];
+  if (!inserted.has(node.id)) updated.add(node.id);
+}
+
+/** Keeps a change of the text for `changes` and `getPrev`. */
+function addChange(state: TextState, splice: Splice) {
+  const doc = state.node.doc;
+  let byNode = doc["_textChanges"];
+  if (!byNode) doc["_textChanges"] = byNode = new Map();
+  let byKey = byNode.get(state.node);
+  if (!byKey) {
+    byKey = new Map();
+    byNode.set(state.node, byKey);
+  }
+  const splices = byKey.get(state.key);
+  if (splices) splices.push(splice);
+  else byKey.set(state.key, [splice]);
+}
+
+/**
+ * Inserts `text` at `index`, its letters of session `s` from clock `c`, and
+ * records the insert, its inverse and the change.
+ */
+export function insertLetters(
+  state: TextState,
+  index: number,
+  text: string,
+  s: number,
+  c: number,
+) {
+  const node = state.node;
+  const doc = node.doc;
+  const run = new Run(s, c, text, state);
+  const start = idOf(doc, run, 0);
+  // At the start, it names its text as well as the letter after it.
+  // It goes before that letter wherever it is now: when another replica
+  // moves the letters of the text (a join of two paragraphs), it follows
+  // them. If another replica deleted that letter, it goes at the start of
+  // the text, which cannot be deleted.
+  if (index === 0)
+    doc["_operations"][0].push([
+      4,
+      start,
+      text,
+      textRef(state),
+      0,
+      state.length > 0 ? letterAt(state, 0) : 0,
+    ]);
+  else
+    doc["_operations"][0].push([
+      4,
+      start,
+      text,
+      0,
+      letterAt(state, index - 1),
+      index < state.length ? letterAt(state, index) : 0,
+    ]);
+  if (!isAllNew(node)) {
+    const end = text.length > 1 ? idOf(doc, run, text.length - 1) : 0;
+    const inverse = doc["_inverseOperations"][0];
+    const before = inverse[inverse.length - 1];
+    // Right after the letters the delete before deletes (an undo that puts
+    // back a long delete, or typing): one delete for them all.
+    if (
+      before?.[0] === 5 &&
+      index > 0 &&
+      (before[2] || before[1]) === letterAt(state, index - 1)
+    )
+      inverse[inverse.length - 1] = [5, before[1], end || start];
+    else inverse.push([5, start, end]);
+  }
+  addUpdated(node);
+  addChange(state, [index, "", text]);
+  place(state, index, text, s, c);
+}
+
+/**
+ * Deletes `length` letters from `index`, and records the delete, its inverse
+ * (inserts that put the letters back with their ids) and the change.
+ */
+export function deleteLetters(state: TextState, index: number, length: number) {
+  const node = state.node;
+  const doc = node.doc;
+  const prev = index > 0 ? letterAt(state, index - 1) : 0;
+  const next =
+    index + length < state.length ? letterAt(state, index + length) : 0;
+  const start = letterAt(state, index);
+  const end = length > 1 ? letterAt(state, index + length - 1) : 0;
+  doc["_operations"][0].push([5, start, end]);
+  const taken = cut(state, index, length);
+  let deleted = "";
+  for (const run of taken) deleted += run.text;
+  if (!isAllNew(node)) {
+    // Reversed with the rest of the inverse when the transaction commits.
+    const inserts = insertsOf(state, taken, prev, next);
+    for (let i = inserts.length - 1; i >= 0; i--)
+      doc["_inverseOperations"][0].push(inserts[i]!);
+  }
+  addUpdated(node);
+  addChange(state, [index, deleted, ""]);
+}
+
+/** Inserts `text` at `index` with new ids of the document's session. */
+function insertNew(state: TextState, index: number, text: string) {
+  if (text === "") return;
+  const ids = state.node.doc["_nodeIds"]!;
+  const s = ids["_index"];
+  insertLetters(state, index, text, s, ids.take(text.length));
+}
+
+/**
+ * Moves `length` letters from `index` of `oldParent` to `parent`, where they
+ * start at `to` after the move, with their ids. Both nodes are in the
+ * document: it records the move, its inverse (a move back) and the changes
+ * of both texts.
+ */
+export function moveLetters(
+  oldParent: TextState,
+  index: number,
+  length: number,
+  parent: TextState,
+  to: number,
+) {
+  const doc = oldParent.node.doc;
+  const start = letterAt(oldParent, index);
+  const end = letterAt(oldParent, index + length - 1);
+  // Where they go in the parent as it is now, with them.
+  const at = oldParent === parent && to > index ? to + length : to;
+  doc["_operations"][0].push([
+    6,
+    textRef(oldParent),
+    index === 0 ? 0 : start,
+    index + length === oldParent.length ? 0 : end,
+    textRef(parent),
+    at > 0 ? letterAt(parent, at - 1) : 0,
+    at < parent.length ? letterAt(parent, at) : 0,
+  ]);
+  // New letters that move to a text that was there are as inserted there.
+  if (isAllNew(oldParent.node)) {
+    if (!isAllNew(parent.node))
+      doc["_inverseOperations"][0].push([5, start, length > 1 ? end : 0]);
+  } else
+    doc["_inverseOperations"][0].push([
+      6,
+      textRef(parent),
+      at === 0 ? 0 : start,
+      at === parent.length ? 0 : end,
+      textRef(oldParent),
+      index > 0 ? letterAt(oldParent, index - 1) : 0,
+      index + length < oldParent.length
+        ? letterAt(oldParent, index + length)
+        : 0,
+    ]);
+  addMovedInto(parent.node, oldParent.node);
+  addUpdated(oldParent.node);
+  addUpdated(parent.node);
+  let moved = "";
+  for (const run of cut(oldParent, index, length)) {
+    place(parent, to + moved.length, run.text, run.s, run.c);
+    moved += run.text;
+  }
+  addChange(oldParent, [index, moved, ""]);
+  addChange(parent, [to, "", moved]);
+}
+
+/** What `TextMethods` asks of the texts of `ordered()`. */
+const parts: TextParts<TextState> = {
+  isState,
+  stateOf,
+  textOf,
+  codeAt,
+  letterAt,
+  insert: insertNew,
+  delete: deleteLetters,
+  move: moveLetters,
+};
+
+/** What `doc` and its mode ask of texts (see `TextEngine`). */
+const engine: TextEngine = {
+  methods: (node, key) => new kit.TextMethods(node, key, parts),
+
+  runs: (node, key) => {
+    const value = valueAt(node, key);
+    return value instanceof TextState ? value.tree.runs() : [];
+  },
+
+  attach: (node, keys, ordered) => {
+    // A node loaded in the document has its letters there already (see
+    // `stateOf`); one being inserted is not in it yet.
+    const letters = isAttached(node) ? undefined : node.doc["_letters"];
+    for (const key of keys) {
+      const value = valueAt(node, key);
+      if (value === undefined || value === "") continue;
+      const state = stateOf(node, key);
+      const runs = state.tree.runs();
+      if (letters) for (const run of runs) letters.add(run);
+      for (const insert of insertsOf(state, runs, 0, 0)) ordered.push(insert);
+    }
+  },
+
+  detach: (node, keys, inverse) => {
+    const letters = node.doc["_letters"];
+    for (const key of keys) {
+      const value = valueAt(node, key);
+      if (value === undefined || value === "") continue;
+      const state = stateOf(node, key);
+      const runs = state.tree.runs();
+      if (letters) for (const run of runs) letters.remove(run);
+      if (inverse)
+        for (const insert of insertsOf(state, runs, 0, 0)) inverse.push(insert);
+    }
+  },
+
+  letter: (doc, id) => {
+    // Not a `session.clock` id: no letter has it (`split` would throw for
+    // some of them, and the id can come from the network).
+    if (clockAt(id, id.lastIndexOf(".")) < 0) return undefined;
+    const letter = indexOf(doc, id);
+    if (!letter) return undefined;
+    const { node, key } = letter.state;
+    return { node, key, index: letter.index };
+  },
+
+  /**
+   * The `letters` column: for each non-empty text, in the order the document
+   * writes its values (the root's, then each node's in preorder, by key),
+   * the runs of its letters, as Loro stores a text: its string and its id
+   * runs. The runs are written in the three columns of the id runs of nodes
+   * (`writeIdColumns`, `IdsWriter`): each run's session minus the previous
+   * run's (0 before the first run), its first clock minus the clock that
+   * follows the last letter written of its session (0 before any), and its
+   * length, `0` in the last run of a text: the rest of its string.
+   *
+   * With sessions `["A", "B"]`, the texts "Hola, mundo" ("Hola" clocks 0-3
+   * of A, "," clock 0 of B, " mundo" clocks 4-9 of A) and "chau" (clocks
+   * 10-13 of A) are the runs:
+   *
+   * ```
+   * sessions  0, 1, -1, 0      A, B, A, A
+   * clocks    0, 0,  0, 0      0 after the last letter of their session
+   * lengths   4, 1,  0, 0      4, 1, the rest, the rest
+   * ```
+   *
+   * so the column is `"-32-,15,F311"`.
+   */
+  lettersWriter: (sessionIndex) => {
+    const runs: number[] = [];
+    const nextClocks: number[] = [];
+    let lastSession = 0;
+    const push = (s: number, c: number, length: number, last: boolean) => {
+      const session = sessionIndex(s);
+      runs.push(
+        session - lastSession,
+        c - (nextClocks[session] ?? 0),
+        last ? 0 : length,
+      );
+      lastSession = session;
+      nextClocks[session] = c + length;
+    };
+    return {
+      runs,
+      write: (node, key) => {
+        const textRuns = stateOf(node, key).tree.runs();
+        // Runs that follow in clock are written as one.
+        let { s, c } = textRuns[0]!;
+        let length = textRuns[0]!.text.length;
+        for (let i = 1; i < textRuns.length; i++) {
+          const run = textRuns[i]!;
+          if (run.s === s && run.c === c + length) {
+            length += run.text.length;
+            continue;
+          }
+          push(s, c, length, false);
+          ({ s, c } = run);
+          length = run.text.length;
+        }
+        push(s, c, length, true);
+      },
+    };
+  },
+
+  lettersReader: (column, sessions) => {
+    // Each run has a letter at least, and a stored document no more runs
+    // than nodes: a few characters cannot ask for more than memory holds.
+    const columns =
+      column === undefined
+        ? [[], [], []]
+        : readIdColumns(column, MAX_STORED_NODES);
+    if (!columns) throw invalidStored("its letters are not valid");
+    const [sessionSteps = [], clocks = [], lengths = []] = columns;
+    const nextClocks = sessions.map(() => 0);
+    let at = 0;
+    let session = 0;
+    return {
+      read: (node, key, text) => {
+        if (at === lengths.length)
+          throw invalidStored("it has fewer letter runs than texts");
+        // The runs are read after their owner is made.
+        const runs: Run[] = [];
+        const state = new TextState(node, key, runs, text);
+        for (let start = 0; start < text.length; at++) {
+          if (at === lengths.length)
+            throw invalidStored("it has a letter run that is not valid");
+          session += sessionSteps[at]!;
+          const length = lengths[at]!;
+          const left = text.length - start;
+          const clock = nextClocks[session]! + clocks[at]!;
+          const size = length === 0 ? left : length;
+          if (
+            !(session in sessions) ||
+            length < 0 ||
+            length > left ||
+            clock < 0 ||
+            clock + size - 1 > MAX_CLOCK
+          )
+            throw invalidStored("it has a letter run that is not valid");
+          nextClocks[session] = clock + size;
+          const end = start + size;
+          runs.push(
+            new Run(sessions[session]!, clock, text.slice(start, end), state),
+          );
+          start = end;
+        }
+        return state;
+      },
+      end: () => {
+        if (at !== lengths.length)
+          throw invalidStored("it has more letter runs than texts");
+      },
+    };
+  },
+};
+
+/** The texts of `ordered()`, with what `text()` gives. */
+export const orderedTexts = (given: TextKit) => {
+  kit = given;
+  return engine;
+};

@@ -1,0 +1,81 @@
+---
+title: "DocuKit 0.6: A CRDT Mode, No Server Required"
+description: Sync documents peer to peer with the new CRDT mode, or keep using your server with a smaller download.
+author: German Jablonski
+date: 2026-12-28
+image: /images/blog/docukit-0-6.jpg
+imageAlt: Glossy green and blue balls joined by bendy black tubes in an irregular network with no center. One ball says 0.6 and another has the DocuKit logo.
+---
+
+import { GrowthChart } from "@/components/GrowthChart";
+
+In the [0.5 post](/blog/docukit-0-5) I said I was evaluating a CRDT mode for DocNode. It's here. Now you choose how the copies of your document sync:
+
+```ts
+import { Doc, ordered } from "@docukit/docnode";
+
+const doc = new Doc({
+  type: "list",
+  mode: ordered(), // or crdt()
+  extensions: [{ nodes: [Item] }],
+});
+```
+
+- **`ordered()`** is the DocNode you already know: your server puts the changes in order. If your app has a server, use this one. Its download is now 11% smaller.
+- **`crdt()`** is new. Nobody has to put the changes in order, so it also works peer to peer.
+
+Your nodes, your code and the Lexical binding are the same in both, and your app downloads only the mode it uses.
+
+## Two devices, no server
+
+You have a shopping list on your laptop and on your phone, both offline. On the laptop you move the milk to the end and make it oat milk. On the phone you write that you need two. When they meet again, each one asks for what it missed:
+
+```ts
+import { operationsSince, versionOf } from "@docukit/docnode";
+
+phone.applyOperations(operationsSince(laptop, versionOf(phone)));
+laptop.applyOperations(operationsSince(phone, versionOf(laptop)));
+
+// Both: Bread, Oat Milk x2
+```
+
+One device moved the milk while the other was writing in it, and nothing was lost. In Yjs, which has no move, you delete the item and insert it again, and the "x2" is gone.
+
+The changes are plain JSON. Send them over WebRTC, Bluetooth or a USB stick: you bring the connection.
+
+## What it costs
+
+A CRDT has to remember something about what you delete, because some device may not know about it yet. `crdt()` keeps less than Yjs, and `ordered()` keeps nothing:
+
+<GrowthChart />
+
+`ordered()` still grows a little at first: letters written at different times can't share one range of ids. Then it levels off.
+
+The same happens with a real document. This is [an academic paper](https://github.com/automerge/automerge-perf) that took 260,000 edits to write:
+
+|                           | `ordered()` | `crdt()` | Yjs                      |
+| ------------------------- | ----------- | -------- | ------------------------ |
+| Save it                   | 133 KB      | 156 KB   | 206 KB                   |
+| Delete all the text, save | 11 bytes    | 43 KB    | 61 KB                    |
+| Download of the library   | 21 KB       | 44 KB    | 26 KB (v13), 37 KB (v14) |
+
+`crdt()` is experimental: its API and the documents it saves can still change.
+
+## Upgrade
+
+```bash
+npm install @docukit/docnode @docukit/docnode-lexical
+```
+
+If you're new, start with the [DocNode guide](/docnode/getting-started). If you come from 0.5, add `mode: ordered()` and convert your saved documents once, with [these steps](https://github.com/docukit/docukit/blob/main/changelog/v0.6.0.md#upgrading-from-05x). The full list of changes is on the same page.
+
+If you try `crdt()`, please [tell me](/contact) what you build and what breaks.
+
+<details>
+<summary>How we measured</summary>
+
+- **Versions:** DocNode 0.6.0 and Yjs 13.6.29. Yjs 14, still a release candidate, is only in the download row.
+- **Saved sizes** are uncompressed. Yjs uses its smallest format (V2), and DocNode uses JSON. The document is closed and opened every 2,000 edits, as in real life. Written in one go, the best case for Yjs, the paper takes 133 KB with `ordered()`, 154 KB with `crdt()` and 160 KB with Yjs.
+- **Download:** the same parts of each library (a document, its text, undo and sync), minified and gzipped. DocNode 0.5.1 took 23.3 KB.
+
+</details>

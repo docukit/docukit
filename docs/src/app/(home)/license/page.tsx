@@ -1,12 +1,9 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
 import { PricingCard, PricingGrid } from "@/components/PricingCard";
+import { sitePageMetadata } from "@/lib/metadata";
 
-export const metadata: Metadata = {
-  title: "License",
-  description: "Usage permissions for DocNode and DocSync",
-};
+export const metadata = sitePageMetadata("/license");
 
 export default function LicensePage() {
   return (
@@ -26,7 +23,7 @@ export default function LicensePage() {
               title="DocNode"
               variant="emerald"
               licenseNote="Available under the MIT License."
-              description="Type-safe documents with conflict resolution. Faster than any CRDT."
+              description="Type-safe documents with conflict resolution, with or without a server."
               features={[
                 { text: "Open source and MIT licensed" },
                 { text: "Full document state management" },
@@ -37,7 +34,7 @@ export default function LicensePage() {
                 { text: "Custom node definitions" },
               ]}
               ctaText="Get Started"
-              ctaHref="/docs/getting-started"
+              ctaHref="/docnode/getting-started"
               footer=""
             />
             <PricingCard
@@ -50,10 +47,7 @@ export default function LicensePage() {
                 { text: "IndexedDB as local persistence layer" },
                 { text: "Database agnostic support via hooks" },
                 { text: "Automatic reconnection" },
-                { text: "History versioning" },
-                { text: "Autoscaling and sharding" },
                 { text: "Authentication and access control" },
-                { text: "Encryption" },
                 { text: "Real-time multi-tab and multi-device sync" },
                 { text: "Self-hosted" },
               ]}
