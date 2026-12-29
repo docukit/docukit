@@ -1,3 +1,4 @@
+import type { Undone } from "../../undoOwn.js";
 import type { Doc } from "../../main.js";
 import type {
   DeleteLetters,
@@ -16,6 +17,7 @@ import {
   type TextState,
 } from "./text.js";
 import { numberToBase64 } from "../../idGenerator.js";
+import { seek } from "../../text/runs.js";
 
 // How `ordered()` applies the rows of letters (`4`, `5`, `6`) of other
 // replicas: where they land when their neighbours are gone, and THE RANGE
@@ -128,11 +130,31 @@ function rangeBetween(
   return { state, index, length: end.index - index + 1 };
 }
 
-/** Applies a delete of the letters from `start` to `end` (see `DeleteLetters`). */
-function applyDelete(doc: Doc, [, start, end]: DeleteLetters) {
+/**
+ * Applies a delete of the letters from `start` to `end` (see `DeleteLetters`).
+ * In an undo, only of the ones that the step inserted, and not of what
+ * others typed between them.
+ */
+function applyDelete(
+  doc: Doc,
+  [, start, end]: DeleteLetters,
+  undone: Undone | undefined,
+) {
   const from = indexOf(doc, start);
   const range = rangeBetween(from, end === 0 ? from : indexOf(doc, end));
-  if (range) deleteLetters(range.state, range.index, range.length);
+  if (!range) return;
+  const { state, index, length } = range;
+  if (!undone) return deleteLetters(state, index, length);
+  const runs: { s: number; c: number; text: string }[] = [];
+  for (let at = index; at < index + length; ) {
+    const { s, c, text } = seek(state, at);
+    const from = at - state.before;
+    const part = text.slice(from, from + index + length - at);
+    runs.push({ s, c: c + from, text: part });
+    at += part.length;
+  }
+  for (const part of undone.partsIn(runs, index))
+    deleteLetters(state, part.index, part.size);
 }
 
 /**
@@ -168,8 +190,9 @@ function applyMove(doc: Doc, operation: MoveLetters) {
 export function applyLetters(
   doc: Doc,
   operation: InsertLetters | DeleteLetters | MoveLetters,
+  undone?: Undone,
 ) {
   if (operation[0] === 4) applyInsert(doc, operation);
-  else if (operation[0] === 5) applyDelete(doc, operation);
+  else if (operation[0] === 5) applyDelete(doc, operation, undone);
   else applyMove(doc, operation);
 }

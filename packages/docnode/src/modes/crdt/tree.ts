@@ -1,6 +1,7 @@
 import type { Doc, DocNode } from "../../main.js";
 import type { DocDraft, DocOperation } from "../../operations.js";
-import type { CrdtInsertLetters } from "./types.js";
+import type { Undone } from "../../undoOwn.js";
+import type { CrdtDelete, CrdtInsertLetters } from "./types.js";
 import type { Position } from "../mode.js";
 import type { Json } from "../../types.js";
 import {
@@ -20,6 +21,7 @@ import {
   isObjectEmpty,
 } from "../../utils.js";
 import {
+  deleteRow,
   insertOf,
   insertRow,
   keepMarks,
@@ -670,15 +672,53 @@ export function restoreNodes(
   sync(doc);
 }
 
-/** An undo of this replica deletes what is seen of the items of a row. */
-export function deleteShown(doc: Doc, start: string, end: string | 0) {
+/** The nodes of the items of a row that are seen. */
+export function shownIn(doc: Doc, [, start, end]: CrdtDelete) {
   const { s, c } = nameIn(doc, start);
   const last = nameIn(doc, end || start).c;
+  return [...itemsOf(doc).within(s, c, last)].flatMap(([run, from, to]) =>
+    run.owner.key === undefined
+      ? [...idsOf(doc, { s, c: from, text: NODE.repeat(to - from) })]
+      : [],
+  );
+}
+
+/**
+ * An undo of this replica deletes the items of a row: first what is seen of
+ * them, but not what others put in the nodes, with `undone`.
+ */
+export function deleteShown(
+  doc: Doc,
+  row: CrdtDelete,
+  undone: Undone | undefined,
+) {
+  const [, start, end, life] = row;
+  const { s, c } = nameIn(doc, start);
+  const last = nameIn(doc, end || start).c;
+  /** The letters, and the nodes that a delete of others hides. */
+  const rest: CrdtDelete[] = [];
+  let stays = false;
   // All of them first: a delete joins the runs.
   for (const [run, from, to] of [...itemsOf(doc).within(s, c, last)])
     if (run.owner.key === undefined)
-      for (const id of idsOf(doc, { s, c: from, text: NODE.repeat(to - from) }))
-        doc.getNodeById(id)?.delete();
+      for (const id of idsOf(doc, {
+        s,
+        c: from,
+        text: NODE.repeat(to - from),
+      })) {
+        const node = doc.getNodeById(id);
+        if (!node) rest.push([8, id, 0, life]);
+        else if (!undone) node.delete();
+        else if (undone.delete(node)) stays = true;
+      }
+    else
+      rest.push([
+        8,
+        idAt(doc, { s, c: from }),
+        to - from > 1 ? idAt(doc, { s, c: to - 1 }) : 0,
+        life,
+      ]);
+  for (const part of stays ? rest : [row]) deleteRow(doc, part);
 }
 
 // ### State values

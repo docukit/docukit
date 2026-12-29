@@ -1,4 +1,5 @@
 import type { Doc } from "../../main.js";
+import type { Undone } from "../../undoOwn.js";
 import type { DocDraft, Operations } from "../../operations.js";
 import type { CrdtDraft, SeqRef } from "./types.js";
 import { clockAt, numberToBase64 } from "../../idGenerator.js";
@@ -17,6 +18,7 @@ import {
 import { find } from "./seq.js";
 import {
   deleteShown,
+  shownIn,
   giveLife,
   insertNodesRow,
   restoreNodes,
@@ -429,10 +431,14 @@ function applyRemote(doc: Doc, draft: CrdtDraft, { s, t, p }: Head) {
 
 /**
  * Applies operations of this replica that are not made through the API: an
- * undo or a redo. What it inserted is deleted as the app would do it, with
- * what is seen in it.
+ * undo or a redo. What it inserted is deleted as the app would do it,
+ * but not what others put in it.
  */
-export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
+export function applyLocal(
+  doc: Doc,
+  [ordered, patch]: DocDraft,
+  undone?: Undone,
+) {
   /** The nodes that its inserts bring back with their values. */
   const inserted = new Set<string>();
   /**
@@ -444,6 +450,9 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
     for (const act of deletes) act();
     deletes = [];
   };
+  if (undone)
+    for (const op of ordered)
+      if (op[0] === 8) for (const id of shownIn(doc, op)) undone.gone.add(id);
   for (const op of ordered) {
     if (op[0] === 0) {
       deleteAll();
@@ -454,15 +463,14 @@ export function applyLocal(doc: Doc, [ordered, patch]: DocDraft) {
     if (op[0] === 7) insertRow(doc, op);
     if (op[0] === 8) {
       const act = () => {
-        deleteShown(doc, op[1], op[2]);
-        deleteRow(doc, op);
+        deleteShown(doc, op, undone);
         sync(doc);
       };
       if (find(doc, op[1])!.run.owner.key === undefined) deletes.push(act);
       else act();
     }
     if (op[0] === 11) {
-      applyBack(doc, op);
+      applyBack(doc, op, undone);
       // What the edit moved can be old: its new place is not all new.
       for (const [id] of op[1]) {
         const { owner } = find(doc, id)!.run;

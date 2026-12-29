@@ -90,8 +90,8 @@ exports[`battery > battery/undo-delete-restores-in-place 1`] = `
 
 exports[`battery > battery/undo-insert-keeps-peer-typing-around 1`] = `
 {
-  "a>b": "paragraph("ab")",
-  "b>a": "paragraph("ab")",
+  "a>b": "paragraph("aZb")",
+  "b>a": "paragraph("aZb")",
 }
 `;
 

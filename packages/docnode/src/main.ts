@@ -55,6 +55,7 @@ import {
   ulid,
 } from "./idGenerator.js";
 import { UndoManager } from "./undoManager.js";
+import type { Undone } from "./undoOwn.js";
 import type { Run } from "./modes/ordered/text.js";
 import type { Letters } from "./text/runs.js";
 import type { Splice } from "./text/methods.js";
@@ -1159,8 +1160,15 @@ export class Doc {
     this._mode.receive(this, operations, flags);
   }
 
-  /** `applyOperations` of operations as this document records them. */
-  protected _applyDraft(operations: ops.DocDraft, flags?: TransactionFlags) {
+  /**
+   * `applyOperations` of operations as this document records them, or of an
+   * undo, which leaves what others put in what it takes out.
+   */
+  protected _applyDraft(
+    operations: ops.DocDraft,
+    flags?: TransactionFlags,
+    undone?: Undone,
+  ) {
     if (operations[0].length === 0 && operations[1].size === 0)
       return checkWritable(this);
     if (this._lifeCycleStage === "update") this.forceCommit();
@@ -1169,7 +1177,7 @@ export class Doc {
     withTransaction(
       this,
       () => {
-        this._mode.applyDraft(this, operations);
+        this._mode.applyDraft(this, operations, undone);
         didApplyOperations = true;
       },
       true,
