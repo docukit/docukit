@@ -1,11 +1,8 @@
 import { type Doc } from "@docukit/docnode";
 import {
   $createRangeSelection,
-  $getNodeByKey,
   $getRoot,
-  $getSelection,
   $isElementNode,
-  $isRangeSelection,
   $isTextNode,
   $setSelection,
   BLUR_COMMAND,
@@ -19,9 +16,10 @@ import {
   type LexicalEditor,
 } from "lexical";
 
-import { $presencePoint, $presencePointOf } from "./letterSelection.js";
+import { $presencePointOf, $presenceSelection } from "./letterSelection.js";
 import type { KeyBinding, PresenceSelection } from "./types.js";
 import { SKIP_UNDO_TAG } from "./constants.js";
+import { $nodeOfId } from "./normalization.js";
 
 const META_SELECTION = "selection";
 
@@ -81,7 +79,7 @@ export function setupUndoManager(
       pending = {
         targetStack: "undo",
         selection: prevEditorState.read(() =>
-          captureSelection(doc, keyBinding),
+          $presenceSelection(doc, keyBinding),
         ),
       };
     },
@@ -126,7 +124,7 @@ export function setupUndoManager(
       if (!undoManager.canUndo()) return false;
       pending = {
         targetStack: "redo",
-        selection: captureSelection(doc, keyBinding),
+        selection: $presenceSelection(doc, keyBinding),
       };
       undoManager.undo();
       return true;
@@ -142,7 +140,7 @@ export function setupUndoManager(
       if (!undoManager.canRedo()) return false;
       pending = {
         targetStack: "undo",
-        selection: captureSelection(doc, keyBinding),
+        selection: $presenceSelection(doc, keyBinding),
       };
       undoManager.redo();
       return true;
@@ -159,22 +157,6 @@ export function setupUndoManager(
     offPush();
     offPop();
   };
-}
-
-/**
- * Reads the current Lexical selection as stable positions: DocNode IDs, and
- * the letters around each point (see `PresenceSelection`). An undo puts
- * deleted letters back with their ids, so the letters find the place again.
- */
-function captureSelection(
-  doc: Doc,
-  keyBinding: KeyBinding,
-): PresenceSelection | undefined {
-  const sel = $getSelection();
-  if (!$isRangeSelection(sel)) return undefined;
-  const anchor = $presencePoint(sel.anchor, doc, keyBinding);
-  const focus = $presencePoint(sel.focus, doc, keyBinding);
-  return anchor && focus && { anchor, focus };
 }
 
 type ResolvedPoint = { key: string; offset: number; type: "text" | "element" };
@@ -201,27 +183,22 @@ function $resolveEndpoint(
   const byLetters = $presencePointOf(endpoint, doc, keyBinding);
   if (byLetters) return { ...byLetters, type: "text" };
 
-  const lexicalKey = keyBinding.docNodeIdToLexicalKey.get(endpoint.key);
-  if (lexicalKey) {
-    const node = $getNodeByKey(lexicalKey);
-    if (node?.isAttached()) {
-      if ($isTextNode(node)) {
-        return {
-          key: lexicalKey,
-          offset: Math.min(endpoint.offset, node.getTextContentSize()),
-          type: "text",
-        };
-      }
-      return { key: lexicalKey, offset: endpoint.offset, type: "element" };
-    }
+  const node = $nodeOfId(endpoint.key, keyBinding);
+  if (node?.isAttached()) {
+    const isText = $isTextNode(node);
+    return {
+      key: node.getKey(),
+      offset: isText
+        ? Math.min(endpoint.offset, node.getTextContentSize())
+        : endpoint.offset,
+      type: isText ? "text" : "element",
+    };
   }
 
   const tryNeighbor = (docNodeId: string): ResolvedPoint | undefined => {
-    const k = keyBinding.docNodeIdToLexicalKey.get(docNodeId);
-    if (!k) return undefined;
-    const n = $getNodeByKey(k);
+    const n = $nodeOfId(docNodeId, keyBinding);
     if (!n?.isAttached() || !$isElementNode(n)) return undefined;
-    return { key: k, offset: n.getChildrenSize(), type: "element" };
+    return { key: n.getKey(), offset: n.getChildrenSize(), type: "element" };
   };
 
   const docNode = doc.getNodeById(endpoint.key);

@@ -1,6 +1,5 @@
-import { type Doc } from "@docukit/docnode";
+import { type Doc, type DocNode } from "@docukit/docnode";
 import {
-  $getNodeByKey,
   $hasUpdateTag,
   COLLABORATION_TAG,
   COMMAND_PRIORITY_CRITICAL,
@@ -14,17 +13,18 @@ import {
   $updateLexicalRoot,
   LexicalDocNode,
 } from "../lexicalDocNode.js";
-import {
-  getIsApplyingOwnChanges,
-  setIsApplyingOwnChanges,
-} from "../syncLexicalToDocNode.js";
+import { applyingOwnChanges } from "../syncLexicalToDocNode.js";
 import {
   $lexicalNodeOf,
+  $nodeOfId,
+  docNodeOf,
   $placeNodes,
   $retype,
   splitNormalized,
+  unbind,
   type Normalized,
 } from "../normalization.js";
+import { $slotPlaceOf, $takeOut, docNodeInSlot } from "../slots.js";
 import type { KeyBinding } from "../types.js";
 import { $selectionBookmark } from "../letterSelection.js";
 import {
@@ -58,12 +58,12 @@ export function syncDocNodeToLexical(
   const unregisterDocListener = doc.onChange(({ diff }) => {
     // Skip if this editor is currently applying its own changes to Doc
     // This prevents reapplying changes when using a shared Doc
-    if (getIsApplyingOwnChanges(editor)) {
+    if (applyingOwnChanges.has(editor)) {
       return;
     }
 
     // Mark that we're applying remote changes to prevent loops
-    setIsApplyingOwnChanges(editor, true);
+    applyingOwnChanges.add(editor);
 
     try {
       const prevState = editor.getEditorState();
@@ -87,7 +87,7 @@ export function syncDocNodeToLexical(
       );
     } finally {
       // Reset flag after update completes (including any triggered updates)
-      setIsApplyingOwnChanges(editor, false);
+      applyingOwnChanges.delete(editor);
     }
   });
 
@@ -133,17 +133,19 @@ function $showChanges(
   keyBinding: KeyBinding,
   normalized: Normalized,
 ): void {
-  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
   const { missing: placed, merged: changed } = splitNormalized(
     doc,
     keyBinding,
     normalized,
   );
+  // One that was hidden is shown with all that is in it.
+  const $show = (docNode: DocNode | undefined) => {
+    if (docNode && !$lexicalNodeOf(docNode, keyBinding))
+      docNode.descendants().forEach((child) => void placed.add(child));
+    if (docNode) placed.add(docNode);
+  };
   for (const ids of [inserted, moved])
-    for (const id of ids) {
-      const docNode = doc.getNodeById(id);
-      if (docNode) placed.add(docNode);
-    }
+    for (const id of ids) $show(doc.getNodeById(id));
   for (const id of updated) {
     if (id === doc.root.id) {
       $updateLexicalRoot(doc.root);
@@ -158,16 +160,22 @@ function $showChanges(
     // An empty text has no Lexical node: it gets one with its first letters.
     else if (docNode.state.t.length > 0) placed.add(docNode);
   }
+  // When the node of a slot leaves it, the one that it hid is shown.
+  for (const { id } of [...placed, ...deleted.values()]) {
+    const node = $nodeOfId(id, keyBinding);
+    const place = node && $slotPlaceOf(node);
+    if (!place) continue;
+    const [host, name] = place;
+    const parent = docNodeOf(host.getKey(), { doc, keyBinding });
+    if (parent) $show(docNodeInSlot(parent, name));
+  }
   $placeNodes(placed, keyBinding, normalized);
 
   // After the nodes that were in them have left.
   for (const id of deleted.keys()) {
-    const key = docNodeIdToLexicalKey.get(id);
-    if (key === undefined) continue;
-    docNodeIdToLexicalKey.delete(id);
-    lexicalKeyToDocNodeId.delete(key);
-    const lexicalNode = $getNodeByKey(key);
-    if (lexicalNode?.isAttached()) lexicalNode.remove();
+    const node = $nodeOfId(id, keyBinding);
+    unbind(keyBinding, id);
+    if (node?.isAttached()) $takeOut(node);
   }
 
   // The texts last: until then, the selection of the editor is in them.

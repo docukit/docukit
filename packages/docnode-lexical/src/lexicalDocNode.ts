@@ -43,6 +43,12 @@ type LexicalDocNode = DocNode<typeof LexicalDocNode>;
 const OWN_KEYS = new Set(["t", "k"]);
 
 /**
+ * The key of the name of a node that is a slot (see `slots.ts`). No prop has it
+ * (see `keyOfProp`).
+ */
+export const SLOT_KEY = "_";
+
+/**
  * The key of a prop: its name, or `_` and its name for a name that is one of
  * the node's own keys (see `OWN_KEYS`), that starts with `_` or `$`, or that
  * every object has (`constructor`).

@@ -249,6 +249,7 @@ describe("letters that go to another text node keep their ids", () => {
       editor,
       sent: [],
       start: ["root", {}],
+      nodes: [],
     };
     syncLexicalWithDoc(editor, peer.doc);
     update(peer, () => {

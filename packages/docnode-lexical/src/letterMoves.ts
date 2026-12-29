@@ -8,6 +8,7 @@ import {
 } from "lexical";
 
 import { $hasTextPropsOf, LexicalDocNode } from "./lexicalDocNode.js";
+import { bindKey, lexicalDocNodeOf } from "./normalization.js";
 import type { KeyBinding } from "./types.js";
 
 // When Lexical splits a text node (formatting part of it, Enter in the
@@ -98,17 +99,9 @@ export function $planLetterMoves(update: Update): LetterMoves | undefined {
  * join. The letters do not: the ones deleted can be the same as the ones that
  * stay ("Pack light." and "Bring water.").
  */
-function $planJoin({
-  doc,
-  keyBinding,
-  dirtyLeaves,
-}: Update): LetterMoves | undefined {
-  const { lexicalKeyToDocNodeId } = keyBinding;
-  const textOf = (key: NodeKey | undefined) => {
-    const id = key === undefined ? undefined : lexicalKeyToDocNodeId.get(key);
-    const docNode = id === undefined ? undefined : doc.getNodeById(id);
-    return docNode?.is(LexicalDocNode) ? docNode : undefined;
-  };
+function $planJoin(update: Update): LetterMoves | undefined {
+  const { dirtyLeaves } = update;
+  const textOf = (key: NodeKey | undefined) => lexicalDocNodeOf(key, update);
   const gone = new Map<DocNode, Change>();
   const stay: NodeKey[] = [];
   for (const key of dirtyLeaves) {
@@ -196,43 +189,37 @@ function after(node: DocNode): DocNode | undefined {
  *
  * Returns the keys of the nodes that got the end of their old text.
  */
-function $keepUnformatted({ doc, keyBinding, dirtyLeaves }: Update) {
-  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+function $keepUnformatted(update: Update) {
+  const { keyBinding, dirtyLeaves } = update;
   const ends = new Set<NodeKey>();
   for (const key of dirtyLeaves) {
-    const id = lexicalKeyToDocNodeId.get(key);
-    const docNode = id === undefined ? undefined : doc.getNodeById(id);
+    const docNode = lexicalDocNodeOf(key, update);
     const start = $getNodeByKey(key);
     const end = start?.getNextSibling();
     if (
-      id === undefined ||
-      !docNode?.is(LexicalDocNode) ||
+      !docNode ||
       !$isTextNode(start) ||
       !$isTextNode(end) ||
-      lexicalKeyToDocNodeId.has(end.getKey()) ||
+      keyBinding.lexicalKeyToDocNodeId.has(end.getKey()) ||
       start.getTextContent() + end.getTextContent() !== docNode.state.t.get() ||
       splitsPair(docNode.state.t.get(), start.getTextContentSize()) ||
       $hasTextPropsOf(start, docNode) ||
       !$hasTextPropsOf(end, docNode)
     )
       continue;
-    lexicalKeyToDocNodeId.delete(key);
-    lexicalKeyToDocNodeId.set(end.getKey(), id);
-    docNodeIdToLexicalKey.set(id, end.getKey());
+    bindKey(keyBinding, docNode.id, end.getKey());
     ends.add(end.getKey());
   }
   return ends;
 }
 
 /** The dirty text nodes whose length changed, or that left the editor. */
-function $textChanges({ doc, keyBinding, dirtyLeaves }: Update): Change[] {
+function $textChanges(update: Update): Change[] {
   const changes: Change[] = [];
   let shrank = false;
   let grew = false;
-  for (const key of dirtyLeaves) {
-    const id = keyBinding.lexicalKeyToDocNodeId.get(key);
-    const found = id === undefined ? undefined : doc.getNodeById(id);
-    const docNode = found?.is(LexicalDocNode) ? found : undefined;
+  for (const key of update.dirtyLeaves) {
+    const docNode = lexicalDocNodeOf(key, update);
     const length = docNode?.state.t.length ?? 0;
     const node = $getNodeByKey(key);
     if ($isTextNode(node) && node.isAttached()) {
@@ -406,7 +393,6 @@ const sharedEnd = (a: string, b: string) => {
  * any did.
  */
 function rekey(moves: LetterMoves, keyBinding: KeyBinding): boolean {
-  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
   let rekeyed = false;
   for (const { change, segments } of moves.receivers) {
     const last = segments.at(-1);
@@ -417,12 +403,10 @@ function rekey(moves: LetterMoves, keyBinding: KeyBinding): boolean {
       source.next !== undefined ||
       last.at + last.length !== change.next?.length ||
       last.start + last.length !== source.old.length ||
-      docNodeIdToLexicalKey.get(source.docNode.id) !== source.key
+      keyBinding.docNodeIdToLexicalKey.get(source.docNode.id) !== source.key
     )
       continue;
-    lexicalKeyToDocNodeId.delete(source.key);
-    lexicalKeyToDocNodeId.set(change.key, source.docNode.id);
-    docNodeIdToLexicalKey.set(source.docNode.id, change.key);
+    bindKey(keyBinding, source.docNode.id, change.key);
     rekeyed = true;
   }
   return rekeyed;

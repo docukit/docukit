@@ -16,14 +16,6 @@ const DEFAULT_PRESENCE_COLORS = [
   "#0284c7",
 ];
 
-function createDefaultPresenceColor(): string {
-  return (
-    DEFAULT_PRESENCE_COLORS[
-      Math.floor(Math.random() * DEFAULT_PRESENCE_COLORS.length)
-    ] ?? "#2563eb"
-  );
-}
-
 function createPresenceColorFromName(name: string): string {
   let hash = 0;
   for (let i = 0; i < name.length; i++) {
@@ -45,8 +37,7 @@ export function resolvePresenceUser(user: PresenceUser | undefined): {
     name,
     color:
       user?.color ??
-      (user?.name == null
-        ? createDefaultPresenceColor()
-        : createPresenceColorFromName(user.name)),
+      // A random one for a person without a name.
+      createPresenceColorFromName(user?.name ?? `${Math.random()}`),
   };
 }

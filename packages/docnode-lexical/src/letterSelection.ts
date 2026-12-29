@@ -8,7 +8,7 @@ import {
   type PointType,
 } from "lexical";
 
-import { LexicalDocNode } from "./lexicalDocNode.js";
+import { $nodeOfId, lexicalDocNodeOf } from "./normalization.js";
 import type { KeyBinding, PresenceSelection } from "./types.js";
 
 // A selection kept by its letters, as `@lexical/y` keeps it with relative
@@ -128,9 +128,8 @@ function $lettersAt(
 ): LetterPoint | undefined {
   if (point.type !== "text") return undefined;
   const none = { prev: undefined, next: undefined };
-  const id = keyBinding.lexicalKeyToDocNodeId.get(point.key);
-  const docNode = id === undefined ? undefined : doc.getNodeById(id);
-  if (!docNode?.is(LexicalDocNode)) return none;
+  const docNode = lexicalDocNodeOf(point.key, { doc, keyBinding });
+  if (!docNode) return none;
   const text = docNode.state.t;
   // A text node that Lexical merged with the next one (see `Normalized`)
   // has another text: its offsets are not those of the letters.
@@ -175,8 +174,7 @@ export function $pointOf(
 function $placeOf(id: string, shift: number, doc: Doc, keyBinding: KeyBinding) {
   const letter = doc.getLetterById(id);
   if (!letter) return undefined;
-  const key = keyBinding.docNodeIdToLexicalKey.get(letter.node.id);
-  const node = key === undefined ? null : $getNodeByKey(key);
+  const node = $nodeOfId(letter.node.id, keyBinding);
   const offset = letter.index + shift;
   // A text node of the editor that does not have the text of its DocNode
   // yet: its offsets are not those of the letters.
@@ -187,4 +185,20 @@ function $placeOf(id: string, shift: number, doc: Doc, keyBinding: KeyBinding) {
   )
     return undefined;
   return { key: node.getKey(), offset };
+}
+
+/**
+ * Reads the current Lexical selection as stable positions: DocNode IDs, and
+ * the letters around each point (see `PresenceSelection`). An undo puts
+ * deleted letters back with their ids, so the letters find the place again.
+ */
+export function $presenceSelection(
+  doc: Doc,
+  keyBinding: KeyBinding,
+): PresenceSelection | undefined {
+  const sel = $getSelection();
+  if (!$isRangeSelection(sel)) return undefined;
+  const anchor = $presencePoint(sel.anchor, doc, keyBinding);
+  const focus = $presencePoint(sel.focus, doc, keyBinding);
+  return anchor && focus && { anchor, focus };
 }

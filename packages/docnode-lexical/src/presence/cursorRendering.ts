@@ -1,5 +1,5 @@
 import { createDOMRange, createRectsFromDOMRange } from "@lexical/selection";
-import { $isLineBreakNode, type NodeKey, type NodeMap } from "lexical";
+import { $isLineBreakNode, type NodeMap } from "lexical";
 import type { Cursor, CursorSelection, PresenceBinding } from "./types.js";
 
 /** The height of the name of a cursor, which is over its caret. */
@@ -29,10 +29,8 @@ export function destroyCursor(binding: PresenceBinding, cursor: Cursor): void {
 
 export function createCursorSelection(
   cursor: Cursor,
-  anchorKey: NodeKey,
-  anchorOffset: number,
-  focusKey: NodeKey,
-  focusOffset: number,
+  anchor: CursorSelection["anchor"],
+  focus: CursorSelection["focus"],
 ): CursorSelection {
   const { color } = cursor;
 
@@ -40,20 +38,13 @@ export function createCursorSelection(
   const caret = document.createElement("span");
   caret.style.cssText = `position:absolute;top:0;bottom:0;right:-1px;width:2px;background-color:${color};z-index:10;`;
 
-  // Create name label
+  // Create name label (see `updateCursor` for its top)
   const name = document.createElement("span");
   name.textContent = cursor.name;
-  name.style.cssText = `position:absolute;left:-2px;top:${-NAME_HEIGHT}px;background-color:${color};color:#fff;line-height:12px;font-size:11px;padding:2px 4px;font-family:system-ui,sans-serif;font-weight:500;white-space:nowrap;border-radius:2px;pointer-events:none;`;
+  name.style.cssText = `position:absolute;left:-2px;background-color:${color};color:#fff;line-height:12px;font-size:11px;padding:2px 4px;font-family:system-ui,sans-serif;font-weight:500;white-space:nowrap;border-radius:2px;pointer-events:none;`;
   caret.appendChild(name);
 
-  return {
-    anchor: { key: anchorKey, offset: anchorOffset },
-    focus: { key: focusKey, offset: focusOffset },
-    caret,
-    color,
-    name,
-    selections: [],
-  };
+  return { anchor, focus, caret, color, name, selections: [] };
 }
 
 export function updateCursor(

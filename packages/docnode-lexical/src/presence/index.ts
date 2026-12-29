@@ -10,6 +10,7 @@ import {
   BLUR_COMMAND,
   COMMAND_PRIORITY_EDITOR,
   FOCUS_COMMAND,
+  type EditorState,
   type LexicalEditor,
 } from "lexical";
 import type {
@@ -19,7 +20,7 @@ import type {
 } from "../types.js";
 import { destroyCursor } from "./cursorRendering.js";
 import { resolvePresenceUser } from "./resolvePresenceUser.js";
-import { syncSelectionToPresence } from "./syncSelectionToPresence.js";
+import { $presenceSelection } from "../letterSelection.js";
 import { syncPresenceToSelection } from "./syncPresenceToSelection.js";
 import type { Presence, PresenceBinding, PresenceHandle } from "./types.js";
 
@@ -111,24 +112,27 @@ export function syncPresence(
     );
   };
 
+  /** Draws the cursors of the others again, where they are now. */
+  const redraw = () => {
+    const lastPresence = bindingByEditor.get(editor)?.lastPresence;
+    if (lastPresence) syncPresenceToSelection(binding, lastPresence);
+  };
+
+  // TODO: handle node selection
+  const sendSelection = (state: EditorState) =>
+    setPresence(state.read(() => $presenceSelection(doc, keyBinding)));
+
   const unregisterUpdateListener = editor.registerUpdateListener(
     ({ dirtyElements, dirtyLeaves, editorState }) => {
-      if (dirtyElements.size > 0 || dirtyLeaves.size > 0) {
-        // Existing remote selections need fresh DOM ranges after document changes,
-        // even when their presence payload is unchanged.
-        const currentBinding = bindingByEditor.get(editor);
-        if (currentBinding?.lastPresence) {
-          syncPresenceToSelection(binding, currentBinding.lastPresence);
-        }
-      }
+      // Existing remote selections need fresh DOM ranges after document changes,
+      // even when their presence payload is unchanged.
+      if (dirtyElements.size > 0 || dirtyLeaves.size > 0) redraw();
 
       if (!editorHasFocus()) return;
       // Note: We have to re-render selections even if the Lexical
       // selection hasn't changed. For example, when pressing enter
       // at the beginning of a non-empty paragraph.
-      editorState.read(() => {
-        syncSelectionToPresence(doc, keyBinding, setPresence);
-      });
+      sendSelection(editorState);
     },
   );
 
@@ -136,19 +140,14 @@ export function syncPresence(
   // An editor without a page (on a server, or in a test) has none.
   let resizeObserver: ResizeObserver | undefined;
   if (rootElement && typeof ResizeObserver !== "undefined") {
-    resizeObserver = new ResizeObserver(() => {
-      const { lastPresence } = bindingByEditor.get(editor) ?? {};
-      if (lastPresence) syncPresenceToSelection(binding, lastPresence);
-    });
+    resizeObserver = new ResizeObserver(redraw);
     resizeObserver.observe(rootElement);
   }
 
   const unregisterFocusListener = editor.registerCommand(
     FOCUS_COMMAND,
     () => {
-      editor.getEditorState().read(() => {
-        syncSelectionToPresence(doc, keyBinding, setPresence);
-      });
+      sendSelection(editor.getEditorState());
       return false;
     },
     COMMAND_PRIORITY_EDITOR,
@@ -176,9 +175,7 @@ export function syncPresence(
         destroyCursor(binding, cursor);
       }
       binding.cursors.clear();
-      if (cursorsContainer?.parentElement) {
-        cursorsContainer.parentElement.removeChild(cursorsContainer);
-      }
+      cursorsContainer?.remove();
       bindingByEditor.delete(editor);
     },
   };
