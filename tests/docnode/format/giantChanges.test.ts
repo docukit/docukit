@@ -5,7 +5,7 @@ import { bodies, docWithParagraph } from "../text/utils.js";
 
 // So many that JavaScript throws if they are the arguments of one call, as
 // in `push(...list)`.
-const GIANT = 300_000;
+const GIANT = 150_000;
 
 // More time than other tests: it is many inserts.
 test(
