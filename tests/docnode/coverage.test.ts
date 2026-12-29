@@ -15,11 +15,16 @@ import {
   createTextDocWithUndo,
   assertDoc,
 } from "./utils.js";
+import { only, testMode } from "../utils/mode.js";
 
 describe("main.ts coverage", () => {
   // Line 280-282: move with "prepend" position (newPrev = undefined)
   test("move with prepend", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: testMode(),
+      extensions: [TextExtension],
+    });
     doc.root.append(...text(doc, "1", "2", "3"));
     const node1 = doc.root.first!;
     const node3 = doc.root.last!;
@@ -29,7 +34,11 @@ describe("main.ts coverage", () => {
 
   // Line 394: children().find() with includeSelf: true
   test("children find with includeSelf", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: testMode(),
+      extensions: [TextExtension],
+    });
     doc.root.append(...text(doc, "1"));
     const node = doc.root.first!;
     const found = node.children({ includeSelf: true }).find(() => true);
@@ -38,7 +47,11 @@ describe("main.ts coverage", () => {
 
   // Line 473: descendants().find() with includeSelf: true
   test("descendants find with includeSelf", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: testMode(),
+      extensions: [TextExtension],
+    });
     doc.root.append(...text(doc, "1"));
     const node = doc.root.first!;
     const found = node.descendants({ includeSelf: true }).find(() => true);
@@ -50,6 +63,7 @@ describe("main.ts coverage", () => {
     expect(() => {
       new Doc({
         type: "root",
+        mode: testMode(),
         extensions: [
           {
             nodes: [
@@ -65,7 +79,11 @@ describe("main.ts coverage", () => {
 
   // Line 659: setState with same value (early return)
   test("setState with same value", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: testMode(),
+      extensions: [TextExtension],
+    });
     const node = doc.createNode(Text);
     doc.root.append(node);
     node.state.value.set("hello");
@@ -77,28 +95,43 @@ describe("main.ts coverage", () => {
     expect(changeCount).toBe(0);
   });
 
-  test("empty applyOperations throws during strict mode second normalize pass", () => {
-    const emptyOperations: Operations = [[], {}];
-    const TestExtension: Extension = {
-      nodes: [Text],
-      register: (doc) => {
-        doc.onNormalize(() => {
-          doc.applyOperations(emptyOperations);
-        });
-      },
-    };
+  test.runIf(
+    only("ordered", "in crdt() a normalize listener cannot apply operations"),
+  )(
+    "empty applyOperations throws during strict mode second normalize pass",
+    () => {
+      // Only a head: a batch with nothing in it.
+      const emptyOperations: Operations = [""];
+      const TestExtension: Extension = {
+        nodes: [Text],
+        register: (doc) => {
+          doc.onNormalize(() => {
+            doc.applyOperations(emptyOperations);
+          });
+        },
+      };
 
-    expect(() => {
-      new Doc({ type: "root", extensions: [TestExtension], strictMode: true });
-    }).toThrowError(
-      "Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass.",
-    );
-  });
+      expect(() => {
+        new Doc({
+          type: "root",
+          mode: testMode(),
+          extensions: [TestExtension],
+          strictMode: true,
+        });
+      }).toThrowError(
+        "Strict mode has caught an error: normalize listeners are not idempotent. I.e, they should not mutate the document on the second pass.",
+      );
+    },
+  );
 });
 
 describe("stateDefinitions.ts coverage", () => {
   test("number and boolean fromJSON not default", () => {
-    const doc = new Doc({ type: "root", extensions: [TestExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: testMode(),
+      extensions: [TestExtension],
+    });
     checkUndoManager(2, doc, () => {
       const node = doc.createNode(TestNode);
       doc.root.append(node);
@@ -114,7 +147,11 @@ describe("stateDefinitions.ts coverage", () => {
 
 describe("undoManager.ts coverage", () => {
   test("canUndo and canRedo are false when disabled manager is empty", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: testMode(),
+      extensions: [TextExtension],
+    });
     const undoManager = doc.undoManager;
     expect(undoManager.isEnabled).toBe(false);
     expect(undoManager.canUndo()).toBe(false);
@@ -159,13 +196,17 @@ describe("undoManager.ts coverage", () => {
   });
 
   test("disabled undoManager stays inert after edits", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: testMode(),
+      extensions: [TextExtension],
+    });
     const undoManager = doc.undoManager;
     let pushCount = 0;
     let popCount = 0;
 
     expect(undoManager.isEnabled).toBe(false);
-    expect(doc["_changeListeners"].size).toBe(0);
+    expect(doc["_undoListener"]).toBeUndefined();
 
     const removePushListener = undoManager.onPush(() => {
       pushCount++;
@@ -202,7 +243,9 @@ describe("undoManager.ts coverage", () => {
     const doc = createTextDocWithUndo(2);
     const undoManager = doc.undoManager;
     expect(undoManager.isEnabled).toBe(true);
-    expect(doc["_changeListeners"].size).toBe(1);
+    // It listens apart from the change listeners (see `_recordLoad`).
+    expect(doc["_undoListener"]).toBeDefined();
+    expect(doc["_changeListeners"].size).toBe(0);
 
     doc.root.append(...text(doc, "1"));
     doc.forceCommit();
@@ -281,13 +324,19 @@ describe("undoManager.ts coverage", () => {
   });
 
   test("same-microtask updates after fromJSON do not seed undo history", () => {
-    const source = new Doc({ type: "root", extensions: [TextExtension] });
+    const source = new Doc({
+      type: "root",
+      mode: testMode(),
+      extensions: [TextExtension],
+    });
     source.root.append(...text(source, "seed"));
     source.forceCommit();
 
     const doc = Doc.fromJSON(
       {
+        id: source.root.id,
         type: "root",
+        mode: testMode(),
         extensions: [TextExtension],
         undoManager: { maxUndoSteps: 10 },
       },
@@ -308,51 +357,28 @@ describe("undoManager.ts coverage", () => {
     expect(doc.undoManager.canUndo()).toBe(true);
   });
 
-  test("fromJSON keeps the initial transaction open until forceCommit", () => {
-    const source = new Doc({ type: "root", extensions: [TextExtension] });
+  test("fromJSON commits its load: an edit after it is a transaction of its own", () => {
+    const source = new Doc({
+      type: "root",
+      mode: testMode(),
+      extensions: [TextExtension],
+    });
     source.root.append(...text(source, "seed"));
     source.forceCommit();
 
     const doc = Doc.fromJSON(
       {
+        id: source.root.id,
         type: "root",
+        mode: testMode(),
         extensions: [TextExtension],
         undoManager: { maxUndoSteps: 10 },
       },
       source.toJSON(),
     );
-
-    expect(() => doc.toJSON()).toThrowError(
-      "Cannot serialize a document during an active transaction.",
-    );
-
-    let changeCount = 0;
-    doc.onChange(() => {
-      changeCount++;
-    });
-    doc.root.append(...text(doc, "local"));
-    expect(changeCount).toBe(0);
-
-    doc.forceCommit();
 
     expect(() => doc.toJSON()).not.toThrow();
-    expect(changeCount).toBe(1);
-    assertDoc(doc, ["seed", "local"]);
-  });
 
-  test("fromJSON allows registering onChange before the initial transaction commits", () => {
-    const source = new Doc({ type: "root", extensions: [TextExtension] });
-    source.root.append(...text(source, "seed"));
-    source.forceCommit();
-
-    const doc = Doc.fromJSON(
-      {
-        type: "root",
-        extensions: [TextExtension],
-        undoManager: { maxUndoSteps: 10 },
-      },
-      source.toJSON(),
-    );
     let changeCount = 0;
     doc.onChange(() => {
       changeCount++;
@@ -364,12 +390,12 @@ describe("undoManager.ts coverage", () => {
 
     expect(changeCount).toBe(1);
     assertDoc(doc, ["seed", "local"]);
-    expect(doc.undoManager.canUndo()).toBe(false);
   });
 
   test("same-microtask updates after doc creation do not seed undo history", () => {
     const doc = new Doc({
       type: "root",
+      mode: testMode(),
       extensions: [TextExtension],
       undoManager: { maxUndoSteps: 10 },
     });
@@ -391,7 +417,11 @@ describe("undoManager.ts coverage", () => {
 describe("operations.ts coverage", () => {
   // Line 110: ": 0" branch - occurs when deleting and reinserting a node with a single child that has descendants
   test("delete and reinsert node with single child with grandchildren", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: testMode(),
+      extensions: [TextExtension],
+    });
     // Create a parent with a SINGLE child that has grandchildren
     const parent = doc.createNode(Text);
     const singleChild = doc.createNode(Text);
@@ -405,59 +435,33 @@ describe("operations.ts coverage", () => {
     expect(doc.root.first).toBe(parent);
   });
 
-  test("move operation with missing range endpoints is ignored", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
-    const operations: Operations = [[[2, "missing-start", 0, 0, 0, 0]], {}];
-
-    expect(() => doc.applyOperations(operations)).not.toThrow();
-  });
-});
-
-describe("idGenerator.ts coverage", () => {
-  test("custom timestamp id generator includes extractTime errors", () => {
-    const thrownValue = { toString: () => "invalid timestamp" };
-
-    expect(() => {
-      new Doc({
+  test.runIf(only("ordered", "in crdt() what a batch does not know waits"))(
+    "move operation with missing range endpoints is ignored",
+    () => {
+      const doc = new Doc({
         type: "root",
-        id: "root-id",
+        mode: testMode(),
         extensions: [TextExtension],
-        nodeIdGenerator: {
-          generate: () => "root-id",
-          validate: () => true,
-          extractTime: () => {
-            throw new Error("invalid timestamp");
-          },
-        },
       });
-    }).toThrowError(
-      "Failed to extract time from root id 'root-id'. invalid timestamp",
-    );
+      const operations: Operations = ["", [2, "missing-start", 0, 0, 0, 0]];
 
-    expect(() => {
-      new Doc({
-        type: "root",
-        id: "root-id",
-        extensions: [TextExtension],
-        nodeIdGenerator: {
-          generate: () => "root-id",
-          validate: () => true,
-          extractTime: () => {
-            // eslint-disable-next-line @typescript-eslint/only-throw-error -- Covers defensive handling for non-Error throws.
-            throw thrownValue;
-          },
-        },
-      });
-    }).toThrowError(
-      "Failed to extract time from root id 'root-id'. invalid timestamp",
-    );
-  });
+      expect(() => doc.applyOperations(operations)).not.toThrow();
+      const node = doc.createNode(Text);
+      doc.root.append(node);
+      doc.applyOperations(["", [2, node.id, "missing-end", 0, 0, 0]]);
+      expect(doc.root.first).toBe(node);
+    },
+  );
 });
 
 describe("utils.ts coverage", () => {
   // Line 18: detachRange with nodes that have different parents
   test("move range with different parents throws", () => {
-    const doc = new Doc({ type: "root", extensions: [TextExtension] });
+    const doc = new Doc({
+      type: "root",
+      mode: testMode(),
+      extensions: [TextExtension],
+    });
     const parent1 = doc.createNode(Text);
     const parent2 = doc.createNode(Text);
     doc.root.append(parent1, parent2);

@@ -3,8 +3,6 @@ export { DocSyncClient } from "../client/index.js";
 export { indexedDBProvider } from "../client/providers/indexeddb.js";
 export { DocSyncError } from "../client/utils/DocSyncError.js";
 export type { DocSyncErrorType } from "../client/utils/DocSyncError.js";
-export { createReducer as _INTERNAL_createReducer } from "../client/utils/reducer.js";
-export { createQueryResultReducer as _INTERNAL_createQueryResultReducer } from "../client/utils/queryResultReducer.js";
 export type { DocBinding, Presence } from "../shared/types.js";
 export type {
   ChangeEvent,

@@ -37,7 +37,7 @@ The first sync of a document on a connection **subscribes** to it. The client se
 
 From then on, the server **pushes** every batch it saves for that document to every subscribed connection, in the order it saves them. A push carries only the document id and the operations: Socket.IO delivers messages of a connection in order, and the server numbers batches one by one, so each push is the batch after the previous one. Other tabs of the sending device get a bare notice instead, because they already have those operations. Later syncs from a subscribed client carry only `localOps`, and the reply is just their clock.
 
-After a reconnect the client subscribes again from its stored clock, so it catches up on whatever it missed. If the server has lost its copy (for example, it expired), it saves nothing and asks for the snapshot, and the client repeats the subscription with it.
+After a reconnect the client subscribes again from its stored clock, so it catches up on whatever it missed. If the server has lost its copy (for example, it expired), it saves nothing and asks for the snapshot, and the client repeats the subscription with it. The client also subscribes again when your code saved a batch outside a sync, for example [while deleting documents](./providers#permanent-deletion).
 
 ## Applying what arrives
 
@@ -60,7 +60,7 @@ A batch from another client can arrive while the client still has `localOps` the
 
 The UI re-renders to reflect the merged state.
 
-This is what makes DocSync agnostic to the document library you choose: it guarantees that every client applies operations in the same total order — the order the server assigns. That's a stronger guarantee than what protocols like Hocuspocus give, which lean on CRDT-specific properties to converge. Because DocSync enforces order at the protocol level, it works equally well with CRDT libraries (where operations commute naturally) and with OT-style libraries (where the library handles re-application via transformation).
+This is what makes DocSync agnostic to the document library you choose: it guarantees that every client applies operations in the same total order — the order the server assigns. That's a stronger guarantee than what protocols like Hocuspocus give, which lean on CRDT-specific properties to converge. Because DocSync enforces order at the protocol level, it works equally well with libraries whose operations can be applied in any order (CRDTs, as Yjs or the `crdt()` mode of DocNode) and with those that need the same order in every client (as the `ordered()` mode of DocNode).
 
 ## The server
 

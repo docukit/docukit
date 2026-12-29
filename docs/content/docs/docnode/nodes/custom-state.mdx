@@ -67,6 +67,8 @@ A StateDefinition consists of up to 3 functions (only 1 is required):
 - `toJSON?`: This function is required when the return type of `fromJSON` is not JSON serializable.
 - `methods?`: We will discuss this function in the next section.
 
+`fromJSON(toJSON(value))` must give back the same value, or copies of the document can differ.
+
 {/* TODO: should each of those 3 be a subheading? */}
 {/* You can still provide generics when you need to fine‑tune JSON shapes or method typing, but most scenarios work with full inference */}
 {/* date example that converts to number or string. */}
@@ -106,3 +108,24 @@ counter.state.value.increment(3);
 counter.state.value.decrement();
 counter.state.value.get(); // 2
 ```
+
+## Additional State
+
+When a node type cannot list all its keys ahead of time, `additionalState` gives one definition for every key that `state` does not declare. Each name is a key of its own: two people who set two different names both keep theirs.
+
+```ts
+const Shape = defineNode({
+  type: "shape",
+  state: { name: string("") },
+  additionalState: number(0),
+});
+
+const shape = doc.createNode(Shape);
+shape.additionalState.set("width", 10);
+shape.additionalState.get("width"); // 10
+shape.additionalState.get("height"); // 0 (the default)
+shape.additionalState.keys(); // ["width"]
+shape.additionalState.set("width", 0); // the default removes it
+```
+
+A name cannot be a key declared in `state`, nor a key every object has (such as `toString`). `additionalState` cannot be a `text()`. Nodes whose type has no `additionalState` cannot use it.

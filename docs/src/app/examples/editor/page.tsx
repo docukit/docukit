@@ -3,10 +3,8 @@
 import type React from "react";
 import { $createParagraphNode, $createTextNode, type RootNode } from "lexical";
 import { Suspense } from "react";
-import {
-  EditorExample,
-  EditorExampleLoading,
-} from "@/components/examples/editor/EditorExample";
+import { EditorExample } from "@/components/examples/editor/EditorExample";
+import { EditorExampleLoading } from "@/components/examples/editor/EditorSkeleton";
 import { useDocId } from "@/components/examples/utils/useDocId";
 
 function initializeExamplesEditor(root: RootNode) {

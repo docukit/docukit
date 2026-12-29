@@ -1,0 +1,57 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`documents that live long > a text whose words are replaced > 0 words 1`] = `
+{
+  "bytes": 10066,
+  "words": 0,
+}
+`;
+
+exports[`documents that live long > a text whose words are replaced > 5000 words 1`] = `
+{
+  "bytes": 18683,
+  "words": 5000,
+}
+`;
+
+exports[`documents that live long > a text whose words are replaced > 10000 words 1`] = `
+{
+  "bytes": 21778,
+  "words": 10000,
+}
+`;
+
+exports[`documents that live long > a text whose words are replaced > 15000 words 1`] = `
+{
+  "bytes": 22732,
+  "words": 15000,
+}
+`;
+
+exports[`documents that live long > a text whose words are replaced > 20000 words 1`] = `
+{
+  "bytes": 22841,
+  "words": 20000,
+}
+`;
+
+exports[`documents that live long > a text whose words are replaced > 25000 words 1`] = `
+{
+  "bytes": 23080,
+  "words": 25000,
+}
+`;
+
+exports[`documents that live long > a text whose words are replaced > 30000 words 1`] = `
+{
+  "bytes": 23038,
+  "words": 30000,
+}
+`;
+
+exports[`documents that live long > the paper of B4 in many sessions 1`] = `
+{
+  "bytes": 133343,
+  "emptied": 11,
+}
+`;

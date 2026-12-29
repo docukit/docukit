@@ -5,6 +5,7 @@ import {
   DocsPage,
   DocsTitle,
 } from "fumadocs-ui/page";
+import { Callout } from "fumadocs-ui/components/callout";
 import { notFound } from "next/navigation";
 import { getMDXComponents } from "@/mdx-components";
 import type { Metadata } from "next";
@@ -12,6 +13,7 @@ import { createRelativeLink } from "fumadocs-ui/mdx";
 import { GitHubIcon } from "@/icons/GithubIcon";
 import { ArrowLink } from "@/icons/ArrowLink";
 import Footer from "@/components/Footer";
+import { createMetadata } from "@/lib/metadata";
 
 export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
   const params = await props.params;
@@ -52,6 +54,7 @@ export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
       <DocsTitle>{page.data.title}</DocsTitle>
       <DocsDescription>{page.data.description}</DocsDescription>
       <DocsBody>
+        {page.data.comingSoon && <Callout type="info">Coming soon.</Callout>}
         <MDX
           components={getMDXComponents({
             // this allows you to link to other pages with relative file paths
@@ -81,10 +84,21 @@ export async function generateMetadata(
   else if (slug === "doceditor") icon = "/doceditor-icon.svg";
   else if (slug === "docgrid") icon = "/docgrid-icon.svg";
 
+  const { title, description, comingSoon } = page.data;
+  const product = slug === "docsync" ? "DocSync" : "DocNode";
   return {
-    title: `${page.data.title}`,
-    description: page.data.description,
-    icons: { icon },
-    openGraph: { images: getPageImage(page).url },
+    ...createMetadata({
+      title: {
+        absolute:
+          page.slugs.length === 1
+            ? `${product}: ${description ?? title}`
+            : `${title} | ${product}`,
+      },
+      description,
+      path: page.url,
+      image: getPageImage(page).url,
+    }),
+    icons: { icon, apple: "/apple-touch-icon.png" },
+    ...(comingSoon && { robots: { index: false } }),
   };
 }

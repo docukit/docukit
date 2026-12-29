@@ -33,6 +33,7 @@ Let's look at the characteristics of each stage:
   - If the callback mutates the document on the second pass, an error is thrown.
   - This ensures normalization logic is idempotent and safe.
 - Normalizer callbacks can optionally abort the transaction by throwing an error or using `doc.abort()`.
+- In `crdt()`, operations applied with `applyOperations` are never discarded, even if a normalizer throws: each replica may receive them in a different order, so discarding them would leave replicas different. `Doc.fromJSON` also opens such a document: until an edit fixes it, the normalizer keeps refusing the others. So in `crdt()`, use normalizers to fix the document, not to reject changes.
 
 ### 4. Change
 
@@ -40,7 +41,7 @@ Let's look at the characteristics of each stage:
 - This is the stage where external systems or listeners should respond to committed changes (e.g., syncing with a server or updating UI).
 - Read-only operations are safe here.
 - Attempting to mutate the document in this stage will throw a runtime error.
-- At the end of the change stage, [`operations`, `inverseOperations` and `diff`](/docs/operations-and-diff) are cleared.
+- At the end of the change stage, [`operations`, `inverseOperations` and `diff`](/docnode/operations-and-diff) are cleared.
 
 ---
 
@@ -50,10 +51,12 @@ Let's look at the characteristics of each stage:
 | --------- | ----------- | ---------------------- | -------------------------- |
 | Idle      | N/A         | N/A                    | N/A                        |
 | Update    | Yes         | Yes                    | No                         |
-| Normalize | Yes\*       | Yes                    | Yes                        |
+| Normalize | Yes\*       | Yes\*\*                | Yes                        |
 | Change    | No          | No                     | No                         |
 
 \*Normalize can only mutate the document on the first pass.
+
+\*\*In `crdt()`, not the operations applied with `applyOperations` (see [Normalize](#3-normalize)).
 
 ## Batching
 
@@ -64,7 +67,11 @@ const ExampleNode = defineNode({
   type: "example",
   state: { value: string("") },
 });
-const doc = new Doc({ extensions: [{ nodes: [ExampleNode] }] });
+const doc = new Doc({
+  type: "root",
+  mode: ordered(),
+  extensions: [{ nodes: [ExampleNode] }],
+});
 
 doc.onChange(() => {
   console.log("changed"); // HOW MANY TIMES WILL THIS BE CALLED?
@@ -131,7 +138,7 @@ const MyExtension: Extension = {
   },
 };
 
-const config = { extensions: [MyExtension] };
+const config = { type: "root", mode: ordered(), extensions: [MyExtension] };
 const doc = new Doc(config);
 
 // ❌ Not allowed, need to be in a `register` callback

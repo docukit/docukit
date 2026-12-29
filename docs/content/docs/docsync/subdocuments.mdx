@@ -1,14 +1,93 @@
 ---
 title: Subdocuments
-description: How to use DocSync with subdocuments
+description: Split a large document into smaller ones that load on demand
 ---
 
-## Subdocuments
+An app like a wiki does not need to load every page to show the list of pages. Use one document for the index, and one more for each page. Each one loads and syncs on its own.
 
-DocSync can be used with subdocuments.
+Try it in the [Subdocs example](/examples/subdocs): each row of the tree opens its own document.
+
+## Connect the documents
+
+DocSync has no special API for subdocuments: they are normal documents. The index only needs to know their IDs, so save the ID of each page in the state of its node:
 
 ```ts
-const client = new DocSyncClient({
-  server: { url: "http://localhost:8080", auth: { mode: "request" } },
+// shared.ts
+import { defineNode, ordered, string, type DocConfig } from "@docukit/docnode";
+
+export const PageLinkNode = defineNode({
+  type: "page-link",
+  state: { title: string(""), pageId: string("") },
 });
+
+export const indexConfig: DocConfig = {
+  type: "index",
+  mode: ordered(), // or crdt()
+  extensions: [{ nodes: [PageLinkNode] }],
+};
+
+export const pageConfig: DocConfig = {
+  type: "page",
+  mode: ordered(), // or crdt()
+  extensions: [
+    /* the nodes of a page */
+  ],
+};
 ```
+
+Add both configs to your [`DocNodeBinding`](./getting-started), in the client and in the server.
+
+## Create a subdocument
+
+Give the node a new ID when you create it. By default, the ID of a document is a [lowercase ULID](/docnode/nodes/id#default-behavior):
+
+```ts
+import { ulid } from "ulid";
+
+const link = indexDoc.createNode(PageLinkNode);
+link.state.title.set("My page");
+link.state.pageId.set(ulid().toLowerCase());
+indexDoc.root.append(link);
+```
+
+## Open a subdocument
+
+Use that ID to load the document. `createIfMissing` creates it the first time:
+
+```tsx
+function Page({ pageId }: { pageId: string }) {
+  const { data } = useDoc({ type: "page", id: pageId, createIfMissing: true });
+  if (!data?.doc) return null;
+  return <Editor doc={data.doc} />;
+}
+
+// In the list of pages:
+<button onClick={() => setPageId(link.state.pageId.get())}>
+  {link.state.title.get()}
+</button>;
+```
+
+## Use the ID of the node
+
+In [`ordered()`](/docnode/modes#ordered), you can skip `pageId` and give the node **the same ID as the document it opens**. Set [`allNodes: true`](/docnode/nodes/id#with-allnodes-true) in the index, so its nodes use the ID format of your documents. The [Subdocs example](/examples/subdocs) does this.
+
+```ts
+import { ulid } from "ulid";
+
+export const indexConfig: DocConfig = {
+  type: "index",
+  mode: ordered(),
+  extensions: [{ nodes: [PageLinkNode] }],
+  nodeIdGenerator: {
+    generate: () => ulid().toLowerCase(),
+    validate: (id) => /^[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(id),
+    allNodes: true,
+  },
+};
+```
+
+Then open the page with `link.id`. You save one ID, and `indexDoc.getNodeById(pageId)` finds the node of a page without searching the index. In exchange, a page can have only one link in the index.
+
+## Delete a subdocument
+
+Deleting a node of the index does not delete the document it opens. Delete it from your server with [`deleteDocs`](./server#deletedocs). To also change the index in the same transaction, use [`prepareDeletion`](./providers#permanent-deletion).

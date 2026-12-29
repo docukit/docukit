@@ -11,6 +11,8 @@ import { TypeTable } from "fumadocs-ui/components/type-table";
 npm i @docukit/docnode @docukit/docnode-lexical
 ```
 
+It needs `lexical` 0.51.0 or newer.
+
 ## 2. Usage
 
 `DocNodePlugin` receives a DocNode Doc and syncs it with the Lexical editor. It is unopinionated about
@@ -43,20 +45,40 @@ function Editor({ doc, presence, setPresence }) {
 ```
 
 ```ts tab="Vanilla"
-// TODO: Add vanilla example
+import { Doc, ordered } from "@docukit/docnode";
+import {
+  createLexicalDocNodeConfig,
+  syncLexicalWithDoc,
+} from "@docukit/docnode-lexical";
+
+const doc = new Doc(createLexicalDocNodeConfig({ mode: ordered() }));
+const unbind = syncLexicalWithDoc(editor, doc);
 ```
+
+The binding works with both modes, `ordered()` and `crdt()`: see
+[Modes](/docnode/modes) to pick one.
 
 Configure undo history on the `Doc`, and don't mount Lexical's
 `HistoryPlugin` together with `DocNodePlugin`.
 
 ```ts
-import { Doc } from "@docukit/docnode";
+import { Doc, ordered } from "@docukit/docnode";
 import { createLexicalDocNodeConfig } from "@docukit/docnode-lexical";
 
 const doc = new Doc(
-  createLexicalDocNodeConfig({ undoManager: { maxUndoSteps: 100 } }),
+  createLexicalDocNodeConfig({
+    mode: ordered(),
+    undoManager: { maxUndoSteps: 100 },
+  }),
 );
 ```
+
+Both `DocNodePlugin` and `syncLexicalWithDoc` require a document created or
+loaded with `createLexicalDocNodeConfig({ mode })`. The factory registers the root
+under the document's type (`docnode-lexical` by default) and registers its
+children. Each root property and NodeState key syncs separately. If one
+person changes the direction while another changes the alignment, both
+edits survive.
 
 ### Props
 
@@ -88,6 +110,9 @@ const doc = new Doc(
 
 ## 3. With DocSync (recommended)
 
+Register `createLexicalDocNodeConfig({ mode })`, with the same mode, in both DocSync bindings. If you
+pass a custom `type` to the factory, use the same type in `useDoc`.
+
 ```tsx tab="React"
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
 import { DocNodePlugin } from "@docukit/docnode-lexical/react";
@@ -96,7 +121,11 @@ import { useDoc, usePresence } from "../docsync/client";
 
 function Editor({ id }: { id: string }) {
   // [!code highlight:2]
-  const { doc, docId } = useDoc({ type: "lexical", id, createIfMissing: true });
+  const { doc, docId } = useDoc({
+    type: "docnode-lexical",
+    id,
+    createIfMissing: true,
+  });
   const [presence, setPresence] = usePresence({ docId });
 
   return (

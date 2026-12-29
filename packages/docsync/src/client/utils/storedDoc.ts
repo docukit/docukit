@@ -58,9 +58,9 @@ export function deserializeStoredDoc<
   D extends object,
   S extends object,
   O extends object,
->(client: DocSyncClient<D, S, O>, stored: StoredDoc<S, O>) {
+>(client: DocSyncClient<D, S, O>, docId: string, stored: StoredDoc<S, O>) {
   const docBinding = client["_docBinding"];
-  const doc = docBinding.deserialize(stored.serializedDoc);
+  const doc = docBinding.deserialize(stored.serializedDoc, docId);
   for (const batch of stored.batches) {
     for (const operations of batch.operations) {
       docBinding.applyOperations(doc, operations, { skipUndo: true });
@@ -74,9 +74,11 @@ export function serializeStoredDoc<
   D extends object,
   S extends object,
   O extends object,
->(client: DocSyncClient<D, S, O>, stored: StoredDoc<S, O>) {
+>(client: DocSyncClient<D, S, O>, docId: string, stored: StoredDoc<S, O>) {
   if (stored.batches.length === 0) return stored.serializedDoc;
-  return client["_docBinding"].serialize(deserializeStoredDoc(client, stored));
+  return client["_docBinding"].serialize(
+    deserializeStoredDoc(client, docId, stored),
+  );
 }
 
 /** Saves a snapshot at `clock` and drops the server batches it covers. */
@@ -121,7 +123,7 @@ export async function appendServerBatches<
   if (!full) return next;
   await saveSnapshot(ctx, {
     docId,
-    serializedDoc: serializeStoredDoc(client, full),
+    serializedDoc: serializeStoredDoc(client, docId, full),
     clock: full.clock,
   });
   return { clock: full.clock, batches: 0 };

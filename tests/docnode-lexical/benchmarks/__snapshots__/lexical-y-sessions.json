@@ -1,0 +1,98 @@
+{
+  "1 paragraphs, typing": {
+    "sessions": 20,
+    "converged": 20,
+    "words": 240,
+    "kept": 240,
+    "lost": 0,
+    "duplicated": 0
+  },
+  "2 paragraphs, typing": {
+    "sessions": 20,
+    "converged": 20,
+    "words": 240,
+    "kept": 240,
+    "lost": 0,
+    "duplicated": 0
+  },
+  "5 paragraphs, typing": {
+    "sessions": 20,
+    "converged": 20,
+    "words": 240,
+    "kept": 240,
+    "lost": 0,
+    "duplicated": 0
+  },
+  "10 paragraphs, typing": {
+    "sessions": 20,
+    "converged": 20,
+    "words": 240,
+    "kept": 240,
+    "lost": 0,
+    "duplicated": 0
+  },
+  "25 paragraphs, typing": {
+    "sessions": 20,
+    "converged": 20,
+    "words": 240,
+    "kept": 240,
+    "lost": 0,
+    "duplicated": 0
+  },
+  "50 paragraphs, typing": {
+    "sessions": 20,
+    "converged": 20,
+    "words": 240,
+    "kept": 240,
+    "lost": 0,
+    "duplicated": 0
+  },
+  "1 paragraphs, typing, Enter and bold": {
+    "sessions": 20,
+    "converged": 20,
+    "words": 140,
+    "kept": 140,
+    "lost": 0,
+    "duplicated": 0
+  },
+  "2 paragraphs, typing, Enter and bold": {
+    "sessions": 20,
+    "converged": 20,
+    "words": 148,
+    "kept": 148,
+    "lost": 0,
+    "duplicated": 0
+  },
+  "5 paragraphs, typing, Enter and bold": {
+    "sessions": 20,
+    "converged": 20,
+    "words": 148,
+    "kept": 148,
+    "lost": 0,
+    "duplicated": 0
+  },
+  "10 paragraphs, typing, Enter and bold": {
+    "sessions": 20,
+    "converged": 20,
+    "words": 160,
+    "kept": 160,
+    "lost": 0,
+    "duplicated": 0
+  },
+  "25 paragraphs, typing, Enter and bold": {
+    "sessions": 20,
+    "converged": 20,
+    "words": 158,
+    "kept": 158,
+    "lost": 0,
+    "duplicated": 0
+  },
+  "50 paragraphs, typing, Enter and bold": {
+    "sessions": 20,
+    "converged": 20,
+    "words": 134,
+    "kept": 134,
+    "lost": 0,
+    "duplicated": 0
+  }
+}

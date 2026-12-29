@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { commitEdits, testWrapper } from "./utils.js";
+import { commitEdits, orderIn, testWrapper } from "./utils.js";
 
 /** The server consolidates when a client is missing this many operations. */
 const THRESHOLD = 100;
@@ -51,14 +51,17 @@ describe("Server consolidation", () => {
     await testWrapper(async (clients) => {
       const { writer, returning } = await setupReturningDevice(clients);
       commitEdits(returning, ["offline"]);
-      const expected = ["first", "offline", ...edits("edit", THRESHOLD)];
       await commitAndUpload(writer, edits("edit", THRESHOLD), [
         "first",
         ...edits("edit", THRESHOLD),
       ]);
 
       returning.connect();
-      await returning.assertMemoryDoc(expected);
+      const expected = await orderIn(returning, [
+        "first",
+        "offline",
+        ...edits("edit", THRESHOLD),
+      ]);
       await writer.assertMemoryDoc(expected);
 
       // The writer's next sync picks up the snapshot this consolidation saved.

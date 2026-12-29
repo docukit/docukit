@@ -1,4 +1,5 @@
 import { defineNode, string, type DocConfig } from "@docukit/docnode";
+import { testMode } from "../utils/mode.js";
 
 export const ChildNode = defineNode({
   type: "child",
@@ -7,6 +8,7 @@ export const ChildNode = defineNode({
 
 export const docConfig: DocConfig = {
   type: "test",
+  mode: testMode(),
   extensions: [{ nodes: [ChildNode] }],
 };
 

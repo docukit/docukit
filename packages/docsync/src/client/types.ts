@@ -31,7 +31,10 @@ export type GetDocArgs = {
   createIfMissing?: boolean;
 };
 
-export type DocData<D> = { doc: D; docId: string };
+/** A confirmed deletion replaces the local document, including any unsent edits. */
+export type DocData<D> =
+  | { docId: string; doc: D; deleted?: never }
+  | { docId: string; deleted: true; doc?: never };
 
 /**
  * Observable document query state. Read the current value with `getSnapshot`
@@ -103,9 +106,9 @@ export type ClientConfig<
   server: { url: string; auth: ClientAuthConfig };
   timing?: {
     /**
-     * Maximum time to batch local operation updates while another user is
-     * online in the same document, and presence updates that are visible to
-     * local tabs or collaborators.
+     * Maximum time to batch local operations while another user or device
+     * is online in the same document. Presence updates for local tabs and
+     * collaborators also use this timing.
      *
      * Recommended values are between 33ms (30 fps, used in Figma) and 100ms
      * (10 fps) for a collaborative experience.
@@ -114,8 +117,8 @@ export type ClientConfig<
      */
     collabMaxDebounce?: number;
     /**
-     * Maximum time to batch local operations when no other user is online in
-     * the same document.
+     * Maximum time to batch local operations when no other user or device
+     * is online in the same document.
      *
      * Recommended values are between 1s and 10s.
      *
@@ -149,6 +152,8 @@ export type ServerOperationsBatch<O extends object> = {
  * All operations share the same underlying transaction.
  */
 export type ClientProviderContext<S extends object, O extends object> = {
+  /** Whether `deleteSerializedDoc` was called, without loading the document. */
+  isDeleted(arg: { docId: string }): Promise<boolean>;
   getSerializedDoc(arg: {
     docId: string;
   }): Promise<{ serializedDoc: S; clock: number } | undefined>;
@@ -193,6 +198,8 @@ export type ClientProviderContext<S extends object, O extends object> = {
    * batches stored after it can take the document further.
    */
   saveSerializedDoc(arg: SerializedDocPayload<S>): Promise<void>;
+  /** Replace the document with a tombstone, even if it was never stored. */
+  deleteSerializedDoc(arg: { docId: string }): Promise<void>;
   /**
    * Read stored document clocks without loading document contents: the clock
    * of the last stored server batch, or the snapshot's if there is none.
@@ -206,7 +213,8 @@ export type ClientProviderContext<S extends object, O extends object> = {
 
 /**
  * Storage provider for the client.
- * All operations must be performed within a transaction.
+ * Serialize readwrite transactions for the same document across tabs and
+ * workers. DocSync checks for deletion and writes in the same transaction.
  */
 export type ClientProvider<S extends object, O extends object> = {
   transaction<T>(

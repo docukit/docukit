@@ -8,10 +8,11 @@ import { TypeTable } from "fumadocs-ui/components/type-table";
 DocNode includes an undo manager for local transactions. Configure it on the `Doc`; it is disabled by default.
 
 ```ts
-import { Doc } from "@docukit/docnode";
+import { Doc, ordered } from "@docukit/docnode";
 
 const doc = new Doc({
   type: "root",
+  mode: ordered(),
   extensions: [MyExtension],
   undoManager: { maxUndoSteps: 100, mergeInterval: 500 },
 });
@@ -46,6 +47,10 @@ If `undoManager` is omitted, `maxUndoSteps` defaults to `0`.
     },
   }}
 />
+
+## Undo with Other People
+
+An undo only takes back what its step did. If you add a line and another person types in it, your undo removes your text and keeps theirs, with the line that it is in.
 
 ## Skipping Undo History
 

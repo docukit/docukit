@@ -3,12 +3,8 @@ import {
   expectLiveDocsToMatchServer,
   prependChild,
 } from "./convergenceUtils.js";
-import {
-  ChildNode,
-  commitEdits,
-  readStoredCopy,
-  testWrapper,
-} from "./utils.js";
+import { ChildNode } from "./docConfig.js";
+import { commitEdits, readStoredCopy, testWrapper } from "./utils.js";
 
 type Clients = Parameters<Parameters<typeof testWrapper>[0]>[0];
 type Device = Clients["reference"];

@@ -36,13 +36,18 @@ export function handlePresence<
       const authorized = server["_authorize"]
         ? await server["_authorize"]({ type: "presence", req, userId, context })
         : true;
-      if (!authorized) {
+      if (
+        !authorized ||
+        !socket.rooms.has(`doc:${docId}`) ||
+        !server["_socketToDocsMap"].get(socket.id)?.has(docId)
+      ) {
         cb({ error: { type: "AuthorizationError", message: "Access denied" } });
         return;
       }
       applyPresenceUpdate(server["_presenceByDoc"], socket, clientId, {
         docId,
         presence,
+        localTabsNotified: true,
       });
       cb({ data: void undefined });
     },

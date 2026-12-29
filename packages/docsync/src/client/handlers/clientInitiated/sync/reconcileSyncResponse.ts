@@ -1,9 +1,10 @@
 import type {
-  SubscriptionData,
+  LiveSyncData,
   TransactionFlags,
 } from "../../../../shared/types.js";
 import type { DocSyncClient } from "../../../index.js";
 import type { ClientProvider, OperationsBatch } from "../../../types.js";
+import { receiveDeletion } from "../../serverInitiated/deleted.js";
 import { getLocalDocVersion } from "../../../utils/localDocVersion.js";
 import {
   deserializeStoredDoc,
@@ -51,7 +52,7 @@ export async function prepareSyncReconciliation<
     docId: string;
     operationsBatches: OperationsBatch<O>[];
     localOperations: O[];
-    data: SubscriptionData<S, O>;
+    data: LiveSyncData<S, O>;
     isCurrent: () => boolean;
   },
 ): Promise<PreparedSyncReconciliation<D, O>> {
@@ -70,8 +71,9 @@ export async function prepareSyncReconciliation<
 
   const acknowledgedIds = new Set(operationsBatches.map((batch) => batch.id));
 
-  await provider.transaction("readwrite", async (ctx) => {
+  const blocked = await provider.transaction("readwrite", async (ctx) => {
     if (!isCurrent()) return;
+    if (await ctx.isDeleted({ docId })) return "deleted";
     const stored = await readStoredDoc(ctx, docId);
     if (!isCurrent()) return;
     // A newer sync already updated IndexedDB; this response must not rewind it.
@@ -110,9 +112,9 @@ export async function prepareSyncReconciliation<
     // per load or reconnect, and its response may hold many batches.
     let doc: D;
     if (data.serializedDoc !== null) {
-      doc = client["_docBinding"].deserialize(data.serializedDoc);
+      doc = client["_docBinding"].deserialize(data.serializedDoc, docId);
     } else if (stored) {
-      doc = deserializeStoredDoc(client, stored);
+      doc = deserializeStoredDoc(client, docId, stored);
     } else return;
     applyOperations(client, doc, data.operations, { skipUndo: true });
     applyOperations(client, doc, localOperations, { skipUndo: true });
@@ -136,6 +138,7 @@ export async function prepareSyncReconciliation<
     didConsolidate = true;
   });
 
+  if (blocked === "deleted") await receiveDeletion(client, docId);
   return {
     didConsolidate,
     shouldReplaceDoc:

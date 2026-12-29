@@ -17,6 +17,7 @@ import {
   type Operations,
   defineNode,
 } from "@docukit/docnode";
+import { testMode } from "../../../utils/mode.js";
 
 // ============================================================================
 // Node Definitions
@@ -41,7 +42,11 @@ const createClientConfig = <D extends {}, S extends {}, O extends {}>(
 
 const createDocBinding = () =>
   DocNodeBinding([
-    { type: "test", extensions: [{ nodes: [TestNode, ChildNode] }] },
+    {
+      type: "test",
+      mode: testMode(),
+      extensions: [{ nodes: [TestNode, ChildNode] }],
+    },
   ]);
 
 export const cacheLocalIdentity = (userId: string) => seedMetadata(userId);
@@ -129,9 +134,11 @@ export const subscribeToDoc = <
 /**
  * Extracts the successful result from a callback mock.
  */
-export const getSuccessData = (callback: DocCallback) =>
-  callback.mock.calls.find((c) => c[0].status === "success" && c[0].data)?.[0]
-    ?.data;
+export const getSuccessData = (callback: DocCallback) => {
+  for (const [result] of callback.mock.calls) {
+    if (result.status === "success" && result.data?.doc) return result.data;
+  }
+};
 
 /**
  * Extracts the error result from a callback mock.

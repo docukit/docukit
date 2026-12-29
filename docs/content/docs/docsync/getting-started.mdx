@@ -1,5 +1,6 @@
 ---
 title: Getting Started
+description: Set up a DocSync client and server, and sync your first document
 ---
 
 ## Installation
@@ -12,7 +13,7 @@ npm i @docukit/docsync-react @docukit/docnode
 npm i @docukit/docsync @docukit/docnode
 ```
 
-`@docukit/docnode` is required when using `DocNodeBinding`. DocSync can support other document bindings, so DocNode is an optional peer dependency instead of a hard runtime dependency.
+`@docukit/docnode` is required when using `DocNodeBinding`. DocSync can support other document bindings, so DocNode is an optional peer dependency instead of a hard runtime dependency. It works with both [modes](/docnode/modes) of DocNode, `ordered()` and `crdt()`: the client and the server must use the same one.
 
 {/* TODO: ### Bundle size */}
 
@@ -87,8 +88,15 @@ For production, you'll want to bring your own storage provider — see [Provider
 import { useDoc } from "./client";
 
 const App = () => {
-  const { doc } = useDoc({ type: "notes" });
-  return <div>{doc.root.state.title.get()}</div>;
+  const result = useDoc({
+    type: "notes",
+    id: "01kfpgjsabrpdcw0qgh5evhy2n",
+    createIfMissing: true,
+  });
+  if (result.status === "pending") return <p>Loading…</p>;
+  if (result.status === "error") return <p>{result.error.message}</p>;
+  if (result.data.deleted) return <p>Document deleted</p>;
+  return <div>{result.data.doc.root.state.title.get()}</div>;
 };
 ```
 

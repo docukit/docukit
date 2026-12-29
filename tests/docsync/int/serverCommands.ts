@@ -4,7 +4,12 @@ import { commands } from "vitest/browser";
 declare module "vitest/browser" {
   interface BrowserCommands {
     /** Defined in vitest.config.ts. */
+    deleteServerDoc: (docId: string) => Promise<void>;
     forgetServerDoc: (docId: string) => Promise<void>;
+    editServerDocDuringDeletion: (
+      docId: string,
+      operations: object[],
+    ) => Promise<void>;
     startDocSyncServer: () => Promise<number>;
     restartDocSyncServer: (port: number) => Promise<void>;
     stopDocSyncServer: (port: number) => Promise<void>;
@@ -27,3 +32,12 @@ export const startOwnServer = async () => {
 /** Makes the test server lose a doc, as when its copy expires. */
 export const forgetServerDoc = (docId: string) =>
   commands.forgetServerDoc(docId);
+
+/**
+ * Saves a batch in a doc outside a sync, as an app that edits the folder of the
+ * documents it deletes.
+ */
+export const editServerDocDuringDeletion = (
+  docId: string,
+  operations: object[],
+) => commands.editServerDocDuringDeletion(docId, operations);

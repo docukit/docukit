@@ -44,6 +44,7 @@ export function setupDocChangeListener<
     // include is the new cursor. Two frames so setPresence (from selection change) has run.
     afterSelectionUpdate(() => {
       afterSelectionUpdate(() => {
+        if (client["_docsCache"].get(docId)?.deleted) return;
         client["_bcHelper"]?.broadcast({
           type: "OPERATIONS",
           source: "local-broadcast",

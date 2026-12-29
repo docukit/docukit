@@ -13,7 +13,6 @@
     "providers",
     "--- Guides ---",
     "auth",
-    "persistence",
     "subdocuments"
   ],
   "defaultOpen": true,

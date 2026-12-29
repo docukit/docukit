@@ -6,15 +6,19 @@ import {
 } from "@docukit/docsync/client";
 import { DocNodeBinding } from "@docukit/docsync/docnode";
 import {
-  defineNode,
-  string,
   type Doc,
   type JsonDoc,
   type Operations,
   type DocNode,
 } from "@docukit/docnode";
+import {
+  _INTERNAL_decodeCrdtOperations as decodeCrdt,
+  _INTERNAL_decodeOperations as decodeOrdered,
+} from "@docukit/docnode/internal";
 import { ulid } from "ulid";
 import { expect, inject, vi, type Mock } from "vitest";
+import { ChildNode, docConfigOf } from "./docConfig.js";
+import { isCrdt } from "../../utils/mode.js";
 
 // ============================================================================
 // Miscellaneous
@@ -73,6 +77,10 @@ class TestBroadcastChannel extends EventTarget implements BroadcastChannel {
 
 const testBroadcastChannel: typeof BroadcastChannel = TestBroadcastChannel;
 
+/** A channel of the tabs that the test clients make, as another tab opens it. */
+export const openTestChannel = (name: string): BroadcastChannel =>
+  new TestBroadcastChannel(name);
+
 export const waitForLocalBroadcast = async (): Promise<void> => {
   await animationFrame();
   await animationFrame();
@@ -91,7 +99,7 @@ declare global {
  * Get the test server URL with the dynamically assigned port.
  * The port is set by globalSetup.ts and stored in globalThis.
  */
-const getTestServerUrl = (ownPort?: number): string => {
+export const getTestServerUrl = (ownPort?: number): string => {
   const injectedPort: number | undefined = inject("testServerPort");
   const port =
     ownPort ?? injectedPort ?? globalThis.__TEST_SERVER_PORT__ ?? 8082;
@@ -102,18 +110,7 @@ const getTestServerUrl = (ownPort?: number): string => {
 // Node Definitions
 // ============================================================================
 
-export const ChildNode = defineNode({
-  type: "child",
-  state: { value: string("") },
-});
-
-export const testDocConfig = {
-  type: "test",
-  extensions: [{ nodes: [ChildNode] }],
-  // Integration tests assert individual undo steps, so do not merge adjacent
-  // edits based on wall-clock timing.
-  undoManager: { maxUndoSteps: 10, mergeInterval: 0 },
-};
+export const testDocConfig = docConfigOf(inject("mode"));
 
 // ============================================================================
 // Doc Binding
@@ -174,9 +171,14 @@ type ClientUtils = {
    * normally (the pending batch is already read) but is not put on the wire
    * until `release()` is called.
    */
-  holdNextSyncRequest: () => {
+  holdNextSyncRequest: (stage?: "request" | "response") => {
     captured: Promise<void>;
     release: () => void;
+    restore: () => void;
+  };
+  holdPresenceUpdates: () => {
+    pending: () => number;
+    releaseNext: () => void;
     restore: () => void;
   };
 };
@@ -203,17 +205,26 @@ const summarizeResponse = (response: unknown) => {
   };
 };
 
+type DeviceOptions = { userId?: string; deviceId?: string };
+
 type ClientsSetup = {
   docId: string;
   reference: ClientUtils;
   otherTab: ClientUtils;
   otherDevice: ClientUtils;
   /**
-   * A device that has never opened the document: its own user and IndexedDB.
-   * `deviceId` gives it the browser of another one (another user signed in
-   * there).
+   * A new device ID with a fresh account. `userId` gives it an existing
+   * account, and `deviceId` the browser of another device.
    */
-  addNewDevice: (options?: { deviceId?: string }) => Promise<ClientUtils>;
+  addNewDevice: (options?: DeviceOptions) => Promise<ClientUtils>;
+  /**
+   * Another tab of the reference user that runs another DocSync version, like
+   * a tab left open across a deploy. The server rejects it, so it works
+   * offline.
+   */
+  addTabOfVersion: (
+    version: number,
+  ) => Promise<{ tab: ClientUtils; versionMismatches: () => number }>;
 };
 
 // ============================================================================
@@ -232,19 +243,40 @@ export const testWrapper = async (
   const url = getTestServerUrl(options?.port);
   const clients = await setupClients(url);
   const newDevices: ClientUtils[] = [];
-  const addNewDevice = async (options?: { deviceId?: string }) => {
+  const addNewDevice = async (options?: DeviceOptions) => {
     const device = await createDevice(
       clients.docId,
       createDocBinding(),
       url,
-      options?.deviceId,
+      options,
     );
     newDevices.push(device);
     return device;
   };
+  const addTabOfVersion = async (version: number) => {
+    const { userId } = (await clients.reference.client["_localPromise"])
+      .identity;
+    let versionMismatches = 0;
+    const client = await createClientWithConfig({
+      url,
+      userId,
+      deviceId: crypto.randomUUID(),
+      token: createTestToken(userId),
+      docBinding: createDocBinding(),
+      version,
+      beforeConnect: (client) => {
+        client.on("versionMismatch", () => versionMismatches++);
+      },
+    });
+    const tab = await createClientUtils(client, clients.docId, userId, {
+      online: false,
+    });
+    newDevices.push(tab);
+    return { tab, versionMismatches: () => versionMismatches };
+  };
 
   try {
-    await callback({ ...clients, addNewDevice });
+    await callback({ ...clients, addNewDevice, addTabOfVersion });
   } finally {
     const allDevices = [
       clients.reference,
@@ -291,8 +323,13 @@ const createClientWithConfig = async (config: {
   deviceId: string;
   token: string;
   docBinding: ReturnType<typeof createDocBinding>;
+  /** Runs this client as another DocSync version. */
+  version?: number;
+  /** Runs right after the constructor, before the client can connect. */
+  beforeConnect?: (client: DocSyncClient<Doc, JsonDoc, Operations>) => void;
 }) => {
   await seedMetadata(config.userId, config.deviceId);
+  const { version } = config;
 
   const clientConfig: ClientConfig<Doc, JsonDoc, Operations> = {
     server: {
@@ -301,13 +338,23 @@ const createClientWithConfig = async (config: {
     },
     timing: { collabMaxDebounce: 50, singleClientMaxDebounce: 50 },
     docBinding: config.docBinding,
-    local: { provider: indexedDBProvider },
+    local: {
+      // Each version has its own IndexedDB database, so another version must
+      // not open this version's one.
+      provider:
+        version === undefined
+          ? indexedDBProvider
+          : (identity) =>
+              indexedDBProvider({ userId: `${identity.userId}:v${version}` }),
+    },
   };
 
   const currentBroadcastChannel = globalThis.BroadcastChannel;
   globalThis.BroadcastChannel = testBroadcastChannel;
   try {
     const client = new DocSyncClient(clientConfig);
+    if (version !== undefined) client["_version"] = version;
+    config.beforeConnect?.(client);
     await client["_localPromise"];
     return client;
   } finally {
@@ -323,9 +370,11 @@ const createDevice = async (
   docId: string,
   docBinding: ReturnType<typeof createDocBinding>,
   url: string,
-  deviceId: string = crypto.randomUUID(),
+  {
+    userId = generateUserId(),
+    deviceId = crypto.randomUUID(),
+  }: DeviceOptions = {},
 ): Promise<ClientUtils> => {
-  const userId = generateUserId(); // Different user = different IDB + BC namespace
   const client = await createClientWithConfig({
     url,
     userId,
@@ -338,7 +387,7 @@ const createDevice = async (
 
 const setupClients = async (
   url: string,
-): Promise<Omit<ClientsSetup, "addNewDevice">> => {
+): Promise<Omit<ClientsSetup, "addNewDevice" | "addTabOfVersion">> => {
   const docId = generateDocId();
   const docBinding = createDocBinding();
 
@@ -381,6 +430,8 @@ const createClientUtils = async (
   client: DocSyncClient<Doc, JsonDoc, Operations>,
   docId: string,
   userId: string,
+  /** `online: false` for a client the server rejects: it works offline. */
+  { online } = { online: true },
 ): Promise<ClientUtils> => {
   let cleanup: (() => void) | undefined;
   let cachedDoc: Doc | undefined;
@@ -398,7 +449,7 @@ const createClientUtils = async (
       connected: client["_socket"].connected,
       userId: (await client["_localPromise"]).identity.userId,
     }))
-    .toStrictEqual({ connected: true, userId });
+    .toStrictEqual({ connected: online, userId });
   const local = await client["_localPromise"];
 
   return {
@@ -408,6 +459,24 @@ const createClientUtils = async (
       return cachedDoc;
     },
     reqSpy,
+    holdPresenceUpdates: () => {
+      const queued: (() => void)[] = [];
+      reqSpy.mockImplementation((event, payload, ack) => {
+        if (event === "presence") {
+          queued.push(() => sendToServer(event, payload, ack));
+        } else {
+          sendToServer(event, payload, ack);
+        }
+      });
+      return {
+        pending: () => queued.length,
+        releaseNext: () => queued.shift()?.(),
+        restore: () => {
+          reqSpy.mockImplementation(sendToServer);
+          for (const send of queued.splice(0)) send();
+        },
+      };
+    },
     loadDoc: async ({ createIfMissing } = { createIfMissing: true }) => {
       if (cleanup) {
         throw new Error("Doc already loaded. Call unLoadDoc() first.");
@@ -420,11 +489,14 @@ const createClientUtils = async (
         });
         const handleResult = () => {
           const result = observer.getSnapshot();
-          if (result.status === "success" && result.data) {
+          // An offline client keeps its connection error and still gets its
+          // local document.
+          if ((!online || result.status === "success") && result.data) {
             cachedDoc = result.data.doc;
             resolve();
+            return;
           }
-          if (result.status === "error") reject(result.error);
+          if (online && result.status === "error") reject(result.error);
         };
         cleanup = observer.subscribe(handleResult);
         handleResult();
@@ -485,24 +557,14 @@ const createClientUtils = async (
           });
 
           const opsChildren: string[] = [];
+          const decode = isCrdt() ? decodeCrdt : decodeOrdered;
 
           for (const batch of pending) {
-            if (batch.length === 0) continue;
-            for (const item of batch) {
-              if (!Array.isArray(item) || item.length < 2) continue;
-              const stateUpdates = item[1];
-              if (!stateUpdates || typeof stateUpdates !== "object") continue;
-
-              for (const [, nodeState] of Object.entries(stateUpdates)) {
-                if (
-                  nodeState &&
-                  typeof nodeState === "object" &&
-                  "value" in nodeState
-                ) {
-                  const jsonValue = nodeState.value;
-                  const parsedValue = JSON.parse(jsonValue) as string;
-                  opsChildren.push(parsedValue);
-                }
+            for (const operations of batch) {
+              const [, statePatch] = decode(operations);
+              for (const nodeState of statePatch.values()) {
+                const value = nodeState.value;
+                if (typeof value === "string") opsChildren.push(value);
               }
             }
           }
@@ -514,7 +576,7 @@ const createClientUtils = async (
         })
         .toBe(true);
     },
-    assertMemoryDoc: async (expectedChildren?: string[]) => {
+    assertMemoryDoc: async (expectedChildren) => {
       await expect
         .poll(() => {
           if (!expectedChildren) {
@@ -571,7 +633,7 @@ const createClientUtils = async (
       });
       return syncs;
     },
-    holdNextSyncRequest: () => {
+    holdNextSyncRequest: (stage = "request") => {
       let markCaptured!: () => void;
       const captured = new Promise<void>((resolve) => {
         markCaptured = resolve;
@@ -589,8 +651,15 @@ const createClientUtils = async (
           return;
         }
         alreadyHeld = true;
-        held = () => sendToServer(event, payload, ack);
-        markCaptured();
+        if (stage === "response") {
+          sendToServer(event, payload, (response) => {
+            held = () => ack?.(response);
+            markCaptured();
+          });
+        } else {
+          held = () => sendToServer(event, payload, ack);
+          markCaptured();
+        }
       });
       return {
         captured,
@@ -604,6 +673,14 @@ const createClientUtils = async (
       };
     },
   };
+};
+
+export const hasStoredDeletion = async (
+  { client }: ClientUtils,
+  docId: string,
+) => {
+  const { provider } = await client["_localPromise"];
+  return provider.transaction("readonly", (ctx) => ctx.isDeleted({ docId }));
 };
 
 export const emptyIDB = { doc: [], ops: [] };
@@ -631,7 +708,7 @@ export const readStoredCopy = async (
     return { stored: undefined, serverBatches: 0, pending: pendingOperations };
   }
   const binding = client["_docBinding"];
-  const doc = binding.deserialize(snapshot.serializedDoc);
+  const doc = binding.deserialize(snapshot.serializedDoc, docId);
   for (const batch of serverBatches) {
     for (const operations of batch.operations) {
       binding.applyOperations(doc, operations);
@@ -702,6 +779,7 @@ export const runWorkerClient = async (input: {
     });
     worker.postMessage({
       ...input,
+      mode: inject("mode"),
       serverUrl: `ws://localhost:${inject("testServerPort")}`,
     });
     return await result;
@@ -709,3 +787,27 @@ export const runWorkerClient = async (input: {
     worker.terminate();
   }
 };
+
+/**
+ * The order of `children`, which several devices added at once, in `device`.
+ * In ordered() it is the one of `children`, as the server got them. In crdt() it
+ * is the one of their sessions, which are random: the other devices must end
+ * with the same.
+ */
+export async function orderIn(device: ClientUtils, children: string[]) {
+  if (!isCrdt()) {
+    await device.assertMemoryDoc(children);
+    return children;
+  }
+  let order: string[] = [];
+  await expect
+    .poll(() => {
+      order = [];
+      device.doc!.root.children().forEach((child) => {
+        if (child.is(ChildNode)) order.push(child.state.value.get());
+      });
+      return order.toSorted();
+    })
+    .toStrictEqual(children.toSorted());
+  return order;
+}

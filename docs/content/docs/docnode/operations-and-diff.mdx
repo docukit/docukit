@@ -1,5 +1,6 @@
 ---
 title: Operations and Diff
+description: What changed in a transaction, and how to replay it in another document
 ---
 
 import { diff } from "@/components/diff";
@@ -27,24 +28,14 @@ You can expand the rows in the following table to see a description of these obj
       type: "Operations",
       description: `The operations applied to the document in this transaction. Can be applied to this or another document with \`doc.applyOperations(operations)\`.
 
-Unless you're building your own sync solution or undo manager, you don't need to use it. Even if that's the case, its internal structure should be irrelevant since \`applyOperations\` is the only API that understands it. But for the curious, its simplified form is:
-
-\`\`\`ts
-type OrderedOperation =
-| InsertOperation
-| DeleteOperation
-| MoveOperation;
-
-type Operations = [OrderedOperation[], StatePatch];
-
-\`\`\`
+Unless you're building your own sync solution or undo manager, you don't need to use it. Even then, treat it as opaque JSON: send or store it as it is, and pass it to \`applyOperations\`, the only API that reads it.
 `,
       required: true,
     },
     inverseOperations: {
       name: "inverseOperations",
       type: "Operations",
-      description: "When applied to a document, it will revert the changes made by the operations. Regarding its form and utility, it is the same as operations, see description above.",
+      description: "When applied to a document, it will revert the changes made by the operations. Regarding its form and utility, it is the same as operations, see description above. In crdt() it cannot be applied (applyOperations throws): undo with doc.undoManager.",
       required: true,
     },
     // prettier-ignore
@@ -63,7 +54,7 @@ required: true,
 }}
 />
 
-These values are cleared or reset at the end of the [change stage](/docs/doc-lifecycle). Until then, [`getPrev`](/docs/nodes#node-state) will return the value of the state that the node had at the beginning of the transaction.
+These values are cleared or reset at the end of the [change stage](/docnode/doc-lifecycle). Until then, [`getPrev`](/docnode/nodes#node-state) will return the value of the state that the node had at the beginning of the transaction.
 
 ## Operations
 
@@ -76,6 +67,6 @@ doc.applyOperations(operations);
 doc.applyOperations(operations, { skipUndo: true });
 ```
 
-In OT mode, the set of operations must be ordered. For all clients to converge on the same document, they must apply the same operations in the same order. Therefore, a central server is required as the source of truth.
+In [`ordered()`](/docnode/modes#ordered), all clients must apply the same operations in the same order to end with the same document. Therefore, a central server is required as the source of truth.
 
-In CRDT mode, the operations will be commutative. This means that operations can be applied in any order or multiple times, and the resulting document will be the same. At the cost of higher metadata, CRDTs are suitable for P2P.
+In [`crdt()`](/docnode/modes#crdt), operations can be applied in any order or multiple times, and the resulting document will be the same. At the cost of a larger document, it is suitable for P2P.

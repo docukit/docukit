@@ -1,56 +1,129 @@
-import type { JsonDoc, Operations } from "@docukit/docnode";
+import type { Json, JsonDoc, Operations } from "@docukit/docnode";
 import * as v from "valibot";
 
-const stringRecordSchema = v.record(v.string(), v.string());
-const stringOrZeroSchema = v.union([v.string(), v.literal(0)]);
+/** A node: a number (of the batch head's session), a whole id, or `0`. */
+const nodeRefSchema = v.union([v.string(), v.pipe(v.number(), v.integer())]);
 
-const nodeReferenceSchema = v.tuple([v.string(), v.string()]);
+const integerSchema = v.pipe(v.number(), v.integer());
 
-const insertOperationSchema = v.tuple([
-  v.literal(0),
-  v.array(nodeReferenceSchema),
-  stringOrZeroSchema,
-  stringOrZeroSchema,
-  stringOrZeroSchema,
-]);
-
-const deleteOperationSchema = v.tuple([
-  v.literal(1),
+/** The nodes of an insert: with their ids, or their types alone. */
+const insertedNodesSchema = v.union([
   v.string(),
-  stringOrZeroSchema,
+  v.array(
+    v.union([
+      v.string(),
+      v.tuple([v.string(), integerSchema]),
+      v.tuple([nodeRefSchema, v.string()]),
+      v.tuple([nodeRefSchema, v.string(), integerSchema]),
+    ]),
+  ),
 ]);
 
-const moveOperationSchema = v.tuple([
-  v.literal(2),
+/** A row that inserts, deletes or moves nodes, or inserts letters (see `Operations` in `@docukit/docnode`). */
+const orderedRowSchema = v.union([
+  v.pipe(
+    v.tupleWithRest([v.literal(0), insertedNodesSchema], nodeRefSchema),
+    v.maxLength(5),
+  ),
+  v.pipe(
+    v.tupleWithRest([v.literal(1), nodeRefSchema], nodeRefSchema),
+    v.maxLength(3),
+  ),
+  v.pipe(
+    v.tupleWithRest([v.literal(2), nodeRefSchema], nodeRefSchema),
+    v.maxLength(6),
+  ),
+  // Deleting and moving letters (see `text.ts` in `@docukit/docnode`).
+  v.pipe(
+    v.tupleWithRest([v.literal(5), nodeRefSchema], nodeRefSchema),
+    v.maxLength(3),
+  ),
+  v.pipe(
+    v.tupleWithRest(
+      [
+        v.literal(6),
+        v.tuple([nodeRefSchema, v.string()]),
+        nodeRefSchema,
+        nodeRefSchema,
+        v.tuple([nodeRefSchema, v.string()]),
+      ],
+      nodeRefSchema,
+    ),
+    v.maxLength(7),
+  ),
+  // An insert of letters (see `text.ts` in `@docukit/docnode`).
   v.string(),
-  stringOrZeroSchema,
-  stringOrZeroSchema,
-  stringOrZeroSchema,
-  stringOrZeroSchema,
 ]);
 
-const orderedOperationSchema = v.union([
-  insertOperationSchema,
-  deleteOperationSchema,
-  moveOperationSchema,
+/** The state patch: `[3, node, key, value, ...]`, the last row. Keys are strings. */
+const patchRowSchema = v.pipe(
+  v.tupleWithRest(
+    [v.literal(3)],
+    v.lazy(() => jsonSchema),
+  ),
+  v.check(
+    (row) =>
+      row.length % 3 === 1 &&
+      row.every((item, index) => index % 3 !== 2 || typeof item === "string"),
+  ),
+);
+
+const rowsSchema = v.pipe(
+  v.array(v.union([orderedRowSchema, patchRowSchema])),
+  v.check((rows) =>
+    rows.every((row, index) => row[0] !== 3 || index === rows.length - 1),
+  ),
+);
+
+const headSchema = v.tupleWithRest([v.string()], v.unknown());
+
+/**
+ * `[head, ...rows]`, or `[head, ...row]` for one row that is not a state
+ * patch. The batch is checked as it is and kept as it came, so that no
+ * schema adds or drops an item.
+ */
+const operationsSchema = v.custom<Operations>(
+  (input) =>
+    v.is(headSchema, input) &&
+    (typeof input[1] === "number"
+      ? v.is(orderedRowSchema, input.slice(1))
+      : v.is(rowsSchema, input.slice(1))),
+);
+
+const jsonSchema: v.GenericSchema<unknown, Json> = v.lazy(() =>
+  v.union([
+    v.string(),
+    v.number(),
+    v.boolean(),
+    v.null(),
+    v.array(jsonSchema),
+    v.record(v.string(), jsonSchema),
+  ]),
+);
+
+const stateSchema = v.record(v.string(), jsonSchema);
+
+// Strict: a plain tuple drops extra items, so the shape of a root without
+// children would match any document and keep only its root.
+const columns = [
+  v.string(),
+  stateSchema,
+  v.array(v.tupleWithRest([v.string()], v.string())),
+  v.string(),
+  v.string(),
+  v.string(),
+  v.array(jsonSchema),
+  v.string(),
+  v.string(),
+] as const;
+const serializedDocSchema: v.GenericSchema<unknown, JsonDoc> = v.union([
+  v.strictTuple([v.string(), stateSchema]),
+  v.strictTuple(columns),
+  // With the integer column.
+  v.strictTuple([...columns, v.string()]),
+  // With the integer column, maybe empty, and the ids of a custom generator.
+  v.strictTuple([...columns, v.string(), v.array(v.string())]),
 ]);
-
-const operationsSchema = v.tuple([
-  v.array(orderedOperationSchema),
-  v.record(v.string(), stringRecordSchema),
-]);
-
-const serializedDocSchema: v.GenericSchema<unknown, JsonDoc> = v.lazy(() => {
-  const childrenSchema = v.tupleWithRest(
-    [serializedDocSchema],
-    serializedDocSchema,
-  );
-
-  return v.union([
-    v.tuple([v.string(), v.string(), stringRecordSchema]),
-    v.tuple([v.string(), v.string(), stringRecordSchema, childrenSchema]),
-  ]);
-});
 
 export const DocNodeValidators = () => {
   return {

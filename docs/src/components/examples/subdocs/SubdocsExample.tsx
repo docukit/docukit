@@ -180,6 +180,9 @@ function SubDocContent({
     );
   }, [data, shouldInitialize]);
 
+  if (data?.docId === docId && data.deleted)
+    return <p role="status">Document deleted.</p>;
+
   const isReady = data?.docId === docId;
   const indexDoc = isReady ? data?.doc : undefined;
 
@@ -219,6 +222,10 @@ function SubDocContent({
               ) : null}
               <IndexDoc doc={secondaryDoc} />
             </div>
+          ) : secondaryDocReady && secondaryResult.data?.deleted ? (
+            <p role="status" className="secondary-doc flex-1">
+              Document deleted.
+            </p>
           ) : activeDoc && secondaryResult.status === "error" ? (
             <div
               data-testid="query-error"
@@ -231,7 +238,7 @@ function SubDocContent({
           ) : (
             <div className="flex flex-1 items-start justify-center pt-8">
               <p className="text-fd-muted-foreground text-xs">
-                Select a document
+                Click a row to open its document
               </p>
             </div>
           )}

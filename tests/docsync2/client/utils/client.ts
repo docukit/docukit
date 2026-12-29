@@ -13,6 +13,7 @@ import {
   type UndoManagerConfig,
   type JsonDoc,
   type Operations,
+  ordered,
 } from "@docukit/docnode";
 import { inject } from "vitest";
 import { createTestDocArgs, generateTestUserId } from "./generators.js";
@@ -76,6 +77,7 @@ export const createTestClient = (options?: {
   const binding = DocNodeBinding([
     {
       type: docArgs.type,
+      mode: ordered(),
       extensions: [{ nodes: [TestNode] }],
       ...(options?.undoManager ? { undoManager: options.undoManager } : {}),
     },

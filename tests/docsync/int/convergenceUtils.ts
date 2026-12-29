@@ -1,6 +1,7 @@
-import type { Doc, DocNode } from "@docukit/docnode";
+import { Doc, type DocNode, type Operations } from "@docukit/docnode";
 import { expect } from "vitest";
-import { ChildNode, readStoredCopy, type testWrapper } from "./utils.js";
+import { ChildNode } from "./docConfig.js";
+import { readStoredCopy, testDocConfig, type testWrapper } from "./utils.js";
 
 type Clients = Parameters<Parameters<typeof testWrapper>[0]>[0];
 type Device = Clients["reference"];
@@ -40,6 +41,18 @@ const createChild = (doc: Doc, text: string) => {
 
 export const prependChild = (device: Device, text: string) => {
   edit(device, (doc) => doc.root.prepend(createChild(doc, text)));
+};
+
+/** The operations of a prepend that no device made. */
+export const prependOperations = (device: Device, text: string) => {
+  const doc = Doc.fromJSON(testDocConfig, liveDoc(device).toJSON());
+  const operations: Operations[] = [];
+  doc.onChange((event) => {
+    operations.push(event.operations);
+  });
+  doc.root.prepend(createChild(doc, text));
+  doc.forceCommit();
+  return operations;
 };
 
 /**

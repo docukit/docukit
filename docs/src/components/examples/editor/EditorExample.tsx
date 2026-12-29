@@ -1,27 +1,22 @@
 "use client";
 
-import type React from "react";
 import { useEffect, useState } from "react";
+import { ordered } from "@docukit/docnode";
 import {
   createLexicalDocNodeConfig,
   type Presence,
 } from "@docukit/docnode-lexical";
-import {
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
-  Bold,
-  Heading1,
-  Italic,
-  Redo2,
-  Underline,
-  Undo2,
-} from "lucide-react";
 import { cn } from "@/lib/cn";
 import { createMultiClients } from "../utils/createMultiClients";
-import { createDocId, isValidDocId } from "../utils/docId";
+import { isValidDocId } from "../utils/docId";
 import { MultiClientLayout } from "../utils/MultiClientLayout";
 import { EditorPanel, type InitializeEditor } from "./EditorPanel";
+import {
+  EditorExampleLoading,
+  EditorPanelFrame,
+  EditorSkeletonOverlay,
+  EditorSkeletonToolbar,
+} from "./EditorSkeleton";
 
 const USER_COLORS: Record<string, string> = {
   user1: "#3b82f6",
@@ -29,140 +24,20 @@ const USER_COLORS: Record<string, string> = {
 };
 
 const useClients = createMultiClients([
-  createLexicalDocNodeConfig({ undoManager: { maxUndoSteps: 100 } }),
+  createLexicalDocNodeConfig({
+    mode: ordered(),
+    undoManager: { maxUndoSteps: 100 },
+  }),
 ]);
-
-function EditorSkeletonDivider() {
-  return <div className="bg-fd-border mx-0.5 h-5 w-px shrink-0" />;
-}
-
-function EditorSkeletonToolbarButton({
-  children,
-  disabled = false,
-}: {
-  children: React.ReactNode;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      tabIndex={-1}
-      className={cn(
-        "flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors duration-150",
-        disabled
-          ? "text-fd-muted-foreground/50 cursor-not-allowed"
-          : "text-fd-muted-foreground hover:bg-fd-accent hover:text-fd-accent-foreground",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-function EditorSkeletonToolbar() {
-  return (
-    <div
-      aria-hidden="true"
-      className="border-fd-border bg-fd-secondary flex h-10 flex-nowrap items-center gap-0.5 overflow-x-auto border-b px-1.5 py-1"
-    >
-      <EditorSkeletonToolbarButton disabled>
-        <Undo2 size={16} />
-      </EditorSkeletonToolbarButton>
-      <EditorSkeletonToolbarButton disabled>
-        <Redo2 size={16} />
-      </EditorSkeletonToolbarButton>
-
-      <EditorSkeletonDivider />
-
-      <EditorSkeletonToolbarButton>
-        <Heading1 size={16} />
-      </EditorSkeletonToolbarButton>
-
-      <EditorSkeletonDivider />
-
-      <EditorSkeletonToolbarButton>
-        <Bold size={16} />
-      </EditorSkeletonToolbarButton>
-      <EditorSkeletonToolbarButton>
-        <Italic size={16} />
-      </EditorSkeletonToolbarButton>
-      <EditorSkeletonToolbarButton>
-        <Underline size={16} />
-      </EditorSkeletonToolbarButton>
-
-      <EditorSkeletonDivider />
-
-      <EditorSkeletonToolbarButton>
-        <AlignLeft size={16} />
-      </EditorSkeletonToolbarButton>
-      <EditorSkeletonToolbarButton>
-        <AlignCenter size={16} />
-      </EditorSkeletonToolbarButton>
-      <EditorSkeletonToolbarButton>
-        <AlignRight size={16} />
-      </EditorSkeletonToolbarButton>
-    </div>
-  );
-}
-
-function EditorSkeletonBody() {
-  return (
-    <div className="min-h-100 px-6 py-4">
-      <div className="bg-fd-muted mb-3 h-4 w-24 animate-pulse rounded [animation-duration:1s]" />
-      <div className="bg-fd-muted mb-3 h-4 w-11/12 animate-pulse rounded [animation-duration:1s]" />
-      <div className="bg-fd-muted mb-3 h-4 w-4/5 animate-pulse rounded [animation-duration:1s]" />
-      <div className="bg-fd-muted h-4 w-2/3 animate-pulse rounded [animation-duration:1s]" />
-    </div>
-  );
-}
-
-function EditorSkeletonOverlay() {
-  return (
-    <div
-      className="docs-editor-skeleton-overlay bg-fd-background pointer-events-none absolute inset-x-0 top-10 bottom-0 z-10"
-      aria-hidden="true"
-    >
-      <EditorSkeletonBody />
-    </div>
-  );
-}
-
-function EditorLoadingPanel() {
-  return (
-    <EditorPanelFrame ariaLabel="Loading editor" isLoading>
-      <EditorSkeletonToolbar />
-      <div className="min-h-100" />
-      <EditorSkeletonOverlay />
-    </EditorPanelFrame>
-  );
-}
-
-function EditorPanelFrame({
-  children,
-  ariaLabel,
-  isLoading,
-}: {
-  children: React.ReactNode;
-  ariaLabel?: string;
-  isLoading?: boolean;
-}) {
-  return (
-    <div
-      className="border-fd-border bg-fd-background relative overflow-hidden rounded-lg border shadow-sm"
-      aria-label={ariaLabel}
-      data-editor-loading={isLoading ? "true" : undefined}
-    >
-      {children}
-    </div>
-  );
-}
 
 function DocIdControl({
   docId,
-  onDocIdChange,
+  open,
+  create,
 }: {
   docId: string;
-  onDocIdChange: (docId: string) => void;
+  open: (docId: string) => void;
+  create: () => void;
 }) {
   const [draftDocId, setDraftDocId] = useState(docId);
   const draftIsValid = isValidDocId(draftDocId);
@@ -174,13 +49,7 @@ function DocIdControl({
   function updateDraft(value: string) {
     const nextDocId = value.trim().toLowerCase();
     setDraftDocId(nextDocId);
-    if (isValidDocId(nextDocId)) onDocIdChange(nextDocId);
-  }
-
-  function createNewDoc() {
-    const nextDocId = createDocId();
-    setDraftDocId(nextDocId);
-    onDocIdChange(nextDocId);
+    if (isValidDocId(nextDocId)) open(nextDocId);
   }
 
   return (
@@ -202,7 +71,7 @@ function DocIdControl({
       <button
         type="button"
         data-testid="new-doc-button"
-        onClick={createNewDoc}
+        onClick={create}
         className="border-fd-border text-fd-foreground hover:bg-fd-accent hover:text-fd-accent-foreground h-8 rounded-md border px-3 text-sm font-medium transition"
       >
         New
@@ -220,6 +89,7 @@ function EditorContent({
   clientId,
   userId,
   docId,
+  createIfMissing,
   useDocHook,
   initializeEditor,
   usePresenceHook,
@@ -228,24 +98,52 @@ function EditorContent({
   initializeEditor?: InitializeEditor;
   userId: string;
   docId: string;
+  createIfMissing: boolean;
   useDocHook: NonNullable<ReturnType<typeof useClients>>["useReferenceDoc"];
   usePresenceHook: NonNullable<
     ReturnType<typeof useClients>
   >["useReferencePresence"];
 }) {
-  const { status, data, error } = useDocHook({
+  const { status, fetchStatus, data, error } = useDocHook({
     type: "docnode-lexical",
     id: docId,
-    createIfMissing: true,
+    createIfMissing,
   });
   const [presence, setPresence] = usePresenceHook({ docId });
   // `data` and `error` can coexist: a sync failure does not invalidate the doc
   // already loaded from local storage, so keep editing available and report the
   // failure next to it instead of replacing the editor with an error screen.
-  const isReady = data?.docId === docId;
+  if (data?.docId === docId && data.deleted) {
+    return (
+      <EditorPanelFrame>
+        <p role="status" className="text-fd-muted-foreground px-6 py-4">
+          Document deleted.
+        </p>
+      </EditorPanelFrame>
+    );
+  }
+  const isReady = data?.docId === docId && !!data.doc;
 
   if (!isReady && status === "error") {
     return <div className="text-destructive">Error: {error.message}</div>;
+  }
+
+  if (!isReady && !createIfMissing) {
+    const message =
+      fetchStatus === "paused"
+        ? "Connect to open this document."
+        : status === "success" && fetchStatus === "idle"
+          ? "Document not found."
+          : undefined;
+    if (message) {
+      return (
+        <EditorPanelFrame>
+          <p role="status" className="text-fd-muted-foreground px-6 py-4">
+            {message}
+          </p>
+        </EditorPanelFrame>
+      );
+    }
   }
 
   return (
@@ -284,38 +182,31 @@ function EditorContent({
   );
 }
 
-export function EditorExampleLoading({ className }: { className?: string }) {
-  return (
-    <div className={cn("w-full", className)}>
-      <MultiClientLayout
-        referenceClient={undefined}
-        otherTabClient={undefined}
-        otherDeviceClient={undefined}
-      >
-        {() => <EditorLoadingPanel />}
-      </MultiClientLayout>
-    </div>
-  );
-}
-
 export function EditorExample({
   docId,
+  createIfMissing = true,
   initializeEditor,
-  onDocIdChange,
+  docIdControls,
   className,
 }: {
   docId: string;
+  createIfMissing?: boolean;
   initializeEditor?: InitializeEditor;
-  onDocIdChange?: (docId: string) => void;
+  docIdControls?: { open: (docId: string) => void; create: () => void };
   className?: string;
 }) {
   const clients = useClients();
-  if (!clients) return <EditorExampleLoading className={className} />;
+  if (!clients) {
+    return (
+      <EditorExampleLoading
+        className={className}
+        hasDocIdControl={docIdControls !== undefined}
+      />
+    );
+  }
   return (
     <div className={cn("w-full", className)}>
-      {onDocIdChange && (
-        <DocIdControl docId={docId} onDocIdChange={onDocIdChange} />
-      )}
+      {docIdControls && <DocIdControl docId={docId} {...docIdControls} />}
       <MultiClientLayout
         referenceClient={clients.referenceClient}
         otherTabClient={clients.otherTabClient}
@@ -331,6 +222,7 @@ export function EditorExample({
                 }
                 userId={userId}
                 docId={docId}
+                createIfMissing={createIfMissing}
                 useDocHook={clients.useReferenceDoc}
                 usePresenceHook={clients.useReferencePresence}
               />
@@ -341,9 +233,9 @@ export function EditorExample({
             return (
               <EditorContent
                 clientId={clientId}
-                initializeEditor={initializeEditor}
                 userId={userId}
                 docId={docId}
+                createIfMissing={createIfMissing}
                 useDocHook={clients.useOtherTabDoc}
                 usePresenceHook={clients.useOtherTabPresence}
               />
@@ -353,9 +245,9 @@ export function EditorExample({
           return (
             <EditorContent
               clientId={clientId}
-              initializeEditor={initializeEditor}
               userId={userId}
               docId={docId}
+              createIfMissing={createIfMissing}
               useDocHook={clients.useOtherDeviceDoc}
               usePresenceHook={clients.useOtherDevicePresence}
             />

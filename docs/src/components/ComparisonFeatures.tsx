@@ -69,16 +69,14 @@ export function TypeFeature() {
     <ClickableHoverCard
       content={
         <div className="prose prose-sm prose-a:text-inherit space-y-2">
-          <h4 className="text-sm font-semibold">ID-based OT vs CRDT</h4>
+          <h4 className="text-sm font-semibold">How copies sync</h4>
           <p className="text-sm">
-            OT is often associated with positional operations: "insert element
-            at position X". It's no surprise this is frequently criticized. When
-            a long-lived branch wants to apply operations, it must transform all
-            of them based on the ones it "missed", which is very slow.{" "}
-            <strong>ID-based OT</strong>, however, can apply its operations
-            directly (O(1)), without needing to transform them. It's basically a
-            CRDT, but without P2P support in exchange for less complexity and
-            metadata.
+            With <code>ordered()</code>, a server puts the changes of all users
+            in one order, and every copy applies them directly, without
+            transforming them. It needs a server, and in exchange documents keep
+            less metadata. With <code>crdt()</code>, copies apply the changes of
+            the others in any order and all end the same, with or without a
+            server, like Yjs.
           </p>
         </div>
       }
@@ -165,28 +163,68 @@ export function BundleSizeFeature() {
         <div className="prose prose-sm prose-a:text-inherit space-y-2">
           <h4 className="text-sm font-semibold">Client-Side Package Size</h4>
           <p className="text-sm">
-            The compressed size of the library when included in your application
-            bundle. Smaller bundles mean faster page loads and better
-            performance on mobile devices. Links for{" "}
-            <a
-              href="https://bundlejs.com/?q=docnode"
-              className="text-blue-600 hover:underline"
-            >
-              DocNode
-            </a>{" "}
-            and{" "}
-            <a
-              href="https://bundlejs.com/?q=yjs"
-              className="text-blue-600 hover:underline"
-            >
-              Yjs
-            </a>{" "}
-            here.
+            What your app downloads for the same job: a document, its text, undo
+            and sync. All minified with esbuild 0.27, in a production build.
+          </p>
+          <ul className="text-sm">
+            <li>
+              <strong>
+                <code>ordered()</code>
+              </strong>
+              : <code>Doc</code>, <code>ordered</code> and <code>text</code>.
+            </li>
+            <li>
+              <strong>
+                <code>crdt()</code>
+              </strong>
+              : <code>Doc</code>, <code>crdt</code> and <code>text</code>.
+            </li>
+            <li>
+              <strong>Yjs 13</strong> (13.6.29): <code>Doc</code>,{" "}
+              <code>Text</code>, <code>XmlFragment</code>,{" "}
+              <code>XmlElement</code>, <code>UndoManager</code>,{" "}
+              <code>applyUpdate</code>, <code>encodeStateAsUpdate</code> and{" "}
+              <code>encodeStateVector</code>.
+            </li>
+            <li>
+              <strong>Yjs 14</strong> (14.0.0-rc.29): the same, with{" "}
+              <code>Node</code> in place of its three types.
+            </li>
+          </ul>
+          <p className="text-sm">
+            Your app downloads only the mode of DocNode that it uses.
           </p>
         </div>
       }
     >
       Bundle size (gzip)
+    </ClickableHoverCard>
+  );
+}
+
+export function LexicalBundleSizeFeature() {
+  return (
+    <ClickableHoverCard
+      content={
+        <div className="prose prose-sm prose-a:text-inherit space-y-2">
+          <h4 className="text-sm font-semibold">Only the Binding</h4>
+          <p className="text-sm">
+            What the{" "}
+            <a
+              href="/docnode/lexical"
+              className="text-blue-600 hover:underline"
+            >
+              Lexical binding
+            </a>{" "}
+            adds on top of the library in the row above. Lexical and React are
+            not counted. <code>@lexical/yjs</code> is the stable binding, for
+            Yjs 13. <code>@lexical/y</code> is the new experimental one, for Yjs
+            14. Measured with Lexical 0.54.
+          </p>
+        </div>
+      }
+    >
+      Lexical binding size (gzip)
     </ClickableHoverCard>
   );
 }
@@ -219,10 +257,9 @@ export function MoveOperationFeature() {
           <h4 className="text-sm font-semibold">Native Move Support</h4>
           <p className="text-sm">
             In Yjs you can simulate moves with delete + insert, which can result
-            in duplicate nodes. This is a known and difficult-to-solve problem
-            efficiently in CRDTs. Other CRDTs solve it by storing more metadata
-            or operations. By requiring a central server, DocNode can solve this
-            problem in the most efficient way possible.
+            in duplicate nodes. In DocNode a move is an operation of its own: if
+            two people move the same node at the same time, it ends in one
+            place, in both modes.
           </p>
         </div>
       }
@@ -241,8 +278,9 @@ export function HardDeletesFeature() {
           <p className="text-sm">
             CRDTs use soft deletes ("tombstones") to enable P2P sync, causing
             documents to grow forever. Accidentally paste 1000 paragraphs and
-            delete them? A CRDT keeps that metadata permanently. DocNode's
-            server-based approach allows true deletion, keeping documents lean.
+            delete them? A CRDT keeps that metadata permanently. With{" "}
+            <code>ordered()</code>, the server allows true deletion, keeping
+            documents lean.
           </p>
         </div>
       }
@@ -260,13 +298,9 @@ export function P2PSupportFeature() {
           <h4 className="text-sm font-semibold">Peer-to-Peer Networking</h4>
           <p className="text-sm">
             P2P comes with tradeoffs: larger documents and more complex
-            algorithms. DocNode prioritizes simplicity and efficiency with a
-            server-based architecture. Need P2P for your use case? We could
-            implement a CRDT mode with funding—
-            <a href="/contact" className="text-blue-600 hover:underline">
-              contact us
-            </a>
-            .
+            algorithms. Use <code>crdt()</code> when copies sync without a
+            server or stay apart for long, and <code>ordered()</code> when a
+            server orders the changes.
           </p>
         </div>
       }
@@ -345,22 +379,88 @@ export function NodeIDsPublicFeature() {
   );
 }
 
-export function NoInsertsMetadataFeature() {
+// DocSync vs Hocuspocus
+
+export function DocumentLibraryFeature() {
   return (
     <ClickableHoverCard
       content={
-        <div className="prose prose-sm prose-a:text-inherit space-y-2">
-          <h4 className="text-sm font-semibold">Clean Insert Operations</h4>
-          <p className="text-sm">
-            CRDTs require metadata not only when deleting (soft deletes /
-            tombstones) or moving, but also when inserting. Nodes must preserve
-            information like which nodes were adjacent at insertion time
-            (OriginLeft and OriginRight in Yjs).
-          </p>
-        </div>
+        <p className="text-sm">
+          DocSync never looks inside your documents. The binding for DocNode is
+          included. For any other library, you write a small one with{" "}
+          <code>createDocBinding</code>.
+        </p>
       }
     >
-      Metadata-free inserts
+      Document library
+    </ClickableHoverCard>
+  );
+}
+
+export function ServerMemoryFeature() {
+  return (
+    <ClickableHoverCard
+      content={
+        <p className="text-sm">
+          Hocuspocus keeps each document in the memory of the server while
+          someone has it open. DocSync saves the changes in your database and
+          passes them on, without keeping the document. It only builds one for a
+          moment, when it compacts a long list of changes.
+        </p>
+      }
+    >
+      No open documents in server memory
+    </ClickableHoverCard>
+  );
+}
+
+export function SameOrderFeature() {
+  return (
+    <ClickableHoverCard
+      content={
+        <p className="text-sm">
+          The DocSync server puts the changes in one order, the same for every
+          client. That is why it also works with documents that are not CRDTs,
+          such as the <code>ordered()</code> mode of DocNode. Hocuspocus does
+          not need it, because Yjs merges changes that arrive in any order.
+        </p>
+      }
+    >
+      Same order of changes for everyone
+    </ClickableHoverCard>
+  );
+}
+
+export function LocalFirstFeature() {
+  return (
+    <ClickableHoverCard
+      content={
+        <p className="text-sm">
+          The DocSync client saves documents and pending changes in IndexedDB,
+          and syncs the tabs of a browser with each other. With Hocuspocus, you
+          combine its provider with another one that saves the document in the
+          browser.
+        </p>
+      }
+    >
+      Local-first out of the box
+    </ClickableHoverCard>
+  );
+}
+
+export function LocalDataPerUserFeature() {
+  return (
+    <ClickableHoverCard
+      content={
+        <p className="text-sm">
+          DocSync gives each user their own IndexedDB database, so two accounts
+          that use the same browser do not mix their data. In y-indexeddb, you
+          choose the name of the database: if it is only the ID of the document,
+          the accounts share it.
+        </p>
+      }
+    >
+      Local data separated by user
     </ClickableHoverCard>
   );
 }

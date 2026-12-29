@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>DocNode demo</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: #f4f4f5;
+        color: #18181b;
+        font:
+          18px/1.5 system-ui,
+          sans-serif;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        margin-bottom: 20px;
+      }
+      #status {
+        min-width: 340px;
+        padding: 8px 16px;
+        border-radius: 999px;
+        background: #dcfce7;
+        color: #166534;
+        text-align: center;
+      }
+      body.offline #status {
+        background: #fee2e2;
+        color: #991b1b;
+      }
+      main {
+        display: grid;
+        grid-auto-columns: 1fr;
+        grid-auto-flow: column;
+        gap: 24px;
+      }
+      section {
+        overflow: hidden;
+        border: 1px solid #d4d4d8;
+        border-radius: 12px;
+        background: white;
+      }
+      .person {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 14px 18px;
+      }
+      h2 {
+        margin: 0;
+        font-size: 22px;
+      }
+      .note {
+        flex: 1;
+        color: #71717a;
+      }
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 10px 14px;
+        border-block: 1px solid #e4e4e7;
+        background: #fafafa;
+      }
+      button {
+        padding: 6px 12px;
+        border: 1px solid #d4d4d8;
+        border-radius: 8px;
+        background: white;
+        color: inherit;
+        font: inherit;
+        font-size: 16px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #f4f4f5;
+      }
+      .editor {
+        min-height: 300px;
+        padding: 20px 28px;
+        outline: none;
+        font-size: 22px;
+      }
+      .editor p {
+        margin: 0 0 12px;
+      }
+      .editor ul,
+      .editor ol {
+        margin: 0;
+        padding-left: 32px;
+      }
+      .editor .nested {
+        list-style: none;
+      }
+      .editor .bold {
+        font-weight: 700;
+      }
+      .editor .italic {
+        font-style: italic;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span id="status" role="status"></span>
+      <button id="connection" type="button"></button>
+    </header>
+    <main></main>
+    <script type="module" src="/stage.ts"></script>
+  </body>
+</html>

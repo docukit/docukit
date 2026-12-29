@@ -37,6 +37,16 @@ export type ClientEventMap<O = unknown, S = unknown> = {
   sync: SyncEvent<O, S>;
   docLoad: DocLoadEvent;
   docUnload: DocUnloadEvent;
+  deletion:
+    | { docId: string; status: "deleted" }
+    | { docId: string; status: "error"; error: Error };
+  /**
+   * The server runs another DocSync version and rejected this client. The
+   * client stops trying to connect and keeps working offline. Ask the user
+   * to reload the page to get the new version: a reload of its own would
+   * loop until the new client is deployed.
+   */
+  versionMismatch: undefined;
 };
 
 export type ClientEventName = keyof ClientEventMap;
@@ -68,6 +78,8 @@ export function createClientEventEmitter<
     sync: new Set(),
     docLoad: new Set(),
     docUnload: new Set(),
+    deletion: new Set(),
+    versionMismatch: new Set(),
   };
 
   function on<K extends ClientEventName>(
@@ -87,7 +99,13 @@ export function createClientEventEmitter<
   ): void {
     const set = listeners[event];
     for (const fn of set) {
-      (fn as (p: ClientEventMap<O, S>[K] | undefined) => void)(payload);
+      // A failed observer must not interrupt sync or hide a committed deletion.
+      try {
+        (fn as (p: ClientEventMap<O, S>[K] | undefined) => void)(payload);
+      } catch (error) {
+        if (event !== "sync" && event !== "deletion") throw error;
+        console.error("DocSync observer failed", error);
+      }
     }
   }
 

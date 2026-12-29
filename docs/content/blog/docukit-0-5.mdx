@@ -1,0 +1,100 @@
+---
+title: "DocuKit 0.5: Better Collaborative Rich Text, Starting With Lexical"
+description: Text that merges letter by letter, a new Lexical binding in 10 KB, and documents that open faster and don't grow forever.
+author: German Jablonski
+date: 2026-12-13
+image: /images/blog/docukit-0-5.jpg
+imageAlt: A zipper joins a green cloth and a blue cloth, tooth by tooth. Its pull tab says 0.5, and a sewn label says DocuKit.
+---
+
+import { GrowthChart } from "@/components/GrowthChart";
+
+DocuKit 0.5 is out, and it's all about rich text:
+
+- **Collaborative text.** Two people can write in the same paragraph, and both keep their words.
+- **A much better Lexical binding.** It handles conflicts far better than the Yjs binding almost everybody uses, and it's the smallest: 10 KB.
+- **A faster DocNode.** Documents are smaller, open faster and use less memory.
+
+Lexical is the first editor to get all this, but most of the work is in DocNode itself. A Tiptap binding will come later, and it will start from the same place.
+
+## Text that merges
+
+DocNode has a new kind of state, `text()`. You declare it like any other, and from there people can edit the same text at the same time:
+
+```ts
+import { defineNode, Doc, number, text } from "@docukit/docnode";
+
+const Heading = defineNode({
+  type: "heading",
+  state: { body: text(), level: number(1) },
+});
+
+const doc = new Doc({ type: "article", extensions: [{ nodes: [Heading] }] });
+const heading = doc.createNode(Heading);
+doc.root.append(heading);
+
+heading.state.body.insert(0, "Hello");
+heading.state.level.set("2"); // ❌ TypeScript error: a level is a number
+```
+
+Before, if two people changed the same text, the last one won. Now it merges letter by letter, and typing a letter sends just that letter, not the whole paragraph. A year ago I wrote [an article](/blog/text-conflicts) against doing this. I changed my mind, and I added a note there about why.
+
+The rest is the API you already know, and it's still what I think makes DocNode special: you describe your document once, TypeScript knows every node, [your own rules](/docnode/doc-lifecycle) are always respected, and what you save is plain JSON.
+
+## The new Lexical binding
+
+The [Lexical binding](/docnode/lexical) now uses `text()`. And when a paragraph moves, it really moves: it's not deleted and written again somewhere else.
+
+Lexical already has two bindings for Yjs. This is how the three compare:
+
+|                                | DocuKit 0.5 | `@lexical/yjs` | `@lexical/y` |
+| ------------------------------ | ----------- | -------------- | ------------ |
+| **Size of the binding (gzip)** | **10 KB**   | 13 KB          | 124 KB       |
+| **Merging conflicts**          | Very good   | Fair           | Very good    |
+
+`@lexical/yjs` is the one almost everybody uses today, and it can lose what you write when someone else changes the same paragraph. `@lexical/y` is newer, still experimental, and very good with conflicts, but it's 12 times bigger than ours. With DocuKit you don't have to choose.
+
+## Faster, and it stays fast
+
+To test a real document, we replayed [an academic paper](https://github.com/automerge/automerge-perf) with the 260,000 edits that one person made to write it:
+
+|                    | DocNode 0.5 | Yjs    |                         |
+| ------------------ | ----------- | ------ | ----------------------- |
+| Make all the edits | 0.4 s       | 1 s    | **more than 2x faster** |
+| Open it            | 2 ms        | 10 ms  | **5x faster**           |
+| Keep it in memory  | 0.7 MB      | 3 MB   | **4x less**             |
+| Save it            | 133 KB      | 160 KB | **17% smaller**         |
+
+It's not only text. A file explorer with 2,000 files opens 3 times faster than with Yjs, in a fifth of the memory. And if you come from 0.4, that same document now takes a third of the space.
+
+A good part of this comes from using your server to put the changes in order. A CRDT like Yjs also works peer-to-peer, and for that it has to keep a small mark of everything you delete, forever. In DocNode, what you delete is really gone. It doesn't support peer-to-peer for now, but I'm evaluating a CRDT mode for the future.
+
+And the longer a document lives, the bigger the difference. This is a text that always stays the same size, while people keep editing it:
+
+<GrowthChart />
+
+## Upgrade
+
+```bash
+npm install @docukit/docnode @docukit/docnode-lexical
+```
+
+If you're new, start with the [DocNode guide](/docnode/getting-started) or the [Lexical guide](/docnode/lexical).
+
+If you come from 0.4, documents are saved in a new format and have to be converted once. The new `@docukit/compat` package does it for you: use 0.5.1 or newer and follow [these steps](https://github.com/docukit/docukit/blob/main/changelog/v0.5.0.md#upgrading-from-04x). The full list of changes is on the same page.
+
+If you build something with it, or find a case where somebody's words get lost, please [tell me](/contact).
+
+<details>
+<summary>How we measured</summary>
+
+- **Versions:** DocuKit 0.5.1, `@lexical/yjs` 0.54.0 with Yjs 13.6.29, and `@lexical/y` 0.54.0 with Yjs 14.0.0-rc.29, all on Lexical 0.54.0.
+- **Conflicts:** the same edits, with the same Lexical commands, for the three. This compares the bindings, not Yjs itself. None of them is perfect: in DocuKit, when two people format the same text, part of the formatting can be lost, and splitting or joining a paragraph while someone else formats it can misplace or lose text. [See all the cases and the results](https://github.com/docukit/docukit/tree/main/tests/docnode-lexical/benchmarks).
+- **Bundle:** only the binding, minified and gzipped, without Lexical, React, Yjs or DocNode.
+- **Speed:** [this script](https://github.com/docukit/docukit/tree/main/benchmarks/speed), with Node 26 on a Mac, DocNode 0.5.1 and Yjs 13.6.29 (Yjs 14 was slower). Each edit is its own change and creates the update to send, in the default format of each library (V1 in Yjs). Opening includes reading the whole content, and it's the first document that the page opens. After opening many, DocNode is 8x faster with the paper and 1.5x with the file explorer.
+- **Two people at once:** all this is with one person writing, which is most of the life of a document. When two people type nonstop at the same moment, Yjs can win: in [its own benchmark](https://github.com/dmonad/crdt-benchmarks) it's up to 2.5 times faster there, and it sends up to 2.5 times less.
+- **Saved sizes** are uncompressed. Yjs uses its smallest format (V2), and DocNode uses JSON. The paper is written in one go, the best case for Yjs: closing and opening the document every 2,000 edits, Yjs saves 206 KB and DocNode still 133 KB.
+- **The chart:** [this test](https://github.com/docukit/docukit/blob/main/tests/docnode/benchmarks/kevin/growth.test.ts).
+- **File explorer:** [the one in our benchmarks](https://github.com/docukit/docukit/blob/main/tests/docnode/benchmarks/kevin/explorer.ts). It takes 115 KB in DocNode 0.4.1, 40 KB in 0.5 and 60 KB in Yjs.
+
+</details>

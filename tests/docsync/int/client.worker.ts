@@ -1,21 +1,21 @@
-import { defineNode, string } from "@docukit/docnode";
 import { DocNodeBinding } from "@docukit/docsync/docnode";
 import { DocSyncClient, indexedDBProvider } from "@docukit/docsync/client";
-
-const ChildNode = defineNode({ type: "child", state: { value: string("") } });
+import type { ModeName } from "../../utils/modes.js";
+import { ChildNode, docConfigOf } from "./docConfig.js";
 
 self.addEventListener(
   "message",
   (
     event: MessageEvent<{
       token: string;
+      mode: ModeName;
       docId: string;
       serverUrl: string;
       offline?: boolean;
       edit?: string;
     }>,
   ) => {
-    const { token, docId, serverUrl, offline, edit } = event.data;
+    const { token, mode, docId, serverUrl, offline, edit } = event.data;
     // Shared/service workers do not have animation frames. Exercise that capability boundary.
     if (edit) Reflect.set(globalThis, "requestAnimationFrame", undefined);
     const client = new DocSyncClient({
@@ -24,9 +24,7 @@ self.addEventListener(
         auth: { mode: "token", getToken: () => token },
       },
       local: { provider: indexedDBProvider },
-      docBinding: DocNodeBinding([
-        { type: "test", extensions: [{ nodes: [ChildNode] }] },
-      ]),
+      docBinding: DocNodeBinding([docConfigOf(mode)]),
     });
     if (offline) client.disconnect();
     const observer = client.getDocObserver({ type: "test", id: docId });
@@ -36,12 +34,13 @@ self.addEventListener(
       if (finished || snapshot.status === "pending") return;
       if (
         snapshot.status === "success" &&
+        !snapshot.data?.deleted &&
         snapshot.fetchStatus !== (offline ? "paused" : "idle")
       )
         return;
       finished = true;
       const finish = async () => {
-        if (edit && snapshot.data) {
+        if (edit && snapshot.data?.doc) {
           const doc = snapshot.data.doc;
           const child = doc.createNode(ChildNode);
           child.state.value.set(edit);
@@ -53,6 +52,7 @@ self.addEventListener(
           status: snapshot.status,
           error: snapshot.error?.message,
           docId: snapshot.data?.docId,
+          deleted: snapshot.data?.deleted,
           hasWindow: typeof window !== "undefined",
           hasLocalStorage: typeof localStorage !== "undefined",
         });

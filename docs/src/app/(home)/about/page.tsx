@@ -1,10 +1,6 @@
-import type { Metadata } from "next";
+import { sitePageMetadata } from "@/lib/metadata";
 
-export const metadata: Metadata = {
-  title: "About",
-  description:
-    "The story behind DocNode and DocSync, credits, and acknowledgements.",
-};
+export const metadata = sitePageMetadata("/about");
 
 export default function AboutPage() {
   return (
@@ -29,8 +25,8 @@ export default function AboutPage() {
             >
               German Jablonski
             </a>
-            , an Argentinian currently based in the UK and working on Payload
-            development at Figma.
+            , an Argentinian currently based in Orlando, Florida, and working at
+            Figma.
           </p>
           <p>
             I began working on DocNode in January 2024, but my fascination with

@@ -1,5 +1,5 @@
 import type {
-  SubscriptionData,
+  LiveSyncData,
   SyncRequest,
   SyncResponse,
 } from "../../../../shared/types.js";
@@ -11,6 +11,7 @@ import {
   dispatchNetworkDocNotFound,
   dispatchNetworkQueryError,
 } from "../../../utils/dispatchDocQueryAction.js";
+import { receiveDeletion } from "../../serverInitiated/deleted.js";
 import { DocSyncError } from "../../../utils/DocSyncError.js";
 import {
   type DocStream,
@@ -71,6 +72,8 @@ function isLiveSyncAttempt<
   token: SyncAttemptToken,
 ): boolean {
   return (
+    !client["_deletions"].has(docId) &&
+    !client["_docsCache"].get(docId)?.deleted &&
     client["_connectionGeneration"] === token.generation &&
     client["_docsCache"].get(docId) === token.cacheEntry
   );
@@ -133,17 +136,22 @@ async function runSyncAttempt<
       return Promise.all([
         ctx.getOperations({ docId }),
         withDoc ? readStoredDoc(ctx, docId) : undefined,
+        ctx.isDeleted({ docId }),
       ]);
     });
-  let [operationsBatches, stored] = await read(!isSubscribed());
+  let [operationsBatches, stored, isDeleted] = await read(!isSubscribed());
   if (!isLive()) return stale;
   // The stream ended while reading: this sync subscribes again.
   if (!stored && !isSubscribed()) {
-    [operationsBatches, stored] = await read(true);
+    [operationsBatches, stored, isDeleted] = await read(true);
     if (!isLive()) return stale;
   }
   const cacheEntry = client["_docsCache"].get(docId);
   if (!cacheEntry) return stale;
+  if (isDeleted) {
+    await receiveDeletion(client, docId);
+    return stale;
+  }
   const operations = operationsBatches.flatMap((batch) => batch.operations);
 
   // Another tab or worker can save the doc after the initial local load.
@@ -154,7 +162,7 @@ async function runSyncAttempt<
     const liveDoc = await promisedDoc;
     if (!isLive()) return stale;
     if (!liveDoc && cacheEntry.promisedDoc === promisedDoc) {
-      const doc = deserializeStoredDoc(client, stored);
+      const doc = deserializeStoredDoc(client, docId, stored);
       for (const operation of operations) {
         client["_docBinding"].applyOperations(doc, operation, {
           skipUndo: true,
@@ -188,8 +196,9 @@ async function runSyncAttempt<
   let response: SyncResponse<S, O>;
   try {
     response = await request(client["_socket"], "sync", req);
+    const { data } = response;
     const copy =
-      response.data && "needsSerializedDoc" in response.data
+      data && "needsSerializedDoc" in data
         ? (stored ??
           (await provider.transaction("readonly", (ctx) =>
             readStoredDoc(ctx, docId),
@@ -197,14 +206,16 @@ async function runSyncAttempt<
         : undefined;
     if (copy) {
       if (!isLive()) return stale;
-      // The server lost its copy and saved nothing: subscribe again with ours.
+      if ((await client["_checkDeletion"](docId)) || !isLive()) return stale;
+      // The server saved nothing: it lost its copy, or the document changed
+      // outside the batches it pushed. Subscribe again with ours.
       subscribed = false;
       req = {
         type: cacheEntry.type,
         clock: copy.clock,
         docId,
         operations,
-        serializedDoc: serializeStoredDoc(client, copy),
+        serializedDoc: serializeStoredDoc(client, docId, copy),
       };
       response = await request(client["_socket"], "sync", req);
     }
@@ -223,19 +234,25 @@ async function runSyncAttempt<
   }
   if (!isLive()) return stale;
 
-  if ("error" in response && response.error) {
+  if (response.error) {
+    const { type, message } = response.error;
     client["_events"].emit("sync", { req, error: response.error });
     // Only a DatabaseError is transient. Authorization and validation
     // failures would be rejected identically on every retry, so retrying
     // them is a loop that can never converge.
     return {
       type: "failed",
-      error: new DocSyncError(response.error.type, response.error.message),
-      transient: response.error.type === "DatabaseError",
+      error: new DocSyncError(type, message),
+      transient: type === "DatabaseError",
     };
   }
 
   const { data } = response;
+  if (data.deleted) {
+    await receiveDeletion(client, docId);
+    client["_events"].emit("sync", { req, data });
+    return stale;
+  }
   // Still synchronous since the response arrived: a batch pushed right after
   // it has not been numbered yet.
   if (subscribed) {
@@ -319,7 +336,7 @@ async function reconcileSubscription<
     operations: O[];
     requestLocalVersion: number;
     requestClock: number;
-    data: SubscriptionData<S, O>;
+    data: LiveSyncData<S, O>;
   },
 ): Promise<SyncAttemptOutcome> {
   const {
@@ -442,7 +459,12 @@ export const handleSync = async <
   client: DocSyncClient<D, S, O>,
   docId: string,
 ): Promise<void> => {
-  if (!client["_socket"].connected) return;
+  if (
+    !client["_socket"].connected ||
+    client["_deletions"].has(docId) ||
+    client["_docsCache"].get(docId)?.deleted
+  )
+    return;
 
   const syncDebounceState = client["_syncDebounceState"].get(docId);
   clearTimeout(syncDebounceState?.timeout);

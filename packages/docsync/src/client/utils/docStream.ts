@@ -5,6 +5,7 @@ import type {
   ServerOperationsBatch,
 } from "../types.js";
 import { handleSync } from "../handlers/clientInitiated/sync/sync.js";
+import { receiveDeletion } from "../handlers/serverInitiated/deleted.js";
 import { dispatchLocalDocFound } from "./dispatchDocQueryAction.js";
 import {
   exportHistoryFromCurrentSource,
@@ -140,7 +141,8 @@ export function setLiveClock<
  * order, and deletes the local batches they acknowledge. Returns the stored
  * copy and the local batches still pending. Later batches wait: the live doc
  * is brought to `clock` from what this returns, so a local batch acknowledged
- * after it must still count as pending.
+ * after it must still count as pending. Stores nothing if another tab already
+ * deleted the document, and says so.
  */
 async function storeFolds<D extends object, S extends object, O extends object>(
   client: DocSyncClient<D, S, O>,
@@ -155,7 +157,8 @@ async function storeFolds<D extends object, S extends object, O extends object>(
 ) {
   const { docId, stream, provider } = args;
   let storedBefore = Infinity;
-  const [state, done] = await provider.transaction("readwrite", async (ctx) => {
+  const result = await provider.transaction("readwrite", async (ctx) => {
+    if (await ctx.isDeleted({ docId })) return "deleted" as const;
     const stored = await readStoredClock(ctx, docId);
     const batches = await ctx.getOperations({ docId });
     if (!stored) return [{ stored, pending: batches }, 0] as const;
@@ -195,6 +198,8 @@ async function storeFolds<D extends object, S extends object, O extends object>(
       : undefined;
     return [{ stored: { ...next, doc }, pending }, done] as const;
   });
+  if (result === "deleted") return result;
+  const [state, done] = result;
   stream.folds.splice(0, done);
   if (state.stored && state.stored.clock > storedBefore) {
     announceStoredBatches(client, { docId, clock: state.stored.clock });
@@ -278,7 +283,7 @@ function rebuildLiveDoc<D extends object, S extends object, O extends object>(
     docId,
     batchBeforeExport,
   );
-  const doc = deserializeStoredDoc(client, stored);
+  const doc = deserializeStoredDoc(client, docId, stored);
   const local = [...pending.flatMap((batch) => batch.operations), ...memory];
   for (const operations of local) {
     docBinding.applyOperations(doc, operations, { skipUndo: true });
@@ -325,6 +330,7 @@ async function integrateBatch<
   if (!cacheEntry) return;
   const isLoaded = () =>
     client["_docsCache"].get(docId) === cacheEntry &&
+    !cacheEntry.deleted &&
     cacheEntry.stream?.folds === stream.folds;
   const { provider } = await client["_localPromise"];
   // Rebuilding the live doc needs the stored doc, which is read only when a
@@ -347,7 +353,7 @@ async function integrateBatch<
     const liveDocBefore = await promisedDoc;
     const liveClockBefore =
       liveDocBefore && getLiveClock(client, liveDocBefore);
-    const { stored, pending } = await storeFolds(client, {
+    const state = await storeFolds(client, {
       docId,
       stream,
       provider,
@@ -366,6 +372,11 @@ async function integrateBatch<
         );
       },
     });
+    if (state === "deleted") {
+      await receiveDeletion(client, docId);
+      return;
+    }
+    const { stored, pending } = state;
     const liveDoc = await promisedDoc;
     if (!isLoaded()) return;
     // A write that started and finished meanwhile may or may not be in

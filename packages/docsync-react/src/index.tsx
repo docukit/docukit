@@ -13,39 +13,18 @@ import {
   type GetDocArgs,
   type QueryResult,
   type Presence,
-  type DocBinding,
+  type DocData,
 } from "@docukit/docsync/client";
 
-// Helper types to infer D, S, O from ClientConfig
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type InferD<T> = T extends { docBinding: DocBinding<infer D, any, any> }
-  ? D
-  : never;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type InferS<T> = T extends { docBinding: DocBinding<any, infer S, any> }
-  ? S
-  : never;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type InferO<T> = T extends { docBinding: DocBinding<any, any, infer O> }
-  ? O
-  : never;
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function createDocSyncClient<T extends ClientConfig<any, any, any>>(
-  config: T & ClientConfig<InferD<T>, InferS<T>, InferO<T>>,
-) {
-  type D = InferD<T>;
-  type S = InferS<T>;
-  type O = InferO<T>;
-
-  // can't do this safely because can run on server during SSR
+export function createDocSyncClient<
+  D extends object,
+  S extends object,
+  O extends object,
+>(config: ClientConfig<D, S, O>) {
   const client =
-    typeof window !== "undefined"
-      ? new DocSyncClient(config as ClientConfig<D, S, O>)
-      : undefined;
+    typeof window !== "undefined" ? new DocSyncClient(config) : undefined;
 
-  type DocData = { doc: D; docId: string };
-  const serverSnapshot: QueryResult<DocData | undefined> = {
+  const serverSnapshot: QueryResult<DocData<D> | undefined> = {
     status: "pending",
     fetchStatus: "fetching",
   };
@@ -56,13 +35,13 @@ export function createDocSyncClient<T extends ClientConfig<any, any, any>>(
     type: string;
     createIfMissing: true;
     id: string;
-  }): QueryResult<DocData>;
+  }): QueryResult<DocData<D>>;
   function useDoc(args: {
     type: string;
     id: string;
     createIfMissing?: boolean;
-  }): QueryResult<DocData | undefined>;
-  function useDoc(args: GetDocArgs): QueryResult<DocData | undefined> {
+  }): QueryResult<DocData<D> | undefined>;
+  function useDoc(args: GetDocArgs): QueryResult<DocData<D> | undefined> {
     const id = args.id;
     const createIfMissing = "createIfMissing" in args && args.createIfMissing;
     const type = args.type;

@@ -13,6 +13,7 @@ export function handlePresence<
 ): void {
   const { docId, presence } = args;
   const cacheEntry = client["_docsCache"].get(docId);
+  if (cacheEntry?.deleted) return;
   if (!cacheEntry) {
     throw new Error(`Doc ${docId} is not loaded, cannot set presence`);
   }
