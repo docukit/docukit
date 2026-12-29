@@ -1,5 +1,10 @@
 import { $toggleLink } from "@lexical/link";
-import { $insertList, $isListNode, $removeList } from "@lexical/list";
+import {
+  $insertList,
+  $isListItemNode,
+  $isListNode,
+  $removeList,
+} from "@lexical/list";
 import { $createHeadingNode } from "@lexical/rich-text";
 import {
   $createParagraphNode,
@@ -89,8 +94,13 @@ function edit(peer: Peer, random: () => number) {
       caret();
       $insertList(size! < 0.5 ? "bullet" : "number");
     } else if (kind! < 0.83) {
-      caret();
-      $removeList();
+      if ($isListItemNode(block) && size! < 0.7) {
+        const indent = block.getIndent() + (size! < 0.45 ? 1 : -1);
+        block.setIndent(Math.max(0, indent));
+      } else {
+        caret();
+        $removeList();
+      }
     } else if (kind! < 0.85) {
       if (start === end) return;
       range();

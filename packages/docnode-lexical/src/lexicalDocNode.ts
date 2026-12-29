@@ -11,9 +11,11 @@ import {
 import {
   $getEditor,
   $getRoot,
+  $isTextNode,
   $parseSerializedNode,
   getRegisteredNode,
   TextNode,
+  type ElementNode,
   type LexicalNode,
   type SerializedPartialNode,
 } from "lexical";
@@ -99,7 +101,21 @@ export function $updateLexicalNode(
 ) {
   // A flat NodeState key at its default is left out: Lexical resets every
   // NodeState key it knows to its default before it reads the JSON.
-  lexicalNode.getWritable().updateFromJSON($serializedOf(docNode));
+  const json = $serializedOf(docNode);
+  // Any other level, also none, would move it to another list.
+  if ($isListItem(lexicalNode)) json.indent = lexicalNode.getIndent();
+  lexicalNode.getWritable().updateFromJSON(json);
+}
+
+/**
+ * Whether a node is a list item of Lexical (or extends it). Its level is
+ * where it is: `getIndent` counts the lists around it, and `setIndent` moves
+ * it. The document has its place, so it does not store its `indent`: when two
+ * people indent items at the same time, it would say another level.
+ */
+function $isListItem(node: LexicalNode): node is ElementNode {
+  const klass = getRegisteredNode($getEditor(), "listitem")?.klass;
+  return klass !== undefined && node instanceof klass;
 }
 
 /**
@@ -181,14 +197,15 @@ function $isTextType(type: string) {
  * stale-while-revalidate, a redundant local state operation could overwrite
  * newer server content.
  */
-export function writeLexicalJson(
+export function $writeLexicalJson(
   docNode: LexicalDocNode,
+  lexicalNode: LexicalNode,
   json: SerializedPartialNode,
-  isText: boolean,
 ) {
   const { state } = docNode;
   if (state.k.get() !== json.type) state.k.set(json.type);
-  writeProps(docNode.additionalState, json, isText);
+  if ($isListItem(lexicalNode)) delete json.indent;
+  writeProps(docNode.additionalState, json, $isTextNode(lexicalNode));
 }
 
 export function writeProps(

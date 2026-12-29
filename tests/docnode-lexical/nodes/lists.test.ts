@@ -1,10 +1,23 @@
-import { $createListItemNode, $createListNode } from "@lexical/list";
-import { $createParagraphNode, $createTextNode, $getRoot } from "lexical";
-import { expect, test } from "vitest";
+import {
+  $createListItemNode,
+  $createListNode,
+  $isListItemNode,
+} from "@lexical/list";
+import {
+  $createParagraphNode,
+  $createTextNode,
+  $getRoot,
+  $isElementNode,
+  type LexicalNode,
+} from "lexical";
+import { describe, expect, test } from "vitest";
 
 import {
   createPeers,
   editorJsonOf,
+  type Peer,
+  serverOrder,
+  storedAt,
   sync,
   syncAsOne,
   update,
@@ -44,4 +57,56 @@ test("a paragraph that is the first one in an item is there for others", () => {
   });
   syncAsOne(a!, b!);
   expect(editorJsonOf(b!)).toStrictEqual(editorJsonOf(a!));
+});
+
+describe("the level of a list item is where it is in the list", () => {
+  const $list = () => {
+    const items = ["one", "two", "three"].map($item);
+    $getRoot().append($createListNode("bullet").append(...items));
+  };
+
+  /** Indents the item with `text`, as Tab does. */
+  const indent = (peer: Peer, text: string) =>
+    update(peer, () => {
+      const item = $getRoot()
+        .getAllTextNodes()
+        .find((node) => node.getTextContent() === text)
+        ?.getParent();
+      if (!$isListItemNode(item)) throw new Error(`No item ${text}`);
+      item.setIndent(item.getIndent() + 1);
+    });
+
+  /** The items with text of the list, each one after a `-` for each level. */
+  const levelsOf = (peer: Peer) => {
+    const levels = (node: LexicalNode): string[] =>
+      $isListItemNode(node) && node.getFirstChild()?.getType() === "text"
+        ? ["-".repeat(node.getIndent()) + node.getTextContent()]
+        : $isElementNode(node)
+          ? node.getChildren().flatMap(levels)
+          : [];
+    return peer.editor.getEditorState().read(() => levels($getRoot()));
+  };
+
+  test("two people who indent two items see the same list", () => {
+    for (const isReversed of [false, true]) {
+      const [a, b] = createPeers($list);
+      indent(a!, "two");
+      indent(b!, "three");
+      const [first, second] = isReversed ? [b!, a!] : [a!, b!];
+      const rebased = serverOrder(first, second);
+      expect(editorJsonOf(first)).toStrictEqual(editorJsonOf(rebased));
+      expect(levelsOf(first)[0]).toBe("one");
+      expect(levelsOf(first)[1]).toBe("-two");
+    }
+  });
+
+  test("the document does not store it", () => {
+    const [a, b] = createPeers($list);
+    indent(a!, "two");
+    sync([a!, b!]);
+    expect(levelsOf(b!)).toStrictEqual(["one", "-two", "three"]);
+    // The item that wraps the nested list, and `two`.
+    expect(storedAt(a!, 0, 1)).not.toHaveProperty("indent");
+    expect(storedAt(a!, 0, 1, 0, 0)).not.toHaveProperty("indent");
+  });
 });
