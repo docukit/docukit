@@ -16,8 +16,8 @@ import {
 
 import {
   LexicalDocNode,
-  writeLexicalJson,
-  writeProps,
+  $writeLexicalJson,
+  $writeProps,
 } from "./lexicalDocNode.js";
 import {
   $planLetterMoves,
@@ -119,10 +119,11 @@ export function syncLexicalToDocNode(
               sync.letterMoves = $planLetterMoves(sync);
               const root = $getRoot();
               if (sync.prevState._nodeMap.get("root") !== root)
-                writeProps(
+                $writeProps(
                   doc.root.additionalState,
+                  root,
                   root.exportJSON(true),
-                  false,
+                  $jsonBefore(root, sync),
                 );
               $syncChildren(doc.root, root, sync);
               if (sync.letterMoves)
@@ -159,6 +160,8 @@ type Sync = {
   dirtyLeaves: Set<NodeKey>;
   /** The editor before the update: Lexical copies a node to change it. */
   prevState: EditorState;
+  /** The old key of each node that got the DocNode of another (`$keepReplaced`). */
+  replaced?: Map<NodeKey, NodeKey>;
   /** The dirty nodes under each parent (see `$dirtyChildrenByParent`). */
   dirtyChildren?: Map<NodeKey, LexicalNode[]>;
   /**
@@ -242,6 +245,7 @@ function $keepReplaced(sync: Sync) {
     lexicalKeyToDocNodeId.delete(key);
     lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
     docNodeIdToLexicalKey.set(docNode.id, node.getKey());
+    (sync.replaced ??= new Map()).set(node.getKey(), key);
     // An empty one next to it can be found now.
     for (const beside of [docNode.prev, docNode.next])
       keys.push(docNodeIdToLexicalKey.get(beside?.id ?? "") ?? "");
@@ -405,6 +409,18 @@ function $reconcileChildren(
   });
   $insertFresh();
 }
+
+/**
+ * Reads the compact JSON that a node had before the update, or the one that
+ * it replaced (see `$keepReplaced`).
+ */
+const $jsonBefore =
+  (node: LexicalNode, { prevState, replaced, editor }: Sync) =>
+  () => {
+    const key = node.getKey();
+    const before = prevState._nodeMap.get(replaced?.get(key) ?? key);
+    return before && prevState.read(() => before.exportJSON(true), { editor });
+  };
 
 /** The DocNode of a Lexical key, if it has one in the document. */
 function docNodeOf(key: NodeKey, { doc, keyBinding }: Sync) {
@@ -578,7 +594,7 @@ function $syncNodeContent(
 }
 
 /**
- * Writes a Lexical node into its DocNode: its JSON (see `writeLexicalJson`),
+ * Writes a Lexical node into its DocNode: its JSON (see `$writeLexicalJson`),
  * and the text of a `TextNode` in `t`, with the smallest edit (`set` keeps
  * the start and the end the old and the new text share). The text is the
  * one its JSON writes, as Lexical reads it back: a node's `exportJSON` can
@@ -591,7 +607,13 @@ function writeLexicalNode(
   sync: Sync,
 ): void {
   if (!$isTextNode(lexicalNode)) {
-    writeLexicalJson(docNode, lexicalNode.exportJSON(true), false);
+    const json = lexicalNode.exportJSON(true);
+    $writeLexicalJson(
+      docNode,
+      lexicalNode,
+      json,
+      $jsonBefore(lexicalNode, sync),
+    );
     return;
   }
   const json = lexicalNode.exportJSON(true);
@@ -603,7 +625,7 @@ function writeLexicalNode(
       json.text ?? lexicalNode.getTextContent(),
       cursorIn(key),
     );
-  writeLexicalJson(docNode, json, true);
+  $writeLexicalJson(docNode, lexicalNode, json, $jsonBefore(lexicalNode, sync));
 }
 
 /**
