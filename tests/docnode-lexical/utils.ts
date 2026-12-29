@@ -151,8 +151,12 @@ export function createPeer(
 const applying = new WeakSet<Peer>();
 
 /** `count` replicas of a paragraph with one text node of `text`. */
-export function createTextPeers(text: string, count = 2): Peer[] {
-  return createParagraphPeers([text], count);
+export function createTextPeers(
+  text: string,
+  count = 2,
+  nodes: Klass<LexicalNode>[] = [],
+): Peer[] {
+  return createParagraphPeers([text], count, {}, nodes);
 }
 
 /** `count` replicas of one paragraph per text, each with one text node. */
@@ -160,6 +164,7 @@ export function createParagraphPeers(
   texts: string[],
   count = 2,
   options: PeerOptions = {},
+  nodes: Klass<LexicalNode>[] = [],
 ): Peer[] {
   return createPeers(
     () => {
@@ -170,7 +175,7 @@ export function createParagraphPeers(
       );
     },
     count,
-    [],
+    nodes,
     options,
   );
 }

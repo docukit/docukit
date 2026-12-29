@@ -28,6 +28,7 @@ import {
 import { SKIP_UNDO_TAG } from "./constants.js";
 import {
   $joinMerged,
+  $lexicalNodeOf,
   $recordNormalized,
   type Normalized,
 } from "./normalization.js";
@@ -110,6 +111,7 @@ export function syncLexicalToDocNode(
               forced: new Set(),
             };
             if (normalized.keys.size > 0) $addNormalized(sync, normalized);
+            $keepReplaced(sync);
             // Structure first, letters next (both DocNodes of a move must
             // be in the document), deletes last.
             sync.letterMoves = $planLetterMoves(sync);
@@ -200,6 +202,68 @@ function $addNormalized(sync: Sync, normalized: Normalized) {
   normalized.merges.clear();
   sync.dirtyElements = dirtyElements;
   sync.dirtyLeaves = dirtyLeaves;
+}
+
+/**
+ * Lexical changes the type of a block (a paragraph into a heading) with a new
+ * node, which gets its children and its place. The DocNode of the old one
+ * goes to the new one, and changes its type: what other people do to the
+ * block at the same time is still done to it.
+ *
+ * Not for an element that cannot be empty (a list, a link): the document can
+ * have one with nothing in it, which the editor does not show.
+ */
+function $keepReplaced(sync: Sync) {
+  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = sync.keyBinding;
+  for (const key of sync.dirtyElements.keys()) {
+    const old = sync.prevNodeMap.get(key);
+    const docNode = docNodeOf(key, sync);
+    if (!docNode || !$isElementNode(old) || $getNodeByKey(key)?.isAttached())
+      continue;
+    const node = $replacementOf(docNode, sync.keyBinding);
+    if (
+      !$isElementNode(node) ||
+      docNodeOf(node.getKey(), sync) ||
+      !old.canBeEmpty() ||
+      !node.canBeEmpty() ||
+      node.getParent()?.getKey() !== old.__parent
+    )
+      continue;
+    lexicalKeyToDocNodeId.delete(key);
+    lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
+    docNodeIdToLexicalKey.set(docNode.id, node.getKey());
+  }
+}
+
+/**
+ * The node that has the children of the block of `docNode`, which left the
+ * editor, or what is in its place if it was empty. None if its children left
+ * the editor too: it was deleted, and what is there now is something else.
+ */
+function $replacementOf(docNode: DocNode, keyBinding: KeyBinding) {
+  if (docNode.first) {
+    for (
+      let child: DocNode | undefined = docNode.first;
+      child;
+      child = child.next
+    ) {
+      const parent = $lexicalNodeOf(child, keyBinding)?.getParent();
+      if (parent) return parent;
+    }
+    return null;
+  }
+  const { prev, next, parent, doc } = docNode;
+  const element =
+    parent === doc.root
+      ? $getRoot()
+      : parent && $lexicalNodeOf(parent, keyBinding);
+  if (!$isElementNode(element)) return null;
+  const before = prev && $lexicalNodeOf(prev, keyBinding);
+  if (before) return before.getNextSibling();
+  const after = next && $lexicalNodeOf(next, keyBinding);
+  if (after) return after.getPreviousSibling();
+  if (prev && next) return null;
+  return prev ? element.getLastChild() : element.getFirstChild();
 }
 
 /**
@@ -453,7 +517,9 @@ type Moved = [LexicalNode, DocNode, DocNode, DocNode | undefined];
  */
 function $deleteRemoved({ doc, keyBinding, removed }: Sync) {
   const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
-  for (const docNode of removed) {
+  // From the last one: the undo puts them back from the first one, each next
+  // to one that is already there.
+  for (const docNode of removed.reverse()) {
     const key = docNodeIdToLexicalKey.get(docNode.id);
     if (key !== undefined && $getNodeByKey(key)?.isAttached()) continue;
     // Already deleted with an ancestor.
