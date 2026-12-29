@@ -529,15 +529,20 @@ function writeLexicalNode(
 
 /**
  * Where the cursor is in the text node of `key` after the edit, if it is a
- * collapsed cursor there; `Infinity` otherwise.
+ * collapsed cursor there, or right before it, at the end of the text next to
+ * it (a delete that starts there ends in this one); `Infinity` otherwise.
  */
 function cursorIn(key: NodeKey): number {
   const selection = $getSelection();
-  return $isRangeSelection(selection) &&
-    selection.isCollapsed() &&
-    selection.anchor.type === "text" &&
-    selection.anchor.key === key
-    ? selection.anchor.offset
+  if (!$isRangeSelection(selection) || !selection.isCollapsed())
+    return Infinity;
+  const { anchor } = selection;
+  if (anchor.type !== "text") return Infinity;
+  if (anchor.key === key) return anchor.offset;
+  const before = $getNodeByKey(key)?.getPreviousSibling();
+  return before?.getKey() === anchor.key &&
+    before.getTextContentSize() === anchor.offset
+    ? 0
     : Infinity;
 }
 

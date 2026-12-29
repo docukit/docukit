@@ -1,5 +1,11 @@
 import { type DocNode } from "@docukit/docnode";
-import { $getNodeByKey, $isTextNode, type NodeKey } from "lexical";
+import {
+  $getNodeByKey,
+  $getSelection,
+  $isRangeSelection,
+  $isTextNode,
+  type NodeKey,
+} from "lexical";
 
 import { $hasTextPropsOf, LexicalDocNode } from "./lexicalDocNode.js";
 import type { KeyBinding } from "./types.js";
@@ -47,9 +53,10 @@ type Source = { change: Change; kept: { start: number; length: number } };
 export type LetterMoves = {
   /**
    * The nodes that get letters of others: a new node, or one that grew and
-   * keeps all of its letters. Their segments are what they got.
+   * keeps all of its letters, or up to `end` (see `$planJoin`). Their segments
+   * are what they got.
    */
-  receivers: { change: Change; segments: Segment[] }[];
+  receivers: { change: Change; end?: number; segments: Segment[] }[];
   sources: Source[];
   /** The keys of the text nodes whose text the plan writes. */
   keys: Set<NodeKey>;
@@ -76,10 +83,108 @@ const MAX_MATCHES = 10_000;
  * letters move: then each text is written with the cursor diff.
  */
 export function $planLetterMoves(update: Update): LetterMoves | undefined {
+  const join = $planJoin(update);
+  if (join) return join;
   const ends = $keepUnformatted(update);
   const moves = plan($textChanges(update), ends);
   if (!moves || !rekey(moves, update.keyBinding)) return moves;
   return plan($textChanges(update), ends);
+}
+
+/**
+ * Plans a delete that starts in a text node and ends in the middle of a later
+ * one, also of another paragraph: the first one keeps its start, and gets the
+ * end of the last one, which leaves the editor. The cursor says where they
+ * join. The letters do not: the ones deleted can be the same as the ones that
+ * stay ("Pack light." and "Bring water.").
+ */
+function $planJoin({
+  doc,
+  keyBinding,
+  dirtyLeaves,
+}: Update): LetterMoves | undefined {
+  const { lexicalKeyToDocNodeId } = keyBinding;
+  const textOf = (key: NodeKey | undefined) => {
+    const id = key === undefined ? undefined : lexicalKeyToDocNodeId.get(key);
+    const docNode = id === undefined ? undefined : doc.getNodeById(id);
+    return docNode?.is(LexicalDocNode) ? docNode : undefined;
+  };
+  const gone = new Map<DocNode, Change>();
+  const stay: NodeKey[] = [];
+  for (const key of dirtyLeaves) {
+    const docNode = textOf(key);
+    if ($getNodeByKey(key)?.isAttached()) stay.push(key);
+    else if (docNode && docNode.state.t.length > 0)
+      gone.set(docNode, { key, docNode, old: "", next: undefined });
+  }
+  const selection = $getSelection();
+  if (
+    gone.size === 0 ||
+    !$isRangeSelection(selection) ||
+    !selection.isCollapsed()
+  )
+    return;
+  const { key, offset: at } = selection.anchor;
+  const node = $getNodeByKey(key);
+  if (!stay.includes(key) || !$isTextNode(node)) return;
+  // Another text changed too: it is not only a delete.
+  for (const other of stay)
+    if (
+      other !== key &&
+      textOf(other)?.state.t.get() !== $getNodeByKey(other)?.getTextContent()
+    )
+      return;
+  const next = node.getTextContent();
+  const docNode = textOf(key);
+  const old = docNode?.state.t.get() ?? "";
+  const first: Change = { key, docNode, old, next };
+
+  // The last text that left, of the ones right after the first one, or after
+  // what is before it if it is new (all of a text is replaced).
+  const before =
+    docNode ??
+    textOf(node.getPreviousSibling()?.getKey()) ??
+    textOf(node.getParent()?.getKey());
+  let last: Change | undefined;
+  let found = 0;
+  let each = before && after(before);
+  for (; each && found < gone.size; each = after(each)) {
+    const change = gone.get(each);
+    if (change) {
+      last = change;
+      found++;
+    } else if (each.is(LexicalDocNode) && each.state.t.length > 0) break;
+  }
+  if (!last?.docNode) return;
+  last.old = last.docNode.state.t.get();
+  const length = next.length - at;
+  const start = last.old.length - length;
+  // What is typed over the selection goes before the cursor.
+  const end = sharedStart(old, next.slice(0, at));
+  if (
+    at === 0 ||
+    length === 0 ||
+    !last.old.endsWith(next.slice(at)) ||
+    splitsPair(last.old, start) ||
+    splitsPair(old, end) ||
+    splitsPair(next, end)
+  )
+    return;
+  const segments: Segment[] = [{ at, source: last, start, length }];
+  if (end < at) segments.unshift({ at: end, text: next.slice(end, at) });
+  return {
+    receivers: [{ change: first, end, segments }],
+    sources: [{ change: last, kept: { start: 0, length: 0 } }],
+    keys: new Set([first.key, last.key]),
+  };
+}
+
+/** The node after `node` in the document: its first child, or the next one. */
+function after(node: DocNode): DocNode | undefined {
+  if (node.first) return node.first;
+  let up: DocNode | undefined = node;
+  while (up && !up.next) up = up.parent;
+  return up?.next;
 }
 
 /**
@@ -348,8 +453,9 @@ export function moveLetters(
 
   // A receiver has its old letters, and gets the others from left to right:
   // each segment goes where it is in its new text.
-  for (const { change, segments } of moves.receivers) {
+  for (const { change, end = change.old.length, segments } of moves.receivers) {
     const target = textOf(change);
+    if (end < change.old.length) target.delete(end, change.old.length - end);
     for (const segment of segments) {
       if ("text" in segment) {
         target.insert(segment.at, segment.text);

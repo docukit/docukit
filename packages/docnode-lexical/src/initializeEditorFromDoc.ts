@@ -15,6 +15,7 @@ import {
 import {
   $recordNormalized,
   $isHidden,
+  placing,
   type Normalized,
 } from "./normalization.js";
 import type { KeyBinding } from "./types.js";
@@ -31,6 +32,7 @@ export function initializeEditorFromDoc(
   editor: LexicalEditor,
   doc: Doc,
   normalized: Normalized,
+  onNotShown: () => void,
   previousSelection?: KeptSelection,
 ): KeyBinding {
   const keyBinding: KeyBinding = {
@@ -57,45 +59,58 @@ export function initializeEditorFromDoc(
     },
   );
   const previousState = previousSelection && editor.getEditorState();
-  editor.update(
-    () => {
-      const root = $getRoot();
-      root.clear();
-      $updateLexicalRoot(doc.root);
+  try {
+    editor.update(
+      () => {
+        const root = $getRoot();
+        root.clear();
+        $updateLexicalRoot(doc.root);
 
-      const processChildren = (
-        parentDocNode: DocNode,
-        parentLexicalNode: LexicalNode,
-      ) => {
-        parentDocNode.children().forEach((child) => {
-          if (!child.is(LexicalDocNode))
-            throw new Error("Expected child to be a LexicalDocNode");
-          const lexicalNode = $createLexicalNode(child);
-          if ($isElementNode(lexicalNode) && $isHidden(child, lexicalNode))
-            return;
-          lexicalKeyToDocNodeId.set(lexicalNode.getKey(), child.id);
-          docNodeIdToLexicalKey.set(child.id, lexicalNode.getKey());
+        const processChildren = (
+          parentDocNode: DocNode,
+          parentLexicalNode: LexicalNode,
+        ) => {
+          parentDocNode.children().forEach((child) => {
+            if (!child.is(LexicalDocNode))
+              throw new Error("Expected child to be a LexicalDocNode");
+            const lexicalNode = $createLexicalNode(child);
+            if ($isElementNode(lexicalNode) && $isHidden(child, lexicalNode))
+              return;
+            lexicalKeyToDocNodeId.set(lexicalNode.getKey(), child.id);
+            docNodeIdToLexicalKey.set(child.id, lexicalNode.getKey());
 
-          if ($isElementNode(parentLexicalNode)) {
-            parentLexicalNode.append(lexicalNode);
-          }
+            if ($isElementNode(parentLexicalNode)) {
+              placing.append.call(parentLexicalNode, lexicalNode);
+            }
 
-          if ($isElementNode(lexicalNode)) {
-            processChildren(child, lexicalNode);
-          }
-        });
-      };
+            if ($isElementNode(lexicalNode)) {
+              processChildren(child, lexicalNode);
+            }
+          });
+        };
 
-      processChildren(doc.root, root);
-      if (previousState) {
-        $transformSelection(previousSelection, previousState, doc, keyBinding);
-      }
-    },
-    // Without transforms, as remote changes: the document has what those of
-    // its authors' editors did, and the editor shows the document.
-    { discrete: true, skipTransforms: true, tag: COLLABORATION_TAG },
-  );
-  offNormalized();
+        try {
+          processChildren(doc.root, root);
+        } catch (error) {
+          onNotShown();
+          throw error;
+        }
+        if (previousState) {
+          $transformSelection(
+            previousSelection,
+            previousState,
+            doc,
+            keyBinding,
+          );
+        }
+      },
+      // Without transforms, as remote changes: the document has what those of
+      // its authors' editors did, and the editor shows the document.
+      { discrete: true, skipTransforms: true, tag: COLLABORATION_TAG },
+    );
+  } finally {
+    offNormalized();
+  }
 
   return keyBinding;
 }
