@@ -8,7 +8,12 @@ import { DocNodeBinding } from "@docukit/docsync/docnode";
 import { docConfigOf } from "./docConfig.js";
 import type {} from "./serverRegistry.js";
 import type { ModeName } from "../../utils/modes.js";
-import { DocSyncServer, inMemoryServerProvider } from "@docukit/docsync/server";
+import {
+  DocSyncServer,
+  inMemoryServerProvider,
+  type ServerProvider,
+} from "@docukit/docsync/server";
+import type { JsonDoc, Operations } from "@docukit/docnode";
 import type { TestProject } from "vitest/node";
 import { createServer } from "node:net";
 
@@ -25,14 +30,16 @@ declare global {
   var __TEST_SERVER_PORT__: number | undefined;
 }
 
+type Provider = ServerProvider<JsonDoc, Operations>;
+
 /**
  * In-memory provider that can lose one document, like a server whose copy
  * expired or was wiped while clients kept theirs.
  */
 const createForgetfulProvider = () => {
-  const base = inMemoryServerProvider();
-  const replacements = new Map<string, typeof base>();
-  const provider: typeof base = {
+  const base: Provider = inMemoryServerProvider();
+  const replacements = new Map<string, Provider>();
+  const provider: Provider = {
     transaction: (options, callback) => {
       const [id] = options.docIds;
       if (!id || options.docIds.length !== 1)
@@ -46,10 +53,10 @@ const createForgetfulProvider = () => {
   const editDuringDeletion = async (
     server: DocSyncServer,
     docId: string,
-    operations: object[],
+    operations: Operations[],
   ) => {
     const deletedId = `deleted-with-${docId}`;
-    const inner = inMemoryServerProvider();
+    const inner: Provider = inMemoryServerProvider();
     replacements.set(deletedId, {
       transaction: (options, callback) =>
         inner.transaction(options, (ctx) =>
@@ -102,8 +109,6 @@ const parseTestToken = (token: string): string | undefined => {
   return token.slice(prefix.length);
 };
 
-type Provider = ReturnType<typeof inMemoryServerProvider>;
-
 const createTestServer = (mode: ModeName, port: number, provider: Provider) =>
   new DocSyncServer({
     docBinding: DocNodeBinding([docConfigOf(mode)]),
@@ -123,8 +128,12 @@ const createOwnServers = (mode: ModeName) => {
     { server: DocSyncServer; provider: Provider }
   >();
   const start = async () => {
-    const port = await findAvailablePort(PREFERRED_PORT + 100);
-    const provider = inMemoryServerProvider();
+    // The two modes run at the same time: a shared range would let both take
+    // the same free port.
+    const port = await findAvailablePort(
+      PREFERRED_PORT + (mode === "crdt" ? 200 : 100),
+    );
+    const provider: Provider = inMemoryServerProvider();
     const server = createTestServer(mode, port, provider);
     servers.set(port, { server, provider });
     return port;

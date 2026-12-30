@@ -604,7 +604,7 @@ describe("sync", () => {
       expect("error" in saveRes).toBe(false);
 
       const loadRes = await T.sync({ docId, clock: 0 });
-      assert(loadRes.data && !loadRes.data.deleted);
+      assert(loadRes.data && "operations" in loadRes.data);
       expect(loadRes.data.serializedDoc).toStrictEqual(serializedDoc);
     });
   });
@@ -635,7 +635,9 @@ describe("sync", () => {
         serializedDoc: null,
         clock: 0,
       });
-      assert(noLocalSnapshotRes.data && !noLocalSnapshotRes.data.deleted);
+      assert(
+        noLocalSnapshotRes.data && "operations" in noLocalSnapshotRes.data,
+      );
       expect(noLocalSnapshotRes.data.serializedDoc).toStrictEqual(
         serializedDoc,
       );
@@ -657,7 +659,7 @@ describe("sync", () => {
       // First sync from clock 0: should receive all 100 operations
       const res1 = await T.sync({ docId, serializedDoc });
 
-      assert(res1.data && !res1.data.deleted);
+      assert(res1.data && "operations" in res1.data);
       expect(res1.data.clock).toBe(100);
       expect(res1.data.operations).toHaveLength(100);
       expect(res1.data.serializedDoc).toBe(null);
@@ -675,14 +677,14 @@ describe("sync", () => {
       // because previous fetch triggered squashing (>= 100 operations)
       const res2 = await T.sync({ docId, clock: 100 });
 
-      assert(res2.data && !res2.data.deleted);
+      assert(res2.data && "operations" in res2.data);
       expect(res2.data.clock).toBe(100);
       expect(res2.data.serializedDoc).toBeDefined();
       expect(res2.data.operations).toStrictEqual([]);
 
       const res3 = await T.sync({ docId, clock: 0 });
 
-      assert(res3.data && !res3.data.deleted);
+      assert(res3.data && "operations" in res3.data);
       expect(res3.data.clock).toBe(100);
       expect(res3.data.serializedDoc).toBeDefined();
       expect(res3.data.operations).toStrictEqual([]);
@@ -706,7 +708,7 @@ describe("sync", () => {
 
       const res = await T.sync({ docId });
       expect(res).toMatchObject({ data: { clock: 100, serializedDoc: null } });
-      assert(res.data && !res.data.deleted);
+      assert(res.data && "operations" in res.data);
       expect(res.data.operations).toHaveLength(100);
     });
   });

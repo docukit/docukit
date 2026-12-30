@@ -160,6 +160,28 @@ describe("Ordered push", () => {
     });
   });
 
+  test("two tabs that open together a document their device never had both show it", async () => {
+    await testWrapper(async (clients) => {
+      const { reference, otherTab, otherDevice } = clients;
+      await otherDevice.loadDoc();
+      prependChild(otherDevice, "Remote");
+      await otherDevice.assertIDBDoc({ doc: ["Remote"], ops: [] });
+
+      // Both ask the server for it before either one stores it.
+      const tabs = [reference, otherTab];
+      const requests = tabs.map((tab) => tab.holdNextSyncRequest());
+      const loads = tabs.map((tab) => tab.loadDoc({ createIfMissing: false }));
+      await Promise.all(requests.map((request) => request.captured));
+      for (const request of requests) request.restore();
+
+      await Promise.all(loads);
+      for (const tab of tabs) await tab.assertMemoryDoc(["Remote"]);
+      // Both follow the document from there on.
+      prependChild(otherDevice, "Later");
+      for (const tab of tabs) await tab.assertMemoryDoc(["Later", "Remote"]);
+    });
+  });
+
   test("three devices typing at the same time end with the server's document", async () => {
     await testWrapper(async (clients) => {
       const { reference, otherDevice } = clients;

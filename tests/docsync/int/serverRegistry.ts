@@ -1,3 +1,4 @@
+import type { Operations } from "@docukit/docnode";
 import type { ModeName } from "../../utils/modes.js";
 
 export type ServerCommands = {
@@ -8,7 +9,10 @@ export type ServerCommands = {
    * Deletes another document, and saves these operations in `docId` while at
    * it, as an app does in `prepareDeletion`.
    */
-  editDuringDeletion: (docId: string, operations: object[]) => Promise<void>;
+  editDuringDeletion: (
+    docId: string,
+    operations: Operations[],
+  ) => Promise<void>;
   /**
    * Servers that one test starts for itself. A restart keeps the storage, like
    * a server process that restarts on top of the same database.

@@ -252,7 +252,8 @@ function rebuildLiveDoc<D extends object, S extends object, O extends object>(
   client: DocSyncClient<D, S, O>,
   args: {
     docId: string;
-    liveDoc: D;
+    /** Absent if the document was not loaded yet. */
+    liveDoc: D | undefined;
     promisedDoc: Promise<D | undefined>;
     stored: { serializedDoc: S; clock: number };
     pending: OperationsBatch<O>[];
@@ -261,10 +262,12 @@ function rebuildLiveDoc<D extends object, S extends object, O extends object>(
   const { docId, liveDoc, promisedDoc, stored, pending } = args;
   const docBinding = client["_docBinding"];
   const batchBeforeExport = client["_localOpsBatchState"].get(docId)?.data;
-  const exportedHistory = exportHistoryFromCurrentSource(client, docId, {
-    doc: liveDoc,
-    promisedDoc,
-  });
+  const exportedHistory =
+    liveDoc &&
+    exportHistoryFromCurrentSource(client, docId, {
+      doc: liveDoc,
+      promisedDoc,
+    });
   const memory = resolvePendingMemoryOperations(
     client,
     docId,
@@ -334,13 +337,15 @@ async function integrateBatch<
     }
     const finishedWrites = client["_finishedLocalWrites"];
     const promisedDoc = cacheEntry.promisedDoc;
+    // Before reading storage: a tab without the document ignores what its
+    // siblings broadcast, so what it reads has to include it.
+    const liveDoc = await promisedDoc;
     const state = await storeFolds(client, { docId, stream, provider, clock });
     if (state === "deleted") {
       await receiveDeletion(client, docId);
       return;
     }
     const { stored, pending } = state;
-    const liveDoc = await promisedDoc;
     if (!isLoaded()) return;
     // A write that started and finished meanwhile may or may not be in
     // `pending`: read again. Edits since are still in memory.
@@ -351,13 +356,19 @@ async function integrateBatch<
     ) {
       continue;
     }
-    if (!stored || !liveDoc) {
+    if (!stored) {
       // Nothing local to build on. A subscription response brings what the
       // server has, unless this is the response itself.
       if (batch.mode !== "catchUp") restartDocStream(client, docId);
       return;
     }
     watchStorageGap(client, { docId, stream, storedClock: stored.clock });
+    if (!liveDoc) {
+      // Another tab of this device stored the document while this one was
+      // asking the server for it.
+      rebuildLiveDoc(client, { docId, liveDoc, promisedDoc, stored, pending });
+      return;
+    }
     const hasLocalOperations =
       pending.length > 0 ||
       (client["_localOpsBatchState"].get(docId)?.data.length ?? 0) > 0;
