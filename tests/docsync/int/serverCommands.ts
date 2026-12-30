@@ -1,4 +1,5 @@
 /** Browser-only: `vitest/browser` cannot be imported from Node test files. */
+import type { Operations } from "@docukit/docnode";
 import { commands } from "vitest/browser";
 
 declare module "vitest/browser" {
@@ -8,7 +9,7 @@ declare module "vitest/browser" {
     forgetServerDoc: (docId: string) => Promise<void>;
     editServerDocDuringDeletion: (
       docId: string,
-      operations: object[],
+      operations: Operations[],
     ) => Promise<void>;
     startDocSyncServer: () => Promise<number>;
     restartDocSyncServer: (port: number) => Promise<void>;
@@ -39,5 +40,5 @@ export const forgetServerDoc = (docId: string) =>
  */
 export const editServerDocDuringDeletion = (
   docId: string,
-  operations: object[],
+  operations: Operations[],
 ) => commands.editServerDocDuringDeletion(docId, operations);

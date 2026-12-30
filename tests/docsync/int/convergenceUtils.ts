@@ -1,7 +1,7 @@
-import { Doc, type DocNode, type Operations } from "@docukit/docnode";
+import type { Doc, DocNode, Operations } from "@docukit/docnode";
 import { expect } from "vitest";
 import { ChildNode } from "./docConfig.js";
-import { readStoredCopy, testDocConfig, type testWrapper } from "./utils.js";
+import { readStoredCopy, type testWrapper } from "./utils.js";
 
 type Clients = Parameters<Parameters<typeof testWrapper>[0]>[0];
 type Device = Clients["reference"];
@@ -45,7 +45,9 @@ export const prependChild = (device: Device, text: string) => {
 
 /** The operations of a prepend that no device made. */
 export const prependOperations = (device: Device, text: string) => {
-  const doc = Doc.fromJSON(testDocConfig, liveDoc(device).toJSON());
+  const binding = device.client["_docBinding"];
+  const live = liveDoc(device);
+  const doc = binding.deserialize(binding.serialize(live), live.root.id);
   const operations: Operations[] = [];
   doc.onChange((event) => {
     operations.push(event.operations);

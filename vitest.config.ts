@@ -6,7 +6,7 @@ import { defineConfig, type TestProjectConfiguration } from "vitest/config";
 import type { BrowserConfigOptions } from "vitest/node";
 import { playwright } from "@vitest/browser-playwright";
 import react from "@vitejs/plugin-react";
-import type {} from "./tests/docsync/int/serverRegistry.js";
+import type { ServerCommands } from "./tests/docsync/int/serverRegistry.js";
 import type { ModeName } from "./tests/utils/modes.js";
 
 // In development: resolve to source files for faster testing without building
@@ -195,9 +195,8 @@ export default defineConfig({
               docSyncServer(mode).forgetDoc(docId),
             editServerDocDuringDeletion: (
               _context,
-              docId: string,
-              operations: object[],
-            ) => docSyncServer(mode).editDuringDeletion(docId, operations),
+              ...edit: Parameters<ServerCommands["editDuringDeletion"]>
+            ) => docSyncServer(mode).editDuringDeletion(...edit),
             // A server a single test owns, so restarting it disturbs no other.
             startDocSyncServer: () => docSyncServer(mode).ownServers.start(),
             restartDocSyncServer: (_context, port: number) =>
