@@ -475,7 +475,7 @@ new DocSyncClient({
 });
 ```
 
-Upgrade the client and server to v7 together. Each DocSync version opens a fresh database, so older tabs can stay open. Documents come back from the server when they sync. **Unsent edits stay in the old database and won't appear in the new version.**
+Upgrade the client and server to v6 together. Each DocSync version opens a fresh database, so older tabs can stay open. Documents come back from the server when they sync. **Unsent edits stay in the old database and won't appear in the new version.**
 
 After deletion, `docs` keeps only `{ docId, status: "deleted" }` so the device remembers it offline.
 

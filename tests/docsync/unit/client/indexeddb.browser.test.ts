@@ -128,7 +128,7 @@ test("keeps users with schema-like suffixes isolated", async () => {
   });
 });
 
-test.each(["docsync-", "docsync:v6:"])("isolates open %s", async (prefix) => {
+test.each(["docsync-", "docsync:v5:"])("isolates open %s", async (prefix) => {
   const userId = crypto.randomUUID();
   const previous = await openTestDatabase(prefix + userId);
   const write = previous.transaction(["docs", "operations"], "readwrite");
@@ -186,7 +186,7 @@ test("confirmed deletion leaves only the ID and status in docs", async () => {
     expect(await ctx.isDeleted({ docId })).toBe(true);
     expect(await ctx.getSerializedDoc({ docId })).toBeUndefined();
   });
-  const db = await openTestDatabase(`docsync:v7:${userId}`);
+  const db = await openTestDatabase(`docsync:v6:${userId}`);
   expect(db.version).toBe(1);
   expect([...db.objectStoreNames]).toStrictEqual([
     "docs",
