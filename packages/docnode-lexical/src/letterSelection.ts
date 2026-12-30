@@ -1,82 +1,70 @@
-import type { Doc } from "@docukit/docnode";
+import type { Doc, DocNode } from "@docukit/docnode";
+import { _INTERNAL_letterId as letterId } from "@docukit/docnode/internal";
 import {
   $getNodeByKey,
+  $getRoot,
   $getSelection,
+  $isElementNode,
   $isRangeSelection,
   $isTextNode,
+  type EditorState,
+  type ElementNode,
+  type LexicalNode,
   type NodeKey,
   type PointType,
 } from "lexical";
 
-import { LexicalDocNode } from "./lexicalDocNode.js";
+import { $inlineChildren } from "./letters.js";
+import { $lettersOf, $lexicalNodeOf, type TextRange } from "./show.js";
 import type { KeyBinding, PresenceSelection } from "./types.js";
+import { $isAbsorbed, $ownerOf, $textsOf } from "./view.js";
 
 // A selection kept by its letters, as `@lexical/y` keeps it with relative
-// positions of Yjs: each text point by the ids (`idAt`) of the letters
-// around it in the text of its text node. Edits of other people around a
-// point do not shift it (a comparison of strings cannot tell where a letter
-// typed next to the cursor went when it repeats one), and the point follows
-// its letters when they move to another text node (Enter, Backspace, a
-// format). DocNode has no tombstones: a deleted letter is gone, so a point
-// keeps both letters, and uses the other one when one is gone.
+// positions of Yjs: each point in a line by the ids of the letters around it.
+// Edits of other people around a point do not shift it (a comparison of
+// strings cannot tell where a letter typed next to the cursor went when it
+// repeats one), and the point follows its letters when they move to another
+// line (Enter, Backspace). A line break or an image is a letter too.
 
-/** A text point by its letters: the one before it and the one after it. */
-export type LetterPoint = {
-  prev: string | undefined;
-  next: string | undefined;
-};
+/** A point in the editor. */
+export type Point = { key: NodeKey; offset: number; type: "text" | "element" };
 
-type ElementBookmark = {
-  docNodeId: string;
-  lexicalKey: NodeKey;
+/** A point, with all the letters of its line at that time. */
+type PointBookmark = {
+  key: string;
   offset: number;
+  prev?: string | undefined;
+  next?: string | undefined;
+  letters: TextRange[];
+  /** The key of its line, or of the element with the blocks. */
+  lexicalKey: NodeKey;
+  isAmongBlocks: boolean;
 };
 
-/**
- * A text point, with the key of its text node, and the ids of the nodes of its line that it is in, inner
- * first: links, and the block. Not what the block is in: with its line gone, a
- * caret in a list would write out of the items.
- */
-type TextBookmark = LetterPoint & { lexicalKey: NodeKey; line: string[] };
-
-type PointBookmark = TextBookmark | ElementBookmark;
-
-/** A range by its letters or, for element points, its DocNode IDs. */
 export type SelectionBookmark = {
-  anchor: PointBookmark | undefined;
-  focus: PointBookmark | undefined;
+  /** The editor when it was read. */
+  state: EditorState;
+  anchor: PointBookmark;
+  focus: PointBookmark;
   backward: boolean;
   collapsed: boolean;
 };
 
-/** Read the selection after the editor's changes are in the document. */
+/** Reads the selection once the changes of the editor are in the document. */
 export function $selectionBookmark(
+  state: EditorState,
   doc: Doc,
   keyBinding: KeyBinding,
 ): SelectionBookmark | undefined {
   const selection = $getSelection();
   if (!$isRangeSelection(selection)) return undefined;
-
-  const $bookmark = (point: PointType) => {
-    if (point.type === "text") {
-      const letters = $lettersAt(point, doc, keyBinding);
-      const line: string[] = [];
-      let node = $getNodeByKey(point.key)?.getParent();
-      while (node) {
-        const id = keyBinding.lexicalKeyToDocNodeId.get(node.getKey());
-        if (id !== undefined) line.push(id);
-        node = node.isInline() ? node.getParent() : undefined;
-      }
-      return letters && { ...letters, lexicalKey: point.key, line };
-    }
-    const docNodeId = keyBinding.lexicalKeyToDocNodeId.get(point.key);
-    if (docNodeId === undefined) return undefined;
-    return { docNodeId, lexicalKey: point.key, offset: point.offset };
-  };
-
+  const anchor = $bookmarkOf(selection.anchor, doc, keyBinding);
+  const focus = $bookmarkOf(selection.focus, doc, keyBinding);
+  if (!anchor || !focus) return undefined;
   return {
-    anchor: $bookmark(selection.anchor),
-    focus: $bookmark(selection.focus),
+    state,
+    anchor,
+    focus,
     backward: selection.isBackward(),
     collapsed: selection.isCollapsed(),
   };
@@ -84,107 +72,234 @@ export function $selectionBookmark(
 
 /**
  * A point as presence and the undo manager keep it (see
- * `PresenceSelection`): its DocNode and offset, and the letters around it.
- * `undefined` if its node is not there or has no DocNode yet.
+ * `PresenceSelection`). `undefined` if its node is not there or has no
+ * DocNode yet.
  */
 export function $presencePoint(
   point: PointType,
   doc: Doc,
   keyBinding: KeyBinding,
 ): PresenceSelection["anchor"] | undefined {
-  const key = keyBinding.lexicalKeyToDocNodeId.get(point.key);
-  if (key === undefined || !$getNodeByKey(point.key)) return undefined;
-  const letters = $lettersAt(point, doc, keyBinding);
+  const bookmark = $bookmarkOf(point, doc, keyBinding);
+  if (!bookmark) return undefined;
+  const { key, offset, prev, next } = bookmark;
   return {
     key,
-    offset: point.offset,
-    ...(letters?.prev === undefined ? {} : { prev: letters.prev }),
-    ...(letters?.next === undefined ? {} : { next: letters.next }),
+    offset,
+    ...(prev === undefined ? {} : { prev }),
+    ...(next === undefined ? {} : { next }),
   };
 }
 
-/**
- * Where a point of presence or of the undo manager (see `$presencePoint`)
- * is now, by its letters (see `$pointOf`, the letter before it first).
- * `undefined` without them, or when they are gone. The point comes from
- * another client: its letters are checked.
- */
-export function $presencePointOf(
-  point: { prev?: unknown; next?: unknown },
-  doc: Doc,
-  keyBinding: KeyBinding,
-) {
-  const letters = { prev: letterOf(point.prev), next: letterOf(point.next) };
-  return $pointOf(letters, false, doc, keyBinding);
-}
-
-const letterOf = (id: unknown) => (typeof id === "string" ? id : undefined);
-
-/** The letters around a text point (no letters if it cannot have them). */
-function $lettersAt(
+function $bookmarkOf(
   point: PointType,
   doc: Doc,
   keyBinding: KeyBinding,
-): LetterPoint | undefined {
-  if (point.type !== "text") return undefined;
-  const none = { prev: undefined, next: undefined };
-  const id = keyBinding.lexicalKeyToDocNodeId.get(point.key);
-  const docNode = id === undefined ? undefined : doc.getNodeById(id);
-  if (!docNode?.is(LexicalDocNode)) return none;
-  const text = docNode.state.t;
-  // A text node that Lexical merged with the next one (see `Normalized`)
-  // has another text: its offsets are not those of the letters.
+): PointBookmark | undefined {
   const node = $getNodeByKey(point.key);
-  if (!$isTextNode(node) || node.getTextContentSize() !== text.length)
-    return none;
-  const { offset } = point;
+  if (!node) return undefined;
+  const line = $lineAround(node, keyBinding);
+  const key = line && keyBinding.lexicalKeyToDocNodeId.get(line.getKey());
+  if (!line || key === undefined) return undefined;
+  if ($isAmongBlocks(line, point))
+    return {
+      key,
+      offset: point.offset,
+      letters: [],
+      lexicalKey: line.getKey(),
+      isAmongBlocks: true,
+    };
+  const offset = $offsetIn(line, point);
+  const docNode = doc.getNodeById(key);
+  const letters = docNode ? $lettersOf(docNode) : [];
   return {
-    prev: offset > 0 ? text.idAt(offset - 1) : undefined,
-    next: offset < text.length ? text.idAt(offset) : undefined,
+    key,
+    offset,
+    prev: letterAt(letters, offset - 1),
+    next: letterAt(letters, offset),
+    letters,
+    lexicalKey: line.getKey(),
+    isAmongBlocks: false,
   };
 }
 
+/** The element with a DocNode that `node` is, or is in the line of. */
+export function $lineAround(
+  node: LexicalNode,
+  { lexicalKeyToDocNodeId }: KeyBinding,
+) {
+  const line = [node, ...node.getParents()].find((each) =>
+    lexicalKeyToDocNodeId.has(each.getKey()),
+  );
+  return $isElementNode(line) ? line : undefined;
+}
+
+/** Whether a point is between blocks: in the root, or in a list. */
+function $isAmongBlocks(line: ElementNode, { key, offset }: PointType) {
+  return (
+    key === line.getKey() &&
+    !line.isEmpty() &&
+    offset >= $inlineChildren(line).length &&
+    line.getChildrenSize() > $inlineChildren(line).length
+  );
+}
+
+/** How many letters of the line are before a point in it. */
+export function $offsetIn(line: ElementNode, point: PointType) {
+  let offset = 0;
+  // Whether the point is found.
+  const $visit = (element: ElementNode): boolean => {
+    const children = $inlineChildren(element);
+    for (const [i, child] of children.entries()) {
+      if (element.getKey() === point.key && point.offset === i) return true;
+      if (child.getKey() === point.key && $isTextNode(child)) {
+        offset += point.offset;
+        return true;
+      }
+      if ($isElementNode(child) && $visit(child)) return true;
+      if (!$isElementNode(child) || child.isEmpty()) offset += $sizeOf(child);
+    }
+    return element.getKey() === point.key;
+  };
+  $visit(line);
+  return offset;
+}
+
+/** How many letters a node without any in it is. */
+const $sizeOf = (node: LexicalNode) =>
+  $isTextNode(node)
+    ? node.getTextContentSize()
+    : $isElementNode(node) && !node.canBeEmpty()
+      ? 0
+      : 1;
+
 /**
- * Where a point is now: right after its letter before, else right before
- * its letter after; with `preferNext`, the other way round. `undefined` when
- * both are gone.
+ * The point that has `offset` letters of `line` before it. Between two texts,
+ * it is at the end of the first one, or with `isAfter` at the start of the
+ * second.
+ */
+export function $pointAt(
+  line: ElementNode,
+  offset: number,
+  isAfter = false,
+): Point {
+  const leaves: LexicalNode[] = [];
+  const $visit = (element: ElementNode) => {
+    for (const child of $inlineChildren(element))
+      if ($isElementNode(child) && !child.isEmpty()) $visit(child);
+      else if ($sizeOf(child) > 0) leaves.push(child);
+  };
+  $visit(line);
+  let left = offset;
+  for (const [i, leaf] of leaves.entries()) {
+    const size = $sizeOf(leaf);
+    const isText = $isTextNode(leaf);
+    if (left === size && isAfter && $isTextNode(leaves[i + 1])) {
+      left = 0;
+      continue;
+    }
+    if (isText && left <= size)
+      return { key: leaf.getKey(), offset: left, type: "text" };
+    if (left === 0) return $beside(leaf, 0);
+    left -= size;
+  }
+  const last = leaves.at(-1);
+  if (!last) return { key: line.getKey(), offset: 0, type: "element" };
+  return $isTextNode(last)
+    ? { key: last.getKey(), offset: last.getTextContentSize(), type: "text" }
+    : $beside(last, 1);
+}
+
+const $beside = (node: LexicalNode, after: number): Point => ({
+  key: node.getParentOrThrow().getKey(),
+  offset: node.getIndexWithinParent() + after,
+  type: "element",
+});
+
+/** The id of the letter at `offset` of a line. */
+export function letterAt(letters: TextRange[], offset: number) {
+  let left = offset;
+  if (left < 0) return undefined;
+  for (const { session, start, text } of letters) {
+    if (left < text.length) return letterId(session, start + left);
+    left -= text.length;
+  }
+  return undefined;
+}
+
+/**
+ * Where a point is now: right after its letter before, else right before its
+ * letter after; with `isStart`, the other way round. When both are gone, after
+ * the closest letter before it that is still there, or in its block.
+ * `undefined` if that is gone too.
  *
  * A caret and the end of a range prefer the letter before them, and the start
  * of a range the letter after it: a range keeps to the letters in it, so it
  * does not grow with what someone else types at its edges (its owner could
  * delete it unseen).
+ *
+ * The point can come from another client: its letters are checked.
  */
 export function $pointOf(
-  letters: LetterPoint,
-  preferNext: boolean,
+  point: PresenceSelection["anchor"] | PointBookmark,
+  isStart: boolean,
   doc: Doc,
   keyBinding: KeyBinding,
-): { key: NodeKey; offset: number } | undefined {
-  const after = () =>
-    letters.prev === undefined
-      ? undefined
-      : $placeOf(letters.prev, 1, doc, keyBinding);
-  const before = () =>
-    letters.next === undefined
-      ? undefined
-      : $placeOf(letters.next, 0, doc, keyBinding);
-  return preferNext ? (before() ?? after()) : (after() ?? before());
+): Point | undefined {
+  const { key, offset } = point;
+  const letters = "letters" in point ? point.letters : [];
+  const $after = (id: unknown) => $placeOf(id, 1, doc, keyBinding);
+  const byLetter = isStart
+    ? ($placeOf(point.next, 0, doc, keyBinding) ?? $after(point.prev))
+    : ($after(point.prev) ?? $placeOf(point.next, 0, doc, keyBinding));
+  if (byLetter) return byLetter;
+  for (let i = offset - 2; letters.length > 0 && i >= 0; i--) {
+    const before = $after(letterAt(letters, i));
+    if (before) return before;
+  }
+  const element = $elementOf(doc.getNodeById(key), keyBinding);
+  if (!element) return undefined;
+  if (element.getChildrenSize() > $inlineChildren(element).length)
+    return {
+      key: element.getKey(),
+      offset: Math.min(offset, element.getChildrenSize()),
+      type: "element",
+    };
+  return $pointAt(element, letters.length > 0 ? 0 : offset);
 }
 
-/** The point `shift` letters after the letter `id`, in its text node. */
-function $placeOf(id: string, shift: number, doc: Doc, keyBinding: KeyBinding) {
-  const letter = doc.getLetterById(id);
+/** The point `shift` letters after the letter `id`. */
+function $placeOf(
+  id: unknown,
+  shift: 0 | 1,
+  doc: Doc,
+  keyBinding: KeyBinding,
+): Point | undefined {
+  const letter = typeof id === "string" ? doc.getLetterById(id) : undefined;
   if (!letter) return undefined;
-  const key = keyBinding.docNodeIdToLexicalKey.get(letter.node.id);
-  const node = key === undefined ? null : $getNodeByKey(key);
-  const offset = letter.index + shift;
-  // A text node of the editor that does not have the text of its DocNode
-  // yet: its offsets are not those of the letters.
-  if (
-    !$isTextNode(node) ||
-    !node.isAttached() ||
-    offset > node.getTextContentSize()
-  )
-    return undefined;
-  return { key: node.getKey(), offset };
+  let line: DocNode | undefined = letter.node;
+  if ($isAbsorbed(line)) line = $ownerOf(line);
+  const element = $elementOf(line, keyBinding);
+  if (!line || !element) return undefined;
+  let offset = letter.index + shift;
+  for (const range of $textsBefore(line, letter.node)) offset += range;
+  return $pointAt(element, offset, shift === 0);
+}
+
+/** The sizes of the texts of a line before the one of `docNode`. */
+function $textsBefore(line: DocNode, docNode: DocNode) {
+  const texts = $textsOf(line);
+  return texts
+    .slice(
+      0,
+      texts.findIndex((text) => text === docNode),
+    )
+    .map((text) => text.state.t.length);
+}
+
+function $elementOf(docNode: DocNode | undefined, keyBinding: KeyBinding) {
+  if (!docNode) return undefined;
+  if (docNode === docNode.doc.root) return $getRoot();
+  const node = $lexicalNodeOf(docNode, keyBinding);
+  return $isElementNode(node) ? node : undefined;
 }

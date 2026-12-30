@@ -214,3 +214,82 @@ export const v05Document = () => ({
     ],
   ],
 });
+
+/**
+ * A document that `@docukit/docnode-lexical@0.5.1` saved, made with its
+ * `createLexicalDocNodeConfig()` and lexical 0.54.0: a root from right to left
+ * with a heading, a centered paragraph with a NodeState key `color` and texts
+ * of several formats, a check list with another one in it, a paragraph with a
+ * link, and an empty one.
+ */
+export const v05LexicalDocument = () => ({
+  id: "01mb498rm0tpjn0m81ac4pbp9g",
+  json: [
+    "docnode-lexical",
+    { direction: "rtl" },
+    [
+      [
+        "l",
+        "t",
+        "k",
+        "$color",
+        "checked",
+        "format",
+        "indent",
+        "listType",
+        "style",
+        "tag",
+        "url",
+        "value",
+      ],
+    ],
+    "-d0",
+    "91-B-831-12-3-3-2",
+    "ZF1g01X0035X7Z3J1oV1Z3o1131ZV01X03",
+    [
+      "heading",
+      "h2",
+      "Trip",
+      "paragraph",
+      "blue",
+      "center",
+      "Pack ",
+      "the",
+      0,
+      " red",
+      0,
+      "linebreak",
+      "\t",
+      "tab",
+      "tent",
+      "color: red;",
+      "list",
+      "check",
+      "listitem",
+      true,
+      "Food",
+      "listitem",
+      false,
+      0,
+      "list",
+      "check",
+      "listitem",
+      false,
+      0,
+      "Rice",
+      "paragraph",
+      "See ",
+      "link",
+      "https://a.example",
+      "the ",
+      "map",
+      0,
+      "paragraph",
+    ],
+    "7,-0jTy",
+    "1B,-FZ1H3R,7RBFB73",
+    "AQEDAgEI",
+    [],
+    "1J,7R15BFB7-,1J",
+  ] satisfies JsonDoc,
+});

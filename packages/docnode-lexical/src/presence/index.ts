@@ -126,9 +126,10 @@ export function syncPresence(
       // Note: We have to re-render selections even if the Lexical
       // selection hasn't changed. For example, when pressing enter
       // at the beginning of a non-empty paragraph.
-      editorState.read(() => {
-        syncSelectionToPresence(doc, keyBinding, setPresence);
-      });
+      editorState.read(
+        () => syncSelectionToPresence(doc, keyBinding, setPresence),
+        { editor },
+      );
     },
   );
 
@@ -146,9 +147,11 @@ export function syncPresence(
   const unregisterFocusListener = editor.registerCommand(
     FOCUS_COMMAND,
     () => {
-      editor.getEditorState().read(() => {
-        syncSelectionToPresence(doc, keyBinding, setPresence);
-      });
+      editor
+        .getEditorState()
+        .read(() => syncSelectionToPresence(doc, keyBinding, setPresence), {
+          editor,
+        });
       return false;
     },
     COMMAND_PRIORITY_EDITOR,

@@ -2235,7 +2235,7 @@ function readStoredSessions(text: unknown) {
   )
     // With a code of its own, so that production says it too.
     throw new Error(
-      "Invalid stored document: it has a session that is not valid. If DocNode 0.5 saved it, convert it with `fromV05Json` from `@docukit/compat/docnode`.",
+      "Invalid stored document: it has a session that is not valid. If DocNode 0.5 saved it, convert it with `fromV05Json` from `@docukit/compat/docnode`, or a Lexical one with `fromV05LexicalJson` from `@docukit/compat/docnode-lexical`.",
     );
   return sessions;
 }

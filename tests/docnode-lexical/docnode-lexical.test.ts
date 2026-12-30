@@ -125,32 +125,18 @@ describe("docnode to lexical", () => {
 
     const dnParagraph1 = doc.createNode(LexicalDocNode);
     const dnParagraph2 = doc.createNode(LexicalDocNode);
-    const dnText1 = doc.createNode(LexicalDocNode);
-    const dnText2 = doc.createNode(LexicalDocNode);
 
-    setLexicalJson(dnParagraph1, paragraphJson);
-    setLexicalJson(dnParagraph2, paragraphJson);
-    setLexicalJson(dnText1, textJson);
-    setLexicalJson(dnText2, textJson);
+    setLexicalJson(dnParagraph1, { ...paragraphJson, text: "Hello, world!" });
+    setLexicalJson(dnParagraph2, { ...paragraphJson, text: "Hello, world!" });
 
-    dnParagraph1.append(dnText1);
-    dnParagraph2.append(dnText2);
     doc.root.append(dnParagraph1, dnParagraph2);
 
     assertJson(doc, [
       "root",
       {},
       [
-        [
-          "l",
-          { k: '"paragraph"', direction: '"ltr"' },
-          [["l", { t: '"Hello, world!"' }]],
-        ],
-        [
-          "l",
-          { k: '"paragraph"', direction: '"ltr"' },
-          [["l", { t: '"Hello, world!"' }]],
-        ],
+        ["l", { t: '"Hello, world!"', direction: '"ltr"' }],
+        ["l", { t: '"Hello, world!"', direction: '"ltr"' }],
       ],
     ]);
 

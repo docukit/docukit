@@ -7,7 +7,8 @@ import { _INTERNAL_readColumn as readColumn } from "@docukit/docnode/internal";
  * written another way: 0.5 wrote how many characters each one shares with
  * the one before, and 0.6 writes each one whole. Its ids, tree and values
  * stay the same. A document of 0.6 comes back as it is, so it is safe to
- * convert a document twice, or each time it loads.
+ * convert a document twice, or each time it loads. A document of
+ * `@docukit/docnode-lexical` needs `fromV05LexicalJson` instead.
  *
  * @throws if the sessions of `json` are written as in 0.5 but are not valid.
  *

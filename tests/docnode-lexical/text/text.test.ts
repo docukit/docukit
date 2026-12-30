@@ -11,18 +11,18 @@ import {
   typeAt,
 } from "../utils.js";
 
-describe("the text of a text node is a text()", () => {
+describe("the text of a line is a text()", () => {
   test("it is stored in t, and not as a prop", () => {
     const [a] = createTextPeers("Hello");
     typeAt(a!, 5, 5, "!");
-    const node = a!.doc.root.first!.first!;
+    const node = a!.doc.root.first!;
     expect(node.is(LexicalDocNode) && node.state.t.get()).toBe("Hello!");
     expect(
       node.is(LexicalDocNode) && node.additionalState.keys(),
     ).toStrictEqual([]);
   });
 
-  test("two people typing in the same text node keep both edits", () => {
+  test("two people typing in the same line keep both edits", () => {
     const [a, b] = createTextPeers("Revenue grew 4% in Q3.");
     typeAt(a!, 13, 13, "by ");
     typeAt(b!, 22, 22, " Up YoY.");
@@ -77,7 +77,7 @@ describe("the text of a text node is a text()", () => {
     expect(textOf(a!)).toBe("a😎b");
   });
 
-  test("formatting a whole text node keeps what another person typed", () => {
+  test("formatting a whole line keeps what another person typed", () => {
     const [a, b] = createTextPeers("Hello");
     a!.editor.update(
       () => {

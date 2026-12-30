@@ -6,11 +6,12 @@ export type KeyBinding = {
 
 /**
  * Selection data (DocNode IDs). Optional name/color when enriched for presence.
- * A point in a text also has the ids of the letters around it (`prev` before
- * it, `next` after it): a client puts the point after `prev` (else before
- * `next`), so that edits of other people before it do not shift it. Without
- * them (a point that is not in a text, or whose letters are gone or not
- * there yet) the point is its DocNode and offset.
+ * The `key` of a point is the DocNode of its line, and its `offset` how many
+ * letters of the line are before it (a line break or an image is one). It also
+ * has the ids of the letters around it (`prev` before it, `next` after it): a
+ * client puts the point after `prev` (else before `next`), so that edits of
+ * other people before it do not shift it. A point between blocks is the
+ * DocNode that they are in, and how many of them are before it.
  */
 export type PresenceSelection = {
   anchor: { key: string; offset: number; prev?: string; next?: string };

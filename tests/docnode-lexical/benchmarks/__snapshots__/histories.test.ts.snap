@@ -28,7 +28,7 @@ exports[`random histories > seed 13 1`] = `"ok"`;
 
 exports[`random histories > seed 14 1`] = `"ok"`;
 
-exports[`random histories > seed 15 1`] = `"undone but still there Ta0_"`;
+exports[`random histories > seed 15 1`] = `"ok"`;
 
 exports[`random histories > seed 16 1`] = `"ok"`;
 
@@ -38,7 +38,7 @@ exports[`random histories > seed 18 1`] = `"ok"`;
 
 exports[`random histories > seed 19 1`] = `"ok"`;
 
-exports[`random histories > seed 20 1`] = `"lost Tc7_"`;
+exports[`random histories > seed 20 1`] = `"ok"`;
 
 exports[`random histories > seed 21 1`] = `"ok"`;
 

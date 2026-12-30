@@ -122,7 +122,7 @@ describe("a caret, while another person", () => {
     ).toBe("Hello\n|\nend");
   });
 
-  test("deletes its list item: it goes to a text, not to the list", () => {
+  test("deletes its list item: it goes to the next one, not to the list", () => {
     const [a, b] = createPeers(() => {
       const items = ["abc", ""].map((text) =>
         $createListItemNode().append($createTextNode(text)),
@@ -142,7 +142,7 @@ describe("a caret, while another person", () => {
       const selection = $getSelection();
       if ($isRangeSelection(selection)) selection.insertText("x");
     });
-    expect(markedTextOf(a!)).toBe("\nx|end");
+    expect(markedTextOf(a!)).toBe("x|\nend");
   });
 
   test("joins its paragraph to the one before", () => {

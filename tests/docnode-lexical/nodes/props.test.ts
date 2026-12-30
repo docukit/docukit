@@ -30,6 +30,7 @@ import {
   $textAt,
   createPeers,
   editorJsonOf,
+  looksStored,
   serverOrder,
   type Peer,
   stateKeysSent,
@@ -296,7 +297,7 @@ function $buildCoreNodes() {
       .append(
         $createTextNode("Bold")
           .toggleFormat("bold")
-          .setStyle("color: red")
+          .setStyle("color: red;")
           .setMode("token")
           .setDetail(2),
         $createLineBreakNode(),
@@ -320,7 +321,7 @@ function $buildCoreNodes() {
       $createListItemNode(true).append($createTextNode("done")),
       $createListItemNode(false).append($createTextNode("todo")),
     ),
-    $createParagraphNode().setTextFormat(1).setTextStyle("color: blue"),
+    $createParagraphNode().setTextFormat(1).setTextStyle("color: blue;"),
     $createHeadingNode("h3").setTextFormat(2),
   );
 }
@@ -336,41 +337,47 @@ describe("each prop of a Lexical node has a key of its own", () => {
 
   test("only what is not Lexical's usual value is stored, under Lexical's names", () => {
     const [a] = createPeers($buildCoreNodes, 1);
-    expect(storedAt(a!, 0)).toStrictEqual({ k: "heading", tag: "h2" });
-    expect(storedAt(a!, 0, 0)).toStrictEqual({ t: "Title" });
+    expect(storedAt(a!, 0)).toStrictEqual({
+      k: "heading",
+      t: "Title",
+      tag: "h2",
+    });
     // A paragraph writes the format and style of its first text.
     expect(storedAt(a!, 2)).toStrictEqual({
-      k: "paragraph",
+      t: "Bold\n\tlinkplainautomarked",
       direction: "rtl",
       format: "center",
       indent: 2,
       textFormat: 1,
-      textStyle: "color: red",
+      textStyle: "color: red;",
     });
-    expect(storedAt(a!, 2, 0)).toStrictEqual({
-      t: "Bold",
-      format: 1,
-      detail: 2,
-      mode: "token",
-      style: "color: red",
-    });
-    expect(storedAt(a!, 2, 3)).toStrictEqual({
-      k: "link",
-      url: "https://a.com",
-      rel: "noopener",
-      target: "_blank",
-      title: "A",
-    });
-    expect(storedAt(a!, 2, 5)).toStrictEqual({
-      k: "autolink",
-      url: "https://c.com",
-      isUnlinked: true,
-    });
-    expect(storedAt(a!, 2, 6)).toStrictEqual({ k: "mark", ids: ["c1", "c2"] });
+    // What a link or a comment has is of its letters, as the format of a text.
+    expect(looksStored(a!)).toStrictEqual([
+      { "+1": 1, ":color": "red", detail: 2, mode: "token" },
+      {
+        "<link": {
+          url: "https://a.com",
+          rel: "noopener",
+          target: "_blank",
+          title: "A",
+        },
+      },
+      { "<link": { url: "https://b.com" } },
+      { "<autolink": { url: "https://c.com", isUnlinked: true } },
+      { "@c1": "mark", "@c2": "mark" },
+    ]);
     // A numbered list is the default, and its tag comes from its type.
     expect(storedAt(a!, 3)).toStrictEqual({ k: "list", start: 3 });
-    expect(storedAt(a!, 3, 1)).toStrictEqual({ k: "listitem", value: 4 });
-    expect(storedAt(a!, 4, 0)).toStrictEqual({ k: "listitem", checked: true });
+    expect(storedAt(a!, 3, 1)).toStrictEqual({
+      k: "listitem",
+      t: "four",
+      value: 4,
+    });
+    expect(storedAt(a!, 4, 0)).toStrictEqual({
+      k: "listitem",
+      t: "done",
+      checked: true,
+    });
   });
 
   test("a custom node declared with a schema syncs, and stores only what is not its default", () => {
@@ -421,6 +428,7 @@ describe("each prop of a Lexical node has a key of its own", () => {
     // It ignores the compact form: its `null` direction is `[]`.
     expect(storedAt(a!, 0)).toStrictEqual({
       k: "banner",
+      t: "Hi",
       color: "red",
       direction: [],
       format: "",
@@ -512,11 +520,12 @@ describe("each prop of a Lexical node has a key of its own", () => {
     );
     update(a!, () => $paragraphAt(0).append(new MixedNode("MIXED")));
     sync([a!, b!]);
-    expect(storedAt(a!, 0, 0)).toMatchObject({ t: "MiXeD", k: "mixed" });
+    expect(storedAt(a!, 0)).toStrictEqual({ t: "MiXeD" });
+    expect(looksStored(a!)).toMatchObject([{ type: "mixed" }]);
     expect(editorJsonOf(b!, nodes)).toStrictEqual(editorJsonOf(a!, nodes));
   });
 
-  test("a change of one prop sends only its key", () => {
+  test("a change of one prop sends only its key, and one of a text a new key of the root", () => {
     const [a] = createPeers(
       () =>
         $getRoot().append($createParagraphNode().append($createTextNode("Hi"))),
@@ -524,7 +533,10 @@ describe("each prop of a Lexical node has a key of its own", () => {
     );
     update(a!, () => $paragraphAt(0).setFormat("right"));
     update(a!, () => $textAt(0).toggleFormat("italic"));
-    expect(stateKeysSent(a!)).toStrictEqual([["format"], ["format"]]);
+    const sent = stateKeysSent(a!).map((keys) =>
+      keys.map((key) => (key.startsWith("~") ? "~" : key)),
+    );
+    expect(sent).toStrictEqual([["format"], ["~"]]);
   });
 
   test("two people who change two props of the same node keep both", () => {
@@ -536,30 +548,28 @@ describe("each prop of a Lexical node has a key of its own", () => {
       $paragraphAt(0).setFormat("center");
     });
     update(b!, () => {
-      $textAt(0).setStyle("color: red");
+      $textAt(0).setStyle("color: red;");
       $paragraphAt(0).setIndent(2);
     });
     sync([a!, b!]);
     expect(editorJsonOf(b!)).toStrictEqual(editorJsonOf(a!));
     expect(storedAt(a!, 0)).toStrictEqual({
-      k: "paragraph",
+      t: "Hi",
       format: "center",
       indent: 2,
       textFormat: 1,
-      textStyle: "color: red",
+      textStyle: "color: red;",
     });
-    expect(storedAt(a!, 0, 0)).toStrictEqual({
-      t: "Hi",
-      format: 1,
-      style: "color: red",
-    });
+    expect(new Set(looksStored(a!))).toStrictEqual(
+      new Set([{ "+1": 1 }, { ":color": "red" }]),
+    );
   });
 
   test("an unbold and a color of the same text node both stay, in either server order", () => {
     for (const order of ["unbold first", "color first"] as const)
       expect(unboldAndColor(order)).toStrictEqual({
         bold: false,
-        style: "color: red",
+        style: "color: red;",
       });
   });
 
@@ -599,15 +609,11 @@ describe("each prop of a Lexical node has a key of its own", () => {
     update(a!, () => $setState($paragraphAt(0), colorState, "red"));
     update(b!, () => $setState($paragraphAt(0), sizeState, 2));
     sync([a!, b!]);
-    expect(storedAt(a!, 0)).toStrictEqual({
-      k: "paragraph",
-      $color: "red",
-      $size: 2,
-    });
+    expect(storedAt(a!, 0)).toStrictEqual({ t: "Hi", $color: "red", $size: 2 });
     expect(editorJsonOf(b!)).toStrictEqual(editorJsonOf(a!));
     update(b!, () => $setState($paragraphAt(0), colorState, ""));
     sync([a!, b!]);
-    expect(storedAt(a!, 0)).toStrictEqual({ k: "paragraph", $size: 2 });
+    expect(storedAt(a!, 0)).toStrictEqual({ t: "Hi", $size: 2 });
     expect(editorJsonOf(b!)).toStrictEqual(editorJsonOf(a!));
   });
 
@@ -673,7 +679,7 @@ function unboldAndColor(order: "unbold first" | "color first") {
     ),
   );
   update(unbold!, () => $textAt(0, 0).toggleFormat("bold"));
-  update(color!, () => $textAt(0, 0).setStyle("color: red"));
+  update(color!, () => $textAt(0, 0).setStyle("color: red;"));
   const [first, second] =
     order === "unbold first" ? [unbold!, color!] : [color!, unbold!];
   const rebased = serverOrder(first, second);

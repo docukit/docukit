@@ -1,13 +1,12 @@
 import type { DocNode } from "@docukit/docnode";
 import {
   $getEditor,
-  DecoratorNode,
   ElementNode,
   getRegisteredNode,
   type LexicalEditor,
 } from "lexical";
 
-import { $isTextType, ABSORBED, LexicalDocNode } from "./lexicalDocNode.js";
+import { LexicalDocNode, OWN_KEY } from "./lexicalDocNode.js";
 
 // The editor does not always show the tree of the document as it is.
 //
@@ -15,34 +14,21 @@ import { $isTextType, ABSORBED, LexicalDocNode } from "./lexicalDocNode.js";
 // (Backspace at the start of a line, a list that becomes paragraphs), its
 // DocNode is not deleted: what other people write in it at the same time would
 // be lost. It moves into the block that got its content, and is absorbed
-// there: it has no Lexical node, and its children show as children of that
-// block.
+// there: it has no Lexical node, and its letters and children show as the ones
+// of that block.
 //
 // Then a new block of someone else (Enter in the line that was joined) can be
-// inside a line. It is misplaced: it shows after that line. The other way
-// round, text can be out of every line, if the block that it was written next
-// to leaves the line at the same time. It is stray: it shows at the end of the
-// line before it.
+// inside a line. It is misplaced: it shows after that line.
 //
 // Everything that goes from the document to the editor or back reads the
 // document with these functions, so all the editors show the same.
 
 /**
  * What a node is for its place: a list and its items, a line (which never has
- * a block inside), the other blocks with children, one without them (a rule),
- * and what goes in a line: a text or a break, and a link.
+ * a block inside), the other blocks with children, and one without them (a
+ * rule).
  */
-type Role =
-  | "root"
-  | "list"
-  | "item"
-  | "line"
-  | "quote"
-  | "block"
-  | "rule"
-  | "inline"
-  | "link"
-  | "decorator";
+type Role = "root" | "list" | "item" | "line" | "quote" | "block" | "rule";
 
 /** The roles of the types of an editor, by type: it cannot get new types. */
 const roles = new WeakMap<LexicalEditor, Map<string, Role>>();
@@ -61,32 +47,14 @@ function $roleOfType(type: string): Role {
     const klass = getRegisteredNode(editor, name)?.klass;
     return klass !== undefined && (type === name || prototype instanceof klass);
   };
-  let found: Role = "inline";
-  if (!prototype) found = "decorator";
-  else if (prototype instanceof DecoratorNode)
-    found = isBlockDecorator(prototype) ? "rule" : "decorator";
-  else if (prototype instanceof ElementNode) {
-    if (isA("list")) found = "list";
-    else if (isA("listitem")) found = "item";
-    else if (isA("paragraph") || isA("heading")) found = "line";
-    else if (isA("quote")) found = "quote";
-    // The inline ones have an `isInline` of their own.
-    else if (prototype.isInline !== ElementNode.prototype.isInline)
-      found = "link";
-    else found = "block";
-  }
+  let found: Role = "rule";
+  if (isA("list")) found = "list";
+  else if (isA("listitem")) found = "item";
+  else if (isA("paragraph") || isA("heading")) found = "line";
+  else if (isA("quote")) found = "quote";
+  else if (prototype instanceof ElementNode) found = "block";
   known.set(type, found);
   return found;
-}
-
-/** Whether no node of a decorator class is inline. */
-function isBlockDecorator(prototype: DecoratorNode<unknown>) {
-  try {
-    return !prototype.isInline();
-  } catch {
-    // It depends on each node.
-    return false;
-  }
 }
 
 function $storedRole(docNode: DocNode): Role {
@@ -122,9 +90,6 @@ const blockRoles = new Set<Role>(["list", "item", "line", "block"]);
 export const $isBlock = (docNode: DocNode) =>
   blockRoles.has($storedRole(docNode));
 
-/** Whether a node of `role` cannot be in a line. */
-const isBlockRole = (role: Role) => role === "rule" || blockRoles.has(role);
-
 /** Whether `docNode` is a block that text goes in. */
 export const $isLine = (docNode: DocNode) =>
   $isBlock(docNode) && $storedRole(docNode) !== "list";
@@ -146,8 +111,10 @@ type Absorption = typeof IN_LINE | typeof BETWEEN_BLOCKS;
 function $absorption(docNode: DocNode): Absorption | undefined {
   const { parent } = docNode;
   if (!parent || !docNode.is(LexicalDocNode)) return undefined;
-  const absorbed = docNode.additionalState.get(ABSORBED);
-  if (absorbed === BETWEEN_BLOCKS) return absorbed;
+  const absorbed = docNode.additionalState.get(OWN_KEY);
+  // What others write in one between blocks at the same time has to show.
+  if (absorbed === BETWEEN_BLOCKS)
+    return docNode.state.t.length === 0 ? absorbed : undefined;
   if (absorbed !== IN_LINE) return undefined;
   const around = $absorption(parent);
   const isLine = around ? around === IN_LINE : $isLine(parent);
@@ -159,8 +126,8 @@ export function setAbsorbed(docNode: DocNode, how?: Absorption) {
   if (!docNode.is(LexicalDocNode)) return;
   const { additionalState } = docNode;
   const absorbed = how ?? null;
-  if (additionalState.get(ABSORBED) !== absorbed)
-    additionalState.set(ABSORBED, absorbed);
+  if (additionalState.get(OWN_KEY) !== absorbed)
+    additionalState.set(OWN_KEY, absorbed);
 }
 
 /** The node that `docNode` is in, without the absorbed ones. */
@@ -177,7 +144,6 @@ export function $ownerOf(docNode: DocNode) {
  */
 function $isMisplaced(docNode: DocNode, ownerRole: Role) {
   const role = $roleOf(docNode);
-  if (!isBlockRole(role)) return false;
   if (ownerRole === "line") return true;
   if (ownerRole === "list") return role !== "item";
   // Lexical takes the text out of a paragraph that goes in an item.
@@ -194,7 +160,7 @@ export function $viewChildren(docNode: DocNode): DocNode[] {
   const $addShown = (from: DocNode) => {
     for (let child = from.first; child; child = child.next) {
       if ($isAbsorbed(child)) $addShown(child);
-      else if (!$isMisplaced(child, role) && !$isStrayIn(child, role)) {
+      else if (!$isMisplaced(child, role)) {
         children.push(child);
         if (!isListRole(role) && child.first) $addMisplaced(child, child);
       }
@@ -204,7 +170,6 @@ export function $viewChildren(docNode: DocNode): DocNode[] {
   const $addMisplaced = (from: DocNode, owner: DocNode) => {
     const ownerRole = $roleOf(owner);
     for (let child = from.first; child; child = child.next) {
-      if (!isBlockRole($storedRole(child))) continue;
       if ($isAbsorbed(child)) $addMisplaced(child, owner);
       else if ($isMisplaced(child, ownerRole)) {
         children.push(child);
@@ -213,36 +178,27 @@ export function $viewChildren(docNode: DocNode): DocNode[] {
     }
   };
   $addShown(docNode);
-  // The stray ones after this line, and after what it is the last one of.
-  let last = docNode;
-  while (!last.next && last.parent) last = last.parent;
-  for (let node = last.next; node && $isStray(node); node = node.next)
-    if ($lineBefore(node) === docNode) children.push(node);
   return children;
 }
 
-const $isStrayIn = (docNode: DocNode, ownerRole: Role) =>
-  (ownerRole === "root" || ownerRole === "list") &&
-  ["inline", "link"].includes($storedRole(docNode));
-
-/** Whether `docNode` is inline and out of every line (see above). */
-export function $isStray(docNode: DocNode) {
-  const owner = $ownerOf(docNode);
-  return owner !== undefined && $isStrayIn(docNode, $storedRole(owner));
-}
-
-/** The line that shows a stray node: none if there is no line before it. */
-function $lineBefore(stray: DocNode) {
-  let line = stray.prev;
-  while (line && $isStray(line)) line = line.prev;
-  while (line?.last && $isBlock(line.last)) line = line.last;
-  while (line && $isAbsorbed(line)) line = line.parent;
-  return line && $isLine(line) ? line : undefined;
+/**
+ * The nodes with the letters of the line of `docNode`, in order: it, and the
+ * ones that are absorbed in it.
+ */
+export function $textsOf(docNode: DocNode) {
+  const texts: LexicalDocNode[] = [];
+  const $add = (node: DocNode) => {
+    if (!node.is(LexicalDocNode)) return;
+    texts.push(node);
+    for (let child = node.first; child; child = child.next)
+      if ($absorption(child) === IN_LINE) $add(child);
+  };
+  $add(docNode);
+  return texts;
 }
 
 /** The node whose element shows `docNode`. */
 export function $viewParent(docNode: DocNode): DocNode | undefined {
-  if ($isStray(docNode)) return $lineBefore(docNode);
   let owner = $ownerOf(docNode);
   if (!owner || !$isMisplaced(docNode, $roleOf(owner))) return owner;
   // After the line, and out of the list that the line is in.
@@ -253,14 +209,13 @@ export function $viewParent(docNode: DocNode): DocNode | undefined {
 
 /**
  * The nodes whose elements can change when `docNode` comes, leaves or is
- * absorbed: the one that it is in, and for a block also the one that shows
- * what is misplaced in that one.
+ * absorbed: the one that it is in, and the one that shows what is misplaced in
+ * that one.
  */
 export function $placesOf(docNode: DocNode): DocNode[] {
   let place = $ownerOf(docNode);
   const shownIn = $viewParent(docNode);
   const places = [place, shownIn].filter((node) => node !== undefined);
-  if (!isBlockRole($storedRole(docNode))) return places;
   do {
     place = place && $viewParent(place);
     if (place) places.push(place);
@@ -270,9 +225,9 @@ export function $placesOf(docNode: DocNode): DocNode[] {
 
 /** Whether `docNode` shows in `parent`, and is in it in the document too. */
 export function $isInPlace(docNode: DocNode, parent: DocNode) {
-  if ($ownerOf(docNode) !== parent) return false;
-  const role = $roleOf(parent);
-  return !$isMisplaced(docNode, role) && !$isStrayIn(docNode, role);
+  return (
+    $ownerOf(docNode) === parent && !$isMisplaced(docNode, $roleOf(parent))
+  );
 }
 
 /** The nodes that show right before and right after `docNode`. */
@@ -291,8 +246,8 @@ export function $viewSiblings(docNode: DocNode) {
 /** Whether there is anything to see in `docNode`: a letter, an image. */
 export function $hasContent(docNode: DocNode): boolean {
   if (!docNode.is(LexicalDocNode)) return true;
-  if ($isTextType(docNode.state.k.get())) return docNode.state.t.length > 0;
+  if (docNode.state.t.length > 0) return true;
   for (let child = docNode.first; child; child = child.next)
     if ($hasContent(child)) return true;
-  return ["inline", "decorator", "rule"].includes($storedRole(docNode));
+  return $storedRole(docNode) === "rule";
 }

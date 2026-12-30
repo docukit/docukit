@@ -3,7 +3,6 @@ import {
   createEditor,
   type ParagraphNode,
   type SerializedParagraphNode,
-  type SerializedTextNode,
 } from "lexical";
 import { describe, expect, test } from "vitest";
 
@@ -75,21 +74,8 @@ describe("docnode to lexical sync", () => {
       version: 1,
     };
 
-    const textJson: SerializedTextNode = {
-      detail: 0,
-      format: 0,
-      mode: "normal",
-      style: "",
-      text: "Hello, world!",
-      type: "text",
-      version: 1,
-    };
-
     const dnParagraph = doc.createNode(LexicalDocNode);
-    const dnText = doc.createNode(LexicalDocNode);
-    setLexicalJson(dnParagraph, paragraphJson);
-    setLexicalJson(dnText, textJson);
-    dnParagraph.append(dnText);
+    setLexicalJson(dnParagraph, { ...paragraphJson, text: "Hello, world!" });
     doc.root.append(dnParagraph);
     doc.forceCommit();
 
@@ -130,38 +116,12 @@ describe("docnode to lexical sync", () => {
       version: 1,
     };
 
-    const textJson1: SerializedTextNode = {
-      detail: 0,
-      format: 0,
-      mode: "normal",
-      style: "",
-      text: "First",
-      type: "text",
-      version: 1,
-    };
-
-    const textJson2: SerializedTextNode = {
-      detail: 0,
-      format: 0,
-      mode: "normal",
-      style: "",
-      text: "Second",
-      type: "text",
-      version: 1,
-    };
-
     const dnP1 = doc.createNode(LexicalDocNode);
-    const dnT1 = doc.createNode(LexicalDocNode);
     const dnP2 = doc.createNode(LexicalDocNode);
-    const dnT2 = doc.createNode(LexicalDocNode);
 
-    setLexicalJson(dnP1, paragraphJson);
-    setLexicalJson(dnT1, textJson1);
-    setLexicalJson(dnP2, paragraphJson);
-    setLexicalJson(dnT2, textJson2);
+    setLexicalJson(dnP1, { ...paragraphJson, text: "First" });
+    setLexicalJson(dnP2, { ...paragraphJson, text: "Second" });
 
-    dnP1.append(dnT1);
-    dnP2.append(dnT2);
     doc.root.append(dnP1, dnP2);
     doc.forceCommit();
 
@@ -198,21 +158,8 @@ describe("docnode to lexical sync", () => {
       version: 1,
     };
 
-    const textJson: SerializedTextNode = {
-      detail: 0,
-      format: 0,
-      mode: "normal",
-      style: "",
-      text: "Initial",
-      type: "text",
-      version: 1,
-    };
-
     const dnParagraph = doc.createNode(LexicalDocNode);
-    const dnText = doc.createNode(LexicalDocNode);
-    setLexicalJson(dnParagraph, paragraphJson);
-    setLexicalJson(dnText, textJson);
-    dnParagraph.append(dnText);
+    setLexicalJson(dnParagraph, { ...paragraphJson, text: "Initial" });
     doc.root.append(dnParagraph);
     doc.forceCommit();
 
@@ -226,11 +173,7 @@ describe("docnode to lexical sync", () => {
     });
 
     // Update the text in DocNode
-    const updatedTextJson: SerializedTextNode = {
-      ...textJson,
-      text: "Updated",
-    };
-    setLexicalJson(dnText, updatedTextJson);
+    dnParagraph.state.t.set("Updated");
     doc.forceCommit();
 
     // Verify updated state in Lexical
@@ -265,38 +208,12 @@ describe("docnode to lexical sync", () => {
       version: 1,
     };
 
-    const textJson1: SerializedTextNode = {
-      detail: 0,
-      format: 0,
-      mode: "normal",
-      style: "",
-      text: "First",
-      type: "text",
-      version: 1,
-    };
-
-    const textJson2: SerializedTextNode = {
-      detail: 0,
-      format: 0,
-      mode: "normal",
-      style: "",
-      text: "Second",
-      type: "text",
-      version: 1,
-    };
-
     const dnP1 = doc.createNode(LexicalDocNode);
-    const dnT1 = doc.createNode(LexicalDocNode);
     const dnP2 = doc.createNode(LexicalDocNode);
-    const dnT2 = doc.createNode(LexicalDocNode);
 
-    setLexicalJson(dnP1, paragraphJson);
-    setLexicalJson(dnT1, textJson1);
-    setLexicalJson(dnP2, paragraphJson);
-    setLexicalJson(dnT2, textJson2);
+    setLexicalJson(dnP1, { ...paragraphJson, text: "First" });
+    setLexicalJson(dnP2, { ...paragraphJson, text: "Second" });
 
-    dnP1.append(dnT1);
-    dnP2.append(dnT2);
     doc.root.append(dnP1, dnP2);
     doc.forceCommit();
 
@@ -344,34 +261,12 @@ describe("docnode to lexical sync", () => {
 
     // Step 1: Add initial content
     const dnP1 = doc.createNode(LexicalDocNode);
-    const dnT1 = doc.createNode(LexicalDocNode);
     const dnP2 = doc.createNode(LexicalDocNode);
-    const dnT2 = doc.createNode(LexicalDocNode);
 
-    setLexicalJson(dnP1, paragraphJson);
-    setLexicalJson(dnT1, {
-      detail: 0,
-      format: 0,
-      mode: "normal",
-      style: "",
-      text: "One",
-      type: "text",
-      version: 1,
-    } as SerializedTextNode);
+    setLexicalJson(dnP1, { ...paragraphJson, text: "One" });
 
-    setLexicalJson(dnP2, paragraphJson);
-    setLexicalJson(dnT2, {
-      detail: 0,
-      format: 0,
-      mode: "normal",
-      style: "",
-      text: "Two",
-      type: "text",
-      version: 1,
-    } as SerializedTextNode);
+    setLexicalJson(dnP2, { ...paragraphJson, text: "Two" });
 
-    dnP1.append(dnT1);
-    dnP2.append(dnT2);
     doc.root.append(dnP1, dnP2);
     doc.forceCommit();
 
@@ -382,18 +277,7 @@ describe("docnode to lexical sync", () => {
 
     // Step 2: Add paragraph in the middle
     const dnPNew = doc.createNode(LexicalDocNode);
-    const dnTNew = doc.createNode(LexicalDocNode);
-    setLexicalJson(dnPNew, paragraphJson);
-    setLexicalJson(dnTNew, {
-      detail: 0,
-      format: 0,
-      mode: "normal",
-      style: "",
-      text: "Middle",
-      type: "text",
-      version: 1,
-    } as SerializedTextNode);
-    dnPNew.append(dnTNew);
+    setLexicalJson(dnPNew, { ...paragraphJson, text: "Middle" });
     dnP1.insertAfter(dnPNew);
     doc.forceCommit();
 

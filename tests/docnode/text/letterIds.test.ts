@@ -1,4 +1,11 @@
-import { Doc, defineNode, string } from "@docukit/docnode";
+import { Doc, type DocConfig, defineNode, string } from "@docukit/docnode";
+import {
+  _INTERNAL_letterId as letterId,
+  _INTERNAL_letterOf as letterOf,
+  _INTERNAL_letterRuns as letterRuns,
+  _INTERNAL_nextLetter as nextLetter,
+  _INTERNAL_valuesOf as valuesOf,
+} from "@docukit/docnode/internal";
 import { describe, expect, test } from "vitest";
 import { checkUndoManager } from "../utils.js";
 import {
@@ -12,7 +19,7 @@ import {
   docWithParagraph,
   textDoc,
 } from "./utils.js";
-import { testMode } from "../../utils/mode.js";
+import { only, testMode } from "../../utils/mode.js";
 
 // `idAt` and `doc.getLetterById`: a place in a text kept by the id of a
 // letter, as a cursor that edits of other people around it do not shift.
@@ -47,6 +54,17 @@ function afterRemoteEdit(
   a.forceCommit();
   return placeOf(a, id);
 }
+
+/** A document without texts. */
+const docWithoutTexts = (options?: Partial<DocConfig>) => {
+  const Title = defineNode({ type: "title", state: { value: string("") } });
+  return new Doc({
+    type: "root",
+    mode: testMode(),
+    extensions: [{ nodes: [Title] }],
+    ...options,
+  });
+};
 
 describe("idAt and getLetterById", () => {
   test("give the id of a letter and find it", () => {
@@ -161,13 +179,7 @@ describe("idAt and getLetterById", () => {
   });
 
   test("a document without texts has no letters", () => {
-    const Title = defineNode({ type: "title", state: { value: string("") } });
-    const doc = new Doc({
-      type: "root",
-      mode: testMode(),
-      extensions: [{ nodes: [Title] }],
-    });
-    expect(doc.getLetterById("abc.1")).toBeUndefined();
+    expect(docWithoutTexts().getLetterById("abc.1")).toBeUndefined();
   });
 
   test("idAt throws out of the text, and for a node not in the document", () => {
@@ -189,5 +201,75 @@ describe("idAt and getLetterById", () => {
       expect(() => text.idAt(0)).toThrowError(
         "Only the letters of a node in the document have ids.",
       );
+  });
+});
+
+// For `@docukit/docnode-lexical`, which reads the ids of whole lines.
+describe("the ids of many letters", () => {
+  test("letterRuns gives the ids and the letters of a text, without the deleted ones", () => {
+    const { doc, node, body } = docWithParagraph();
+    body.insert(0, "Hello");
+    body.insert(5, " world");
+    body.insert(0, "Oh ");
+    doc.forceCommit();
+    body.delete(4, 3);
+    doc.forceCommit();
+    const letters = letterRuns(node, "body").flatMap(
+      ({ session, clock, text }) =>
+        [...text].map((letter, i) => [letter, letterId(session, clock + i)]),
+    );
+    expect(letters).toStrictEqual(
+      [..."Oh Ho world"].map((letter, i) => [letter, body.idAt(i)]),
+    );
+  });
+
+  test("nextLetter is the id that the next letter gets", () => {
+    const { doc, body } = docWithParagraph();
+    const next = letterId(...nextLetter(doc));
+    body.insert(0, "a");
+    expect(body.idAt(0)).toBe(next);
+    expect(letterOf(next)).toStrictEqual([
+      next.slice(0, next.lastIndexOf(".")),
+      nextLetter(doc)[1] - 1,
+    ]);
+  });
+
+  test("letterOf says which strings are not the id of a letter", () => {
+    for (const id of ["", "abc", "abc.", "abc.*"])
+      expect(letterOf(id)[1]).toBe(-1);
+  });
+
+  test("a document without texts has none", () => {
+    const doc = docWithoutTexts();
+    expect(letterRuns(doc.root, "body")).toStrictEqual([]);
+    expect(nextLetter(doc)[1]).toBe(0);
+  });
+
+  test.runIf(only("ordered", "crdt() makes the ids of all of its nodes"))(
+    "a document without texts whose app makes the ids has none",
+    () => {
+      let made = 0;
+      const doc = docWithoutTexts({
+        nodeIdGenerator: {
+          generate: () => `node-${made++}`,
+          validate: (id) => id.startsWith("node-"),
+          allNodes: true,
+        },
+      });
+      expect(nextLetter(doc)).toStrictEqual(["", 0]);
+    },
+  );
+
+  test("valuesOf gives another value for a key that changed, and only for it", () => {
+    const { doc, node, body } = docWithParagraph();
+    body.insert(0, "abc");
+    node.state.title.set("Title");
+    doc.forceCommit();
+    const before = { ...valuesOf(node) };
+    node.state.title.set("Another one");
+    doc.forceCommit();
+    const after = valuesOf(node);
+    expect(after.title).not.toBe(before.title);
+    expect(after.bold).toBe(before.bold);
   });
 });

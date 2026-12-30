@@ -196,24 +196,25 @@ export function createPeers(
 }
 
 /**
- * Writes the JSON of a Lexical node into a DocNode, as the binding stores
- * it: its compact JSON, with its type in `k` (but `text`), its text in `t`,
- * and each other prop under its name.
+ * Writes the JSON of a Lexical block into a DocNode, as the binding stores
+ * it: its compact JSON, with its type in `k`, and each other prop under its
+ * name. Its line is the `text` of the JSON.
  */
 export function setLexicalJson(
   docNode: DocNode,
-  json: { type: string } & Record<string, unknown>,
+  json: { type: string; text?: string } & Record<string, unknown>,
 ) {
   if (!docNode.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
+  const { text, ...block } = json;
   let compact: Record<string, unknown> = {};
   jsonEditor.update(
     () => {
-      compact = { ...$parseSerializedNode(json).exportJSON(true) };
+      compact = { ...$parseSerializedNode(block).exportJSON(true) };
     },
     { discrete: true },
   );
-  const { type, text, children: _children, ...props } = compact;
-  if (typeof type === "string" && type !== "text") docNode.state.k.set(type);
+  const { type, children: _children, ...props } = compact;
+  if (typeof type === "string") docNode.state.k.set(type);
   if (typeof text === "string") docNode.state.t.set(text);
   for (const [name, value] of Object.entries(props))
     docNode.additionalState.set(name, value);
@@ -280,17 +281,19 @@ export function paragraphsOf(peer: Peer) {
 }
 
 /**
- * The texts of the text nodes of each paragraph of the document. Letters
- * that move keep their ids, so a split or a merge does not change them.
+ * The text of each paragraph of the document, and then the ones of the
+ * paragraphs that were joined to it.
  */
 export function docTextsOf(peer: Peer) {
   const texts: string[][] = [];
+  const add = (node: DocNode, to: string[]) => {
+    if (node.is(LexicalDocNode)) to.push(node.state.t.get());
+    node.children().forEach((child) => add(child, to));
+  };
   peer.doc.root.children().forEach((paragraph) => {
-    const paragraphTexts: string[] = [];
-    paragraph.children().forEach((node) => {
-      if (node.is(LexicalDocNode)) paragraphTexts.push(node.state.t.get());
-    });
-    texts.push(paragraphTexts);
+    const own: string[] = [];
+    add(paragraph, own);
+    texts.push(own);
   });
   return texts;
 }
@@ -468,7 +471,7 @@ export function textOf(peer: Peer) {
   const editorText = peer.editor
     .getEditorState()
     .read(() => $getRoot().getTextContent());
-  const node = peer.doc.root.first?.first;
+  const node = peer.doc.root.first;
   if (!node?.is(LexicalDocNode)) throw new Error("Expected a LexicalDocNode");
   expect(node.state.t.get()).toBe(editorText);
   return editorText;
@@ -506,6 +509,21 @@ export function storedAt(peer: Peer, ...path: number[]): JsonDocNode[2] {
   }
   if (!node) throw new Error(`No node at ${path.join(", ")}`);
   return node.toJSON()[2];
+}
+
+/**
+ * What the root stores of the looks of letters, from the oldest one: the
+ * attributes of each run of letters that has some.
+ */
+export function looksStored(peer: Peer) {
+  const looks: { n: number; attrs: unknown }[] = [];
+  for (const [key, value] of Object.entries(storedAt(peer))) {
+    if (!key.startsWith("~") || !Array.isArray(value)) continue;
+    const stored: unknown[] = value;
+    const [n, attrs] = stored;
+    if (typeof n === "number") looks.push({ n, attrs });
+  }
+  return looks.sort((a, b) => a.n - b.n).map(({ attrs }) => attrs);
 }
 
 /**

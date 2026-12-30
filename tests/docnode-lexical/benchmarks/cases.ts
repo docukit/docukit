@@ -29,12 +29,7 @@ export type CaseDefinition = {
  * Rare conflicts that DocNode fails today. They do not decide in CI, but they
  * have only one reasonable result, so `oneResult` has them.
  */
-const RARE = [
-  "battery/two-enters-different-places",
-  "battery/bold-in-paragraph-joined-with-previous",
-  "battery/bold-in-tail-while-enter",
-  "battery/two-words-formatted",
-];
+const RARE = ["battery/two-enters-different-places"];
 
 /**
  * The cases that do not decide: more than one result is reasonable, so
@@ -195,46 +190,17 @@ export const shownOf = (outcomes: Outcome[]) =>
     ]),
   );
 
-/**
- * Objective cases DocNode fails today: two people format overlapping text
- * at the same time (the format of a text node is one value, so the later
- * one in the server order wins). Their result is a snapshot, and the test
- * fails when DocNode passes one, so that it moves to the objective tests.
- */
-const FAILS_TODAY = [
-  "races/bold-italic-overlap",
-  "battery/link-keeps-range-when-paragraph-bolded",
-  "battery/bold-and-unbold-overlap",
-  "battery/unbold-and-italic-overlap",
-  "battery/two-overlapping-bolds",
-];
-/** Of those, the ones that `crdt()` passes: each letter is in one of the bolds. */
-const PASSES_IN_CRDT = ["battery/two-overlapping-bolds"];
-
 const named = (cases: CaseDefinition[]) =>
   cases.map((definition): [string, CaseDefinition] => [
     definition.id,
     definition,
   ]);
-const kindOf = ({ id }: CaseDefinition, isCrdt = false) =>
-  id in SHOWN_ONLY
-    ? "shown only"
-    : FAILS_TODAY.includes(id) && !(isCrdt && PASSES_IN_CRDT.includes(id))
-      ? "fails today"
-      : "objective";
-/** The cases that decide, and DocNode passes: the expected result in every order. */
-export const objective = (cases: CaseDefinition[], isCrdt = false) =>
-  named(
-    cases.filter((definition) => kindOf(definition, isCrdt) === "objective"),
-  );
-/** See `FAILS_TODAY`. */
-export const failsToday = (cases: CaseDefinition[], isCrdt = false) =>
-  named(
-    cases.filter((definition) => kindOf(definition, isCrdt) === "fails today"),
-  );
+/** The cases that decide: DocNode must give the expected result in every order. */
+export const objective = (cases: CaseDefinition[]) =>
+  named(cases.filter(({ id }) => !(id in SHOWN_ONLY)));
 /** Every case with only one reasonable result, also the rare ones. */
 export const oneResult = (cases: CaseDefinition[]) =>
   cases.filter(({ id }) => !(id in SHOWN_ONLY) || RARE.includes(id));
 /** The cases with no target: their result is a snapshot. */
 export const shownOnly = (cases: CaseDefinition[]) =>
-  named(cases.filter((definition) => kindOf(definition) === "shown only"));
+  named(cases.filter(({ id }) => id in SHOWN_ONLY));

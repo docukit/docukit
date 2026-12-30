@@ -134,17 +134,12 @@ describe("someone joins a line to the one before it, and at the same time someon
   const both = (...lines: string[]) => [lines, lines];
 
   test("presses Enter in it, and types in the new line", () => {
-    const split = ["Hello wor", "ld!", "end"];
     expect(
       orders((peer) => {
         enter(peer, "world", 3);
         type(peer, "ld", "!");
       }),
-    ).toStrictEqual([
-      // The letters after the Enter went to the first line before it.
-      byMode({ ordered: ["Hello world!", "", "end"], crdt: split }),
-      split,
-    ]);
+    ).toStrictEqual(both("Hello wor", "ld!", "end"));
   });
 
   test("makes part of it bold", () => {
@@ -160,6 +155,7 @@ describe("someone joins a line to the one before it, and at the same time someon
   });
 
   test("makes it an item of a list", () => {
+    const item = ["Hello ", "- world", "end"];
     expect(
       orders((peer) =>
         update(peer, () => {
@@ -167,7 +163,10 @@ describe("someone joins a line to the one before it, and at the same time someon
           $insertList("bullet");
         }),
       ),
-    ).toStrictEqual(both("Hello world", "- ", "end"));
+    ).toStrictEqual([
+      item,
+      byMode({ ordered: ["Hello world", "end"], crdt: item }),
+    ]);
   });
 
   test("joins it too", () => {
@@ -255,10 +254,7 @@ test("a rule that someone adds in a line that is joined shows after it", () => {
     [RuleNode],
   );
   const split = ["Hello wor", "rule", "ld"];
-  expect(orders).toStrictEqual([
-    byMode({ ordered: ["Hello world", "rule", ""], crdt: split }),
-    split,
-  ]);
+  expect(orders).toStrictEqual([split, split]);
 });
 
 test("the paragraphs of a quote that holds blocks stay in it", () => {

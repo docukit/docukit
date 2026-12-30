@@ -7,9 +7,10 @@ import { syncDocNodeToLexical } from "./syncDocNodeToLexical/syncDocNodeToLexica
 import { syncLexicalToDocNode } from "./syncLexicalToDocNode.js";
 import { syncPresence } from "./presence/index.js";
 
-import type { Normalized } from "./normalization.js";
-import type { KeyBinding, syncLexicalWithDocPresenceOptions } from "./types.js";
-import type { KeptSelection } from "./syncDocNodeToLexical/transformSelection.js";
+import type { SelectionBookmark } from "./letterSelection.js";
+import { createSays } from "./says.js";
+import type { Binding } from "./show.js";
+import type { syncLexicalWithDocPresenceOptions } from "./types.js";
 
 /**
  * Sync Lexical and DocNode. Returns a cleanup function to unbind.
@@ -27,12 +28,21 @@ export function bindLexicalToDoc(
   editor: LexicalEditor,
   doc: Doc,
   options?: syncLexicalWithDocPresenceOptions,
-  previousSelection?: KeptSelection,
+  previousSelection?: SelectionBookmark,
 ) {
   assertLexicalConfig(doc);
 
-  // The text nodes Lexical normalized while applying the document.
-  const normalized: Normalized = { keys: new Set(), merges: new Map() };
+  const keyBinding = {
+    lexicalKeyToDocNodeId: new Map<string, string>(),
+    docNodeIdToLexicalKey: new Map<string, string>(),
+  };
+  const binding: Binding = {
+    doc,
+    keyBinding,
+    says: createSays(doc.root),
+    ignored: new Set(),
+    shownIn: new Map(),
+  };
 
   // Lexical shows nothing of a document, or of a change, with a node that it
   // cannot create: an app of an older version does not have its class, and
@@ -53,15 +63,8 @@ export function bindLexicalToDoc(
   };
 
   // 1. Set Lexical content to match DocNode and build key binding
-  let keyBinding: KeyBinding;
   try {
-    keyBinding = initializeEditorFromDoc(
-      editor,
-      doc,
-      normalized,
-      onNotShown,
-      previousSelection,
-    );
+    initializeEditorFromDoc(editor, binding, onNotShown, previousSelection);
   } catch (error) {
     // An `onError` that throws: no one gets `unbind`.
     unbind();
@@ -76,21 +79,10 @@ export function bindLexicalToDoc(
   const offUndoManager = setupUndoManager(editor, doc, keyBinding);
 
   // 3. Sync Lexical → DocNode. Every time Lexical content changes, DocNode is updated.
-  const offLexicalListener = syncLexicalToDocNode(
-    doc,
-    editor,
-    keyBinding,
-    normalized,
-  );
+  const offLexicalListener = syncLexicalToDocNode(editor, binding);
 
   // 4. Sync DocNode → Lexical. Every time DocNode changes, Lexical is updated.
-  const docSync = syncDocNodeToLexical(
-    doc,
-    editor,
-    keyBinding,
-    normalized,
-    onNotShown,
-  );
+  const docSync = syncDocNodeToLexical(editor, binding, onNotShown);
 
   // 5. Sync presence (optional). Handles local selection → presence and remote cursors.
   const offSyncPresence = syncPresence(editor, keyBinding, doc, options);
@@ -103,8 +95,6 @@ export function bindLexicalToDoc(
     offUndoManager();
     keyBinding.lexicalKeyToDocNodeId.clear();
     keyBinding.docNodeIdToLexicalKey.clear();
-    normalized.keys.clear();
-    normalized.merges.clear();
   };
   return { getSelection: docSync.getSelection, unbind };
 }
