@@ -73,7 +73,7 @@ When a subscription arrives with `clock = X`, the server:
 2. Appends the client's incoming operations to the log, assigning them the next `clock`.
 3. Replies with the missing operations (if any), the snapshot (only if the client has no copy or the snapshot is newer than the client's), and the assigned clock.
 
-Every saved batch is then pushed to the other subscribers. The server handles the syncs of a document one at a time, from saving a batch to pushing it, so every connection receives the batches in clock order.
+Every saved batch is then pushed to the other subscribers, once [`authorize`](./server#authorize) allows each of them to read it. The server handles the syncs of a document one at a time, from saving a batch to pushing it, so every connection receives the batches in clock order.
 
 When the operation log gets long, the server squashes it into the snapshot and trims the log.
 

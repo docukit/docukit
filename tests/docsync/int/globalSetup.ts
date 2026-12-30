@@ -109,7 +109,12 @@ const parseTestToken = (token: string): string | undefined => {
   return token.slice(prefix.length);
 };
 
-const createTestServer = (mode: ModeName, port: number, provider: Provider) =>
+const createTestServer = (
+  mode: ModeName,
+  port: number,
+  provider: Provider,
+  revokedUsers?: Set<string>,
+) =>
   new DocSyncServer({
     docBinding: DocNodeBinding([docConfigOf(mode)]),
     port,
@@ -120,36 +125,47 @@ const createTestServer = (mode: ModeName, port: number, provider: Provider) =>
       if (!userId) return undefined;
       return { userId };
     },
+    ...(revokedUsers && {
+      authorize: async ({ userId }) => {
+        await Promise.resolve();
+        return !revokedUsers.has(userId);
+      },
+    }),
   });
 
 const createOwnServers = (mode: ModeName) => {
   const servers = new Map<
     number,
-    { server: DocSyncServer; provider: Provider }
+    { server: DocSyncServer; provider: Provider; revokedUsers: Set<string> }
   >();
-  const start = async () => {
+  const start = async (storageOf?: number) => {
     // The two modes run at the same time: a shared range would let both take
     // the same free port.
     const port = await findAvailablePort(
       PREFERRED_PORT + (mode === "crdt" ? 200 : 100),
     );
-    const provider: Provider = inMemoryServerProvider();
-    const server = createTestServer(mode, port, provider);
-    servers.set(port, { server, provider });
+    const provider: Provider =
+      servers.get(storageOf ?? 0)?.provider ?? inMemoryServerProvider();
+    const revokedUsers = new Set<string>();
+    const server = createTestServer(mode, port, provider, revokedUsers);
+    servers.set(port, { server, provider, revokedUsers });
     return port;
   };
   const restart = async (port: number) => {
     const own = servers.get(port);
     if (!own) throw new Error(`No test server on port ${port}`);
     await own.server.close();
-    own.server = createTestServer(mode, port, own.provider);
+    own.server = createTestServer(mode, port, own.provider, own.revokedUsers);
+  };
+  const revoke = (port: number, userId: string) => {
+    servers.get(port)?.revokedUsers.add(userId);
   };
   const stop = async (port: number) => {
     await servers.get(port)?.server.close();
     servers.delete(port);
   };
   const stopAll = () => Promise.all([...servers.keys()].map(stop));
-  return { start, restart, stop, stopAll };
+  return { start, restart, revoke, stop, stopAll };
 };
 
 export async function setup(project: TestProject) {

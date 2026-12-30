@@ -206,7 +206,7 @@ export class DocSyncServer<
       handleDisconnect({ server, socket, userId, deviceId, clientId });
       // prettier-ignore
       handleSync({ server, socket, userId, deviceId, clientId, context });
-      handleUnsubscribeDoc({ server, socket, userId, deviceId, clientId });
+      handleUnsubscribeDoc({ server, socket });
       handlePresence({ server, socket, userId, clientId, context });
     });
   }

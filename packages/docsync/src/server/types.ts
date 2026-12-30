@@ -134,6 +134,11 @@ export type ServerConfig<
     ev: AuthenticateInput,
   ): MaybePromise<AuthenticateResult<TContext> | undefined>;
 
+  /**
+   * Whether a user can do an operation. A `sync` is also checked for every
+   * receiver of a saved batch, with no operations, before the batch is pushed
+   * to it. The document's next syncs wait for it.
+   */
   authorize?(ev: {
     type: DocSyncEventName;
     req: unknown;

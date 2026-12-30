@@ -198,9 +198,12 @@ export default defineConfig({
               ...edit: Parameters<ServerCommands["editDuringDeletion"]>
             ) => docSyncServer(mode).editDuringDeletion(...edit),
             // A server a single test owns, so restarting it disturbs no other.
-            startDocSyncServer: () => docSyncServer(mode).ownServers.start(),
+            startDocSyncServer: (_context, storageOf?: number) =>
+              docSyncServer(mode).ownServers.start(storageOf),
             restartDocSyncServer: (_context, port: number) =>
               docSyncServer(mode).ownServers.restart(port),
+            revokeDocSyncUser: (_context, port: number, userId: string) =>
+              docSyncServer(mode).ownServers.revoke(port, userId),
             stopDocSyncServer: (_context, port: number) =>
               docSyncServer(mode).ownServers.stop(port),
           },

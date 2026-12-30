@@ -3,6 +3,7 @@ import type { ServerConnectionSocket } from "../types.js";
 import type { DocSyncServer } from "../index.js";
 import { broadcastCollaborationState } from "../utils/broadcastCollaborationState.js";
 import { presenceOnJoin } from "../utils/applyPresenceUpdate.js";
+import { endSubscription } from "../utils/endSubscription.js";
 
 const OPERATION_THRESHOLD = 100;
 
@@ -61,37 +62,37 @@ export function handleSync<
     if (typeof docId !== "string" || !docId)
       return fail({ type: "ValidationError", message: "Invalid document ID" });
 
-    const authorized = server["_authorize"]
-      ? await server["_authorize"]({ type: "sync", req, userId, context })
-      : true;
-    if (!authorized)
-      return fail({ type: "AuthorizationError", message: "Access denied" });
-
-    // The connection closed while this sync waited (behind other syncs of the
-    // document, or for `_authorize`): nobody would get the answer or the
-    // pushes, and the client sends these operations again when it reconnects.
-    if (socket.disconnected) return 0;
-
-    const io = server["_io"];
-    const provider = server["_provider"];
-    const socketToDocsMap = server["_socketToDocsMap"];
-    const presenceByDoc = server["_presenceByDoc"];
-
-    // Only a subscription says where the client's copy is. Without one the
-    // server cannot tell what the client lacks, so it saves nothing.
-    const sentClock = socketToDocsMap.get(socket.id)?.get(docId);
-    if (req.clock === undefined && sentClock === undefined)
-      return fail({
-        type: "ValidationError",
-        message: `Not subscribed to document ${docId}`,
-      });
-
-    // Join before the read so a concurrent deletion reaches this socket.
-    // Admit presence only after sync has verified the document is live.
-    const room = `doc:${docId}`;
-    if (!socket.rooms.has(room)) await socket.join(room);
-
     try {
+      const authorized = server["_authorize"]
+        ? await server["_authorize"]({ type: "sync", req, userId, context })
+        : true;
+      if (!authorized)
+        return fail({ type: "AuthorizationError", message: "Access denied" });
+
+      // The connection closed while this sync waited (behind other syncs of the
+      // document, or for `_authorize`): nobody would get the answer or the
+      // pushes, and the client sends these operations again when it reconnects.
+      if (socket.disconnected) return 0;
+
+      const io = server["_io"];
+      const provider = server["_provider"];
+      const socketToDocsMap = server["_socketToDocsMap"];
+      const presenceByDoc = server["_presenceByDoc"];
+
+      // Only a subscription says where the client's copy is. Without one the
+      // server cannot tell what the client lacks, so it saves nothing.
+      const sentClock = socketToDocsMap.get(socket.id)?.get(docId);
+      if (req.clock === undefined && sentClock === undefined)
+        return fail({
+          type: "ValidationError",
+          message: `Not subscribed to document ${docId}`,
+        });
+
+      // Join before the read so a concurrent deletion reaches this socket.
+      // Admit presence only after sync has verified the document is live.
+      const room = `doc:${docId}`;
+      if (!socket.rooms.has(room)) await socket.join(room);
+
       const result = await provider.transaction(
         { mode: "readwrite", docIds: [docId] },
         async (ctx) => {
@@ -237,6 +238,8 @@ export function handleSync<
       const docRoom = io.sockets.adapter.rooms.get(room);
       const devicesInRoom = new Set<string>();
       const savedBatch = operations.length > 0 && !needsSerializedDoc;
+      if (savedBatch && server["_authorize"])
+        await endDeniedSubscriptions(docId);
 
       for (const socketId of docRoom ?? []) {
         const targetSocket = io.sockets.sockets.get(socketId);
@@ -254,11 +257,9 @@ export function handleSync<
           continue;
         }
         targetDocs?.set(docId, res.clock);
-        // Another tab of the same device and user already has these
-        // operations: they are in the storage it shares with this one (one
-        // per user). It only needs to know that the batch took the next place
-        // in the order.
-        if (target.deviceId === deviceId && target.userId === userId) {
+        // It has these operations already, and only needs to know that the
+        // batch took the next place in the order.
+        if (sharesStorage(targetSocket)) {
           targetSocket.emit("operations", docId);
         } else {
           targetSocket.emit("operations", docId, operations);
@@ -287,6 +288,50 @@ export function handleSync<
         error,
       );
     }
+  };
+
+  /**
+   * Whether the socket is a tab of the same device and user as this one, this
+   * one included: they share a storage (one per user), so a batch of one is
+   * already there for the others.
+   */
+  const sharesStorage = ({ data }: ServerConnectionSocket<TContext, S, O>) =>
+    data.deviceId === deviceId && data.userId === userId;
+
+  /**
+   * A push hands over content, so its receivers are authorized before each
+   * one, as if they asked for it: access can be revoked while they are
+   * subscribed. The denied ones subscribe again, which tells them why.
+   */
+  const endDeniedSubscriptions = async (docId: string) => {
+    const io = server["_io"];
+    const subscriptions = server["_socketToDocsMap"];
+    const check = async (target: ServerConnectionSocket<TContext, S, O>) => {
+      const { userId, context } = target.data;
+      const req: SyncRequest<S, O> = { docId, operations: [] };
+      try {
+        if (
+          await server["_authorize"]?.({ type: "sync", req, userId, context })
+        )
+          return;
+      } catch {
+        // Not known to be allowed. Subscribing again reports the failure.
+      }
+      if (!subscriptions.get(target.id)?.has(docId)) return;
+      await endSubscription(server, {
+        socket: target,
+        docId,
+        reason: "access-denied",
+      });
+      target.emit("dirty", { docId });
+    };
+    const checks = [];
+    for (const id of io.sockets.adapter.rooms.get(`doc:${docId}`) ?? []) {
+      const target = io.sockets.sockets.get(id);
+      if (!target || sharesStorage(target)) continue;
+      if (subscriptions.get(id)?.has(docId)) checks.push(check(target));
+    }
+    await Promise.all(checks);
   };
 
   /**
