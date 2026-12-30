@@ -56,6 +56,18 @@ export class DocSyncServer<
   private _socketToDocsMap = new Map<string, Map<string, number>>();
   /** The last task queued per document; see `_inDocOrder`. */
   private _docQueues = new Map<string, Promise<void>>();
+  // Share the count across writers. The adapter drops the room when its last
+  // member leaves, so inactive documents retain no server state.
+  private _pendingByRoom = new WeakMap<
+    Set<string>,
+    {
+      clock: number;
+      snapshotClock: number;
+      count: number;
+      /** Pending operation count at which to retry a failed compaction. */
+      retryAt: number | undefined;
+    }
+  >();
 
   // Event listeners (observers); distinct from socket request/response handlers
   // ClientConnectEventListener and SyncRequestEventListener use default (unknown) to allow covariance

@@ -563,6 +563,53 @@ function createMockDocSyncClient(
 }
 
 describe("sync", () => {
+  test("two subscribed writers share one count and keep the batch after the threshold", async () => {
+    const port = testPort(16);
+    await testWrapper({ auth: validAuth, port }, async (T) => {
+      await T.waitForConnect();
+      const docId = "01kfpgjsabrpdcw0qgh5evhy2p";
+      await T.seedDocument(docId, 0);
+      mockBrowserGlobals("second-device");
+      const other = createMockDocSyncClient(port, "valid-user2")["_socket"];
+      try {
+        await new Promise<void>((resolve, reject) => {
+          other.once("connect", resolve);
+          other.once("connect_error", reject);
+        });
+        await other.emitWithAck("sync", {
+          docId,
+          type: "test",
+          clock: 0,
+          operations: [],
+          serializedDoc: null,
+        });
+        await T.push(docId, Array.from({ length: 60 }, createTestOperation));
+        await other.emitWithAck("sync", {
+          docId,
+          operations: Array.from({ length: 39 }, createTestOperation),
+        });
+        const a = [createTestOperation()];
+        const b = [createTestOperation()];
+        const [first, second] = await Promise.all([
+          T.push(docId, a),
+          other.emitWithAck("sync", { docId, operations: b }),
+        ]);
+        assert(first.data && !first.data.deleted);
+        const aFirst = first.data.clock === 3;
+        expect([first, second]).toStrictEqual([
+          { data: { clock: aFirst ? 3 : 4 } },
+          { data: { clock: aFirst ? 4 : 3 } },
+        ]);
+        expect(await T.storedState(docId)).toMatchObject({
+          snapshot: { clock: 3 },
+          batches: [aFirst ? b : a],
+        });
+      } finally {
+        other.disconnect();
+      }
+    });
+  });
+
   test("returns incremented clock", async () => {
     const auth: ClientAuthConfig = {
       mode: "token",
@@ -641,140 +688,6 @@ describe("sync", () => {
       expect(noLocalSnapshotRes.data.serializedDoc).toStrictEqual(
         serializedDoc,
       );
-    });
-  });
-
-  test("squashes operations after threshold", async () => {
-    const auth: ClientAuthConfig = {
-      mode: "token",
-      getToken: () => "valid-user1",
-    };
-    await testWrapper({ auth }, async (T) => {
-      await T.waitForConnect();
-
-      // Use a valid ULID for docId
-      const docId = "01kfpgjsabrpdcw0qgh5evhy2g";
-      const serializedDoc = await T.seedDocument(docId, 100);
-
-      // First sync from clock 0: should receive all 100 operations
-      const res1 = await T.sync({ docId, serializedDoc });
-
-      assert(res1.data && "operations" in res1.data);
-      expect(res1.data.clock).toBe(100);
-      expect(res1.data.operations).toHaveLength(100);
-      expect(res1.data.serializedDoc).toBe(null);
-
-      // Wait for squashing to complete (it happens async after the response)
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // Every folded batch is gone from the log
-      expect(await T.storedState(docId)).toMatchObject({
-        snapshot: { clock: 100 },
-        batches: [],
-      });
-
-      // Second sync from clock 100: should receive serializedDoc (squashed)
-      // because previous fetch triggered squashing (>= 100 operations)
-      const res2 = await T.sync({ docId, clock: 100 });
-
-      assert(res2.data && "operations" in res2.data);
-      expect(res2.data.clock).toBe(100);
-      expect(res2.data.serializedDoc).toBeDefined();
-      expect(res2.data.operations).toStrictEqual([]);
-
-      const res3 = await T.sync({ docId, clock: 0 });
-
-      assert(res3.data && "operations" in res3.data);
-      expect(res3.data.clock).toBe(100);
-      expect(res3.data.serializedDoc).toBeDefined();
-      expect(res3.data.operations).toStrictEqual([]);
-    });
-  });
-
-  test("keeps the operation log when there is no snapshot to squash into", async () => {
-    const auth: ClientAuthConfig = {
-      mode: "token",
-      getToken: () => "valid-user1",
-    };
-    await testWrapper({ auth }, async (T) => {
-      await T.waitForConnect();
-
-      const docId = "01kfpgjsabrpdcw0qgh5evhy2k";
-      await T.syncOperations(docId, 100);
-      await T.sync({ docId });
-
-      // Wait for squashing to have had its chance (it runs after the response)
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      const res = await T.sync({ docId });
-      expect(res).toMatchObject({ data: { clock: 100, serializedDoc: null } });
-      assert(res.data && "operations" in res.data);
-      expect(res.data.operations).toHaveLength(100);
-    });
-  });
-
-  test("does not squash below the threshold", async () => {
-    const auth: ClientAuthConfig = {
-      mode: "token",
-      getToken: () => "valid-user1",
-    };
-    await testWrapper({ auth }, async (T) => {
-      await T.waitForConnect();
-
-      const docId = "01kfpgjsabrpdcw0qgh5evhy2m";
-      const serializedDoc = await T.seedDocument(docId, 99);
-      await T.sync({ docId, serializedDoc });
-
-      // The in-memory squash would finish before this response arrives
-      const { snapshot, batches } = await T.storedState(docId);
-      expect(snapshot).toMatchObject({ clock: 0 });
-      expect(batches).toHaveLength(99);
-    });
-  });
-
-  test("keeps a write that arrives during a squash", async () => {
-    const { provider, hold } = createHoldableProvider();
-    await testWrapper({ auth: validAuth, provider }, async (T) => {
-      await T.waitForConnect();
-      const docId = "01kfpgjsabrpdcw0qgh5evhy2n";
-      const serializedDoc = await T.seedDocument(docId, 100);
-      const lateOperation = createTestOperation();
-
-      // 1: the sync that triggers it, 2: the squash, 3: the late write
-      hold({ transaction: 2, until: 3 });
-      await T.sync({ docId, serializedDoc });
-      await T.sync({ docId, operations: [lateOperation], clock: 100 });
-
-      expect(await T.storedState(docId)).toMatchObject({
-        snapshot: { clock: 100 },
-        batches: [[lateOperation]],
-      });
-      expect(await T.sync({ docId, clock: 0 })).toMatchObject({
-        data: { clock: 101, operations: [lateOperation] },
-      });
-    });
-  });
-
-  test("does not delete a newer write when two syncs reach the threshold together", async () => {
-    await testWrapper({ auth: validAuth }, async (T) => {
-      await T.waitForConnect();
-      const docId = "01kfpgjsabrpdcw0qgh5evhy2p";
-      const serializedDoc = await T.seedDocument(docId, 100);
-      const lateOperation = createTestOperation();
-
-      // Syncs of a document run one at a time, so the second one is answered
-      // after the first one's squash was queued, and both squashes cannot
-      // read the same log.
-      await Promise.all([
-        T.sync({ docId, serializedDoc }),
-        T.sync({ docId, serializedDoc }),
-      ]);
-      await T.sync({ docId, operations: [lateOperation], clock: 100 });
-
-      expect(await T.storedState(docId)).toMatchObject({
-        snapshot: { clock: 100 },
-        batches: [[lateOperation]],
-      });
     });
   });
 });

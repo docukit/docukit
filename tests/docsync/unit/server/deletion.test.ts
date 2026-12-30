@@ -153,17 +153,17 @@ test("throwing subscription observers cannot change committed results or hide th
   });
 });
 
-test("compaction skips a document deleted after sync read its operations", async () => {
+test("compaction skips a document deleted after accepting the last operation", async () => {
   const afterDeleteOperations = vi.fn();
   const { provider } = createHoldableProvider(afterDeleteOperations);
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
-    const serializedDoc = await T.seedDocument(docId, 100);
+    await T.seedDocument(docId, 99);
     // The server emits the sync result before queuing compaction.
     const deletion = new Promise((resolve) => {
       T.server.onSyncRequest(() => resolve(T.server.deleteDocs(removal)));
     });
-    await T.sync({ docId, serializedDoc });
+    await T.push(docId, [createTestOperation()]);
     expect(await deletion).toStrictEqual(success);
     // Wait behind the queued compaction before inspecting the stored state.
     await provider.transaction(
@@ -183,9 +183,9 @@ test("deletion serializes with compaction", async () => {
   const { provider, hold } = createHoldableProvider();
   await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
-    const serializedDoc = await T.seedDocument(docId, 100);
+    await T.seedDocument(docId, 99);
     hold({ transaction: 2, until: 3 });
-    await T.sync({ docId, serializedDoc });
+    await T.push(docId, [createTestOperation()]);
     expect(await T.server.deleteDocs(removal)).toStrictEqual(success);
     expect(await T.storedState(docId)).toStrictEqual({
       snapshot: { deleted: true },

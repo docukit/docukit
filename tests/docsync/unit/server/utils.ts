@@ -141,6 +141,7 @@ export const createHoldableProvider = (
   afterDeleteOperations?: (count: number | "all") => void,
 ) => {
   const inner: TestServerProvider = inMemoryServerProvider();
+  const reads = { snapshot: 0, log: 0 };
   const holds = new Map<number, number>();
   const pendingChecks = new Set<() => void>();
   let requested = 0;
@@ -176,7 +177,12 @@ export const createHoldableProvider = (
             await ctx.deleteOperations(args);
             afterDeleteOperations?.(args.count);
           },
+          getSerializedDoc: (args) => {
+            reads.snapshot++;
+            return ctx.getSerializedDoc(args);
+          },
           getOperations: async (args) => {
+            reads.log++;
             const batches = await ctx.getOperations(args);
             if (until !== undefined) await requestedAtLeast(until);
             return batches;
@@ -188,6 +194,7 @@ export const createHoldableProvider = (
 
   return {
     provider,
+    reads,
     /**
      * Counting from this call, holds the given `transaction` open until `until`
      * transactions have been requested. Queued ones count, so nothing deadlocks.
@@ -284,26 +291,30 @@ export async function testWrapper(
 
   const storedState = (docId: string) =>
     provider.transaction(
-      { mode: "readonly", docIds: [docId] },
+      // Queue behind any compaction scheduled by the preceding sync.
+      { mode: "readwrite", docIds: [docId] },
       async (ctx) => ({
         snapshot: await ctx.getSerializedDoc({ docId }),
         batches: await ctx.getOperations({ docId, clock: 0 }),
       }),
     );
 
-  await fn({
-    server,
-    seedDocument,
-    storedState,
-    client,
-    waitForConnect,
-    waitForError,
-    socket,
-    sync,
-    push,
-    syncOperations,
-  });
-  await server.close();
+  try {
+    await fn({
+      server,
+      seedDocument,
+      storedState,
+      client,
+      waitForConnect,
+      waitForError,
+      socket,
+      sync,
+      push,
+      syncOperations,
+    });
+  } finally {
+    await server.close();
+  }
 }
 
 type TestSyncEvent = SyncEvent<Operations, JsonDoc>;
