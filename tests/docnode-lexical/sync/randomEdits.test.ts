@@ -75,7 +75,16 @@ function $blocks(): ElementNode[] {
 function edit(peer: Peer, random: () => number) {
   const [kind, where, place, size, to] = Array.from({ length: 5 }, random);
   if (kind! < 0.1) return void peer.doc.undoManager.undo();
+  let written = "";
   update(peer, () => {
+    $edit();
+    written = $lettersIn();
+  });
+  // The document can show a block in another place, but never other letters
+  // than the ones that this user sees.
+  expect(peer.editor.getEditorState().read($lettersIn)).toBe(written);
+
+  function $edit() {
     const blocks = $blocks();
     const index = Math.floor(where! * blocks.length);
     const block = blocks[index];
@@ -111,14 +120,26 @@ function edit(peer: Peer, random: () => number) {
     } else if (kind! < 0.93) {
       // At the start of the document, it would ask the browser.
       if (index > 0) block.selectStart().deleteCharacter(true);
+    } else if (kind! < 0.95) {
+      // Another block with most of its text, as an agent writes it.
+      if ($isListItemNode(block)) return;
+      const text = block.getTextContent();
+      const next = text.slice(0, start) + "XYZ" + text.slice(end);
+      const other = $createParagraphNode().append($createTextNode(next));
+      block.replace(other);
+      other.selectEnd();
     } else {
       const target = $getRoot().getChildAtIndex(
         Math.floor(to! * $getRoot().getChildrenSize()),
       );
       if (target && !target.is(top)) target.insertBefore(top);
     }
-  });
+  }
 }
+
+/** The letters of the editor, in any order. */
+const $lettersIn = () =>
+  [...$getRoot().getTextContent().replace(/\s/g, "")].sort().join("");
 
 /**
  * What the editor shows: its nodes, without the format that a paragraph gives

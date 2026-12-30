@@ -21,7 +21,7 @@ import { only } from "../../utils/mode.js";
 /**
  * `@lexical/yjs` (Yjs 13), the binding most Lexical apps use, in the races
  * and the battery, and how many cases each binding passes: the ones with only
- * one reasonable result, and Peritext's. The 0.5 blog post is based on them. Only with `BENCH_YJS=1`, and saved in
+ * one reasonable result, and Peritext's. Only with `BENCH_YJS=1`, and saved in
  * files. Measure again when Lexical or Yjs changes.
  */
 const CASES = [...RACE_CASES, ...BATTERY];
@@ -56,12 +56,12 @@ describe.runIf(
     {
       name: "one reasonable result",
       cases: oneResult(CASES),
-      expected: { cases: 54, docnode: 45, lexicalYjs: 21, lexicalY: 48 },
+      expected: { cases: 54, docnode: 53, lexicalYjs: 21, lexicalY: 48 },
     },
     {
       name: "Peritext",
       cases: PERITEXT_CASES,
-      expected: { cases: 21, docnode: 9, lexicalYjs: 6, lexicalY: 16 },
+      expected: { cases: 21, docnode: 15, lexicalYjs: 6, lexicalY: 16 },
     },
   ])(
     "cases that end as expected: $name",

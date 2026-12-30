@@ -261,17 +261,33 @@ Operations: 2 updates
 
 ## Node Mapping Strategy
 
-**Simple:** One universal `LexicalDocNode` type stores any Lexical node's JSON:
+A block of Lexical (a paragraph, a list, a list item, a rule) is a
+`LexicalDocNode`. What is in its line (texts, line breaks, links, comments,
+inline images) is not: all of it is one `text()`.
 
 ```typescript
 export const LexicalDocNode = defineNode({
   type: "l",
-  state: { t: text(), k: string("text") }, // text, kind (Lexical `type`)
+  state: { t: text(), k: string("paragraph") }, // line, kind (Lexical `type`)
   additionalState: defineState({ fromJSON: (json): unknown => json ?? null }),
 });
 ```
 
-Benefits: Works with all node types, forward-compatible, minimal code.
+- **The line** (`letters.ts`). A line break is `\n`, a tab `\t`, and an inline
+  image `\uFFFC`. A letter keeps its id when it goes to another line, so what
+  others do to it at the same time goes with it.
+- **How its letters look** (`says.ts`). Bold, a color, a link or a comment are
+  attributes of letters, each one by its own name. They are in the root, by the
+  ids of the letters: `"~<id>": [n, attributes, isOpen, ...ranges]`. The newest
+  one that names a letter decides. A letter that nobody named, between two of the
+  same range, looks like them.
+- **Lines that are one** (`view.ts`). Backspace at the start of a line does not
+  move its letters: its block goes in the line before it, and shows there. So the
+  tree of the editor is not always the one of the document.
+
+An edit of a line (`matchLetters.ts`, `writeLetters.ts`) finds where the letters
+of each new line come from, writes the ones that are new, deletes the ones that
+are gone, and then writes only the looks that the document does not have yet.
 
 ## DocNode-Specific Considerations
 
@@ -336,18 +352,16 @@ const LexicalDocNodeExtension: Extension = {
 
 The binding stores Lexical's compact JSON (`exportJSON(true)`, Lexical 0.51+),
 which leaves out each prop at its default (parsing restores it). It knows no
-Lexical prop: each prop is a key of its own (`additionalState` of DocNode).
+Lexical prop: each prop of a block is a key of its own (`additionalState` of
+DocNode), and each prop of what is in a line an attribute of its letters.
 
 ```typescript
-// Lexical → DocNode (see $writeLexicalJson)
-const { type, text, ...props } = lexicalNode.exportJSON(true);
-docNode.state.k.set(type); // `text` is the default
-docNode.state.t.set(text); // a text(): concurrent edits merge
-docNode.additionalState.set("format", 1); // each prop under Lexical's own name
-docNode.additionalState.set("$color", "red"); // each NodeState key as `$` and its name
-
-// DocNode → Lexical (see $serializedOf)
-const lexicalNode = $parseSerializedNode({ type, text, ...props });
+// A heading "Big trip" with "trip" in bold and red:
+heading.state.k.get(); // "heading"
+heading.state.t.get(); // "Big trip"
+heading.additionalState.get("tag"); // "h2": each prop under Lexical's own name
+heading.additionalState.get("$color"); // each NodeState key as `$` and its name
+root.additionalState.get("~a1.4"); // [1, { "+1": 1, ":color": "red" }, 0, "a1.4", 4]
 ```
 
 ## References
@@ -399,7 +413,7 @@ const lexicalNode = $parseSerializedNode({ type, text, ...props });
 
 ---
 
-**Document Version:** 4.0  
-**Last Updated:** 2025-12-07  
+**Document Version:** 5.0  
+**Last Updated:** 2026-12-30  
 **Status:** ✅ Full bidirectional sync implemented and tested (16/16 tests)  
 **Author:** Based on technical conversation analyzing Lexical-Yjs implementation

@@ -1,9 +1,13 @@
 import { Doc } from "@docukit/docnode";
 import {
   createLexicalDocNodeConfig,
+  LexicalDocNode,
   syncLexicalWithDoc,
 } from "@docukit/docnode-lexical";
-import { fromLegacyLexicalJson } from "@docukit/compat/docnode-lexical";
+import {
+  fromLegacyLexicalJson,
+  fromV05LexicalJson,
+} from "@docukit/compat/docnode-lexical";
 import { Doc as OldDoc } from "@docukit/docnode-v041";
 import type { LegacyJsonDoc } from "@docukit/compat/docnode";
 import {
@@ -28,16 +32,20 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $isElementNode,
+  $isTextNode,
   ElementNode,
   nodeSchema,
   numberValue,
   stringValue,
   withField,
   type CreateEditorArgs,
+  type LexicalEditor,
+  type LexicalNode,
 } from "lexical";
 import type { DocConfig } from "@docukit/docnode";
 import { describe, expect, test } from "vitest";
-import { stored } from "./utils.js";
+import { stored, v05LexicalDocument } from "./utils.js";
 import { only, testMode } from "../utils/mode.js";
 
 const ofOrdered = only(
@@ -120,7 +128,7 @@ function $content() {
     $createLinkNode("https://docukit.dev").append($createTextNode("docs")),
   );
   const styled = $createParagraphNode().append(
-    $createTextNode("red").setStyle("color: red"),
+    $createTextNode("red").setStyle("color: red;"),
   );
   const card = new CardNode()
     .setTitle("Hello")
@@ -233,7 +241,7 @@ function loadedState(
   const doc = Doc.fromJSON({ ...config, id }, json);
   const editor = editorOf(NODES);
   syncLexicalWithDoc(editor, doc);
-  return { doc, state: editor.getEditorState().toJSON() };
+  return { doc, editor, state: editor.getEditorState().toJSON() };
 }
 
 describe.runIf(ofOrdered)("fromLegacyLexicalJson", () => {
@@ -249,7 +257,7 @@ describe.runIf(ofOrdered)("fromLegacyLexicalJson", () => {
     legacy[2].j = JSON.stringify({ ...state.root, children: [] });
     const json = fromLegacyLexicalJson(legacy, { nodes: NODES });
     expect(json[0]).toBe("note");
-    expect(json[1]).toStrictEqual({
+    expect(json[1]).toMatchObject({
       direction: "rtl",
       indent: 2,
       format: "right",
@@ -399,5 +407,87 @@ describe.runIf(ofOrdered)("fromLegacyLexicalJson", () => {
         { nodes: [] },
       ),
     ).toThrowError("The node 'a.0' is not a node of a Lexical document.");
+  });
+});
+
+describe.runIf(ofOrdered)("fromV05LexicalJson", () => {
+  /** What an editor shows, a line for each block. */
+  const shown = (editor: LexicalEditor) => {
+    const $show = (node: LexicalNode): string => {
+      if ($isTextNode(node)) {
+        const look = [node.getFormat() || "", node.getStyle()].join("");
+        return look
+          ? `${node.getTextContent()}{${look}}`
+          : node.getTextContent();
+      }
+      if (!$isElementNode(node)) return `<${node.getType()}>`;
+      return `<${node.getType()}>${node.getChildren().map($show).join("")}</>`;
+    };
+    return editor
+      .getEditorState()
+      .read(() => $getRoot().getChildren().map($show));
+  };
+
+  test("a document of docnode-lexical 0.5.1 shows the same", () => {
+    const { id, json } = v05LexicalDocument();
+    const { doc, editor, state } = loadedState(
+      fromV05LexicalJson(json, { id, nodes: NODES }),
+      id,
+    );
+    expect(doc.root.id).toBe(id);
+    expect(shown(editor)).toStrictEqual([
+      "<heading>Trip</>",
+      "<paragraph>Pack the{1} red{3}<linebreak>\ttent{color: red;}</>",
+      "<list><listitem>Food</><listitem><list><listitem>Rice</></></></>",
+      "<paragraph>See <link>the map{8}</></>",
+      "<paragraph></>",
+    ]);
+    expect(state.root).toMatchObject({
+      direction: "rtl",
+      children: [
+        { tag: "h2" },
+        { format: "center", $: { color: "blue" } },
+        { listType: "check", children: [{ checked: true }, {}] },
+        { children: [{}, { url: "https://a.example" }] },
+        {},
+      ],
+    });
+  });
+
+  test("each line is one text", () => {
+    const { id, json } = v05LexicalDocument();
+    const { doc } = loadedState(
+      fromV05LexicalJson(json, { id, nodes: NODES }),
+      id,
+    );
+    const texts: string[] = [];
+    doc.root.descendants().forEach((node) => {
+      if (node.is(LexicalDocNode)) texts.push(node.state.t.get());
+    });
+    expect(texts.filter(Boolean)).toStrictEqual([
+      "Trip",
+      "Pack the red\n\ttent",
+      "Food",
+      "Rice",
+      "See the map",
+    ]);
+  });
+
+  test("the nodes take their ids from the app's nodeIdGenerator", () => {
+    const { json } = v05LexicalDocument();
+    const nodeIdGenerator = customIds();
+    const converted = fromV05LexicalJson(json, {
+      id: nodeIdGenerator.generate(),
+      nodes: NODES,
+      nodeIdGenerator: { ...nodeIdGenerator, validate: () => true },
+    });
+    expect(JSON.stringify(converted)).toContain("custom-1");
+  });
+
+  test("a node whose class is not in options.nodes throws", () => {
+    const { id, json } = v05LexicalDocument();
+    expect(() => fromV05LexicalJson(json, { id, nodes: [] })).toThrowError(
+      "heading",
+    );
   });
 });

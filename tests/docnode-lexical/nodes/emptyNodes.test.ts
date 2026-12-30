@@ -18,7 +18,7 @@ import {
   $textAt,
   createPeer,
   createPeers,
-  setLexicalJson,
+  sync,
   update,
   type Peer,
 } from "../utils.js";
@@ -32,6 +32,16 @@ class CellNode extends ElementNode {
     return false;
   }
   override isShadowRoot() {
+    return true;
+  }
+}
+
+/** An element in a line, as a mention, that can have nothing in it. */
+class ChipNode extends ElementNode {
+  override $config() {
+    return this.config("chip", { extends: ElementNode });
+  }
+  override isInline() {
     return true;
   }
 }
@@ -68,44 +78,27 @@ function lastOf(doc: Doc, depth: number) {
   return node;
 }
 
-/** The text of a text node of the document. */
+/** The text of a line of the document. */
 function textOf(node: DocNode | undefined) {
-  if (!node?.is(LexicalDocNode)) throw new Error("Not a text node");
+  if (!node?.is(LexicalDocNode)) throw new Error("Not a line");
   return node.state.t;
 }
 
 describe("a node of the document with nothing in it", () => {
-  const $link = () =>
-    $createLinkNode("https://docukit.dev").append($createTextNode("b"));
-
-  test.each<[string, (link: DocNode) => void]>([
-    ["deleted", (link) => link.first!.delete()],
-    [
-      "moved out of it",
-      (link) => link.first!.move(link.doc.root.first!, "append"),
-    ],
-    ["left without letters", (link) => textOf(link.first).delete(0, 1)],
-  ])("a link is not shown if its text is %s", (_, empty) => {
+  test("a link is not shown if its text is deleted", () => {
     const [peer] = createPeers(() => {
+      const link = $createLinkNode("https://docukit.dev");
       $getRoot().append(
-        $createParagraphNode().append($createTextNode("a")),
-        $createParagraphNode().append($createTextNode("c"), $link()),
+        $createParagraphNode().append(
+          $createTextNode("c"),
+          link.append($createTextNode("b")),
+        ),
       );
     });
-    const { doc } = peer!;
-    expect(shownAfter(peer!, () => empty(lastOf(doc, 2)))).not.toMatch("link");
-
-    // It is shown when it gets a text again.
-    for (const replica of [peer!, load(doc)]) {
-      const shown = shownAfter(replica, () => {
-        const link = lastOf(replica.doc, 2);
-        if (link.first) return textOf(link.first).insert(0, "new");
-        const text = replica.doc.createNode(LexicalDocNode);
-        setLexicalJson(text, { type: "text", text: "new", version: 1 });
-        link.append(text);
-      });
-      expect(shown).toMatch("paragraph(c link(new))");
-    }
+    const shown = shownAfter(peer!, (doc) =>
+      textOf(doc.root.first).delete(1, 1),
+    );
+    expect(shown).toBe("paragraph(c)");
   });
 
   test.each<[string, string, (paragraph: DocNode) => void]>([
@@ -135,10 +128,39 @@ test("a selection that ends in an empty paragraph stays in a text that gets shor
     const selection = $textAt(0).select(6, 6);
     selection.focus.set($paragraphAt(1).getKey(), 0, "element");
   });
-  shownAfter(peer!, (doc) => textOf(doc.root.first?.first).delete(3, 3));
+  shownAfter(peer!, (doc) => textOf(doc.root.first).delete(3, 3));
   update(peer!, () => {
     const selection = $getSelection();
     if ($isRangeSelection(selection)) selection.insertText("X");
   });
   expect(shownIn(peer!)).toBe("paragraph(abcX)");
+});
+
+test("an element in a line shows what it has for everyone, also once it has nothing", () => {
+  const peers = createPeers(
+    () =>
+      $getRoot().append(
+        $createParagraphNode().append(
+          $create(ChipNode).append($createTextNode("tent")),
+        ),
+      ),
+    2,
+    [ChipNode],
+  );
+  const shown = [
+    () => void $getRoot().getFirstDescendant()?.remove(),
+    () => {
+      const chip = $getRoot().getFirstDescendant();
+      if ($isElementNode(chip)) chip.append($createTextNode("food"));
+    },
+  ].map((edit) => {
+    update(peers[0]!, edit);
+    sync(peers);
+    return peers.map(shownIn);
+  });
+  const [empty, food] = ["paragraph(chip())", "paragraph(chip(food))"];
+  expect(shown).toStrictEqual([
+    [empty, empty],
+    [food, food],
+  ]);
 });

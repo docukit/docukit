@@ -4,7 +4,7 @@ import {
   destroyCursor,
   updateCursor,
 } from "./cursorRendering.js";
-import { $presencePointOf } from "../letterSelection.js";
+import { $pointOf } from "../letterSelection.js";
 import type { PresenceSelection } from "../types.js";
 import type { Presence, PresenceBinding } from "./types.js";
 
@@ -22,14 +22,9 @@ export function syncPresenceToSelection(
   const visitedUserIds = new Set<string>();
 
   // Each point by its letters, so that a third person who types before it
-  // does not shift it until its owner sends it again; else (a point that is
-  // not in a text, or whose letters are gone or not here yet) by its
-  // DocNode and offset.
+  // does not shift it until its owner sends it again.
   const pointOf = (point: PresenceSelection["anchor"]) =>
-    editorState.read(() => $presencePointOf(point, doc, keyBinding)) ?? {
-      key: keyBinding.docNodeIdToLexicalKey.get(point.key),
-      offset: point.offset,
-    };
+    editorState.read(() => $pointOf(point, false, doc, keyBinding), { editor });
 
   for (const [userId, userPresence] of Object.entries(presence)) {
     if (!userPresence) continue;
@@ -37,16 +32,12 @@ export function syncPresenceToSelection(
     visitedUserIds.add(userId);
 
     const { name, color } = userPresence;
-    // Convert DocNode IDs and letters to local Lexical keys
     const anchor = pointOf(userPresence.anchor);
     const focus = pointOf(userPresence.focus);
+    // Its line is not in this editor yet: skip this cursor.
+    if (!anchor || !focus) continue;
     const anchorLexicalKey = anchor.key;
     const focusLexicalKey = focus.key;
-
-    if (!anchorLexicalKey || !focusLexicalKey) {
-      // Node not yet mapped in this editor, skip this cursor
-      continue;
-    }
 
     let cursor = cursors.get(userId);
 

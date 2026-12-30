@@ -17,6 +17,7 @@ import {
   createPeers,
   createTextPeers,
   editorJsonOf,
+  letterOperationsSent,
   nodeOperationsSent,
   paragraphsOf,
   replicasInServerOrders,
@@ -77,7 +78,8 @@ describe("a node that moves keeps its DocNode", () => {
     const [a, b] = createPeers($oneAndTwo);
     update(a!, () => $paragraphAt(1).append($textAt(0)));
     typeIn(b!, 0, 0, "!");
-    expect(nodeOperationsSent(a!)).toStrictEqual(["move"]);
+    expect(nodeOperationsSent(a!)).toStrictEqual([]);
+    expect(letterOperationsSent(a!)).toStrictEqual(["move"]);
     sync([a!, b!]);
     expect(paragraphsOf(a!)).toStrictEqual(["", "twoo!ne"]);
     expect(paragraphsOf(b!)).toStrictEqual(["", "twoo!ne"]);

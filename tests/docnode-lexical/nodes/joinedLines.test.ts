@@ -134,17 +134,12 @@ describe("someone joins a line to the one before it, and at the same time someon
   const both = (...lines: string[]) => [lines, lines];
 
   test("presses Enter in it, and types in the new line", () => {
-    const split = ["Hello wor", "ld!", "end"];
     expect(
       orders((peer) => {
         enter(peer, "world", 3);
         type(peer, "ld", "!");
       }),
-    ).toStrictEqual([
-      // The letters after the Enter went to the first line before it.
-      byMode({ ordered: ["Hello world!", "", "end"], crdt: split }),
-      split,
-    ]);
+    ).toStrictEqual(both("Hello wor", "ld!", "end"));
   });
 
   test("makes part of it bold", () => {
@@ -160,6 +155,7 @@ describe("someone joins a line to the one before it, and at the same time someon
   });
 
   test("makes it an item of a list", () => {
+    const item = ["Hello ", "- world", "end"];
     expect(
       orders((peer) =>
         update(peer, () => {
@@ -167,7 +163,10 @@ describe("someone joins a line to the one before it, and at the same time someon
           $insertList("bullet");
         }),
       ),
-    ).toStrictEqual(both("Hello world", "- ", "end"));
+    ).toStrictEqual([
+      item,
+      byMode({ ordered: ["Hello world", "end"], crdt: item }),
+    ]);
   });
 
   test("joins it too", () => {
@@ -232,6 +231,36 @@ test("undo of a join gives the line back, with what others typed in it", () => {
   }
 });
 
+test("lines joined before go with the one that someone else moves", () => {
+  const apart = ["A", "D", "E", "BC"];
+  expect(
+    linesInBothOrders(
+      () => {
+        const peers = createParagraphPeers(["A", "B", "C", "D", "E"]);
+        backspace(peers[0]!, "C");
+        sync(peers);
+        return peers;
+      },
+      (peer) => backspace(peer, "BC"),
+      (peer) => update(peer, () => void $getRoot().append($line("BC"))),
+    ),
+  ).toStrictEqual([apart, byMode({ ordered: ["ABC", "D", "E"], crdt: apart })]);
+});
+
+// Each line is in the one before it: as deep as there are lines.
+test(
+  "joining many lines from the last one up is not slow",
+  { timeout: 5000 },
+  () => {
+    const lines = Array.from({ length: 250 }, (_, i) => `${i} `);
+    const [a, b] = createParagraphPeers(lines);
+    for (let i = lines.length - 1; i > 0; i--) backspace(a!, i);
+    type(a!, 0, "end");
+    sync([a!, b!]);
+    expect(linesOf(b!)).toStrictEqual([lines.join("") + "end"]);
+  },
+);
+
 test("a line that gets others again and again does not grow without end", () => {
   const [a, b] = createParagraphPeers(["one", "two"]);
   for (let i = 0; i < 100; i++) {
@@ -255,10 +284,7 @@ test("a rule that someone adds in a line that is joined shows after it", () => {
     [RuleNode],
   );
   const split = ["Hello wor", "rule", "ld"];
-  expect(orders).toStrictEqual([
-    byMode({ ordered: ["Hello world", "rule", ""], crdt: split }),
-    split,
-  ]);
+  expect(orders).toStrictEqual([split, split]);
 });
 
 test("the paragraphs of a quote that holds blocks stay in it", () => {

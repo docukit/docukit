@@ -11,7 +11,7 @@ import {
   sessionInSteps,
   stored10000,
 } from "./sizes.js";
-import { byMode, isCrdt, only } from "../../utils/mode.js";
+import { isCrdt, only } from "../../utils/mode.js";
 
 /**
  * DocNode's sizes in the rows of the Lexical benchmark. Sizes do not depend
@@ -67,11 +67,7 @@ describe("sizes", { timeout: 8000 }, () => {
     test("bytes of the session, and the stored doc after it", () => {
       const sizes = steps.end();
       expect(sizes).toMatchSnapshot();
-      // A line that is joined to another one stays in it, for what others type
-      // there: in crdt(), that is 0.4% more than @lexical/y before gzip.
-      expect(sizes.session.raw).toBeLessThan(
-        lexicalY.session.raw * byMode({ ordered: 1, crdt: 1.005 }),
-      );
+      expect(sizes.session.raw).toBeLessThan(lexicalY.session.raw);
       expect(sizes.session.gzip).toBeLessThan(lexicalY.session.gzip);
       expect(sizes.storedAfterSession.raw).toBeLessThan(
         lexicalY.storedAfterSession.raw,
@@ -104,13 +100,15 @@ describe("sizes", { timeout: 8000 }, () => {
 });
 
 test.runIf(only("ordered", "the binding is the same in both modes"))(
-  "only the binding, smaller than @lexical/y's and close to @lexical/yjs's",
+  "only the binding, smaller than @lexical/y's and at most 55% bigger than @lexical/yjs's",
   async () => {
     const { gzip } = await docNodeBinding();
     const yjs = savedBindings();
     expect(gzip).toBeLessThan(yjs["@lexical/y"].gzip);
     // What keeps the text of lines that people join or split at once (see
-    // `view.ts`) is 2.4 kB, and the binding of Yjs 13 loses that text.
-    expect(gzip).toBeLessThan(yjs["@lexical/yjs"].gzip * 1.2);
+    // `view.ts`) is 2.4 kB, and what keeps the formats that they give to the
+    // same letters (see `letters.ts`) is 4.3 kB: the binding of Yjs 13 loses
+    // both.
+    expect(gzip).toBeLessThan(yjs["@lexical/yjs"].gzip * 1.55);
   },
 );

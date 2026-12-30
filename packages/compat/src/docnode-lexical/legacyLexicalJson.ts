@@ -1,25 +1,11 @@
+import type { JsonDoc, NodeIdGenerator } from "@docukit/docnode";
 import {
-  Doc,
-  ordered,
-  type JsonDoc,
-  type NodeIdGenerator,
-} from "@docukit/docnode";
-import {
-  createLexicalDocNodeConfig,
-  syncLexicalWithDoc,
-} from "@docukit/docnode-lexical";
-import { createHeadlessEditor } from "@lexical/headless";
-import {
-  $getRoot,
-  $isElementNode,
-  $parseSerializedNode,
   getRegisteredNode,
   type CreateEditorArgs,
   type LexicalEditor,
-  type LexicalNode,
-  type SerializedPartialNode,
 } from "lexical";
 import type { LegacyJsonDoc } from "../docnode/legacyJson.js";
+import { convertLexical, type OldNode } from "./convertLexical.js";
 
 /**
  * Converts a document saved by `@docukit/docnode-lexical` 0.4 (its
@@ -65,45 +51,15 @@ export function fromLegacyLexicalJson(
   },
 ): JsonDoc {
   const [id, type, state, children = []] = legacy;
-  const root = legacyRoot(state.j);
-  const { nodes: classes, ...config } = options;
-  const editor = createHeadlessEditor({
-    nodes: classes,
-    // Thrown, not logged: a node that does not load would be lost.
-    onError: (error) => {
-      throw error;
-    },
+  const { nodes, ...config } = options;
+  return convertLexical({
+    ...config,
+    id,
+    type,
+    nodes,
+    root: legacyRoot(state.j),
+    children: (editor) => children.map((child) => legacyNode(editor, child)),
   });
-  const nodes = children.map((child) => legacyNode(editor, child));
-  // Documents of older versions are all of the ordered mode.
-  const doc = new Doc(
-    createLexicalDocNodeConfig({ ...config, id, type, mode: ordered() }),
-  );
-  // Bound first: the binding makes the editor match the document, which is
-  // empty. The nodes then go into the document as the editor writes them.
-  const unbind = syncLexicalWithDoc(editor, doc);
-  editor.update(
-    () => {
-      $getRoot()
-        .updateFromJSON(root)
-        .append(...nodes.map($lexicalNode));
-    },
-    { discrete: true, skipTransforms: true },
-  );
-  unbind();
-  doc.forceCommit();
-  // A generator that gives an id again (one that starts over, for example)
-  // makes a document that `Doc.fromJSON` cannot load: it throws here, before
-  // the app saves it.
-  const ids = new Set([doc.root.id]);
-  doc.root.descendants().forEach(({ id: nodeId }) => {
-    if (ids.has(nodeId))
-      throw new Error(
-        `The nodeIdGenerator gave the id '${nodeId}' to two nodes: it must not give an id again, nor the document id.`,
-      );
-    ids.add(nodeId);
-  });
-  return doc.toJSON();
 }
 
 function legacyRoot(value: string | undefined) {
@@ -120,13 +76,6 @@ function legacyRoot(value: string | undefined) {
   return root;
 }
 
-/** A node of the legacy document: its Lexical JSON, and its children. */
-type LegacyNode = {
-  id: string;
-  json: SerializedPartialNode;
-  children: LegacyNode[];
-};
-
 /**
  * The legacy node of `[id, type, state, children]`: its JSON (`j`) without
  * the children, which are the DocNode children, as 0.4 loaded them.
@@ -134,7 +83,7 @@ type LegacyNode = {
 function legacyNode(
   editor: LexicalEditor,
   [id, type, state, children = []]: LegacyJsonDoc,
-): LegacyNode {
+): OldNode {
   const json: unknown = state.j === undefined ? {} : parseJson(state.j);
   if (type !== "l" || !isRecord(json) || typeof json.type !== "string")
     throw new Error(`The node '${id}' is not a node of a Lexical document.`);
@@ -150,20 +99,6 @@ function legacyNode(
         : { ...json, type: json.type },
     children: children.map((child) => legacyNode(editor, child)),
   };
-}
-
-/**
- * The Lexical node of `node`, with its children appended, as 0.4 loaded it:
- * even when its JSON has no `children`.
- */
-function $lexicalNode({ id, json, children }: LegacyNode): LexicalNode {
-  const node = $parseSerializedNode(json);
-  if (children.length === 0) return node;
-  if (!$isElementNode(node))
-    throw new Error(
-      `The node '${id}' has children, but its Lexical node '${json.type}' is not an element.`,
-    );
-  return node.append(...children.map($lexicalNode));
 }
 
 const parseJson: (text: string) => unknown = JSON.parse;

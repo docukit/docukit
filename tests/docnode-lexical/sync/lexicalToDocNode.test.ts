@@ -73,16 +73,10 @@ describe("docnode to lexical", () => {
 
     const dnParagraph1 = doc.createNode(LexicalDocNode);
     const dnParagraph2 = doc.createNode(LexicalDocNode);
-    const dnText1 = doc.createNode(LexicalDocNode);
-    const dnText2 = doc.createNode(LexicalDocNode);
 
-    setLexicalJson(dnParagraph1, paragraphJson);
-    setLexicalJson(dnParagraph2, paragraphJson);
-    setLexicalJson(dnText1, textJson);
-    setLexicalJson(dnText2, textJson);
+    setLexicalJson(dnParagraph1, { ...paragraphJson, text: "Hello, world!" });
+    setLexicalJson(dnParagraph2, { ...paragraphJson, text: "Hello, world!" });
 
-    dnParagraph1.append(dnText1);
-    dnParagraph2.append(dnText2);
     doc.root.append(dnParagraph1, dnParagraph2);
     doc.forceCommit(); // Commit before creating editor to avoid transaction error
 
@@ -90,16 +84,8 @@ describe("docnode to lexical", () => {
       "root",
       {},
       [
-        [
-          "l",
-          { k: '"paragraph"', direction: '"ltr"' },
-          [["l", { t: '"Hello, world!"' }]],
-        ],
-        [
-          "l",
-          { k: '"paragraph"', direction: '"ltr"' },
-          [["l", { t: '"Hello, world!"' }]],
-        ],
+        ["l", { t: '"Hello, world!"', direction: '"ltr"' }],
+        ["l", { t: '"Hello, world!"', direction: '"ltr"' }],
       ],
     ]);
 
@@ -134,7 +120,6 @@ describe("lexical to docnode sync", () => {
   test("does not create operations for dirty but semantically unchanged nodes", () => {
     const doc = createLexicalDoc();
     const paragraph = doc.createNode(LexicalDocNode);
-    const text = doc.createNode(LexicalDocNode);
 
     // Deliberately use a different object-key order than Lexical's exportJSON.
     // These values describe the same nodes and must not become local changes
@@ -149,16 +134,7 @@ describe("lexical to docnode sync", () => {
       direction: null,
       children: [],
     });
-    setLexicalJson(text, {
-      version: 1,
-      type: "text",
-      style: "",
-      mode: "normal",
-      format: 0,
-      detail: 0,
-    });
-    text.state.t.set("Initial");
-    paragraph.append(text);
+    paragraph.state.t.set("Initial");
     doc.root.append(paragraph);
     doc.forceCommit();
 
@@ -206,7 +182,7 @@ describe("lexical to docnode sync", () => {
 
     expect(changeCount).toBe(1);
     expect(
-      (doc.root.first?.first as DocNode<typeof LexicalDocNode>).state.t.get(),
+      (doc.root.first as DocNode<typeof LexicalDocNode>).state.t.get(),
     ).toBe("Updated");
     unregister();
   });
@@ -307,10 +283,8 @@ describe("lexical to docnode sync", () => {
     expect(docParagraph?.is(LexicalDocNode)).toBe(true);
 
     // Only what is not Lexical's usual value is stored.
-    expect(docParagraph?.toJSON()[2]).toStrictEqual({ k: "paragraph" });
-    const docText = docParagraph?.first;
-    expect(docText?.is(LexicalDocNode)).toBe(true);
-    expect(docText?.toJSON()[2]).toStrictEqual({ t: "Hello, world!" });
+    expect(docParagraph?.toJSON()[2]).toStrictEqual({ t: "Hello, world!" });
+    expect(docParagraph?.first).toBeUndefined();
   });
 
   test("add multiple paragraphs", () => {
@@ -345,11 +319,11 @@ describe("lexical to docnode sync", () => {
     expect(doc.root.first!.next).toBeDefined();
 
     const docP1 = doc.root.first!;
-    const text1 = (docP1.first as DocNode<typeof LexicalDocNode>).state.t.get();
+    const text1 = (docP1 as DocNode<typeof LexicalDocNode>).state.t.get();
     expect(text1).toBe("First");
 
     const docP2 = docP1.next!;
-    const text2 = (docP2.first as DocNode<typeof LexicalDocNode>).state.t.get();
+    const text2 = (docP2 as DocNode<typeof LexicalDocNode>).state.t.get();
     expect(text2).toBe("Second");
   });
 
@@ -376,7 +350,7 @@ describe("lexical to docnode sync", () => {
     );
 
     // Verify initial state
-    const docText1 = doc.root.first!.first as DocNode<typeof LexicalDocNode>;
+    const docText1 = doc.root.first as DocNode<typeof LexicalDocNode>;
     expect(docText1.state.t.get()).toBe("Initial");
 
     // Update the text
@@ -393,7 +367,7 @@ describe("lexical to docnode sync", () => {
     );
 
     // Verify updated state
-    const docText2 = doc.root.first!.first as DocNode<typeof LexicalDocNode>;
+    const docText2 = doc.root.first as DocNode<typeof LexicalDocNode>;
     expect(docText2.state.t.get()).toBe("Updated");
   });
 
@@ -436,7 +410,7 @@ describe("lexical to docnode sync", () => {
     // Verify only second paragraph remains
     expect(doc.root.first).toBeDefined();
     expect(doc.root.first!.next).toBeUndefined();
-    const remaining = doc.root.first!.first as DocNode<typeof LexicalDocNode>;
+    const remaining = doc.root.first as DocNode<typeof LexicalDocNode>;
     expect(remaining.state.t.get()).toBe("Second");
   });
 
@@ -482,7 +456,7 @@ describe("lexical to docnode sync", () => {
     expect(doc.root.first!.next).toBeDefined();
     expect(doc.root.first!.next!.next).toBeDefined();
     const middleText = (
-      doc.root.first!.next!.first as DocNode<typeof LexicalDocNode>
+      doc.root.first!.next as DocNode<typeof LexicalDocNode>
     ).state.t.get();
     expect(middleText).toBe("Middle");
 

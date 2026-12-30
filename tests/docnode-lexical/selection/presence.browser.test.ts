@@ -54,13 +54,14 @@ function createPresenceEditor(): {
     },
   });
 
-  let textKey = "";
+  let lineKey = "";
   editor.update(
     () => {
       const root = $getRoot();
       const paragraph = $createParagraphNode();
       const text = $createTextNode("hello");
-      textKey = text.getKey();
+      const textKey = text.getKey();
+      lineKey = paragraph.getKey();
       paragraph.append(text);
       root.clear();
       root.append(paragraph);
@@ -76,8 +77,8 @@ function createPresenceEditor(): {
   return {
     editor,
     keyBinding: {
-      lexicalKeyToDocNodeId: new Map([[textKey, "docnode-text"]]),
-      docNodeIdToLexicalKey: new Map([["docnode-text", textKey]]),
+      lexicalKeyToDocNodeId: new Map([[lineKey, "docnode-line"]]),
+      docNodeIdToLexicalKey: new Map([["docnode-line", lineKey]]),
     },
   };
 }
@@ -111,8 +112,8 @@ describe("presence defaults", () => {
     const presence = readPresence();
 
     expect(presence).toMatchObject({
-      anchor: { key: "docnode-text", offset: 1 },
-      focus: { key: "docnode-text", offset: 4 },
+      anchor: { key: "docnode-line", offset: 1 },
+      focus: { key: "docnode-line", offset: 4 },
       name: "Anonymous",
     });
     expect(DEFAULT_COLORS).toContain(presence?.color);
@@ -128,8 +129,8 @@ describe("presence defaults", () => {
     const secondPresence = readPresence({ name: "Ada" });
 
     expect(firstPresence).toMatchObject({
-      anchor: { key: "docnode-text", offset: 1 },
-      focus: { key: "docnode-text", offset: 4 },
+      anchor: { key: "docnode-line", offset: 1 },
+      focus: { key: "docnode-line", offset: 4 },
       name: "Ada",
     });
     expect(DEFAULT_COLORS).toContain(firstPresence?.color);
@@ -139,9 +140,9 @@ describe("presence defaults", () => {
 
   test("keeps a provided color and fills in the default name", () => {
     expect(readPresence({ color: "#123456" })).toStrictEqual({
-      anchor: { key: "docnode-text", offset: 1 },
+      anchor: { key: "docnode-line", offset: 1 },
       color: "#123456",
-      focus: { key: "docnode-text", offset: 4 },
+      focus: { key: "docnode-line", offset: 4 },
       name: "Anonymous",
     });
   });

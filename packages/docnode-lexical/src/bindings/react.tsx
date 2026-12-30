@@ -8,7 +8,7 @@ import { bindLexicalToDoc } from "../index.js";
 import { updatePresence } from "../presence/index.js";
 import type { PresenceSelection, PresenceUser } from "../types.js";
 import type { Presence } from "../presence/types.js";
-import type { KeptSelection } from "../syncDocNodeToLexical/transformSelection.js";
+import type { SelectionBookmark } from "../letterSelection.js";
 
 export type DocNodePluginProps = {
   doc: Doc;
@@ -56,7 +56,7 @@ export function DocNodePlugin({
     | {
         docId: string;
         editor: LexicalEditor;
-        selection: KeptSelection | undefined;
+        selection: SelectionBookmark | undefined;
       }
     | undefined
   >(undefined);

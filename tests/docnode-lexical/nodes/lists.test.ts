@@ -8,6 +8,7 @@ import {
   $createTextNode,
   $getRoot,
   $isElementNode,
+  type ElementNode,
   type LexicalNode,
 } from "lexical";
 import { describe, expect, test } from "vitest";
@@ -127,5 +128,57 @@ describe("the level of a list item is where it is in the list", () => {
     // The item that wraps the nested list, and `two`.
     expect(storedAt(a!, 0, 1)).not.toHaveProperty("indent");
     expect(storedAt(a!, 0, 1, 0, 0)).not.toHaveProperty("indent");
+  });
+});
+
+describe("a list that is written again (a paste over everything, a Markdown import)", () => {
+  /** A line, or a list with its items. */
+  type Block = string | Block[];
+
+  const $block = (block: Block): ElementNode =>
+    typeof block === "string"
+      ? $createParagraphNode().append($createTextNode(block))
+      : $createListNode("bullet").append(
+          ...block.map((item) =>
+            typeof item === "string"
+              ? $item(item)
+              : $createListItemNode().append($block(item)),
+          ),
+        );
+  const $write = (blocks: Block[]) =>
+    void $getRoot()
+      .clear()
+      .append(...blocks.map($block))
+      .selectEnd();
+  const linesOf = (peer: Peer) =>
+    peer.editor.getEditorState().read(() =>
+      $getRoot()
+        .getAllTextNodes()
+        .map((node) => node.getTextContent()),
+    );
+
+  const NESTED = [["one", ["two", "three"], "four"]];
+
+  test.each<[name: string, from: Block[], to: Block[]]>([
+    ["the same", NESTED, NESTED],
+    ["as paragraphs", NESTED, ["one", "two", "three", "four"]],
+    ["with text before", NESTED, [["- one", ["- two", "- three"], "- four"]]],
+    ["as paragraphs with text", NESTED, ["- one", "- two", "- three"]],
+    ["in another order", [["one", "two"]], ["- two", ["- one"]]],
+  ])("has all its text: %s", (_, from, to) => {
+    const [a, b] = createPeers(() => $write(from));
+    update(a!, () => $write(to));
+    sync([a!, b!]);
+    expect(linesOf(a!)).toStrictEqual(to.flat(2));
+    expect(editorJsonOf(b!)).toStrictEqual(editorJsonOf(a!));
+  });
+
+  test("keeps what others type in its items at the same time", () => {
+    const [a, b] = createPeers(() => $write([["one", "two"]]));
+    update(a!, () => $write([["one", "two"]]));
+    update(b!, () => $getRoot().getAllTextNodes()[1]!.spliceText(3, 0, " B"));
+    const rebased = serverOrder(a!, b!);
+    expect(linesOf(a!)).toStrictEqual(["one", "two B"]);
+    expect(linesOf(rebased)).toStrictEqual(["one", "two B"]);
   });
 });

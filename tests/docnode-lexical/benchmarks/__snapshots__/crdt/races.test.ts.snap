@@ -1,12 +1,5 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`races > races/bold-italic-overlap, fails today 1`] = `
-{
-  "a>b": "paragraph("Revenue " "grew 4%"{1} " in Q3.")",
-  "b>a": "paragraph("Revenue " "grew 4%"{1} " in Q3.")",
-}
-`;
-
 exports[`races > races/both-fix-same-typo 1`] = `
 {
   "a>b": "paragraph("Hello woorld!")",

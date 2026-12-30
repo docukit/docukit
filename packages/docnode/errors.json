@@ -57,5 +57,6 @@
   "Invalid operations: ${why}.",
   "These operations are in the previous format: convert them with `upgradeOperations` from `@docukit/compat/docnode`.",
   "versionOf and operationsSince need a document of crdt().",
-  "Invalid stored document: it has a session that is not valid. If DocNode 0.5 saved it, convert it with `fromV05Json` from `@docukit/compat/docnode`."
+  "Invalid stored document: it has a session that is not valid. If DocNode 0.5 saved it, convert it with `fromV05Json` from `@docukit/compat/docnode`.",
+  "Invalid stored document: it has a session that is not valid. If DocNode 0.5 saved it, convert it with `fromV05Json` from `@docukit/compat/docnode`, or a Lexical one with `fromV05LexicalJson` from `@docukit/compat/docnode-lexical`."
 ]

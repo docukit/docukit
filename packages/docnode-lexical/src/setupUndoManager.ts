@@ -1,13 +1,9 @@
 import { type Doc } from "@docukit/docnode";
 import {
-  $createRangeSelection,
-  $getNodeByKey,
   $getRoot,
   $getSelection,
   $isElementNode,
   $isRangeSelection,
-  $isTextNode,
-  $setSelection,
   BLUR_COMMAND,
   CAN_REDO_COMMAND,
   CAN_UNDO_COMMAND,
@@ -19,7 +15,9 @@ import {
   type LexicalEditor,
 } from "lexical";
 
-import { $presencePoint, $presencePointOf } from "./letterSelection.js";
+import { $pointOf, $presencePoint, type Point } from "./letterSelection.js";
+import { $lexicalNodeOf } from "./show.js";
+import { $select } from "./syncDocNodeToLexical/transformSelection.js";
 import type { KeyBinding, PresenceSelection } from "./types.js";
 import { SKIP_UNDO_TAG } from "./constants.js";
 
@@ -80,8 +78,9 @@ export function setupUndoManager(
       if (dirtyElements.size === 0 && dirtyLeaves.size === 0) return;
       pending = {
         targetStack: "undo",
-        selection: prevEditorState.read(() =>
-          captureSelection(doc, keyBinding),
+        selection: prevEditorState.read(
+          () => captureSelection(doc, keyBinding),
+          { editor },
         ),
       };
     },
@@ -177,65 +176,28 @@ function captureSelection(
   return anchor && focus && { anchor, focus };
 }
 
-type ResolvedPoint = { key: string; offset: number; type: "text" | "element" };
-
 /**
- * Resolves a saved endpoint (`{ key, offset }` from `PresenceSelection`) to a
- * live Lexical position. Returns `null` when nothing usable can be found.
- *
- * 0. By its letters (see `$presencePointOf`), if one of them is there.
- * 1. Direct lookup: if the docNodeId is still mapped, use it (clamping the
- *    offset for text nodes).
- * 2. If the node was deleted, walk the DocNode tree `prev sibling → parent`
- *    looking for the closest still-mapped neighbor (matches lexical-yjs's
- *    `$moveSelectionToPreviousNode` strategy from
- *    `lexical/packages/lexical-yjs/src/Utils.ts`, but on DocNode IDs because
- *    the Lexical node is already gone by the time we restore).
- * 3. Last resort: caller falls back to root.start.
+ * Where a saved point is now: by its letters or its block (see `$pointOf`),
+ * or if its block is not in the editor, at the end of the closest block before
+ * it or of the one that it is in, as `@lexical/yjs` does.
  */
 function $resolveEndpoint(
   endpoint: PresenceSelection["anchor"],
   keyBinding: KeyBinding,
   doc: Doc,
-): ResolvedPoint | undefined {
-  const byLetters = $presencePointOf(endpoint, doc, keyBinding);
-  if (byLetters) return { ...byLetters, type: "text" };
-
-  const lexicalKey = keyBinding.docNodeIdToLexicalKey.get(endpoint.key);
-  if (lexicalKey) {
-    const node = $getNodeByKey(lexicalKey);
-    if (node?.isAttached()) {
-      if ($isTextNode(node)) {
-        return {
-          key: lexicalKey,
-          offset: Math.min(endpoint.offset, node.getTextContentSize()),
-          type: "text",
-        };
-      }
-      return { key: lexicalKey, offset: endpoint.offset, type: "element" };
-    }
-  }
-
-  const tryNeighbor = (docNodeId: string): ResolvedPoint | undefined => {
-    const k = keyBinding.docNodeIdToLexicalKey.get(docNodeId);
-    if (!k) return undefined;
-    const n = $getNodeByKey(k);
-    if (!n?.isAttached() || !$isElementNode(n)) return undefined;
-    return { key: k, offset: n.getChildrenSize(), type: "element" };
-  };
-
+): Point | undefined {
+  const point = $pointOf(endpoint, false, doc, keyBinding);
+  if (point) return point;
   const docNode = doc.getNodeById(endpoint.key);
-  if (docNode) {
-    let prev = docNode.prev;
-    while (prev) {
-      const r = tryNeighbor(prev.id);
-      if (r) return r;
-      prev = prev.prev;
-    }
-    if (docNode.parent) {
-      const r = tryNeighbor(docNode.parent.id);
-      if (r) return r;
-    }
+  for (let near = docNode?.prev ?? docNode?.parent; near; ) {
+    const node = $lexicalNodeOf(near, keyBinding);
+    if ($isElementNode(node))
+      return {
+        key: node.getKey(),
+        offset: node.getChildrenSize(),
+        type: "element",
+      };
+    near = near.prev ?? near.parent;
   }
   return undefined;
 }
@@ -265,10 +227,7 @@ function restoreSelection(
   const finalAnchor = anchorPoint ?? focusPoint!;
   const finalFocus = focusPoint ?? anchorPoint!;
 
-  const sel = $createRangeSelection();
-  sel.anchor.set(finalAnchor.key, finalAnchor.offset, finalAnchor.type);
-  sel.focus.set(finalFocus.key, finalFocus.offset, finalFocus.type);
-  $setSelection(sel);
+  $select(finalAnchor, finalFocus);
 }
 
 function warnIfHistoryPluginActive(editor: LexicalEditor): void {

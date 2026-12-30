@@ -1,4 +1,5 @@
-import { type Doc, type DocNode } from "@docukit/docnode";
+import type { Doc, DocNode } from "@docukit/docnode";
+import { _INTERNAL_nextLetter as nextLetter } from "@docukit/docnode/internal";
 import {
   $getNodeByKey,
   $getRoot,
@@ -6,7 +7,6 @@ import {
   $isElementNode,
   $isRangeSelection,
   $isRootNode,
-  $isTextNode,
   COLLABORATION_TAG,
   type ElementNode,
   type EditorState,
@@ -15,26 +15,39 @@ import {
   type NodeKey,
 } from "lexical";
 
+import { SKIP_UNDO_TAG } from "./constants.js";
+import {
+  $blockChildren,
+  $inlineChildren,
+  $isLetter,
+  $lineOfElement,
+  runsOf,
+} from "./letters.js";
+import {
+  $lineAround,
+  $offsetIn,
+  $selectionBookmark,
+} from "./letterSelection.js";
 import {
   LexicalDocNode,
-  $writeLexicalJson,
+  $writeLexicalNode,
   $writeProps,
 } from "./lexicalDocNode.js";
 import {
-  $planLetterMoves,
-  moveLetters,
+  matchLetters,
   splitsPair,
-  type LetterMoves,
-} from "./letterMoves.js";
-import { SKIP_UNDO_TAG } from "./constants.js";
+  type Join,
+  type Segment,
+} from "./matchLetters.js";
 import { longestIncreasing } from "./order.js";
 import {
-  $joinMerged,
+  $isLetterShown,
   $lexicalNodeOf,
-  $recordNormalized,
   $showElements,
-  type Normalized,
-} from "./normalization.js";
+  textRangesOf,
+  type Binding,
+} from "./show.js";
+import { $transformSelection } from "./syncDocNodeToLexical/transformSelection.js";
 import type { KeyBinding } from "./types.js";
 import {
   $hasContent,
@@ -42,15 +55,19 @@ import {
   $isInPlace,
   $isLine,
   $placesOf,
+  $textsOf,
   $viewChildren,
   $viewParent,
   $viewSiblings,
+  $absorption,
   BETWEEN_BLOCKS,
   IN_LINE,
   setAbsorbed,
   $isAbsorbed,
   $ownerOf,
+  type Absorption,
 } from "./view.js";
+import { $writeLooks, writeLetters, type Line } from "./writeLetters.js";
 
 // Track which editor is currently making changes to prevent reapplying own changes
 // without this, a change in lexical would trigger a change in docnode,
@@ -68,39 +85,13 @@ export function setIsApplyingOwnChanges(
   isApplyingOwnChanges.set(editor, value);
 }
 
-export function syncLexicalToDocNode(
-  doc: Doc,
-  editor: LexicalEditor,
-  keyBinding: KeyBinding,
-  normalized: Normalized,
-) {
+export function syncLexicalToDocNode(editor: LexicalEditor, binding: Binding) {
+  const { doc, keyBinding } = binding;
   // Sync Lexical → DocNode
   const unregisterEditorListener = editor.registerUpdateListener(
-    ({
-      editorState,
-      prevEditorState,
-      dirtyElements,
-      dirtyLeaves,
-      normalizedNodes,
-      tags,
-    }) => {
-      // Skip if update is remote (from another editor) to avoid infinite
-      // loop. Its text nodes merged by Lexical are synced back with the next
-      // local update.
-      if (tags.has(COLLABORATION_TAG)) {
-        editorState.read(
-          () =>
-            $recordNormalized(
-              doc,
-              normalized,
-              keyBinding,
-              normalizedNodes,
-              dirtyLeaves,
-            ),
-          { editor },
-        );
-        return;
-      }
+    ({ editorState, prevEditorState, dirtyElements, dirtyLeaves, tags }) => {
+      // Skip if update is remote (from another editor) to avoid infinite loop.
+      if (tags.has(COLLABORATION_TAG)) return;
 
       // Skip if this editor is currently applying its own changes
       if (isApplyingOwnChanges.get(editor)) {
@@ -115,7 +106,7 @@ export function syncLexicalToDocNode(
       // Mark that this editor is making changes
       isApplyingOwnChanges.set(editor, true);
 
-      const misplaced = new Set<DocNode>();
+      const differs = new Set<DocNode>();
       try {
         const syncToDocNode = () => {
           // Read Lexical state and sync to DocNode
@@ -129,28 +120,36 @@ export function syncLexicalToDocNode(
                 dirtyLeaves,
                 prevState: prevEditorState,
                 removed: [],
+                rescued: [],
                 absorbing: new Map(),
-                forced: new Set(),
+                lines: new Map(),
+                segments: new Map(),
               };
-              if (normalized.keys.size > 0) $addNormalized(sync, normalized);
+              const [, clock] = nextLetter(doc);
               $keepReplaced(sync);
+              const taken = $keepWithText(sync);
               // Structure first, letters next (both DocNodes of a move must
-              // be in the document), deletes last.
-              sync.letterMoves = $planLetterMoves(sync);
+              // be in the document), deletes and looks last.
+              $collectLines(sync, taken);
+              const { segments, lost } = matchLetters(
+                [...sync.lines.values()],
+                $joinOf(sync),
+              );
+              sync.segments = segments;
+              $planJoined(sync);
               $planAbsorbed(sync);
               const root = $getRoot();
               if (sync.prevState._nodeMap.get("root") !== root)
-                $writeProps(
-                  doc.root.additionalState,
-                  root,
-                  root.exportJSON(true),
-                  $jsonBefore(root, sync),
-                );
+                $writeProps(doc.root, root, $jsonBefore(root, sync));
               $syncChildren(doc.root, root, sync);
-              if (sync.letterMoves)
-                moveLetters(sync.letterMoves, (key) => docNodeOf(key, sync));
+              for (const line of sync.lines.values()) {
+                const docNode = docNodeOf(line.key, sync);
+                if (docNode?.is(LexicalDocNode)) line.docNode = docNode;
+              }
+              writeLetters(doc, segments, lost);
               $deleteRemoved(sync);
-              $addMisplaced(misplaced, sync);
+              $writeLooks([...sync.lines.values()], lost, clock, binding);
+              $addDifferent(differs, sync, binding);
             },
             { editor },
           );
@@ -163,12 +162,21 @@ export function syncLexicalToDocNode(
           // Force commit to trigger onChange handlers
           doc.forceCommit();
         }
-        // The document shows some block in another place.
-        if (misplaced.size > 0)
+        // The document shows something else: a block in another place, or a
+        // link around a comment that is around it.
+        if (differs.size > 0) {
+          const selection = editorState.read(
+            () => $selectionBookmark(editorState, doc, keyBinding),
+            { editor },
+          );
           editor.update(
-            () => $showElements(misplaced, keyBinding, normalized),
+            () => {
+              $showElements(differs, binding);
+              $transformSelection(selection, doc, keyBinding);
+            },
             { discrete: true, skipTransforms: true, tag: COLLABORATION_TAG },
           );
+        }
       } finally {
         // Clear the flag synchronously after doc.forceCommit() completes
         isApplyingOwnChanges.set(editor, false);
@@ -203,47 +211,123 @@ type Sync = {
    * element now, by its key (see `$planAbsorbed`).
    */
   absorbing: Map<DocNode, NodeKey>;
-  /** The letters that go from one text node to another (see `$planLetterMoves`). */
-  letterMoves?: LetterMoves | undefined;
-  /**
-   * Nodes synced as if Lexical had copied them: the text nodes that Lexical
-   * merged while applying the document, and their parents.
-   */
-  forced: Set<NodeKey>;
+  /** The lines whose letters can have changed, by their key. */
+  lines: Map<NodeKey, Line>;
+  /** The blocks that show, and have to show in another place. */
+  rescued: DocNode[];
+  /** What the letters of each line are made of (see `matchLetters`). */
+  segments: Map<Line, Segment<Line>[]>;
 };
 
-/**
- * Adds the text nodes Lexical merged or removed while applying the document
- * (see `Normalized`) to the update: the letters of the merged ones move to
- * the node they were merged into (see `$joinMerged`), and the DocNodes of
- * the removed ones are deleted.
- */
-function $addNormalized(sync: Sync, normalized: Normalized) {
-  $joinMerged(sync.doc, normalized);
-  const dirtyElements = new Map(sync.dirtyElements);
-  const dirtyLeaves = new Set(sync.dirtyLeaves);
-  const $addParent = (key: NodeKey | undefined) => {
-    if (key === undefined) return;
-    sync.forced.add(key);
-    for (let node = $getNodeByKey(key); node; node = node.getParent())
-      dirtyElements.set(node.getKey(), true);
-  };
-  for (const key of normalized.keys) {
+/** The lines whose letters can have changed, and the ones that left the editor. */
+function $collectLines(sync: Sync, taken: Set<DocNode>) {
+  const $add = (key: NodeKey) => {
     const node = $getNodeByKey(key);
-    dirtyLeaves.add(key);
-    if (node?.isAttached()) {
-      sync.forced.add(key);
-      $addParent(node.getParent()?.getKey());
-      continue;
-    }
+    if (sync.lines.has(key) || $isRootNode(node)) return;
+    const element = node?.isAttached() ? node : undefined;
     const docNode = docNodeOf(key, sync);
-    const parent = docNode && $viewParent(docNode);
-    $addParent(parent && sync.keyBinding.docNodeIdToLexicalKey.get(parent.id));
+    if (element && (!$isElementNode(element) || $isLetter(element))) return;
+    const line = docNode?.is(LexicalDocNode) ? docNode : undefined;
+    // The letters of one that is not absorbed any more are not of this line.
+    const letters = line
+      ? $textsOf(line)
+          .filter((text) => taken.has(line) || !taken.has(text))
+          .flatMap(textRangesOf)
+      : [];
+    const runs = element ? runsOf($lineOfElement(element)) : [];
+    // A link can have no letters: Lexical puts one around a rule.
+    if (letters.length > 0 || (element && $inlineChildren(element).length > 0))
+      sync.lines.set(key, {
+        key,
+        element,
+        docNode: line,
+        letters,
+        runs,
+        old: letters.map(({ text }) => text).join(""),
+        next: element && runs.map(({ text }) => text).join(""),
+        cursor: element && $cursorIn(element),
+      });
+    if (!element && docNode)
+      for (const childKey of $keysThatLeft(docNode, sync)) $add(childKey);
+  };
+  for (const key of sync.dirtyElements.keys()) $add(key);
+}
+
+/**
+ * The keys of what is in a block that left the editor and left with it:
+ * Lexical only says that the block is dirty (a list, not its items).
+ */
+const $keysThatLeft = (docNode: DocNode, { keyBinding }: Sync) =>
+  $viewChildren(docNode).flatMap((child) => {
+    const key = keyBinding.docNodeIdToLexicalKey.get(child.id);
+    return key === undefined || $getNodeByKey(key)?.isAttached() ? [] : [key];
+  });
+
+/**
+ * Finds whether this update joined lines at the cursor: Backspace at the start
+ * of one, or a delete from the middle of a line to the middle of a later one,
+ * maybe with something typed over it. All the lines that left the editor are
+ * right after the one with the cursor, and what is after the cursor is the end
+ * of the last one.
+ */
+function $joinOf(sync: Sync): Join<Line> | undefined {
+  const { lines, prevState, replaced, editor } = sync;
+  let line: Line | undefined;
+  let left = 0;
+  for (const each of lines.values())
+    if (!each.element) left++;
+    else if (each.cursor !== undefined) line = each;
+    else if (each.next !== each.old) return undefined;
+  const { next = "", cursor, key } = line ?? {};
+  if (!line || !key || cursor === undefined || left === 0) return undefined;
+  const rest = next.slice(cursor);
+  if (!rest) return undefined;
+  const last = prevState.read(
+    () => {
+      let found: Line | undefined;
+      let node = $getNodeByKey(replaced?.get(key) ?? key) ?? undefined;
+      while (node && left > 0) {
+        node = $nextBlock(node);
+        const each = node && lines.get(node.getKey());
+        if (each && !each.element) {
+          found = each;
+          left--;
+        } else if ($isElementNode(node) && $inlineChildren(node).length > 0)
+          return undefined;
+      }
+      return left > 0 ? undefined : found;
+    },
+    { editor },
+  );
+  if (!last?.old.endsWith(rest)) return undefined;
+  return splitsPair(last.old, last.old.length - rest.length)
+    ? undefined
+    : { line, last };
+}
+
+/** The block after `node` in the document. */
+function $nextBlock(node: LexicalNode) {
+  const child = $isElementNode(node) && $blockChildren(node)[0];
+  if (child) return child;
+  let up = node;
+  for (;;) {
+    const next = up.getNextSibling();
+    if (next) return next;
+    const parent = up.getParent();
+    if (!parent) return undefined;
+    up = parent;
   }
-  normalized.keys.clear();
-  normalized.merges.clear();
-  sync.dirtyElements = dirtyElements;
-  sync.dirtyLeaves = dirtyLeaves;
+}
+
+/** How many letters of a line are before the cursor, if it is there. */
+function $cursorIn(line: ElementNode) {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || !selection.isCollapsed())
+    return undefined;
+  const { anchor } = selection;
+  let node = $getNodeByKey(anchor.key);
+  while (node && $isLetter(node)) node = node.getParent();
+  return node?.is(line) ? $offsetIn(line, anchor) : undefined;
 }
 
 /**
@@ -252,34 +336,31 @@ function $addNormalized(sync: Sync, normalized: Normalized) {
  * goes to the new one, and changes its type: what other people do to the
  * block at the same time is still done to it.
  *
- * Not for an element that cannot be empty (a list, a link): the document can
- * have one with nothing in it, which the editor does not show.
+ * Not for an element that cannot be empty (a list): the document can have one
+ * with nothing in it, which the editor does not show.
  */
 function $keepReplaced(sync: Sync) {
-  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = sync.keyBinding;
+  const { docNodeIdToLexicalKey } = sync.keyBinding;
   const keys = [...sync.dirtyElements.keys()];
   for (const key of keys) {
     const old = sync.prevState._nodeMap.get(key);
     const docNode = docNodeOf(key, sync);
     if (!docNode || !$isElementNode(old) || $getNodeByKey(key)?.isAttached())
       continue;
-    const node = $replacementOf(docNode, sync.keyBinding);
+    const node = $replacementOf(docNode, old, sync);
     if (
       !$isElementNode(node) ||
       docNodeOf(node.getKey(), sync) ||
       // What is in a new block in the place of an empty one was not in it: a
       // paste is not the block that it replaces.
-      (!docNode.first && !node.isEmpty()) ||
+      ($isEmpty(docNode) && !node.isEmpty()) ||
       // A block can answer from its props, which it had before the update.
       !sync.prevState.read(() => old.canBeEmpty(), { editor: sync.editor }) ||
       !node.canBeEmpty() ||
       node.getParent()?.getKey() !== old.__parent
     )
       continue;
-    lexicalKeyToDocNodeId.delete(key);
-    lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
-    docNodeIdToLexicalKey.set(docNode.id, node.getKey());
-    (sync.replaced ??= new Map()).set(node.getKey(), key);
+    $give(docNode, node, sync);
     // An empty one next to it can be found now.
     const { prev, next } = $viewSiblings(docNode);
     for (const beside of [prev, next])
@@ -287,16 +368,110 @@ function $keepReplaced(sync: Sync) {
   }
 }
 
+/** Makes `node` the one of `docNode`, instead of the one that it had. */
+function $give(docNode: DocNode, node: LexicalNode, sync: Sync) {
+  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = sync.keyBinding;
+  const key = docNodeIdToLexicalKey.get(docNode.id);
+  if (key !== undefined) {
+    lexicalKeyToDocNodeId.delete(key);
+    (sync.replaced ??= new Map()).set(node.getKey(), key);
+  }
+  lexicalKeyToDocNodeId.set(node.getKey(), docNode.id);
+  docNodeIdToLexicalKey.set(docNode.id, node.getKey());
+}
+
+const textOf = (docNode: DocNode) =>
+  $textsOf(docNode)
+    .map((text) => text.state.t.get())
+    .join("");
+
+const $isEmpty = (docNode: DocNode) =>
+  $viewChildren(docNode).length === 0 && textOf(docNode) === "";
+
+/**
+ * Gives to new lines the DocNode of the one that had their text, so that what
+ * other people do to it stays in it:
+ * - One that left the editor: an item of a list that is a paragraph now.
+ * - One that was absorbed in a line (Enter where two lines were joined).
+ * - The line where someone pressed Enter at its start: Lexical leaves it
+ *   empty, and puts all of its text in a new one.
+ *
+ * Returns the ones that were absorbed.
+ */
+function $keepWithText(sync: Sync) {
+  const taken = new Set<DocNode>();
+  const fresh = new Map<string, ElementNode>();
+  const changed: [DocNode, ElementNode | undefined][] = [];
+  const $textIn = (element: ElementNode) =>
+    runsOf($lineOfElement(element))
+      .map(({ text }) => text)
+      .join("");
+  const $addLeft = (docNode: DocNode) => {
+    changed.push([docNode, undefined]);
+    for (const key of $keysThatLeft(docNode, sync)) {
+      const child = docNodeOf(key, sync);
+      if (child && !sync.dirtyElements.has(key)) $addLeft(child);
+    }
+  };
+  for (const key of sync.dirtyElements.keys()) {
+    const node = $getNodeByKey(key);
+    const docNode = docNodeOf(key, sync);
+    if (!node?.isAttached()) {
+      if (docNode) $addLeft(docNode);
+    } else if ($isElementNode(node) && !$isRootNode(node) && !$isLetter(node))
+      if (docNode) changed.push([docNode, node]);
+      else fresh.set($textIn(node), node);
+  }
+  fresh.delete("");
+  if (fresh.size === 0) return taken;
+  const $take = (docNode: DocNode, text: string) => {
+    const node = fresh.get(text);
+    if (!node) return;
+    fresh.delete(text);
+    $give(docNode, node, sync);
+  };
+  for (const [docNode, element] of changed) {
+    const old = textOf(docNode);
+    if (!old) continue;
+    if (!element) {
+      $take(docNode, old);
+      continue;
+    }
+    const now = $textIn(element);
+    for (const absorbed of $textsOf(docNode)) {
+      if (absorbed === docNode) continue;
+      const text = textOf(absorbed);
+      if (!fresh.has(text) || now.length > old.length - text.length) continue;
+      for (const each of $textsOf(absorbed)) taken.add(each);
+      $take(absorbed, text);
+    }
+    if (now && old.startsWith(now.charAt(0))) continue;
+    for (const [text, node] of fresh)
+      if (text.endsWith(old) && node.getParent()?.is(element.getParent())) {
+        $take(docNode, text);
+        break;
+      }
+  }
+  return taken;
+}
+
 /**
  * The node that has the children of the block of `docNode`, which left the
  * editor, or what is in its place if it was empty. None if its children left
  * the editor too: it was deleted, and what is there now is something else.
  */
-function $replacementOf(docNode: DocNode, keyBinding: KeyBinding) {
-  const children = $viewChildren(docNode);
-  if (children.length > 0) {
-    for (const child of children) {
-      const parent = $lexicalNodeOf(child, keyBinding)?.getParent();
+function $replacementOf(
+  docNode: DocNode,
+  old: ElementNode,
+  { prevState, editor, keyBinding }: Sync,
+) {
+  if (!$isEmpty(docNode)) {
+    const keys = prevState.read(() => old.getChildrenKeys(), { editor });
+    for (const key of keys) {
+      const child = $getNodeByKey(key);
+      if (!child?.isAttached()) continue;
+      let parent = child.getParent();
+      while (parent && $isLetter(parent)) parent = parent.getParent();
       if (parent) return parent;
     }
     return null;
@@ -331,7 +506,6 @@ function $syncChildren(
 ): void {
   const key = lexicalNode.getKey();
   if (
-    !sync.forced.has(key) &&
     sync.prevState._nodeMap.get(key) === lexicalNode &&
     $syncDirtyChildren(docParentNode, lexicalNode, sync)
   ) {
@@ -373,7 +547,7 @@ function $dirtyChildrenByParent({ dirtyElements, dirtyLeaves }: Sync) {
   const add = (key: NodeKey) => {
     const node = $getNodeByKey(key);
     const parentKey = node?.getParent()?.getKey();
-    if (!node || parentKey === undefined) return;
+    if (!node || parentKey === undefined || $isLetter(node)) return;
     const children = byParent.get(parentKey);
     if (children) children.push(node);
     else byParent.set(parentKey, [node]);
@@ -395,7 +569,7 @@ function $reconcileChildren(
   lexicalNode: ElementNode,
   sync: Sync,
 ): void {
-  const lexicalChildren = lexicalNode.getChildren();
+  const lexicalChildren = $blockChildren(lexicalNode);
   const docNodes = lexicalChildren.map((child) =>
     docNodeOf(child.getKey(), sync),
   );
@@ -407,13 +581,7 @@ function $reconcileChildren(
     if (stays.has(child)) {
       // One that shows out of the line that it is in goes where it shows.
       if ($isInPlace(child, docParentNode)) oldIndex.set(child, index++);
-    } else if (
-      child.parent === docParentNode ||
-      $isBlock(child) ||
-      $hasContent(child)
-    )
-      sync.removed.push(child);
-    // Others can write in an empty text of a block that is absorbed.
+    } else sync.removed.push(child);
   }
   const kept = longestIncreasing(
     docNodes.map((docNode) => (docNode && oldIndex.get(docNode)) ?? -1),
@@ -512,11 +680,10 @@ function place(
     sync.absorbing.delete(block);
     // An empty block in it that left the editor would show again.
     for (const child of $viewChildren(block))
-      if ($isBlock(child) && !$lexicalNodeOf(child, sync.keyBinding))
-        sync.removed.push(child);
+      if (!$lexicalNodeOf(child, sync.keyBinding)) sync.removed.push(child);
     if (!prev) block.move(parent, "prepend");
     else if (block.prev !== prev) block.move(prev, "after");
-    setAbsorbed(block, $isBlock(start) ? BETWEEN_BLOCKS : IN_LINE);
+    setAbsorbed(block, BETWEEN_BLOCKS);
   } else if (prev) {
     if (start.prev !== prev) start.to(end).move(prev, "after");
   } else if (parent.first !== start) {
@@ -588,14 +755,15 @@ type Moved = [LexicalNode, DocNode, DocNode, DocNode | undefined];
 
 /**
  * Finds the blocks that left the editor and whose children are all in one
- * other element now (a paragraph joined to the one before it, a list that
- * became paragraphs): they go there with them (see `place`), and are absorbed.
+ * other element now (a list that became paragraphs): they go there with them
+ * (see `place`), and are absorbed.
  */
 function $planAbsorbed(sync: Sync) {
   for (const key of sync.dirtyElements.keys()) {
     const docNode = docNodeOf(key, sync);
     if (!docNode || $getNodeByKey(key)?.isAttached() || !$isBlock(docNode))
       continue;
+    if (textOf(docNode)) continue;
     const parents = new Set<LexicalNode | undefined>();
     for (const child of $viewChildren(docNode)) {
       const node = $lexicalNodeOf(child, sync.keyBinding);
@@ -603,76 +771,111 @@ function $planAbsorbed(sync: Sync) {
       else if ($hasContent(child)) parents.add(undefined);
     }
     const [parent] = parents;
-    if (parents.size === 1 && parent && !parent.isInline())
+    if (parents.size === 1 && parent)
       sync.absorbing.set(docNode, parent.getKey());
   }
 }
 
 /**
- * Absorbs a block that left the editor in the line that got letters of it,
- * right after them, or for an empty one in the line where the cursor is now:
- * what others write in it at the same time shows there. Returns whether any
- * line did.
+ * Finds the lines that left the editor and whose letters, up to the last one,
+ * are in their order at the end of another line now (Backspace at the start of
+ * a line). They stay in their
+ * DocNode, which that line absorbs.
  */
-function $absorbInLine(block: DocNode, sync: Sync) {
-  if (!$isBlock(block)) return false;
-  const receiver = sync.letterMoves?.receivers.find(({ segments }) =>
-    segments.some(
-      (segment) =>
-        "source" in segment &&
-        segment.source.docNode &&
-        isInside(segment.source.docNode, block),
+function $planJoined({ segments }: Sync) {
+  for (const [line, parts] of segments) {
+    const last = parts.at(-1);
+    if (!last || !("line" in last) || last.line.element) continue;
+    let end = 0;
+    const isInOrder = parts.every((part) => {
+      if (!("line" in part) || part.line !== last.line) return true;
+      const isAfter = part.start >= end;
+      end = part.start + part.length;
+      return isAfter;
+    });
+    if (isInOrder && end === last.line.old.length) line.joined = last.line;
+  }
+}
+
+/**
+ * Absorbs a block that left the editor in the line that got letters of it, or
+ * for an empty one in the line where the cursor is now: what others write in it
+ * at the same time shows there. When several lines of it (the items of a list)
+ * are at the end of other ones now, each one goes to its own. Returns what
+ * lines absorbed.
+ */
+function $absorbInLine(block: DocNode, sync: Sync): DocNode[] {
+  if (!$isBlock(block)) return [];
+  const isOfBlock = (line: Line | undefined) =>
+    !!line?.docNode && !line.element && isInside(line.docNode, block);
+  const lines = [...sync.segments.keys()].filter(({ joined }) =>
+    isOfBlock(joined),
+  );
+  let line: DocNode | undefined = lines[0]?.docNode;
+  for (const [receiver, parts] of sync.segments)
+    if (parts.some((part) => "line" in part && isOfBlock(part.line)))
+      line ??= receiver.docNode;
+  const selection = $getSelection();
+  if (!line && !$hasContent(block) && $isRangeSelection(selection)) {
+    const node = $getNodeByKey(selection.anchor.key);
+    const element = node && $lineAround(node, sync.keyBinding);
+    if (element) line = docNodeOf(element.getKey(), sync);
+  }
+  // The rest of it was deleted.
+  const kept = new Set(
+    lines.flatMap(({ joined }) =>
+      joined?.docNode ? $textsOf(joined.docNode) : [],
     ),
   );
-  let place = receiver && docNodeOf(receiver.change.key, sync);
-  let side: "before" | "after" | "append" = "after";
-  const selection = $getSelection();
-  if (!place && !$hasContent(block) && $isRangeSelection(selection)) {
-    const { key, offset, type } = selection.anchor;
-    place = docNodeOf(key, sync);
-    if (type === "element") side = "append";
-    else if (offset === 0) side = "before";
-  }
-  // Next to the link that has them, not in it.
-  while (side !== "append" && place?.parent && !$isBlock(place.parent))
-    place = place.parent;
-  if (!place || isInside(place, block)) return false;
-  if (side === "append" && !$isLine(place)) return false;
-  block.move(place, side);
-  // The rest of it was deleted.
   const $empty = (docNode: DocNode) => {
+    if (!docNode.is(LexicalDocNode)) return;
     if ($lexicalNodeOf(docNode, sync.keyBinding)) return;
-    if ($isBlock(docNode)) setAbsorbed(docNode, IN_LINE);
+    if (!$isBlock(docNode)) {
+      docNode.delete();
+      return;
+    }
+    setAbsorbed(docNode, IN_LINE);
+    const { t } = docNode.state;
+    if (t.length > 0 && !kept.has(docNode)) t.delete(0, t.length);
     for (let child = docNode.first; child; ) {
       const { next } = child;
       $empty(child);
       child = next;
     }
-    if (!$hasContent(docNode) || docNode.first) return;
-    // The other kinds of text (a tab) are never empty.
-    if (docNode.is(LexicalDocNode) && docNode.state.k.get() === "text")
-      docNode.state.t.delete(0, docNode.state.t.length);
-    else docNode.delete();
   };
-  $empty(block);
-  return true;
+  const absorbed: DocNode[] = [];
+  const $absorb = (docNode: DocNode, into: DocNode) => {
+    if (!$isLine(into) || isInside(into, docNode)) return;
+    docNode.move(into, "append");
+    $empty(docNode);
+    absorbed.push(docNode);
+  };
+  for (const { docNode, joined } of lines.slice(1))
+    if (docNode && joined?.docNode) $absorb(joined.docNode, docNode);
+  if (line) $absorb(block, line);
+  return absorbed;
 }
 
 /**
- * Adds the elements that the document shows with other children than the
- * editor of this user, and the ones that show those: Lexical can put a list in
- * a paragraph (see `$viewChildren`).
+ * Adds the elements that the document shows with other letters or children
+ * than the editor of this user, and the ones that show those: Lexical can put
+ * a list in a paragraph (see `$viewChildren`).
  */
-function $addMisplaced(misplaced: Set<DocNode>, sync: Sync) {
+function $addDifferent(differs: Set<DocNode>, sync: Sync, binding: Binding) {
+  for (const { docNode, element } of sync.lines.values())
+    if (docNode && element && !$isLetterShown(docNode, element, binding))
+      differs.add(docNode);
+  for (const docNode of sync.rescued)
+    for (const place of $placesOf(docNode)) differs.add(place);
   for (const key of sync.dirtyElements.keys()) {
     const element = $getNodeByKey(key);
     const docNode = docNodeOf(key, sync);
     if (!docNode || !$isElementNode(element) || !element.isAttached()) continue;
-    for (const lexicalChild of element.getChildren()) {
+    for (const lexicalChild of $blockChildren(element)) {
       const child = docNodeOf(lexicalChild.getKey(), sync);
       if (!child || $isInPlace(child, docNode)) continue;
-      misplaced.add(docNode);
-      for (const place of $placesOf(child)) misplaced.add(place);
+      differs.add(docNode);
+      for (const place of $placesOf(child)) differs.add(place);
     }
   }
 }
@@ -694,13 +897,21 @@ function $deleteRemoved(sync: Sync) {
   // From the last one: the undo puts them back from the first one, each next
   // to one that is already there.
   for (const docNode of removed.reverse()) {
-    if ($lexicalNodeOf(docNode, keyBinding)) continue;
+    const node = $lexicalNodeOf(docNode, keyBinding);
+    if (node) {
+      // A block in a link stays where it was.
+      const parent = node.getParent();
+      if (parent && $isLetter(parent)) sync.rescued.push(docNode);
+      continue;
+    }
     // Already deleted with an ancestor.
     if (!doc.getNodeById(docNode.id)) continue;
     $forget(docNode, keyBinding);
-    if ($isAbsorbed(docNode) || $absorbInLine(docNode, sync))
-      absorbed.add(docNode);
-    else {
+    const inLines = $isAbsorbed(docNode)
+      ? [docNode]
+      : $absorbInLine(docNode, sync);
+    for (const each of inLines) absorbed.add(each);
+    if (!inLines.includes(docNode)) {
       $keepShown(docNode, sync);
       docNode.delete();
     }
@@ -721,13 +932,14 @@ const MAX_ABSORBED = 20;
 function $dropOldAbsorbed(owner: DocNode, absorbed: Set<DocNode>, sync: Sync) {
   let count = 0;
   const old: DocNode[] = [];
-  const $visit = (docNode: DocNode, inOld: boolean) => {
+  const $visit = (docNode: DocNode, inOld: boolean, around?: Absorption) => {
     for (let child = docNode.first; child; child = child.next) {
-      if (!$isAbsorbed(child)) continue;
+      const absorption = $absorption(child, () => around);
+      if (!absorption) continue;
       count++;
       const isOld = !inOld && !absorbed.has(child) && !$hasContent(child);
       if (isOld) old.push(child);
-      $visit(child, inOld || isOld);
+      $visit(child, inOld || isOld, absorption);
     }
   };
   $visit(owner, false);
@@ -758,6 +970,7 @@ function $keepShown(docNode: DocNode, sync: Sync) {
           : docNodeOf(parent.getKey(), sync));
       if (place) child.move(place, "after");
       else if (into) child.move(into, "prepend");
+      sync.rescued.push(child);
     }
     child = next;
   }
@@ -794,143 +1007,16 @@ function $syncNodeContent(
   }
 
   if (
-    (sync.forced.has(lexicalKey) ||
-      sync.prevState._nodeMap.get(lexicalKey) !== lexicalNode) &&
+    sync.prevState._nodeMap.get(lexicalKey) !== lexicalNode &&
     docNode.is(LexicalDocNode)
   ) {
-    writeLexicalNode(docNode, lexicalNode, sync);
+    $writeLexicalNode(docNode, lexicalNode, $jsonBefore(lexicalNode, sync));
   }
 
   // Recurse into children if element
   if ($isElementNode(lexicalNode)) {
     $syncChildren(docNode, lexicalNode, sync);
   }
-}
-
-/**
- * Writes a Lexical node into its DocNode: its JSON (see `$writeLexicalJson`),
- * and the text of a `TextNode` in `t`, with the smallest edit (`set` keeps
- * the start and the end the old and the new text share). The text is the
- * one its JSON writes, as Lexical reads it back: a node's `exportJSON` can
- * write another text than `getTextContent()`. Compact JSON leaves out a text
- * at its default (a `TabNode`'s `\t`): then it is `getTextContent()`.
- */
-function writeLexicalNode(
-  docNode: DocNode<typeof LexicalDocNode>,
-  lexicalNode: LexicalNode,
-  sync: Sync,
-): void {
-  if (!$isTextNode(lexicalNode)) {
-    const json = lexicalNode.exportJSON(true);
-    $writeLexicalJson(
-      docNode,
-      lexicalNode,
-      json,
-      $jsonBefore(lexicalNode, sync),
-    );
-    return;
-  }
-  const json = lexicalNode.exportJSON(true);
-  const key = lexicalNode.getKey();
-  // The letters of a move are written once the structure is in place.
-  if (!sync.letterMoves?.keys.has(key))
-    writeText(
-      docNode,
-      json.text ?? lexicalNode.getTextContent(),
-      cursorIn(key),
-    );
-  $writeLexicalJson(docNode, lexicalNode, json, $jsonBefore(lexicalNode, sync));
-}
-
-/**
- * Where the cursor is in the text node of `key` after the edit, if it is a
- * collapsed cursor there, or right before it, at the end of the text next to
- * it (a delete that starts there ends in this one); `Infinity` otherwise.
- */
-function cursorIn(key: NodeKey): number {
-  const selection = $getSelection();
-  if (!$isRangeSelection(selection) || !selection.isCollapsed())
-    return Infinity;
-  const { anchor } = selection;
-  if (anchor.type !== "text") return Infinity;
-  if (anchor.key === key) return anchor.offset;
-  const before = $getNodeByKey(key)?.getPreviousSibling();
-  return before?.getKey() === anchor.key &&
-    before.getTextContentSize() === anchor.offset
-    ? 0
-    : Infinity;
-}
-
-/**
- * Edits the text of `t` into `next` with one delete and one insert. When the
- * text repeats letters, the same new text can come from edits in different
- * places, so the cursor decides where the edit was, as in `@lexical/y`
- * (lib0's `simpleDiffStringWithCursor`): typing or pasting ends at the
- * cursor, and a delete leaves the cursor where it starts. Otherwise (a
- * replaced selection), the shared start stops at the cursor first.
- */
-function writeText(
-  docNode: DocNode<typeof LexicalDocNode>,
-  next: string,
-  cursor: number,
-): void {
-  const text = docNode.state.t;
-  const prev = text.get();
-  if (prev === next) return;
-  const grown = next.length - prev.length;
-  if (
-    grown > 0 &&
-    cursor >= grown &&
-    cursor <= next.length &&
-    next.startsWith(prev.slice(0, cursor - grown)) &&
-    next.endsWith(prev.slice(cursor - grown)) &&
-    !splitsPair(prev, cursor - grown)
-  ) {
-    text.insert(cursor - grown, next.slice(cursor - grown, cursor));
-    return;
-  }
-  if (
-    grown < 0 &&
-    cursor <= next.length &&
-    next === prev.slice(0, cursor) + prev.slice(cursor - grown) &&
-    !splitsPair(prev, cursor) &&
-    !splitsPair(prev, cursor - grown)
-  ) {
-    text.delete(cursor, -grown);
-    return;
-  }
-  let start = 0;
-  while (
-    start < prev.length &&
-    start < next.length &&
-    start < cursor &&
-    prev[start] === next[start]
-  )
-    start++;
-  // An edit cannot cut an emoji in half: the shared start and end stop
-  // before one, before the other side is measured.
-  if (splitsPair(prev, start)) start--;
-  let end = 0;
-  while (
-    start + end < prev.length &&
-    start + end < next.length &&
-    prev[prev.length - 1 - end] === next[next.length - 1 - end]
-  )
-    end++;
-  if (splitsPair(prev, prev.length - end)) end--;
-  while (
-    start + end < prev.length &&
-    start + end < next.length &&
-    prev[start] === next[start]
-  )
-    start++;
-  if (splitsPair(prev, start)) start--;
-  const removed = prev.length - start - end;
-  const inserted = next.slice(start, next.length - end);
-  // Inserting first keeps the new letters after the one at `start - 1`, as
-  // `text().set` does.
-  if (inserted) text.insert(start, inserted);
-  if (removed > 0) text.delete(start + inserted.length, removed);
 }
 
 /**
@@ -946,13 +1032,19 @@ function createDocNodeFromLexical(
 ): DocNode {
   const newDocNode = sync.doc.createNode(LexicalDocNode);
 
-  writeLexicalNode(newDocNode, lexicalNode, sync);
+  $writeLexicalNode(newDocNode, lexicalNode, $jsonBefore(lexicalNode, sync));
   created.push([lexicalNode.getKey(), newDocNode]);
+  // A new text is inserted with its line.
+  const line = sync.lines.get(lexicalNode.getKey());
+  if (line && sync.segments.get(line)?.every((part) => "text" in part)) {
+    newDocNode.state.t.set(line.next ?? "");
+    sync.segments.set(line, []);
+  }
 
   // Recursively create children if element
   if ($isElementNode(lexicalNode)) {
     let prev: DocNode | undefined;
-    for (const child of lexicalNode.getChildren()) {
+    for (const child of $blockChildren(lexicalNode)) {
       const docNode = docNodeOf(child.getKey(), sync);
       if (docNode) {
         moved.push([child, docNode, newDocNode, prev]);

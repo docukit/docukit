@@ -222,12 +222,14 @@ describe("setupUndoManager doc undo manager", () => {
     );
 
     let textKey = "";
+    let lineKey = "";
     editor.update(
       () => {
         const root = $getRoot();
         const paragraph = $createParagraphNode();
         const textNode = $createTextNode("abc");
         textKey = textNode.getKey();
+        lineKey = paragraph.getKey();
         paragraph.append(textNode);
         root.clear();
         root.append(paragraph);
@@ -241,8 +243,8 @@ describe("setupUndoManager doc undo manager", () => {
     );
 
     const keyBinding = {
-      lexicalKeyToDocNodeId: new Map([[textKey, docNode.id]]),
-      docNodeIdToLexicalKey: new Map([[docNode.id, textKey]]),
+      lexicalKeyToDocNodeId: new Map([[lineKey, docNode.id]]),
+      docNodeIdToLexicalKey: new Map([[docNode.id, lineKey]]),
     };
     const off = setupUndoManager(editor, doc, keyBinding);
     let now = 1000;

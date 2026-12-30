@@ -1,4 +1,4 @@
-import { LexicalDocNode, syncLexicalWithDoc } from "@docukit/docnode-lexical";
+import { syncLexicalWithDoc } from "@docukit/docnode-lexical";
 import {
   $createParagraphNode,
   $createTextNode,
@@ -22,6 +22,7 @@ import {
   nodeOperationsSent,
   paragraphsOf,
   replicasInServerOrders,
+  runsOf,
   serverOrder,
   serverOrders,
   sync,
@@ -83,22 +84,23 @@ const expectBoth = (peers: Peer[], paragraphs: string[]) => {
     expect(paragraphsOf(peer)).toStrictEqual(paragraphs);
 };
 
-describe("letters that go to another text node keep their ids", () => {
-  test("formatting part of a text node moves the rest to new nodes", () => {
+describe("letters that go to another text node or line keep their ids", () => {
+  test("formatting part of a text writes no letter", () => {
     const [a, b] = createTextPeers("Revenue grew 4% in Q3.");
     format(a!, [0, 0], 8, 15, "bold");
     typeIn(b!, [0, 0], 13, "by ");
-    expect(letterOperationsSent(a!)).toStrictEqual(["move", "move"]);
+    expect(letterOperationsSent(a!)).toStrictEqual([]);
     sync([a!, b!]);
-    expectBoth([a!, b!], ["Revenue grew by 4% in Q3."]);
-    expect(docTextsOf(a!)).toStrictEqual([
-      ["Revenue ", "grew by 4%", " in Q3."],
-    ]);
+    for (const peer of [a!, b!])
+      expect(runsOf(peer)).toStrictEqual([
+        "Revenue ",
+        "grew by 4%{1}",
+        " in Q3.",
+      ]);
+    expect(docTextsOf(a!)).toStrictEqual([["Revenue grew by 4% in Q3."]]);
   });
 
-  test("a letter typed in another format moves the rest of the text at once", () => {
-    // The typed "o" is also in the tail: it must not take that letter, which
-    // would cut the tail's move in three.
+  test("a letter typed in another format writes only that letter", () => {
     const [a, b] = createTextPeers("Hello world");
     update(a!, () => {
       const selection = $textAt(0).select(5, 5);
@@ -106,14 +108,14 @@ describe("letters that go to another text node keep their ids", () => {
       selection.insertText("o");
     });
     typeIn(b!, [0, 0], 8, "X");
-    expect(nodeOperationsSent(a!)).toStrictEqual(["insert"]);
-    expect(letterOperationsSent(a!)).toStrictEqual(["insert", "move"]);
+    expect(nodeOperationsSent(a!)).toStrictEqual([]);
+    expect(letterOperationsSent(a!)).toStrictEqual(["insert"]);
     sync([a!, b!]);
-    expectBoth([a!, b!], ["Helloo woXrld"]);
-    expect(docTextsOf(a!)).toStrictEqual([["Hello", "o", " woXrld"]]);
+    for (const peer of [a!, b!])
+      expect(runsOf(peer)).toStrictEqual(["Hello", "o{1}", " woXrld"]);
   });
 
-  test("Enter in the middle of a text node moves its tail", () => {
+  test("Enter in the middle of a line moves the end of it", () => {
     const [a, b] = createTextPeers("Hello world");
     enter(a!, [0, 0], 6);
     typeIn(b!, [0, 0], 8, "X");
@@ -122,15 +124,24 @@ describe("letters that go to another text node keep their ids", () => {
     expectBoth([a!, b!], ["Hello ", "woXrld"]);
   });
 
-  test("Backspace at the start of a paragraph moves its letters", () => {
+  test("Backspace at the start of a paragraph leaves its letters in it", () => {
     const [a, b] = createParagraphPeers(["Hello", " world"]);
     backspaceAtStart(a!, 1);
     typeIn(b!, [1, 0], 2, "X");
-    expect(letterOperationsSent(a!)).toStrictEqual(["move"]);
+    expect(letterOperationsSent(a!)).toStrictEqual([]);
+    expect(nodeOperationsSent(a!)).toStrictEqual(["move"]);
     sync([a!, b!]);
     expectBoth([a!, b!], ["Hello wXorld"]);
-    // The second paragraph is in the first one, for what others write in it.
-    expect(docTextsOf(a!)).toStrictEqual([["Hello wXorld", ""]]);
+    // The second paragraph is in the first one, with what others write in it.
+    expect(docTextsOf(a!)).toStrictEqual([["Hello", " wXorld"]]);
+  });
+
+  test("Backspace between two equal lines keeps what others type in each", () => {
+    const [a, b] = createParagraphPeers(["Hello", "Hello"]);
+    backspaceAtStart(a!, 1);
+    typeIn(b!, [1, 0], 1, "X");
+    sync([a!, b!]);
+    expectBoth([a!, b!], ["HelloHXello"]);
   });
 
   describe("a delete from the middle of a line to the middle of a later one", () => {
@@ -154,8 +165,11 @@ describe("letters that go to another text node keep their ids", () => {
       ["Pack light clothes.", "Bring water.|"],
       ["Pack light water", "Bring sunscreen and water|"],
       ["Pack light clothes", "Bring warm clo|thes"],
-      ["Pack light", "Bring lig|ht"],
       ["Pack light", "water wat|er"],
+      // What stays is the same as what was deleted.
+      ["Pack light", "Bring lig|ht"],
+      ["Pack light clothes", "Bring lig|ht"],
+      ["Pack lights", "Bring lig|ht"],
       ["Pack summer clothes", "Bring su|nscreen"],
     ] as const)(
       "keeps what others type in the rest: %s / %s",
@@ -165,12 +179,10 @@ describe("letters that go to another text node keep their ids", () => {
         deleteAcross(a!);
         typeIn(b!, [0, 0], 2, "X");
         typeIn(b!, [1, 0], caret, "Y");
-        // Each line has its own delete.
-        expect(letterOperationsSent(a!)).toStrictEqual([
-          "delete",
-          "move",
-          "delete",
-        ]);
+        // In `crdt()`, letters with one id after another are one delete.
+        expect(letterOperationsSent(a!)).toStrictEqual(
+          byMode({ ordered: ["delete", "delete"], crdt: ["delete"] }),
+        );
         sync([a!, b!]);
         expectBoth([a!, b!], ["PaXck " + next.replace("|", "Y").slice(6)]);
       },
@@ -182,6 +194,24 @@ describe("letters that go to another text node keep their ids", () => {
       typeIn(b!, [2, 0], 8, " d.");
       sync([a!, b!]);
       expectBoth([a!, b!], ["Pack no c. d."]);
+    });
+
+    test("also with a line between them that ends the same", () => {
+      const lines = ["Pack light", "", "Bring light", "Bring light"];
+      const [a, b] = createParagraphPeers(lines);
+      deleteAcross(a!, { last: 3 });
+      typeIn(b!, [3, 0], 9, "Y");
+      sync([a!, b!]);
+      expectBoth([a!, b!], ["Pack ligYht"]);
+    });
+
+    test("an emoji at the edge stays whole", () => {
+      // The two emojis have the same first half.
+      const [a, b] = createParagraphPeers(["Pack 😀", "Bring 😁 now"]);
+      deleteAcross(a!, { text: "😂" });
+      typeIn(b!, [1, 0], 12, "!");
+      sync([a!, b!]);
+      expectBoth([a!, b!], ["Pack 😂😁 now!"]);
     });
 
     test("also with another text over the whole first line", () => {
@@ -221,20 +251,14 @@ describe("letters that go to another text node keep their ids", () => {
     expectBoth([a!, b!], ["xconsty total"]);
   });
 
-  test("a text node that another person empties is deleted with the next edit", () => {
+  test("a line that another person empties stays", () => {
     const [a, b, c] = createTextPeers("Hello world", 3);
     enter(a!, [0, 0], 6);
     deleteAt(b!, 6, 11);
     typeIn(c!, [0, 0], 0, "> ");
     sync([a!, b!, c!]);
-    // Lexical removed the empty text node; the next local edit deletes it.
     expectBoth([a!, b!, c!], ["> Hello ", ""]);
     expect(docTextsOf(a!)).toStrictEqual([["> Hello "], [""]]);
-    typeIn(a!, [0, 0], 8, "!");
-    sync([a!, b!, c!]);
-    expectBoth([a!, b!, c!], ["> Hello !", ""]);
-    for (const peer of [a!, b!, c!])
-      expect(docTextsOf(peer)).toStrictEqual([["> Hello !"], []]);
   });
 
   test("a text node replaced by a new one keeps what others type at its end", () => {
@@ -257,11 +281,11 @@ describe("letters that go to another text node keep their ids", () => {
       big?.remove();
       world?.toggleFormat("bold");
     });
-    expectBoth([a!], ["Hello world"]);
-    expect(docTextsOf(a!)).toStrictEqual([["Hello ", "world"]]);
+    expect(letterOperationsSent(a!)).toStrictEqual(["delete"]);
+    expect(runsOf(a!)).toStrictEqual(["Hello ", "world{1}"]);
   });
 
-  test("an undo moves the letters back", () => {
+  test("an undo of a format gives the letters the one they had", () => {
     const editor = createEditor({
       namespace: "test",
       onError: (error) => {
@@ -281,10 +305,9 @@ describe("letters that go to another text node keep their ids", () => {
       );
     });
     format(peer, [0, 0], 3, 6, "bold");
-    expect(docTextsOf(peer)).toStrictEqual([["Hi ", "you"]]);
+    expect(runsOf(peer)).toStrictEqual(["Hi ", "you{1}"]);
     editor.dispatchCommand(UNDO_COMMAND, undefined);
-    expectBoth([peer], ["Hi you"]);
-    expect(docTextsOf(peer)).toStrictEqual([["Hi you"]]);
+    expect(runsOf(peer)).toStrictEqual(["Hi you"]);
   });
 
   test("an emoji at the edge of a split stays whole", () => {
@@ -302,70 +325,41 @@ describe("letters that go to another text node keep their ids", () => {
   });
 });
 
-describe("text nodes that two people split at the same time", () => {
+describe("texts that two people edit at the same time", () => {
   /** Toggles `type` on the letters from `start` to `end` of the text node. */
   const formatAt =
     (start: number, end: number, type: TextFormatType = "bold") =>
     (peer: Peer) =>
       format(peer, [0, 0], start, end, type);
 
-  // THE RANGE RULE of ordered(): the letters that the second person moves or deletes must
-  // still be in their text. If the first one moved them, nothing happens: the
-  // second person repeats the edit. In crdt() both edits apply, in either order.
-  // The letters never change their order.
-  test("keep the format of the second person if its letters are still in their text", () => {
+  test("keep the formats that both give to other letters", () => {
+    const result = ["A", "B{1}", "C", "D{2}", "EF"];
     expect(
       serverOrders("ABCDEF", formatAt(1, 2), formatAt(3, 4, "italic")),
-    ).toStrictEqual([
-      byMode({
-        ordered: ["A", "B{1}", "CDEF"],
-        crdt: ["A", "B{1}", "C", "D{2}", "EF"],
-      }),
-      ["A", "B{1}", "C", "D{2}", "EF"],
-    ]);
+    ).toStrictEqual([result, result]);
   });
 
-  test("of letters that both format keep the format of the first person, or in crdt() the newer one", () => {
+  test("keep both formats of the letters that both format", () => {
     const bold = formatAt(8, 15);
     const italic = formatAt(11, 19, "italic");
-    expect(serverOrders("Revenue grew 4% in Q3.", bold, italic)).toStrictEqual(
-      byMode({
-        ordered: [
-          ["Revenue ", "grew 4%{1}", " in Q3."],
-          ["Revenue gre", "w 4% in {2}", "Q3."],
-        ],
-        crdt: [
-          ["Revenue ", "gre{1}", "w 4% in {2}", "Q3."],
-          ["Revenue ", "gre{1}", "w 4% in {2}", "Q3."],
-        ],
-      }),
-    );
+    const result = ["Revenue ", "gre{1}", "w 4%{3}", " in {2}", "Q3."];
+    expect(serverOrders("Revenue grew 4% in Q3.", bold, italic)).toStrictEqual([
+      result,
+      result,
+    ]);
   });
 
   describe("a format of the start of a text", () => {
     const text = "Note: hello big world";
     const boldNote = formatAt(0, 5);
 
-    test("moves only the letters it formats", () => {
-      const [a] = createTextPeers(text);
-      const node = a!.doc.root.first!.first!;
-      boldNote(a!);
-      expect(docTextsOf(a!)).toStrictEqual([["Note:", " hello big world"]]);
-      expect(a!.doc.root.first!.last).toBe(node);
-      expect(letterOperationsSent(a!)).toStrictEqual(["move"]);
-    });
-
     test("leaves the rest without it when another person deletes part of both", () => {
       const remove = (peer: Peer) => deleteAt(peer, 3, 8);
-      expect(serverOrders(text, boldNote, remove)).toStrictEqual(
-        byMode({
-          ordered: [["Note:{1}", " hello big world"], ["Notllo big world"]],
-          crdt: [
-            ["Not{1}", "llo big world"],
-            ["Not{1}", "llo big world"],
-          ],
-        }),
-      );
+      const result = ["Not{1}", "llo big world"];
+      expect(serverOrders(text, boldNote, remove)).toStrictEqual([
+        result,
+        result,
+      ]);
     });
 
     test("keeps the format that another person gives the rest", () => {
@@ -383,7 +377,7 @@ describe("text nodes that two people split at the same time", () => {
         expect(paragraphsOf(peer)).toStrictEqual(["Note: hello ", "big world"]);
     });
 
-    test("moves the start of a text that repeats its letters", () => {
+    test("is of the start of a text that repeats its letters", () => {
       const typeX = (peer: Peer) => typeIn(peer, [0, 0], 1, "x");
       const result = ["AxBC{1}", "ABC"];
       expect(serverOrders("ABCABC", formatAt(0, 3), typeX)).toStrictEqual([
@@ -393,17 +387,11 @@ describe("text nodes that two people split at the same time", () => {
     });
   });
 
-  test("a delete of letters that the other person formatted before does nothing, but in crdt()", () => {
+  test("a delete of letters that the other person formats deletes them", () => {
     const remove = (peer: Peer) => deleteAt(peer, 4, 13);
     expect(
       serverOrders("The Peritext editor", remove, formatAt(5, 11)),
-    ).toStrictEqual([
-      ["The editor"],
-      byMode({
-        ordered: ["The P", "eritex{1}", "t editor"],
-        crdt: ["The editor"],
-      }),
-    ]);
+    ).toStrictEqual([["The editor"], ["The editor"]]);
   });
 
   test("a format of the first word keeps what others type before it, also after a delete there", () => {
@@ -419,11 +407,11 @@ describe("text nodes that two people split at the same time", () => {
   });
 });
 
-describe("text nodes that Lexical merges while it applies a change", () => {
+describe("text nodes that are one after the changes of two people", () => {
   /**
    * Replicas of a paragraph per pair of texts, the first in italic and the
    * second in bold. A removes the italic and B the bold: once both changes
-   * are applied, Lexical merges the two nodes of each paragraph.
+   * are applied, each paragraph has one text node.
    */
   const createMergingPeers = (
     count: number,
@@ -466,18 +454,6 @@ describe("text nodes that Lexical merges while it applies a change", () => {
       return [a!, first, rebased].map(paragraphsOf);
     });
 
-  test("are merged in the document by the next local edit", () => {
-    const [a, b] = createMergingPeers(2);
-    sync([a!, b!]);
-    expectBoth([a!, b!], ["onetwo"]);
-    expect(docTextsOf(b!)).toStrictEqual([["one", "two"]]);
-    typeIn(b!, [0, 0], 6, "!");
-    expect(docTextsOf(b!)).toStrictEqual([["onetwo!"]]);
-    sync([a!, b!]);
-    expectBoth([a!, b!], ["onetwo!"]);
-    expect(docTextsOf(a!)).toStrictEqual([["onetwo!"]]);
-  });
-
   test("still get the changes made to each of them", () => {
     const [a, b, c] = createMergingPeers(3);
     typeIn(c!, [0, 1], 2, "X");
@@ -491,30 +467,10 @@ describe("text nodes that Lexical merges while it applies a change", () => {
     update(c!, () => $paragraphAt(0).clear());
     sync([a!, b!, c!]);
     expectBoth([a!, b!, c!], [""]);
-    expect(docTextsOf(a!)).toStrictEqual([[]]);
+    expect(docTextsOf(a!)).toStrictEqual([[""]]);
     update(b!, () => $paragraphAt(0).select().insertText("!"));
     sync([a!, b!, c!]);
     expectBoth([a!, b!, c!], ["!"]);
-  });
-
-  test("get a node inserted next to one of them before it moves", () => {
-    const [a, b, c] = createMergingPeers(3, [
-      ["one", "two"],
-      ["three", "four"],
-    ]);
-    // A batch of the document alone: insert "new" after "two", then move
-    // "two" to the end of the second paragraph.
-    const two = c!.doc.root.first!.last!;
-    const added = c!.doc.createNode(LexicalDocNode);
-    if (!two.is(LexicalDocNode)) throw new Error("Expected a text DocNode");
-    for (const key of two.additionalState.keys())
-      added.additionalState.set(key, two.additionalState.get(key));
-    added.state.t.insert(0, "new");
-    two.insertAfter(added);
-    two.move(c!.doc.root.last!, "append");
-    c!.doc.forceCommit();
-    sync([a!, b!, c!]);
-    expectBoth([a!, b!, c!], ["onenew", "threefourtwo"]);
   });
 
   test("keep what two people type in different ones at once", () => {
