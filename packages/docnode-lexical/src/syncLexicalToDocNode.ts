@@ -247,16 +247,21 @@ function $collectLines(sync: Sync, taken: Set<DocNode>) {
         next: element && runs.map(({ text }) => text).join(""),
         cursor: element && $cursorIn(element),
       });
-    // The ones in a list that left the editor.
     if (!element && docNode)
-      for (const child of $viewChildren(docNode)) {
-        const childKey = sync.keyBinding.docNodeIdToLexicalKey.get(child.id);
-        if (childKey !== undefined && !$getNodeByKey(childKey)?.isAttached())
-          $add(childKey);
-      }
+      for (const childKey of $keysThatLeft(docNode, sync)) $add(childKey);
   };
   for (const key of sync.dirtyElements.keys()) $add(key);
 }
+
+/**
+ * The keys of what is in a block that left the editor and left with it:
+ * Lexical only says that the block is dirty (a list, not its items).
+ */
+const $keysThatLeft = (docNode: DocNode, { keyBinding }: Sync) =>
+  $viewChildren(docNode).flatMap((child) => {
+    const key = keyBinding.docNodeIdToLexicalKey.get(child.id);
+    return key === undefined || $getNodeByKey(key)?.isAttached() ? [] : [key];
+  });
 
 /**
  * Finds whether this update joined lines at the cursor: Backspace at the start
@@ -401,11 +406,18 @@ function $keepWithText(sync: Sync) {
     runsOf($lineOfElement(element))
       .map(({ text }) => text)
       .join("");
+  const $addLeft = (docNode: DocNode) => {
+    changed.push([docNode, undefined]);
+    for (const key of $keysThatLeft(docNode, sync)) {
+      const child = docNodeOf(key, sync);
+      if (child && !sync.dirtyElements.has(key)) $addLeft(child);
+    }
+  };
   for (const key of sync.dirtyElements.keys()) {
     const node = $getNodeByKey(key);
     const docNode = docNodeOf(key, sync);
     if (!node?.isAttached()) {
-      if (docNode) changed.push([docNode, undefined]);
+      if (docNode) $addLeft(docNode);
     } else if ($isElementNode(node) && !$isRootNode(node) && !$isLetter(node))
       if (docNode) changed.push([docNode, node]);
       else fresh.set($textIn(node), node);
@@ -788,33 +800,33 @@ function $planJoined({ segments }: Sync) {
 /**
  * Absorbs a block that left the editor in the line that got letters of it, or
  * for an empty one in the line where the cursor is now: what others write in it
- * at the same time shows there. Returns whether any line did.
+ * at the same time shows there. When several lines of it (the items of a list)
+ * are at the end of other ones now, each one goes to its own. Returns what
+ * lines absorbed.
  */
-function $absorbInLine(block: DocNode, sync: Sync) {
-  if (!$isBlock(block)) return false;
+function $absorbInLine(block: DocNode, sync: Sync): DocNode[] {
+  if (!$isBlock(block)) return [];
   const isOfBlock = (line: Line | undefined) =>
     !!line?.docNode && !line.element && isInside(line.docNode, block);
-  let line: DocNode | undefined;
-  let joined: DocNode | undefined;
-  for (const [receiver, parts] of sync.segments) {
-    if (isOfBlock(receiver.joined)) {
-      line = receiver.docNode;
-      joined = receiver.joined?.docNode;
-      break;
-    }
+  const lines = [...sync.segments.keys()].filter(({ joined }) =>
+    isOfBlock(joined),
+  );
+  let line: DocNode | undefined = lines[0]?.docNode;
+  for (const [receiver, parts] of sync.segments)
     if (parts.some((part) => "line" in part && isOfBlock(part.line)))
       line ??= receiver.docNode;
-  }
   const selection = $getSelection();
   if (!line && !$hasContent(block) && $isRangeSelection(selection)) {
     const node = $getNodeByKey(selection.anchor.key);
     const element = node && $lineAround(node, sync.keyBinding);
     if (element) line = docNodeOf(element.getKey(), sync);
   }
-  if (!line || !$isLine(line) || isInside(line, block)) return false;
-  block.move(line, "append");
   // The rest of it was deleted.
-  const kept = new Set<DocNode>(joined && $textsOf(joined));
+  const kept = new Set(
+    lines.flatMap(({ joined }) =>
+      joined?.docNode ? $textsOf(joined.docNode) : [],
+    ),
+  );
   const $empty = (docNode: DocNode) => {
     if (!docNode.is(LexicalDocNode)) return;
     if ($lexicalNodeOf(docNode, sync.keyBinding)) return;
@@ -831,8 +843,17 @@ function $absorbInLine(block: DocNode, sync: Sync) {
       child = next;
     }
   };
-  $empty(block);
-  return true;
+  const absorbed: DocNode[] = [];
+  const $absorb = (docNode: DocNode, into: DocNode) => {
+    if (!$isLine(into) || isInside(into, docNode)) return;
+    docNode.move(into, "append");
+    $empty(docNode);
+    absorbed.push(docNode);
+  };
+  for (const { docNode, joined } of lines.slice(1))
+    if (docNode && joined?.docNode) $absorb(joined.docNode, docNode);
+  if (line) $absorb(block, line);
+  return absorbed;
 }
 
 /**
@@ -886,9 +907,11 @@ function $deleteRemoved(sync: Sync) {
     // Already deleted with an ancestor.
     if (!doc.getNodeById(docNode.id)) continue;
     $forget(docNode, keyBinding);
-    if ($isAbsorbed(docNode) || $absorbInLine(docNode, sync))
-      absorbed.add(docNode);
-    else {
+    const inLines = $isAbsorbed(docNode)
+      ? [docNode]
+      : $absorbInLine(docNode, sync);
+    for (const each of inLines) absorbed.add(each);
+    if (!inLines.includes(docNode)) {
       $keepShown(docNode, sync);
       docNode.delete();
     }
