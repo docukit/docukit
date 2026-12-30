@@ -34,7 +34,7 @@ exports[`random histories > seed 16 1`] = `"ok"`;
 
 exports[`random histories > seed 17 1`] = `"ok"`;
 
-exports[`random histories > seed 18 1`] = `"lost Tb1_ Tc2_ Tb3_ Tc4_ Ta5_ Ta8_ Ta9_"`;
+exports[`random histories > seed 18 1`] = `"ok"`;
 
 exports[`random histories > seed 19 1`] = `"ok"`;
 

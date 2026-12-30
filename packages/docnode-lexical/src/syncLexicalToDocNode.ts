@@ -5,6 +5,7 @@ import {
   $getSelection,
   $isElementNode,
   $isRangeSelection,
+  $isRootNode,
   $isTextNode,
   COLLABORATION_TAG,
   type ElementNode,
@@ -26,13 +27,30 @@ import {
   type LetterMoves,
 } from "./letterMoves.js";
 import { SKIP_UNDO_TAG } from "./constants.js";
+import { longestIncreasing } from "./order.js";
 import {
   $joinMerged,
   $lexicalNodeOf,
   $recordNormalized,
+  $showElements,
   type Normalized,
 } from "./normalization.js";
 import type { KeyBinding } from "./types.js";
+import {
+  $hasContent,
+  $isBlock,
+  $isInPlace,
+  $isLine,
+  $placesOf,
+  $viewChildren,
+  $viewParent,
+  $viewSiblings,
+  BETWEEN_BLOCKS,
+  IN_LINE,
+  setAbsorbed,
+  $isAbsorbed,
+  $ownerOf,
+} from "./view.js";
 
 // Track which editor is currently making changes to prevent reapplying own changes
 // without this, a change in lexical would trigger a change in docnode,
@@ -97,6 +115,7 @@ export function syncLexicalToDocNode(
       // Mark that this editor is making changes
       isApplyingOwnChanges.set(editor, true);
 
+      const misplaced = new Set<DocNode>();
       try {
         const syncToDocNode = () => {
           // Read Lexical state and sync to DocNode
@@ -110,6 +129,7 @@ export function syncLexicalToDocNode(
                 dirtyLeaves,
                 prevState: prevEditorState,
                 removed: [],
+                absorbing: new Map(),
                 forced: new Set(),
               };
               if (normalized.keys.size > 0) $addNormalized(sync, normalized);
@@ -117,6 +137,7 @@ export function syncLexicalToDocNode(
               // Structure first, letters next (both DocNodes of a move must
               // be in the document), deletes last.
               sync.letterMoves = $planLetterMoves(sync);
+              $planAbsorbed(sync);
               const root = $getRoot();
               if (sync.prevState._nodeMap.get("root") !== root)
                 $writeProps(
@@ -129,6 +150,7 @@ export function syncLexicalToDocNode(
               if (sync.letterMoves)
                 moveLetters(sync.letterMoves, (key) => docNodeOf(key, sync));
               $deleteRemoved(sync);
+              $addMisplaced(misplaced, sync);
             },
             { editor },
           );
@@ -141,6 +163,12 @@ export function syncLexicalToDocNode(
           // Force commit to trigger onChange handlers
           doc.forceCommit();
         }
+        // The document shows some block in another place.
+        if (misplaced.size > 0)
+          editor.update(
+            () => $showElements(misplaced, keyBinding, normalized),
+            { discrete: true, skipTransforms: true, tag: COLLABORATION_TAG },
+          );
       } finally {
         // Clear the flag synchronously after doc.forceCommit() completes
         isApplyingOwnChanges.set(editor, false);
@@ -170,6 +198,11 @@ type Sync = {
    * `$deleteRemoved`).
    */
   removed: DocNode[];
+  /**
+   * The blocks that left the editor and whose children are all in one other
+   * element now, by its key (see `$planAbsorbed`).
+   */
+  absorbing: Map<DocNode, NodeKey>;
   /** The letters that go from one text node to another (see `$planLetterMoves`). */
   letterMoves?: LetterMoves | undefined;
   /**
@@ -203,7 +236,8 @@ function $addNormalized(sync: Sync, normalized: Normalized) {
       $addParent(node.getParent()?.getKey());
       continue;
     }
-    const parent = docNodeOf(key, sync)?.parent;
+    const docNode = docNodeOf(key, sync);
+    const parent = docNode && $viewParent(docNode);
     $addParent(parent && sync.keyBinding.docNodeIdToLexicalKey.get(parent.id));
   }
   normalized.keys.clear();
@@ -247,7 +281,8 @@ function $keepReplaced(sync: Sync) {
     docNodeIdToLexicalKey.set(docNode.id, node.getKey());
     (sync.replaced ??= new Map()).set(node.getKey(), key);
     // An empty one next to it can be found now.
-    for (const beside of [docNode.prev, docNode.next])
+    const { prev, next } = $viewSiblings(docNode);
+    for (const beside of [prev, next])
       keys.push(docNodeIdToLexicalKey.get(beside?.id ?? "") ?? "");
   }
 }
@@ -258,18 +293,17 @@ function $keepReplaced(sync: Sync) {
  * the editor too: it was deleted, and what is there now is something else.
  */
 function $replacementOf(docNode: DocNode, keyBinding: KeyBinding) {
-  if (docNode.first) {
-    for (
-      let child: DocNode | undefined = docNode.first;
-      child;
-      child = child.next
-    ) {
+  const children = $viewChildren(docNode);
+  if (children.length > 0) {
+    for (const child of children) {
       const parent = $lexicalNodeOf(child, keyBinding)?.getParent();
       if (parent) return parent;
     }
     return null;
   }
-  const { prev, next, parent, doc } = docNode;
+  const { doc } = docNode;
+  const { prev, next } = $viewSiblings(docNode);
+  const parent = $viewParent(docNode);
   const element =
     parent === doc.root
       ? $getRoot()
@@ -324,7 +358,7 @@ function $syncDirtyChildren(
       lexicalChild.getKey(),
     );
     const docNode = docNodeId && sync.doc.getNodeById(docNodeId);
-    if (!docNode || docNode.parent !== docParentNode) return false;
+    if (!docNode || !$isInPlace(docNode, docParentNode)) return false;
     pairs.push([docNode, lexicalChild]);
   }
   for (const [docNode, lexicalChild] of pairs) {
@@ -368,16 +402,22 @@ function $reconcileChildren(
 
   const oldIndex = new Map<DocNode, number>();
   let index = 0;
-  for (let child = docParentNode.first; child; child = child.next) {
-    oldIndex.set(child, index++);
+  const stays = new Set(docNodes);
+  for (const child of $viewChildren(docParentNode)) {
+    if (stays.has(child)) {
+      // One that shows out of the line that it is in goes where it shows.
+      if ($isInPlace(child, docParentNode)) oldIndex.set(child, index++);
+    } else if (
+      child.parent === docParentNode ||
+      $isBlock(child) ||
+      $hasContent(child)
+    )
+      sync.removed.push(child);
+    // Others can write in an empty text of a block that is absorbed.
   }
   const kept = longestIncreasing(
     docNodes.map((docNode) => (docNode && oldIndex.get(docNode)) ?? -1),
   );
-  const stays = new Set(docNodes);
-  for (const child of oldIndex.keys()) {
-    if (!stays.has(child)) sync.removed.push(child);
-  }
 
   // New children next to each other are inserted together: one row.
   let prev: DocNode | undefined;
@@ -403,6 +443,7 @@ function $reconcileChildren(
         docParentNode,
         prev,
         (next, k) => next === docNodes[i + k],
+        sync,
       );
     $syncNodeContent(docNode, lexicalChild, sync);
     prev = docNode;
@@ -422,6 +463,11 @@ const $jsonBefore =
     return before && prevState.read(() => before.exportJSON(true), { editor });
   };
 
+const keyOf = (docNode: DocNode, { doc, keyBinding }: Sync) =>
+  docNode === doc.root
+    ? "root"
+    : keyBinding.docNodeIdToLexicalKey.get(docNode.id);
+
 /** The DocNode of a Lexical key, if it has one in the document. */
 function docNodeOf(key: NodeKey, { doc, keyBinding }: Sync) {
   const docNodeId = keyBinding.lexicalKeyToDocNodeId.get(key);
@@ -435,53 +481,48 @@ function docNodeOf(key: NodeKey, { doc, keyBinding }: Sync) {
  * them at the same time goes with them (Backspace at the start of a
  * paragraph moves its text nodes and deletes it). Returns how many siblings
  * went with it.
+ *
+ * With them goes the block that they were in, if it left the editor and all
+ * that it had goes to `parent` (see `$planAbsorbed`).
  */
 function place(
   start: DocNode,
   parent: DocNode,
   prev: DocNode | undefined,
   follows: (next: DocNode, k: number, last: DocNode) => boolean,
+  sync: Sync,
 ) {
+  // It shows: someone else moved it out of the line that it was absorbed in.
+  setAbsorbed(start);
   let end = start;
   let count = 0;
   for (let next = end.next; next && follows(next, count + 1, end); ) {
     end = next;
+    setAbsorbed(end);
     next = end.next;
     count++;
   }
-  if (prev) {
+  const block = $ownerOf(start);
+  if (
+    block &&
+    sync.absorbing.has(block) &&
+    sync.absorbing.get(block) === keyOf(parent, sync) &&
+    !isInside(parent, block)
+  ) {
+    sync.absorbing.delete(block);
+    // An empty block in it that left the editor would show again.
+    for (const child of $viewChildren(block))
+      if ($isBlock(child) && !$lexicalNodeOf(child, sync.keyBinding))
+        sync.removed.push(child);
+    if (!prev) block.move(parent, "prepend");
+    else if (block.prev !== prev) block.move(prev, "after");
+    setAbsorbed(block, $isBlock(start) ? BETWEEN_BLOCKS : IN_LINE);
+  } else if (prev) {
     if (start.prev !== prev) start.to(end).move(prev, "after");
   } else if (parent.first !== start) {
     start.to(end).move(parent, "prepend");
   }
   return count;
-}
-
-/**
- * The positions of the longest run of `order` that only goes up (its longest
- * increasing subsequence), without the negative values.
- */
-function longestIncreasing(order: number[]): Set<number> {
-  // tails[k]: the position where the lowest run of length k + 1 ends.
-  const tails: number[] = [];
-  const before: number[] = [];
-  order.forEach((value, i) => {
-    if (value < 0) return;
-    let low = 0;
-    let high = tails.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if ((order[tails[middle] ?? 0] ?? 0) < value) low = middle + 1;
-      else high = middle;
-    }
-    before[i] = low > 0 ? (tails[low - 1] ?? -1) : -1;
-    tails[low] = i;
-  });
-  const positions = new Set<number>();
-  for (let i = tails.at(-1) ?? -1; i >= 0; i = before[i] ?? -1) {
-    positions.add(i);
-  }
-  return positions;
 }
 
 /**
@@ -521,12 +562,18 @@ function $insertDocNodes(
   moved.forEach(([child, docNode, newParent, newPrev], i) => {
     if (moving) moving--;
     else
-      moving = place(docNode, newParent, newPrev, (next, k, last) => {
-        const after = moved[i + k];
-        return (
-          after?.[1] === next && after[2] === newParent && after[3] === last
-        );
-      });
+      moving = place(
+        docNode,
+        newParent,
+        newPrev,
+        (next, k, last) => {
+          const after = moved[i + k];
+          return (
+            after?.[1] === next && after[2] === newParent && after[3] === last
+          );
+        },
+        sync,
+      );
     $syncNodeContent(docNode, child, sync);
   });
 
@@ -540,25 +587,192 @@ function $insertDocNodes(
 type Moved = [LexicalNode, DocNode, DocNode, DocNode | undefined];
 
 /**
- * Deletes the DocNodes that left their parent, unless their Lexical node is
- * still in the editor: then it went to another parent, and its DocNode was
- * moved there.
+ * Finds the blocks that left the editor and whose children are all in one
+ * other element now (a paragraph joined to the one before it, a list that
+ * became paragraphs): they go there with them (see `place`), and are absorbed.
  */
-function $deleteRemoved({ doc, keyBinding, removed }: Sync) {
-  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+function $planAbsorbed(sync: Sync) {
+  for (const key of sync.dirtyElements.keys()) {
+    const docNode = docNodeOf(key, sync);
+    if (!docNode || $getNodeByKey(key)?.isAttached() || !$isBlock(docNode))
+      continue;
+    const parents = new Set<LexicalNode | undefined>();
+    for (const child of $viewChildren(docNode)) {
+      const node = $lexicalNodeOf(child, sync.keyBinding);
+      if (node) parents.add(node.getParent() ?? undefined);
+      else if ($hasContent(child)) parents.add(undefined);
+    }
+    const [parent] = parents;
+    if (parents.size === 1 && parent && !parent.isInline())
+      sync.absorbing.set(docNode, parent.getKey());
+  }
+}
+
+/**
+ * Absorbs a block that left the editor in the line that got letters of it,
+ * right after them, or for an empty one in the line where the cursor is now:
+ * what others write in it at the same time shows there. Returns whether any
+ * line did.
+ */
+function $absorbInLine(block: DocNode, sync: Sync) {
+  if (!$isBlock(block)) return false;
+  const receiver = sync.letterMoves?.receivers.find(({ segments }) =>
+    segments.some(
+      (segment) =>
+        "source" in segment &&
+        segment.source.docNode &&
+        isInside(segment.source.docNode, block),
+    ),
+  );
+  let place = receiver && docNodeOf(receiver.change.key, sync);
+  let side: "before" | "after" | "append" = "after";
+  const selection = $getSelection();
+  if (!place && !$hasContent(block) && $isRangeSelection(selection)) {
+    const { key, offset, type } = selection.anchor;
+    place = docNodeOf(key, sync);
+    if (type === "element") side = "append";
+    else if (offset === 0) side = "before";
+  }
+  // Next to the link that has them, not in it.
+  while (side !== "append" && place?.parent && !$isBlock(place.parent))
+    place = place.parent;
+  if (!place || isInside(place, block)) return false;
+  if (side === "append" && !$isLine(place)) return false;
+  block.move(place, side);
+  // The rest of it was deleted.
+  const $empty = (docNode: DocNode) => {
+    if ($lexicalNodeOf(docNode, sync.keyBinding)) return;
+    if ($isBlock(docNode)) setAbsorbed(docNode, IN_LINE);
+    for (let child = docNode.first; child; ) {
+      const { next } = child;
+      $empty(child);
+      child = next;
+    }
+    if (!$hasContent(docNode) || docNode.first) return;
+    // The other kinds of text (a tab) are never empty.
+    if (docNode.is(LexicalDocNode) && docNode.state.k.get() === "text")
+      docNode.state.t.delete(0, docNode.state.t.length);
+    else docNode.delete();
+  };
+  $empty(block);
+  return true;
+}
+
+/**
+ * Adds the elements that the document shows with other children than the
+ * editor of this user, and the ones that show those: Lexical can put a list in
+ * a paragraph (see `$viewChildren`).
+ */
+function $addMisplaced(misplaced: Set<DocNode>, sync: Sync) {
+  for (const key of sync.dirtyElements.keys()) {
+    const element = $getNodeByKey(key);
+    const docNode = docNodeOf(key, sync);
+    if (!docNode || !$isElementNode(element) || !element.isAttached()) continue;
+    for (const lexicalChild of element.getChildren()) {
+      const child = docNodeOf(lexicalChild.getKey(), sync);
+      if (!child || $isInPlace(child, docNode)) continue;
+      misplaced.add(docNode);
+      for (const place of $placesOf(child)) misplaced.add(place);
+    }
+  }
+}
+
+function isInside(docNode: DocNode, block: DocNode) {
+  let node: DocNode | undefined = docNode;
+  while (node && node !== block) node = node.parent;
+  return node === block;
+}
+
+/**
+ * Deletes the DocNodes that left their parent, unless their Lexical node is
+ * still in the editor (it went to another parent, and its DocNode was moved
+ * there), or a line absorbs them.
+ */
+function $deleteRemoved(sync: Sync) {
+  const { doc, keyBinding, removed } = sync;
+  const absorbed = new Set<DocNode>();
   // From the last one: the undo puts them back from the first one, each next
   // to one that is already there.
   for (const docNode of removed.reverse()) {
-    const key = docNodeIdToLexicalKey.get(docNode.id);
-    if (key !== undefined && $getNodeByKey(key)?.isAttached()) continue;
+    if ($lexicalNodeOf(docNode, keyBinding)) continue;
     // Already deleted with an ancestor.
     if (!doc.getNodeById(docNode.id)) continue;
-    if (key !== undefined) {
-      lexicalKeyToDocNodeId.delete(key);
-      docNodeIdToLexicalKey.delete(docNode.id);
+    $forget(docNode, keyBinding);
+    if ($isAbsorbed(docNode) || $absorbInLine(docNode, sync))
+      absorbed.add(docNode);
+    else {
+      $keepShown(docNode, sync);
+      docNode.delete();
     }
+  }
+  const owners = new Set([...absorbed].map($ownerOf));
+  for (const owner of owners)
+    if (owner) $dropOldAbsorbed(owner, absorbed, sync);
+}
+
+/** How many empty blocks a block keeps absorbed in it. */
+const MAX_ABSORBED = 20;
+
+/**
+ * Deletes the empty blocks that were absorbed in `owner` before this update,
+ * if there are many: joining lines again and again does not make the document
+ * grow without end.
+ */
+function $dropOldAbsorbed(owner: DocNode, absorbed: Set<DocNode>, sync: Sync) {
+  let count = 0;
+  const old: DocNode[] = [];
+  const $visit = (docNode: DocNode, inOld: boolean) => {
+    for (let child = docNode.first; child; child = child.next) {
+      if (!$isAbsorbed(child)) continue;
+      count++;
+      const isOld = !inOld && !absorbed.has(child) && !$hasContent(child);
+      if (isOld) old.push(child);
+      $visit(child, inOld || isOld);
+    }
+  };
+  $visit(owner, false);
+  if (count <= MAX_ABSORBED) return;
+  for (const docNode of old) {
+    $keepShown(docNode, sync);
     docNode.delete();
   }
+}
+
+/**
+ * Moves what is in `docNode` but shows somewhere else to where it shows, since
+ * `docNode` goes: a block that is misplaced in it (see `$viewChildren`).
+ */
+function $keepShown(docNode: DocNode, sync: Sync) {
+  for (let child = docNode.first; child; ) {
+    const { next } = child;
+    const node = $lexicalNodeOf(child, sync.keyBinding);
+    if (!node) $keepShown(child, sync);
+    else {
+      const before = node.getPreviousSibling();
+      const parent = node.getParent();
+      const place = before && docNodeOf(before.getKey(), sync);
+      const into =
+        parent &&
+        ($isRootNode(parent)
+          ? sync.doc.root
+          : docNodeOf(parent.getKey(), sync));
+      if (place) child.move(place, "after");
+      else if (into) child.move(into, "prepend");
+    }
+    child = next;
+  }
+}
+
+/** Forgets the Lexical nodes of `docNode` and of what is in it. */
+function $forget(docNode: DocNode, keyBinding: KeyBinding) {
+  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
+  const key = docNodeIdToLexicalKey.get(docNode.id);
+  if (key !== undefined && !$lexicalNodeOf(docNode, keyBinding)) {
+    lexicalKeyToDocNodeId.delete(key);
+    docNodeIdToLexicalKey.delete(docNode.id);
+  }
+  for (let child = docNode.first; child; child = child.next)
+    $forget(child, keyBinding);
 }
 
 /**

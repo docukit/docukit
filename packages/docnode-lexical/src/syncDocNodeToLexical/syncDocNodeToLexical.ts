@@ -1,4 +1,4 @@
-import { type Doc } from "@docukit/docnode";
+import { type Doc, type DocNode } from "@docukit/docnode";
 import {
   $getEditor,
   $getNodeByKey,
@@ -9,7 +9,7 @@ import {
   SELECTION_CHANGE_COMMAND,
   type EditorState,
   type LexicalEditor,
-  type LexicalNode,
+  type NodeKey,
 } from "lexical";
 
 import {
@@ -22,15 +22,22 @@ import {
   setIsApplyingOwnChanges,
 } from "../syncLexicalToDocNode.js";
 import {
-  $isHidden,
   $lexicalNodeOf,
-  $placeNodes,
-  $retype,
+  $showChildren,
+  $showElements,
   placing,
   splitNormalized,
   type Normalized,
 } from "../normalization.js";
 import type { KeyBinding } from "../types.js";
+import {
+  $isStray,
+  $placesOf,
+  $shownType,
+  $viewParent,
+  $isAbsorbed,
+  $ownerOf,
+} from "../view.js";
 import { $selectionBookmark } from "../letterSelection.js";
 import {
   $transformSelection,
@@ -120,12 +127,12 @@ export function syncDocNodeToLexical(
 }
 
 /**
- * Shows the changes of a transaction: each node that was inserted or moved
- * goes where the document has it now, the deleted ones leave the editor, and
- * the ones whose state changed are read again. It does not replay the
- * operations: they say where a node was next to others as they were then,
- * and the editor may show those as one node, or not at all (see
- * `Normalized`).
+ * Shows the changes of a transaction: each element where something came, left
+ * or moved gets the children that the document shows in it (see
+ * `$showChildren`), the deleted nodes leave the editor, and the ones whose
+ * state changed are read again. It does not replay the operations: they say
+ * where a node was next to others as they were then, and the editor may show
+ * those as one node, or not at all (see `Normalized`).
  */
 function $showChanges(
   doc: Doc,
@@ -139,15 +146,51 @@ function $showChanges(
   normalized: Normalized,
 ): void {
   const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
-  const { missing: placed, merged: changed } = splitNormalized(
+  const { missing, merged: changed } = splitNormalized(
     doc,
     keyBinding,
     normalized,
   );
+  const touched = new Set<DocNode>();
+  /** An element that is not in the editor yet comes with the one it is in. */
+  const $touch = (docNode: DocNode | undefined): void => {
+    for (let node = docNode; node; node = $viewParent(node)) {
+      // The children of an absorbed one show in the one that it is in.
+      if ($isAbsorbed(node)) return $touch($ownerOf(node));
+      touched.add(node);
+      if (node === doc.root || $lexicalNodeOf(node, keyBinding)) return;
+    }
+  };
+  /** The element where the editor shows the Lexical node of `docNode`. */
+  const $touchShown = (docNode: DocNode) => {
+    const parent = $lexicalNodeOf(docNode, keyBinding)?.getParent();
+    if (parent) $touch(docNodeOf(parent.getKey(), doc, keyBinding));
+  };
+  const $touchPlace = (docNode: DocNode) => {
+    $touchShown(docNode);
+    for (const node of $placesOf(docNode)) $touch(node);
+    $touchChildren(docNode);
+  };
+  /**
+   * What is in a block changes place when the block is absorbed, or is not any
+   * more, and when it gets another type: a list goes out of a list item that
+   * becomes a paragraph.
+   */
+  const $touchChildren = (docNode: DocNode) => {
+    for (let child = docNode.first; child; child = child.next) {
+      $touchShown(child);
+      if (!child.is(LexicalDocNode)) continue;
+      const shown = $lexicalNodeOf(child, keyBinding);
+      if (shown?.getType() === $shownType(child)) continue;
+      $touch(child);
+      $touchChildren(child);
+    }
+  };
+  for (const docNode of missing) $touchPlace(docNode);
   for (const ids of [inserted, moved])
     for (const id of ids) {
       const docNode = doc.getNodeById(id);
-      if (docNode) placed.add(docNode);
+      if (docNode) $touchPlace(docNode);
     }
   for (const id of updated) {
     if (id === doc.root.id) {
@@ -157,13 +200,17 @@ function $showChanges(
     const docNode = doc.getNodeById(id);
     if (!docNode?.is(LexicalDocNode)) continue;
     const shown = $lexicalNodeOf(docNode, keyBinding);
-    if (shown && shown.getType() !== docNode.state.k.get())
-      $retype(docNode, shown, keyBinding);
-    else if (shown) changed.add(docNode);
     // An empty text has no Lexical node: it gets one with its first letters.
-    else if (docNode.state.t.length > 0) placed.add(docNode);
+    if (shown?.getType() !== $shownType(docNode) || $isAbsorbed(docNode))
+      $touchPlace(docNode);
+    if (shown) changed.add(docNode);
   }
-  $placeNodes(placed, keyBinding, normalized);
+
+  for (const docNode of [...touched])
+    for (let child = docNode.first; child; child = child.next)
+      if ($isStray(child)) $touchPlace(child);
+
+  $showElements(touched, keyBinding, normalized);
 
   // After the nodes that were in them have left.
   for (const id of deleted.keys()) {
@@ -178,43 +225,40 @@ function $showChanges(
   }
 
   // The texts last: until then, the selection of the editor is in them.
+  let isOnlyText = true;
   for (const docNode of changed) {
     const lexicalNode = $lexicalNodeOf(docNode, keyBinding);
-    if (lexicalNode && docNode.is(LexicalDocNode))
-      $updateLexicalNode(lexicalNode, docNode);
+    if (!lexicalNode || !docNode.is(LexicalDocNode)) continue;
+    $updateLexicalNode(lexicalNode, docNode);
+    isOnlyText &&= docNode.state.k.get() === "text";
   }
-  $matchDocument(doc, keyBinding);
+  if (!isOnlyText) $matchDocument(doc, keyBinding, normalized);
 }
 
 /**
  * Gives each element that this update touched the children that the document
- * has in it. A Lexical node runs code of its own when it reads its props, and
- * that code can move, join or add nodes: what the document has wins.
+ * shows in it. A Lexical node runs code of its own when it reads its props,
+ * and that code can move, join or add nodes: what the document has wins.
  */
 function $matchDocument(
   doc: Doc,
-  { lexicalKeyToDocNodeId, docNodeIdToLexicalKey }: KeyBinding,
+  keyBinding: KeyBinding,
+  normalized: Normalized,
 ) {
   // A copy: putting a child back touches more elements.
   for (const [key, isTouched] of [...$getEditor()._dirtyElements]) {
     // An element that is not touched itself has a node that is.
     if (!isTouched) continue;
     const element = $getNodeByKey(key);
-    const id = key === "root" ? doc.root.id : lexicalKeyToDocNodeId.get(key);
-    const docNode = id === undefined ? undefined : doc.getNodeById(id);
-    if (!docNode || !$isElementNode(element)) continue;
-    const children: LexicalNode[] = [];
-    for (let child = docNode.first; child; child = child.next) {
-      const childKey = docNodeIdToLexicalKey.get(child.id);
-      const node = childKey === undefined ? null : $getNodeByKey(childKey);
-      if (node && (node.isAttached() || !$isHidden(child, node)))
-        children.push(node);
-    }
-    const shown = element.getChildrenKeys();
-    if (
-      shown.length !== children.length ||
-      children.some((child, index) => child.getKey() !== shown[index])
-    )
-      placing.splice.call(element, 0, shown.length, children);
+    const docNode = docNodeOf(key, doc, keyBinding);
+    if (!docNode || !$isElementNode(element) || !element.isAttached()) continue;
+    const left = $showChildren(docNode, element, keyBinding, normalized);
+    for (const node of left) node.remove(true);
   }
+}
+
+function docNodeOf(key: NodeKey, doc: Doc, keyBinding: KeyBinding) {
+  if (key === "root") return doc.root;
+  const id = keyBinding.lexicalKeyToDocNodeId.get(key);
+  return id === undefined ? undefined : doc.getNodeById(id);
 }

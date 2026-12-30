@@ -38,8 +38,10 @@ lost, duplicated or undone but still there.
 
 **Sizes.** DocNode's sizes are snapshots, for each mode. `@lexical/y`'s are saved in `__snapshots__/lexical-y-sizes.json` (its
 cases in `lexical-y-cases.json`). The rows that decide check that DocNode is smaller in each column where it is today:
-every row except the stored document of 1,000 paragraphs (it does not decide). The bundle is not a snapshot, since any change to DocNode's code changes it: it only checks that DocNode's
-is smaller, with its library and alone (`lexical-yjs-bindings.json`).
+every row except the stored document of 1,000 paragraphs (it does not decide), and the bytes of the session in `crdt()`
+before gzip (0.4% more). The bundle is not a snapshot, since any change to DocNode's code changes it: it only checks that DocNode's
+is smaller with its library, and that the binding alone is smaller than `@lexical/y`'s and at most 20% bigger than
+`@lexical/yjs`'s (`lexical-yjs-bindings.json`).
 
 ```sh
 pnpm vitest --project "node*" tests/docnode-lexical/benchmarks         # check
