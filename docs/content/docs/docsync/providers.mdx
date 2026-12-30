@@ -114,7 +114,7 @@ The `documents` row stores a saved copy and its `clock`. The `operations` table 
 
 Suppose the saved copy includes edits through 7 and the log contains edits 8 and 9. The next batch gets 10. If the server saves a new copy at 9 and clears the log, the next batch still gets 10.
 
-Always add exactly one, per document. The server sends each batch to the clients without its clock, and they number it by counting. A timestamp or a sequence shared by all documents (`bigserial`) skips values, so it does not work.
+Always add exactly one, and count each document separately. Don't use a timestamp or a sequence shared by all documents (`bigserial`): they skip numbers.
 
 ##### Optional fields
 
@@ -340,7 +340,7 @@ An isolation level is not enough on its own, because a write can take a lower cl
 
 <dl>
   <dt>`isDeleted({ docId })`</dt>
-  <dd>Return whether `deleteSerializedDoc` was called for this ID. DocSync asks it before saving each edit, so don't load the document here.</dd>
+  <dd>Return whether the document was permanently deleted. DocSync calls it on every edit, so don't load the document here.</dd>
 
   <dt>`getSerializedDoc({ docId })`</dt>
   <dd>Return the latest snapshot and its `clock`, or `undefined` if there is no snapshot. A document can still have operations without a snapshot. Return `{ deleted: true }` for a permanently deleted ID.</dd>
@@ -349,7 +349,7 @@ An isolation level is not enough on its own, because a write can take a lower cl
   <dd>Return all operation batches for `docId` whose clock is strictly greater than the given `clock`, in clock order. Each entry in the returned array is one batch (one `saveOperations` call's worth).</dd>
 
   <dt>`saveOperations({ docId, operations })`</dt>
-  <dd>Append a new batch with clock `max(snapshotClock, latestOperationClock) + 1` and return that clock. Exactly one more: clients number pushed batches by counting, so a skipped value would desynchronize them. If `operations` is empty, save nothing and return `max(snapshotClock, latestOperationClock)`, or `0` if the doc has neither. Squashing trims the log, so the snapshot clock must count or clients would be sent a clock that went backwards.</dd>
+  <dd>Append a new batch and return its clock: the current clock plus one. The current clock is `max(snapshotClock, latestOperationClock)`, or `0` if the doc has neither. If `operations` is empty, save nothing and return the current clock.</dd>
 
   <dt>`deleteOperations({ docId, count })`</dt>
   <dd>Remove the oldest `count` batches after compaction, or every batch if `count` is `"all"`.</dd>
@@ -372,7 +372,7 @@ An isolation level is not enough on its own, because a write can take a lower cl
 2. For each allowed ID, DocSync calls `deleteSerializedDoc`, checks that `getSerializedDoc` returns `{ deleted: true }`, and calls `deleteOperations` with `"all"`.
 3. After commit, DocSync tells the subscribers.
 
-`prepareDeletion` is also the place to change what depends on those documents, such as a folder that lists them: either everything is saved or nothing is. If you change another document there, save it with a new clock and return its ID in `changed`. After commit, DocSync asks its subscribers to subscribe again, and that brings them the new batch.
+`prepareDeletion` is also the place to change what depends on those documents, such as a folder that lists them: either everything is saved or nothing is. If you change another document there, save it with a new clock and return its ID in `changed`. DocSync asks its subscribers to sync after commit.
 
 DocSync checks for the tombstone before saving a copy or edits, in the same transaction. If you write directly to a provider, you need to check it yourself.
 

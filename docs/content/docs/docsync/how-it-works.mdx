@@ -29,19 +29,17 @@ Every edit (a keystroke, a click, anything) follows the same path:
 
 Pieces 1 and 2 are persisted (by default to IndexedDB), so closing the tab or going offline doesn't lose anything. Piece 3 is reconstructed from 1 + 2 on startup.
 
-## Subscribing and receiving pushes
+## Syncing
 
-The first sync of a document on a connection **subscribes** to it. The client sends its `clock` and its `localOps` (and its snapshot only while its copy is still at clock `0`, because a document created on this client, for example offline, may not exist on the server yet); the server replies with what the client is missing since that clock (operations, or the snapshot when the log no longer reaches that far) and the clock assigned to the client's operations.
+When a client opens a document, it sends its `clock` and its `localOps`. The server replies with the operations the client is missing.
 
-From then on, the server **pushes** every batch it saves for that document to every subscribed connection, in the order it saves them. A push carries only the document id and the operations: Socket.IO delivers messages of a connection in order, and the server numbers batches one by one, so each push is the batch after the previous one. Other tabs of the sending device get a bare notice instead, because they already have those operations. Later syncs from a subscribed client carry only `localOps`, and the reply is just their clock.
+From then on, the server sends the client every new operation as soon as it saves it, and the client only sends its own. After a reconnect, the client starts again from the first step, so it catches up on what it missed.
 
-After a reconnect the client subscribes again from its stored clock, so it catches up on whatever it missed. If the server has lost its copy (for example, it expired), it saves nothing and asks for the snapshot, and the client repeats the subscription with it. The client also subscribes again when your code saved a batch outside a sync, for example [while deleting documents](./providers#permanent-deletion).
-
-## Applying what arrives
+What the client does depends on whether someone else edited at the same time:
 
 ### a) No concurrent edits
 
-When the client has no unconfirmed operations, a pushed batch is applied to `doc` and squashed into `serializedDoc`. When the server confirms the client's own operations, the client:
+The server confirms: "got your ops, nothing new from anyone else." The client then:
 
 - Squashes `localOps` into `serializedDoc` (applies them to the snapshot).
 - Clears `localOps`.
@@ -49,10 +47,10 @@ When the client has no unconfirmed operations, a pushed batch is applied to `doc
 
 ### b) Concurrent edits from other clients
 
-A batch from another client can arrive while the client still has `localOps` the server has not confirmed. The server puts that batch first, so the client:
+The client receives `serverOps` — operations from other clients — before the server confirms its own `localOps`. The server's order wins, so the client:
 
 - Starts from `serializedDoc`.
-- Applies the server's batch first.
+- Applies `serverOps` first.
 - Applies `localOps` on top.
 - Replaces `doc` with the result.
 
@@ -67,13 +65,12 @@ The server stores, per document:
 - The latest **snapshot** (clock-tagged).
 - An append-only **log of operation batches** since that snapshot, each tagged with its own clock.
 
-When a subscription arrives with `clock = X`, the server:
+When a client opens a document with `clock = X`, the server:
 
 1. Looks up operations with `clock > X` (what the client is missing).
-2. Appends the client's incoming operations to the log, assigning them the next `clock`.
+2. Appends the client's incoming operations to the log, assigning them a new `clock`.
 3. Replies with the missing operations (if any), the snapshot (only if the client has no copy or the snapshot is newer than the client's), and the assigned clock.
-
-Every saved batch is then pushed to the other subscribers, once [`authorize`](./server#authorize) allows each of them to read it. The server handles the syncs of a document one at a time, from saving a batch to pushing it, so every connection receives the batches in clock order.
+4. Sends the client's operations to everyone else who has the document open.
 
 When the operation log gets long, the server squashes it into the snapshot and trims the log.
 
