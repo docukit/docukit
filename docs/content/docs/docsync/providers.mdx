@@ -114,7 +114,7 @@ The `documents` row stores a saved copy and its `clock`. The `operations` table 
 
 Suppose the saved copy includes edits through 7 and the log contains edits 8 and 9. The next batch gets 10. If the server saves a new copy at 9 and clears the log, the next batch still gets 10.
 
-Always add exactly one, per document. The server sends each batch to the clients without its clock, and they number it by counting. A timestamp or a sequence shared by all documents (`bigserial`) skips values, so it does not work.
+Always add exactly one, and count each document separately. Don't use a timestamp or a sequence shared by all documents (`bigserial`): they skip numbers.
 
 ##### Optional fields
 
@@ -340,7 +340,7 @@ An isolation level is not enough on its own, because a write can take a lower cl
 
 <dl>
   <dt>`isDeleted({ docId })`</dt>
-  <dd>Return whether `deleteSerializedDoc` was called for this ID. DocSync asks it before saving each edit, so don't load the document here.</dd>
+  <dd>Return whether the document was permanently deleted. DocSync calls it on every edit, so don't load the document here.</dd>
 
   <dt>`getSerializedDoc({ docId })`</dt>
   <dd>Return the latest snapshot and its `clock`, or `undefined` if there is no snapshot. A document can still have operations without a snapshot. Return `{ deleted: true }` for a permanently deleted ID.</dd>
@@ -349,7 +349,7 @@ An isolation level is not enough on its own, because a write can take a lower cl
   <dd>Return all operation batches for `docId` whose clock is strictly greater than the given `clock`, in clock order. Each entry in the returned array is one batch (one `saveOperations` call's worth).</dd>
 
   <dt>`saveOperations({ docId, operations })`</dt>
-  <dd>Append a new batch with clock `max(snapshotClock, latestOperationClock) + 1` and return that clock. Exactly one more: clients number pushed batches by counting, so a skipped value would desynchronize them. If `operations` is empty, save nothing and return `max(snapshotClock, latestOperationClock)`, or `0` if the doc has neither. Squashing trims the log, so the snapshot clock must count or clients would be sent a clock that went backwards.</dd>
+  <dd>Append a new batch and return its clock: the current clock plus one. The current clock is `max(snapshotClock, latestOperationClock)`, or `0` if the doc has neither. If `operations` is empty, save nothing and return the current clock.</dd>
 
   <dt>`deleteOperations({ docId, count })`</dt>
   <dd>Remove the oldest `count` batches after compaction, or every batch if `count` is `"all"`.</dd>
@@ -372,7 +372,7 @@ An isolation level is not enough on its own, because a write can take a lower cl
 2. For each allowed ID, DocSync calls `deleteSerializedDoc`, checks that `getSerializedDoc` returns `{ deleted: true }`, and calls `deleteOperations` with `"all"`.
 3. After commit, DocSync tells the subscribers.
 
-`prepareDeletion` is also the place to change what depends on those documents, such as a folder that lists them: either everything is saved or nothing is. If you change another document there, save it with a new clock and return its ID in `changed`. After commit, DocSync asks its subscribers to subscribe again, and that brings them the new batch.
+`prepareDeletion` is also the place to change what depends on those documents, such as a folder that lists them: either everything is saved or nothing is. If you change another document there, save it with a new clock and return its ID in `changed`. DocSync asks its subscribers to sync after commit.
 
 DocSync checks for the tombstone before saving a copy or edits, in the same transaction. If you write directly to a provider, you need to check it yourself.
 
@@ -437,27 +437,19 @@ type ClientProviderContext<S, O> = {
 
 When the server confirms a batch of edits, the client removes it by ID. This keeps edits from other tabs safe.
 
-When a document is deleted, DocSync calls `deleteSerializedDoc` and then `deleteOperations` with its pending edits, and `deleteServerOperations` with `Infinity`. Replace the document with a tombstone: from then on, `isDeleted` returns `true` and `getSerializedDoc` returns `undefined`. DocSync calls `isDeleted` before writing a copy or edits, so `readwrite` transactions must run one at a time, even across tabs and workers. Keep each account's data separate.
+When a document is deleted, DocSync calls `deleteSerializedDoc` and then `deleteOperations` with its pending edits. Replace the document with a tombstone: from then on, `isDeleted` returns `true` and `getSerializedDoc` returns `undefined`. DocSync calls `isDeleted` before writing a copy or edits, so `readwrite` transactions must run one at a time, even across tabs and workers. Keep each account's data separate.
 
-`getOperations`, `saveOperations` and `deleteOperations` hold the local operations not confirmed yet. The `*ServerOperations` methods hold batches the server already ordered, stored after the snapshot so that a sync appends a batch instead of rewriting the whole document:
+The client stores two lists of edits next to each document:
 
-<dl>
-  <dt>`getServerOperations({ docId })`</dt>
-  <dd>All stored server batches of the doc, in clock order. `clock` is the server clock of the last batch a stored entry covers.</dd>
+- **Pending edits**, not confirmed by the server yet: `getOperations`, `saveOperations` and `deleteOperations`.
+- **Confirmed edits**, which came from the server: the methods below. Saving them apart means that a new edit doesn't rewrite the whole document. From time to time, DocSync adds them to the saved copy and deletes them.
 
-<dt>`countServerOperations({docId})`</dt>
-<dd>
-  How many are stored and the clock of the last one, without reading them. It
-  runs on every batch the client stores, so it should not read the batches or
-  the snapshot.
-</dd>
-
-  <dt>`saveServerOperations({ docId, clock, operations })`</dt>
-  <dd>Store one batch under its clock.</dd>
-
-  <dt>`deleteServerOperations({ docId, clock })`</dt>
-  <dd>Delete every stored batch with a clock up to `clock`, included. DocSync calls it in the same transaction that saves a snapshot at that clock.</dd>
-</dl>
+| Method                   | What it does                                                                                             |
+| ------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `saveServerOperations`   | Saves a batch with its `clock`.                                                                          |
+| `getServerOperations`    | Returns all the batches of the document, in `clock` order.                                               |
+| `countServerOperations`  | Returns how many batches there are and the last `clock`. It runs on every edit, so don't load them here. |
+| `deleteServerOperations` | Deletes the batches up to `clock`, included. `Infinity` deletes them all.                                |
 
 In the client config, `provider` is a **factory** that receives an `Identity` and returns the provider instance:
 
@@ -488,12 +480,10 @@ Upgrade the client and server to v7 together. Each DocSync version opens a fresh
 After deletion, `docs` keeps only `{ docId, status: "deleted" }` so the device remembers it offline.
 
 The built-in provider stores plaintext local docs and operations. Its `listClocks`
-method reads an index and the keys of the stored server batches, without loading
-document contents. Omit `docIds` to list
-all stored documents, or provide IDs to filter the result. Missing documents are
-left out. This method is optional for custom providers; one that implements it
-must report, for each document, the clock of its last stored server batch when
-it is past the snapshot's, as the built-in provider does.
+method returns the latest confirmed `clock` of each document without loading its
+contents. Omit `docIds` to list all stored documents, or provide IDs to filter
+the result. Missing documents are left out. This method is optional for custom
+providers.
 
 If your app needs local encryption, implement or wrap a `ClientProvider` that
 encrypts before writes and decrypts after reads.

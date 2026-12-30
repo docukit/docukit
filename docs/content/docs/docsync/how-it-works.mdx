@@ -17,7 +17,7 @@ Three concepts show up everywhere in the rest of the docs:
 
 For each open document, the client keeps three things in memory:
 
-1. **`serializedDoc`** — a snapshot at some `clock`, plus the **server batches** stored after it and not folded into it yet. Together they are the server's state at the clock of the last batch.
+1. **`serializedDoc`** — the last snapshot received from the server, frozen at some `clock`.
 2. **`localOps`** — operations the user has made locally that the server hasn't confirmed yet.
 3. **`doc`** — the "live" document the UI reads from. Conceptually equal to `serializedDoc` with `localOps` applied on top.
 
@@ -29,32 +29,28 @@ Every edit (a keystroke, a click, anything) follows the same path:
 
 Pieces 1 and 2 are persisted (by default to IndexedDB), so closing the tab or going offline doesn't lose anything. Piece 3 is reconstructed from 1 + 2 on startup.
 
-Storing a server batch appends it as is, so it costs as much as the batch, not as much as the document. The batches are folded into the snapshot when a subscription has something to reconcile (on load or after a reconnect, when the client sends local edits or receives batches it missed) and once 500 of them pile up during a long session. Loading reads the snapshot and applies the batches stored after it.
+## Syncing
 
-## Subscribing and receiving pushes
+When a client opens a document, it sends its `clock` and its `localOps`. The server replies with the operations the client is missing.
 
-The first sync of a document on a connection **subscribes** to it. The client sends its `clock` and its `localOps` (and its snapshot only while its copy is still at clock `0`, because a document created on this client, for example offline, may not exist on the server yet); the server replies with what the client is missing since that clock (operations, or the snapshot when the log no longer reaches that far) and the clock assigned to the client's operations.
+From then on, the server sends the client every new operation as soon as it saves it, and the client only sends its own. After a reconnect, the client starts again from the first step, so it catches up on what it missed.
 
-From then on, the server **pushes** every batch it saves for that document to every subscribed connection, in the order it saves them. A push carries only the document id and the operations: Socket.IO delivers messages of a connection in order, and the server numbers batches one by one, so each push is the batch after the previous one. Other tabs of the sending device get a bare notice instead, because they already have those operations. Later syncs from a subscribed client carry only `localOps`, and the reply is just their clock.
-
-After a reconnect the client subscribes again from its stored clock, so it catches up on whatever it missed. If the server has lost its copy (for example, it expired), it saves nothing and asks for the snapshot, and the client repeats the subscription with it. The client also subscribes again when your code saved a batch outside a sync, for example [while deleting documents](./providers#permanent-deletion).
-
-## Applying what arrives
+What the client does depends on whether someone else edited at the same time:
 
 ### a) No concurrent edits
 
-When the client has no unconfirmed operations, a pushed batch is applied to `doc` and appended to the stored server batches. When the server confirms the client's own operations, the client:
+The server confirms: "got your ops, nothing new from anyone else." The client then:
 
-- Moves `localOps` to the stored server batches, with the clock the server gave them.
+- Squashes `localOps` into `serializedDoc` (applies them to the snapshot).
 - Clears `localOps`.
 - `doc` doesn't visibly change — the UI was already showing the same state.
 
 ### b) Concurrent edits from other clients
 
-A batch from another client can arrive while the client still has `localOps` the server has not confirmed. The server puts that batch first, so the client:
+The client receives `serverOps` — operations from other clients — before the server confirms its own `localOps`. The server's order wins, so the client:
 
-- Starts from `serializedDoc` and its stored server batches.
-- Applies the server's batch first.
+- Starts from `serializedDoc`.
+- Applies `serverOps` first.
 - Applies `localOps` on top.
 - Replaces `doc` with the result.
 
@@ -69,13 +65,12 @@ The server stores, per document:
 - The latest **snapshot** (clock-tagged).
 - An append-only **log of operation batches** since that snapshot, each tagged with its own clock.
 
-When a subscription arrives with `clock = X`, the server:
+When a client opens a document with `clock = X`, the server:
 
 1. Looks up operations with `clock > X` (what the client is missing).
-2. Appends the client's incoming operations to the log, assigning them the next `clock`.
+2. Appends the client's incoming operations to the log, assigning them a new `clock`.
 3. Replies with the missing operations (if any), the snapshot (only if the client has no copy or the snapshot is newer than the client's), and the assigned clock.
-
-Every saved batch is then pushed to the other subscribers, once [`authorize`](./server#authorize) allows each of them to read it. The server handles the syncs of a document one at a time, from saving a batch to pushing it, so every connection receives the batches in clock order.
+4. Sends the client's operations to everyone else who has the document open.
 
 When the operation log gets long, the server squashes it into the snapshot and trims the log.
 

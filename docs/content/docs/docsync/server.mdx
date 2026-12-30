@@ -148,7 +148,7 @@ Return `undefined` to reject the connection.
 
 Called for each operation after authentication. Use this to implement fine-grained access control.
 
-DocSync also calls it with `type: "sync"` before it sends a saved batch to each of the other users and devices that have the document open, with their own `userId` and `context` and with no `operations` in `req`. If you deny it, or it throws, that client stops receiving the document and its query gets the error. This way access that you revoke ends with the next edit, not when the client disconnects. Keep this function fast: the next edits of the document wait for it.
+DocSync also calls it before sending an edit to each person who has the document open, so someone who loses access stops receiving it. In that call, `req.operations` is empty. Keep this function fast: it runs for every edit and every person.
 
 ```ts
 async authorize({ type, req, userId, context }) {
