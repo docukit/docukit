@@ -97,6 +97,22 @@ export function handleSync<
       const docRoom = io.sockets.adapter.rooms.get(room);
       const pendingByRoom = server["_pendingByRoom"];
       const known = docRoom && pendingByRoom.get(docRoom);
+      // A log alone cannot be compacted. The next subscription checks for
+      // a snapshot again and counts the edits after it.
+      const pendingAfter = (
+        clock: number,
+        snapshotClock: number | undefined,
+        count: number,
+      ) => {
+        if (snapshotClock === undefined) return;
+        return {
+          clock,
+          snapshotClock,
+          count,
+          retryAt:
+            known?.snapshotClock === snapshotClock ? known.retryAt : undefined,
+        };
+      };
       const result = await provider.transaction(
         { mode: "readwrite", docIds: [docId] },
         async (ctx) => {
@@ -113,16 +129,21 @@ export function handleSync<
             // someone saved a batch outside a sync: the client has to
             // subscribe again before anything of it is saved.
             const needsSerializedDoc = isLost || current !== sentClock;
+            const clock = needsSerializedDoc
+              ? current
+              : await ctx.saveOperations({ docId, operations });
             return {
               operations: [],
               serializedDoc: null,
-              clock: needsSerializedDoc
-                ? current
-                : await ctx.saveOperations({ docId, operations }),
+              clock,
               needsSerializedDoc,
               pending: needsSerializedDoc
                 ? undefined
-                : (known?.count ?? 0) + operations.length,
+                : pendingAfter(
+                    clock,
+                    current === 0 ? 0 : known?.snapshotClock,
+                    (known?.count ?? 0) + operations.length,
+                  ),
             };
           }
           const { serializedDoc, clock } = req;
@@ -172,23 +193,30 @@ export function handleSync<
           });
           const missing = serverOps.flat();
           const newClock = await ctx.saveOperations({ docId, operations });
-          const snapshotClock = serverDoc?.clock ?? clock;
+          const snapshotClock =
+            serverDoc?.clock ?? (serializedDoc === null ? undefined : clock);
           // The response may omit a prefix the writer already has. Recover
           // its size once on a cold subscription, or after an outside write.
           // Clocks identify batches, never the number of operations in them.
-          let pending = missing.length + operations.length;
-          if (operationsClock > snapshotClock) {
-            if (known?.clock === newClock) pending = known.count;
-            else if (known?.clock === operationsClock) pending += known.count;
+          let count = missing.length + operations.length;
+          if (snapshotClock !== undefined && operationsClock > snapshotClock) {
+            // A nonempty append advances the document clock by exactly one
+            // batch, even if the writer was missing several earlier batches.
+            const previous = operations.length ? newClock - 1 : newClock;
+            const cached =
+              known?.snapshotClock === snapshotClock ? known : undefined;
+            if (cached?.clock === previous)
+              count = cached.count + operations.length;
+            else if (cached?.clock === operationsClock) count += cached.count;
             else {
-              pending = countOperations(
+              count = countOperations(
                 await ctx.getOperations({ docId, clock: snapshotClock }),
               );
             }
           }
 
           return {
-            pending,
+            pending: pendingAfter(newClock, snapshotClock, count),
             operations: missing,
             serializedDoc: responseSerializedDoc,
             clock: newClock,
@@ -226,8 +254,6 @@ export function handleSync<
       }
 
       const { needsSerializedDoc, pending, ...res } = result;
-      if (docRoom && pending !== undefined)
-        pendingByRoom.set(docRoom, { clock: res.clock, count: pending });
       if (socket.rooms.has(room)) {
         let subscribedDocs = socketToDocsMap.get(socket.id);
         if (!subscribedDocs) {
@@ -303,14 +329,29 @@ export function handleSync<
         devicesCount: devicesInRoom.size,
       });
 
-      if (pending !== undefined && pending >= OPERATION_THRESHOLD) {
+      if (needsSerializedDoc) return;
+      let remaining = pending;
+      if (
+        pending &&
+        pending.count >= (pending.retryAt ?? OPERATION_THRESHOLD)
+      ) {
         try {
-          const remaining = await squash(docId);
-          if (docRoom && remaining) pendingByRoom.set(docRoom, remaining);
+          remaining = await squash(docId);
         } catch {
-          // The append already committed. Keep its count and retry on the
-          // next sync, even if that sync has no new edits.
+          // Retry once on the next sync, even an empty one. Repeated failures
+          // must not make every write replay the entire outstanding log.
+          remaining = {
+            ...pending,
+            retryAt:
+              pending.retryAt === undefined
+                ? pending.count
+                : pending.count + OPERATION_THRESHOLD,
+          };
         }
+      }
+      if (docRoom) {
+        if (remaining) pendingByRoom.set(docRoom, remaining);
+        else pendingByRoom.delete(docRoom);
       }
     } catch (error) {
       return fail(
@@ -386,7 +427,13 @@ export function handleSync<
         });
         const count = countOperations(batches);
         const clock = await ctx.saveOperations({ docId, operations: [] });
-        if (count < OPERATION_THRESHOLD) return { clock, count };
+        if (count < OPERATION_THRESHOLD)
+          return {
+            clock,
+            snapshotClock: current.clock,
+            count,
+            retryAt: undefined,
+          };
 
         const doc = docBinding.deserialize(current.serializedDoc, docId);
         try {
@@ -400,7 +447,7 @@ export function handleSync<
             clock,
           });
           await ctx.deleteOperations({ docId, count: batches.length });
-          return { clock, count: 0 };
+          return { clock, snapshotClock: clock, count: 0, retryAt: undefined };
         } finally {
           docBinding.dispose(doc);
         }

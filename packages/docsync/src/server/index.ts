@@ -60,7 +60,13 @@ export class DocSyncServer<
   // member leaves, so inactive documents retain no server state.
   private _pendingByRoom = new WeakMap<
     Set<string>,
-    { clock: number; count: number }
+    {
+      clock: number;
+      snapshotClock: number;
+      count: number;
+      /** Pending operation count at which to retry a failed compaction. */
+      retryAt: number | undefined;
+    }
   >();
 
   // Event listeners (observers); distinct from socket request/response handlers

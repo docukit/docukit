@@ -94,6 +94,38 @@ test("counts accepted operations across batches and cold subscriptions, never re
   });
 });
 
+test("a returning writer reads only its missing suffix when the room knows the head", async () => {
+  const { provider, reads } = createHoldableProvider();
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    const original = await T.seedDocument(docId, 0);
+    const first = batch(60);
+    const missing = batch(38);
+    await T.push(docId, first);
+    await T.push(docId, missing);
+    const before = reads.log;
+    const own = batch(1);
+    expect(await T.sync({ docId, clock: 1, operations: own })).toStrictEqual({
+      data: { docId, clock: 3, serializedDoc: null, operations: missing },
+    });
+    expect(reads.log - before).toBe(1);
+    const last = batch(1);
+    await T.push(docId, last);
+    expect(await T.storedState(docId)).toStrictEqual({
+      snapshot: {
+        clock: 4,
+        serializedDoc: replay(original, [
+          ...first,
+          ...missing,
+          ...own,
+          ...last,
+        ]),
+      },
+      batches: [],
+    });
+  });
+});
+
 test("one oversized batch rolls back a failed trim and retries on an empty push", async () => {
   const trim = vi.fn().mockImplementationOnce(() => {
     throw new Error("trim failed");
@@ -115,6 +147,72 @@ test("one oversized batch rolls back a failed trim and retries on an empty push"
       batches: [],
     });
     expect(trim.mock.calls).toStrictEqual([[1], [1]]);
+  });
+});
+
+test("repeated failures wait for another 100 accepted operations after the first retry", async () => {
+  const trim = vi.fn().mockImplementation(() => {
+    throw new Error("trim failed");
+  });
+  const { provider, reads } = createHoldableProvider(trim);
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    const original = await T.seedDocument(docId, 0);
+    const first = batch(100);
+    await T.push(docId, first);
+    await T.push(docId, []);
+    expect(trim).toHaveBeenCalledTimes(2);
+
+    const before = reads.log;
+    const edits = batch(10);
+    for (const edit of edits) await T.push(docId, [edit]);
+    await T.push(docId, []);
+    expect(reads.log).toBe(before);
+    const more = batch(89);
+    await T.sync({ docId, clock: 11, operations: more });
+    expect(trim).toHaveBeenCalledTimes(2);
+
+    trim.mockReset();
+    const last = batch(1);
+    await T.push(docId, last);
+    const snapshot = replay(original, [...first, ...edits, ...more, ...last]);
+    expect(await T.storedState(docId)).toStrictEqual({
+      snapshot: { clock: 13, serializedDoc: snapshot },
+      batches: [],
+    });
+    const next = batch(100);
+    await T.push(docId, next);
+    expect(await T.storedState(docId)).toStrictEqual({
+      snapshot: { clock: 14, serializedDoc: replay(snapshot, next) },
+      batches: [],
+    });
+  });
+});
+
+test("a new snapshot clears the previous snapshot's retry threshold", async () => {
+  const trim = vi.fn().mockImplementation(() => {
+    throw new Error("trim failed");
+  });
+  const { provider } = createHoldableProvider(trim);
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    const original = await T.seedDocument(docId, 0);
+    const first = batch(100);
+    await T.push(docId, first);
+    await T.push(docId, []);
+    const snapshot = replay(original, first);
+    await provider.transaction(write, async (ctx) => {
+      expect(trim).toHaveBeenCalledTimes(2);
+      trim.mockReset();
+      await ctx.saveSerializedDoc({ docId, clock: 1, serializedDoc: snapshot });
+      await ctx.deleteOperations({ docId, count: 1 });
+    });
+    const next = batch(100);
+    await T.sync({ docId, clock: 1, operations: next });
+    expect(await T.storedState(docId)).toStrictEqual({
+      snapshot: { clock: 2, serializedDoc: replay(snapshot, next) },
+      batches: [],
+    });
   });
 });
 
@@ -208,8 +306,9 @@ test("two simultaneous readers of an existing log share a single compaction", as
   });
 });
 
-test("a log without a snapshot is the only copy of the edits", async () => {
-  await testWrapper({ auth }, async (T) => {
+test("a log without a snapshot waits for one before trying to compact", async () => {
+  const { provider, reads } = createHoldableProvider();
+  await testWrapper({ auth, provider }, async (T) => {
     await T.waitForConnect();
     const edits = batch(100);
     await T.sync({ docId, operations: edits });
@@ -219,6 +318,20 @@ test("a log without a snapshot is the only copy of the edits", async () => {
     });
     expect(await T.sync({ docId })).toStrictEqual({
       data: { docId, clock: 1, serializedDoc: null, operations: edits },
+    });
+    const before = { ...reads };
+    const tail = batch(3);
+    for (const edit of tail) await T.push(docId, [edit]);
+    expect(reads).toStrictEqual(before);
+
+    const serializedDoc = binding.serialize(binding.create("test", docId).doc);
+    await T.sync({ docId, serializedDoc });
+    expect(await T.storedState(docId)).toStrictEqual({
+      snapshot: {
+        clock: 4,
+        serializedDoc: replay(serializedDoc, [...edits, ...tail]),
+      },
+      batches: [],
     });
   });
 });
