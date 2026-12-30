@@ -18,8 +18,11 @@ export type ServerCommands = {
    * a server process that restarts on top of the same database.
    */
   ownServers: {
-    start: () => Promise<number>;
+    /** With the storage of the server on port `storageOf`, if given. */
+    start: (storageOf?: number) => Promise<number>;
     restart: (port: number) => Promise<void>;
+    /** From now on, `authorize` denies this user. */
+    revoke: (port: number, userId: string) => void;
     stop: (port: number) => Promise<void>;
   };
 };

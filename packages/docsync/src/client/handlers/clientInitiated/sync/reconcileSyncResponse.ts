@@ -7,6 +7,7 @@ import type { ClientProvider, OperationsBatch } from "../../../types.js";
 import { receiveDeletion } from "../../serverInitiated/deleted.js";
 import { getLocalDocVersion } from "../../../utils/localDocVersion.js";
 import {
+  type StoredDoc,
   deserializeStoredDoc,
   readStoredClock,
   readStoredDoc,
@@ -52,6 +53,8 @@ export async function prepareSyncReconciliation<
     docId: string;
     operationsBatches: OperationsBatch<O>[];
     localOperations: O[];
+    /** The stored copy the request was made from. */
+    requested: StoredDoc<S, O> | undefined;
     data: LiveSyncData<S, O>;
     isCurrent: () => boolean;
   },
@@ -61,6 +64,7 @@ export async function prepareSyncReconciliation<
     docId,
     operationsBatches,
     localOperations,
+    requested,
     data,
     isCurrent,
   } = args;
@@ -76,6 +80,18 @@ export async function prepareSyncReconciliation<
     if (await ctx.isDeleted({ docId })) return "deleted";
     const stored = await readStoredDoc(ctx, docId);
     if (!isCurrent()) return;
+    // Another tab stored server batches since the request, this whole response
+    // among them: the operations it acknowledges are in the copy already.
+    if (
+      requested !== undefined &&
+      stored !== undefined &&
+      stored.clock > requested.clock &&
+      stored.clock >= data.clock
+    ) {
+      if (acknowledgedIds.size > 0)
+        await ctx.deleteOperations({ docId, ids: [...acknowledgedIds] });
+      return;
+    }
     // A newer sync already updated IndexedDB; this response must not rewind it.
     if (stored !== undefined && stored.clock > data.clock) {
       return;
@@ -114,7 +130,10 @@ export async function prepareSyncReconciliation<
     if (data.serializedDoc !== null) {
       doc = client["_docBinding"].deserialize(data.serializedDoc, docId);
     } else if (stored) {
-      doc = deserializeStoredDoc(client, docId, stored);
+      // The response follows the copy the request was made from. If another
+      // tab stored the first of its batches since, they would be applied
+      // twice on the current one.
+      doc = deserializeStoredDoc(client, docId, requested ?? stored);
     } else return;
     applyOperations(client, doc, data.operations, { skipUndo: true });
     applyOperations(client, doc, localOperations, { skipUndo: true });

@@ -93,11 +93,17 @@ type DocCacheEntry<D, O> = {
   presenceListeners: Set<(presence: Presence) => void>;
   /** Server batches of this document on the current connection. */
   stream?: DocStream<O>;
+  /**
+   * How many times the server said that this client lacks batches it did not
+   * push. A subscription asked for before the last one may lack them too.
+   */
+  dirtyCount?: number;
 };
 
 const LOCAL_IDB_MAX_DEBOUNCE = 50;
 const SERVER_BATCHES_TO_COMPACT = 500;
 const STORAGE_GAP_TIMEOUT = 2000;
+const REQUEST_TIMEOUT = 5000;
 
 export class DocSyncClient<
   D extends object = object,
@@ -118,6 +124,8 @@ export class DocSyncClient<
    * the one before it, before this tab subscribes again (see `docStream.ts`).
    */
   protected _storageGapTimeout = STORAGE_GAP_TIMEOUT;
+  /** How long a sync request waits for its response. */
+  protected _requestTimeout = REQUEST_TIMEOUT;
   /** The server clock each live doc shows under its local edits. */
   protected _liveClocks = new WeakMap<D, number>();
   protected _localPromise: Promise<LocalResolved<S, O>>;
@@ -699,10 +707,9 @@ export class DocSyncClient<
           });
         }
         this._clearDocState(docId);
-        if (doc) {
-          await handleUnsubscribe(this._socket, { docId });
-          this._docBinding.dispose(doc);
-        }
+        // Also without a document: the server pushes it once it exists.
+        await handleUnsubscribe(this._socket, { docId });
+        if (doc) this._docBinding.dispose(doc);
       }
     }
   }

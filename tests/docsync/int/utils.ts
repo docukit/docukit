@@ -4,6 +4,7 @@ import {
   indexedDBProvider,
   type ClientConfig,
 } from "@docukit/docsync/client";
+import type { DocBinding } from "@docukit/docsync";
 import { DocNodeBinding } from "@docukit/docsync/docnode";
 import {
   type Doc,
@@ -125,9 +126,10 @@ const createDocBinding = () => DocNodeBinding([testDocConfig]);
 const runId = crypto.randomUUID();
 let clientCounter = 0;
 
-const generateUserId = () => `integration-user-${runId}-${++clientCounter}`;
+export const generateUserId = () =>
+  `integration-user-${runId}-${++clientCounter}`;
 
-const generateDocId = () => ulid().toLowerCase();
+export const generateDocId = () => ulid().toLowerCase();
 
 // ============================================================================
 // Token Helpers
@@ -137,7 +139,7 @@ const generateDocId = () => ulid().toLowerCase();
  * Creates a test token for authentication.
  * Token format: "test-token-{userId}"
  */
-const createTestToken = (userId: string) => `test-token-${userId}`;
+export const createTestToken = (userId: string) => `test-token-${userId}`;
 
 // ============================================================================
 // Types
@@ -205,7 +207,12 @@ const summarizeResponse = (response: unknown) => {
   };
 };
 
-type DeviceOptions = { userId?: string; deviceId?: string };
+type DeviceOptions = {
+  userId?: string;
+  deviceId?: string;
+  /** Connects to this server of the test instead of the one of the others. */
+  port?: number;
+};
 
 type ClientsSetup = {
   docId: string;
@@ -247,7 +254,7 @@ export const testWrapper = async (
     const device = await createDevice(
       clients.docId,
       createDocBinding(),
-      url,
+      options?.port ? getTestServerUrl(options.port) : url,
       options,
     );
     newDevices.push(device);
@@ -317,21 +324,25 @@ export const testWrapper = async (
 /**
  * Creates a DocSyncClient with specific configuration.
  */
-const createClientWithConfig = async (config: {
+export const createClientWithConfig = async <
+  D extends object,
+  S extends object,
+  O extends object,
+>(config: {
   url: string;
   userId: string;
   deviceId: string;
   token: string;
-  docBinding: ReturnType<typeof createDocBinding>;
+  docBinding: DocBinding<D, S, O>;
   /** Runs this client as another DocSync version. */
   version?: number;
   /** Runs right after the constructor, before the client can connect. */
-  beforeConnect?: (client: DocSyncClient<Doc, JsonDoc, Operations>) => void;
+  beforeConnect?: (client: DocSyncClient<D, S, O>) => void;
 }) => {
   await seedMetadata(config.userId, config.deviceId);
   const { version } = config;
 
-  const clientConfig: ClientConfig<Doc, JsonDoc, Operations> = {
+  const clientConfig: ClientConfig<D, S, O> = {
     server: {
       url: config.url,
       auth: { mode: "token", getToken: () => config.token },
@@ -689,8 +700,12 @@ export const emptyIDB = { doc: [], ops: [] };
  * What a client stores of a document, as a reload reads it: the snapshot with
  * the server batches stored after it, and the local batches still pending.
  */
-export const readStoredCopy = async (
-  client: DocSyncClient<Doc, JsonDoc, Operations>,
+export const readStoredCopy = async <
+  D extends object,
+  S extends object,
+  O extends object,
+>(
+  client: DocSyncClient<D, S, O>,
   docId: string,
 ) => {
   const { provider } = await client["_localPromise"];

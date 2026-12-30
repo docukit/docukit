@@ -14,7 +14,6 @@ export function invalidateDeletedDoc<
   const previous = entry.promisedDoc;
   entry.promisedDoc = Promise.resolve(undefined);
   client["_clearDocState"](docId);
-  clearTimeout(entry.stream?.gapTimer);
   delete entry.stream;
   entry.presence = {};
   void previous.then(

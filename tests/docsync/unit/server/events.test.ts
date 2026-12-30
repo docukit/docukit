@@ -440,6 +440,29 @@ describe("Server Events", () => {
       await server.close();
     });
 
+    test("should answer with an error when authorize throws", async () => {
+      const server = new DocSyncServer({
+        docBinding: DocNodeBinding([]),
+        port: testPort(6),
+        provider: inMemoryServerProvider(),
+        authenticate: () => ({ userId: "user" }),
+        authorize: () => Promise.reject(new Error("Permissions are down")),
+      });
+      await testWrapper(
+        { auth: tokenAuth("valid-user"), url: `ws://localhost:${testPort(6)}` },
+        async (T) => {
+          await T.waitForConnect();
+          const response = await T.sync({ docId: "doc-1" });
+          // The client retries this type: access was not denied.
+          expect(response.error).toStrictEqual({
+            type: "DatabaseError",
+            message: "Permissions are down",
+          });
+        },
+      );
+      await server.close();
+    });
+
     test("should include request context in all cases", async () => {
       const auth = tokenAuth("valid-user11");
       await testWrapper({ auth }, async (T) => {
