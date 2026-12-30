@@ -52,6 +52,20 @@ test("lists stored clocks, including ties and zero, and filters document IDs", a
       ctx.listClocks!({ docIds: ["a"] }),
     ),
   ).toStrictEqual([{ docId: "a", clock: 9 }]);
+
+  // Server batches stored after a snapshot take its doc further.
+  await local.transaction("readwrite", async (ctx) => {
+    await ctx.saveServerOperations({ docId: "b", clock: 4, operations: [] });
+    await ctx.saveServerOperations({ docId: "b", clock: 10, operations: [] });
+  });
+  expect(
+    await local.transaction("readonly", (ctx) => ctx.listClocks!()),
+  ).toStrictEqual([
+    { docId: "d", clock: 0 },
+    { docId: "c", clock: 3 },
+    { docId: "a", clock: 9 },
+    { docId: "b", clock: 10 },
+  ]);
 });
 
 test("providers on the same schema share snapshots and acknowledge exact operation batches", async () => {
@@ -114,7 +128,7 @@ test("keeps users with schema-like suffixes isolated", async () => {
   });
 });
 
-test.each(["docsync-", "docsync:v4:"])("isolates open %s", async (prefix) => {
+test.each(["docsync-", "docsync:v5:"])("isolates open %s", async (prefix) => {
   const userId = crypto.randomUUID();
   const previous = await openTestDatabase(prefix + userId);
   const write = previous.transaction(["docs", "operations"], "readwrite");
@@ -174,7 +188,11 @@ test("confirmed deletion leaves only the ID and status in docs", async () => {
   });
   const db = await openTestDatabase(`docsync:v6:${userId}`);
   expect(db.version).toBe(1);
-  expect([...db.objectStoreNames]).toStrictEqual(["docs", "operations"]);
+  expect([...db.objectStoreNames]).toStrictEqual([
+    "docs",
+    "operations",
+    "serverOperations",
+  ]);
   const read = db.transaction(["docs", "operations"]);
   expect([...read.objectStore("docs").indexNames]).toStrictEqual([
     "clock_idx",

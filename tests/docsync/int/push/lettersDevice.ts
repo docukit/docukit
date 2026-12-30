@@ -4,6 +4,7 @@ import {
   createClientWithConfig,
   createTestToken,
   getTestServerUrl,
+  readStoredCopy,
 } from "../utils.js";
 
 /**
@@ -45,18 +46,14 @@ export const openLettersDevice = async (docId: string, userId: string) => {
     createIfMissing: true,
   });
   const close = observer.subscribe(() => undefined);
-  const stored = () =>
-    provider.transaction("readonly", async (ctx) => {
-      const copy = await ctx.getSerializedDoc({ docId });
-      const pending = await ctx.getOperations({ docId });
-      return {
-        letters: copy?.serializedDoc.letters,
-        clock: copy?.clock,
-        pending: pending
-          .flatMap((batch) => batch.operations)
-          .map(({ letters }) => letters),
-      };
-    });
+  const stored = async () => {
+    const { stored, pending } = await readStoredCopy(client, docId);
+    return {
+      letters: stored?.doc.letters,
+      clock: stored?.clock,
+      pending: pending.flat().map(({ letters }) => letters),
+    };
+  };
   const live = () => observer.getSnapshot().data?.doc?.letters;
 
   const device = {
@@ -98,9 +95,14 @@ export const openLettersDevice = async (docId: string, userId: string) => {
         .toStrictEqual({ live: letters, stored: letters, pending: [] }),
     /** Stores a newer copy, as a sibling tab does after a snapshot. */
     storeCopy: ({ letters, clock }: { letters: string; clock: number }) =>
-      provider.transaction("readwrite", (ctx) =>
-        ctx.saveSerializedDoc({ docId, serializedDoc: { letters }, clock }),
-      ),
+      provider.transaction("readwrite", async (ctx) => {
+        await ctx.saveSerializedDoc({
+          docId,
+          serializedDoc: { letters },
+          clock,
+        });
+        await ctx.deleteServerOperations({ docId, clock });
+      }),
     disconnect: () => client.disconnect(),
     connect: () => client.connect(),
     leave: () => {

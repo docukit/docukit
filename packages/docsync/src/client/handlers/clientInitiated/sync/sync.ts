@@ -35,6 +35,12 @@ import {
 import { getLocalDocVersion } from "../../../utils/localDocVersion.js";
 import { request } from "../../../utils/request.js";
 import {
+  type StoredDoc,
+  deserializeStoredDoc,
+  readStoredDoc,
+  serializeStoredDoc,
+} from "../../../utils/storedDoc.js";
+import {
   cancelPendingSyncRetry,
   clearSyncRetry,
   scheduleSyncRetry,
@@ -130,18 +136,27 @@ async function runSyncAttempt<
   const { provider } = await client["_localPromise"];
   if (!isLive()) return stale;
 
-  // Prepare payload: read operations and clock from provider.
-  const [operationsBatches, stored, isDeleted] = await provider.transaction(
-    "readonly",
-    async (ctx) => {
+  // A subscribed sync sends only operations, so it reads only those. Reading
+  // the stored doc costs as much as the whole document.
+  const isSubscribed = () => {
+    const stream = client["_docsCache"].get(docId)?.stream;
+    return isStreaming(client, stream) && !stream.isMissing;
+  };
+  const read = (withDoc: boolean) =>
+    provider.transaction("readonly", async (ctx) => {
       return Promise.all([
         ctx.getOperations({ docId }),
-        ctx.getSerializedDoc({ docId }),
+        withDoc ? readStoredDoc(ctx, docId) : undefined,
         ctx.isDeleted({ docId }),
       ]);
-    },
-  );
+    });
+  let [operationsBatches, stored, isDeleted] = await read(!isSubscribed());
   if (!isLive()) return stale;
+  // The stream ended while reading: this sync subscribes again.
+  if (!stored && !isSubscribed()) {
+    [operationsBatches, stored, isDeleted] = await read(true);
+    if (!isLive()) return stale;
+  }
   const cacheEntry = client["_docsCache"].get(docId);
   if (!cacheEntry) return stale;
   if (isDeleted) {
@@ -158,10 +173,7 @@ async function runSyncAttempt<
     const liveDoc = await promisedDoc;
     if (!isLive()) return stale;
     if (!liveDoc && cacheEntry.promisedDoc === promisedDoc) {
-      const doc = client["_docBinding"].deserialize(
-        stored.serializedDoc,
-        docId,
-      );
+      const doc = deserializeStoredDoc(client, docId, stored);
       for (const operation of operations) {
         client["_docBinding"].applyOperations(doc, operation, {
           skipUndo: true,
@@ -198,12 +210,18 @@ async function runSyncAttempt<
   const { dirtyCount } = cacheEntry;
   const send = () =>
     request(client["_socket"], "sync", req, client["_requestTimeout"]);
+  // The stored copy that the subscription is made from.
+  let requested = stored;
   let response: SyncResponse<S, O>;
   try {
     response = await send();
-    while (stored && response.data && "needsSerializedDoc" in response.data) {
+    while (response.data && "needsSerializedDoc" in response.data) {
+      requested ??= await provider.transaction("readonly", (ctx) =>
+        readStoredDoc(ctx, docId),
+      );
       if (!isLive()) return stale;
       if ((await client["_checkDeletion"](docId)) || !isLive()) return stale;
+      if (!requested) break;
       // The server saved nothing. Either it lost its copy, and needs ours, or
       // the document has batches it never pushed here: those come with a new
       // subscription.
@@ -211,10 +229,12 @@ async function runSyncAttempt<
       subscribed = false;
       req = {
         type: cacheEntry.type,
-        clock: stored.clock,
+        clock: requested.clock,
         docId,
         operations,
-        serializedDoc: isLost ? stored.serializedDoc : null,
+        serializedDoc: isLost
+          ? serializeStoredDoc(client, docId, requested)
+          : null,
       };
       response = await send();
     }
@@ -302,7 +322,7 @@ async function runSyncAttempt<
     // it is still reconciled, and the rerun `dirty` asked for subscribes again.
     generation: cacheEntry.dirtyCount === dirtyCount ? token.generation : -1,
     clock: data.clock,
-    isMissing: !stored && data.serializedDoc === null && data.clock === 0,
+    isMissing: !requested && data.serializedDoc === null && data.clock === 0,
   });
   if (!stream) return stale;
   clearSyncRetry(client, docId);
@@ -316,7 +336,7 @@ async function runSyncAttempt<
       operationsBatches,
       operations,
       requestLocalVersion,
-      requested: stored,
+      requested,
       data,
     }),
   );
@@ -341,7 +361,7 @@ async function reconcileSubscription<
     operations: O[];
     requestLocalVersion: number;
     /** The stored copy the request was made from. */
-    requested: { serializedDoc: S; clock: number } | undefined;
+    requested: StoredDoc<S, O> | undefined;
     data: LiveSyncData<S, O>;
   },
 ): Promise<SyncAttemptOutcome> {

@@ -417,6 +417,18 @@ type ClientProviderContext<S, O> = {
     clock: number;
   }): Promise<void>;
   deleteSerializedDoc(arg: { docId: string }): Promise<void>;
+  getServerOperations(arg: {
+    docId: string;
+  }): Promise<Array<{ clock: number; operations: O[] }>>;
+  countServerOperations(arg: {
+    docId: string;
+  }): Promise<{ count: number; lastClock: number | undefined }>;
+  saveServerOperations(arg: {
+    docId: string;
+    clock: number;
+    operations: O[];
+  }): Promise<void>;
+  deleteServerOperations(arg: { docId: string; clock: number }): Promise<void>;
   listClocks?(arg?: {
     docIds?: string[];
   }): Promise<Array<{ docId: string; clock: number }>>;
@@ -426,6 +438,18 @@ type ClientProviderContext<S, O> = {
 When the server confirms a batch of edits, the client removes it by ID. This keeps edits from other tabs safe.
 
 When a document is deleted, DocSync calls `deleteSerializedDoc` and then `deleteOperations` with its pending edits. Replace the document with a tombstone: from then on, `isDeleted` returns `true` and `getSerializedDoc` returns `undefined`. DocSync calls `isDeleted` before writing a copy or edits, so `readwrite` transactions must run one at a time, even across tabs and workers. Keep each account's data separate.
+
+The client stores two lists of edits next to each document:
+
+- **Pending edits**, not confirmed by the server yet: `getOperations`, `saveOperations` and `deleteOperations`.
+- **Confirmed edits**, which came from the server: the methods below. Saving them apart means that a new edit doesn't rewrite the whole document. From time to time, DocSync adds them to the saved copy and deletes them.
+
+| Method                   | What it does                                                                                             |
+| ------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `saveServerOperations`   | Saves a batch with its `clock`.                                                                          |
+| `getServerOperations`    | Returns all the batches of the document, in `clock` order.                                               |
+| `countServerOperations`  | Returns how many batches there are and the last `clock`. It runs on every edit, so don't load them here. |
+| `deleteServerOperations` | Deletes the batches up to `clock`, included. `Infinity` deletes them all.                                |
 
 In the client config, `provider` is a **factory** that receives an `Identity` and returns the provider instance:
 
@@ -456,9 +480,10 @@ Upgrade the client and server to v6 together. Each DocSync version opens a fresh
 After deletion, `docs` keeps only `{ docId, status: "deleted" }` so the device remembers it offline.
 
 The built-in provider stores plaintext local docs and operations. Its `listClocks`
-method reads an index without loading document contents. Omit `docIds` to list
-all stored documents, or provide IDs to filter the result. Missing documents are
-left out. This method is optional for custom providers.
+method returns the latest confirmed `clock` of each document without loading its
+contents. Omit `docIds` to list all stored documents, or provide IDs to filter
+the result. Missing documents are left out. This method is optional for custom
+providers.
 
 If your app needs local encryption, implement or wrap a `ClientProvider` that
 encrypts before writes and decrypts after reads.
@@ -495,6 +520,18 @@ export const myProvider = (
         /* ... */
       },
       deleteOperations: async ({ docId, ids }) => {
+        /* ... */
+      },
+      getServerOperations: async ({ docId }) => {
+        /* ... */
+      },
+      countServerOperations: async ({ docId }) => {
+        /* ... */
+      },
+      saveServerOperations: async ({ docId, clock, operations }) => {
+        /* ... */
+      },
+      deleteServerOperations: async ({ docId, clock }) => {
         /* ... */
       },
     });

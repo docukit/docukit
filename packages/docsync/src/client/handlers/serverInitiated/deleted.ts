@@ -50,6 +50,7 @@ export function receiveDeletion<
         await ctx.deleteSerializedDoc({ docId });
         const batches = await ctx.getOperations({ docId });
         await ctx.deleteOperations({ docId, ids: batches.map((b) => b.id) });
+        await ctx.deleteServerOperations({ docId, clock: Infinity });
         return true;
       });
       if (changed)
