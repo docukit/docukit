@@ -7,6 +7,9 @@ import { endSubscription } from "../utils/endSubscription.js";
 
 const OPERATION_THRESHOLD = 100;
 
+const countOperations = (batches: readonly unknown[][]) =>
+  batches.reduce((count, batch) => count + batch.length, 0);
+
 export type SyncHandler<S = unknown, O = unknown> = (
   payload: SyncRequest<S, O>,
   cb: (res: SyncResponse<S, O>) => void,
@@ -32,7 +35,6 @@ export function handleSync<
   clientId: string;
   context: TContext;
 }): void {
-  /** Returns how many stored operations it read, to know when to squash. */
   const sync = async (
     req: SyncRequest<S, O>,
     cb: (res: SyncResponse<S, O>) => void,
@@ -57,7 +59,6 @@ export function handleSync<
         durationMs: Date.now() - startTime,
       });
       cb({ error });
-      return 0;
     };
     if (typeof docId !== "string" || !docId)
       return fail({ type: "ValidationError", message: "Invalid document ID" });
@@ -72,7 +73,7 @@ export function handleSync<
       // The connection closed while this sync waited (behind other syncs of the
       // document, or for `_authorize`): nobody would get the answer or the
       // pushes, and the client sends these operations again when it reconnects.
-      if (socket.disconnected) return 0;
+      if (socket.disconnected) return;
 
       const io = server["_io"];
       const provider = server["_provider"];
@@ -93,6 +94,9 @@ export function handleSync<
       const room = `doc:${docId}`;
       if (!socket.rooms.has(room)) await socket.join(room);
 
+      const docRoom = io.sockets.adapter.rooms.get(room);
+      const pendingByRoom = server["_pendingByRoom"];
+      const known = docRoom && pendingByRoom.get(docRoom);
       const result = await provider.transaction(
         { mode: "readwrite", docIds: [docId] },
         async (ctx) => {
@@ -116,6 +120,9 @@ export function handleSync<
                 ? current
                 : await ctx.saveOperations({ docId, operations }),
               needsSerializedDoc,
+              pending: needsSerializedDoc
+                ? undefined
+                : (known?.count ?? 0) + operations.length,
             };
           }
           const { serializedDoc, clock } = req;
@@ -137,6 +144,7 @@ export function handleSync<
               serializedDoc: null,
               clock,
               needsSerializedDoc: true,
+              pending: undefined,
             };
           }
 
@@ -162,10 +170,26 @@ export function handleSync<
             docId,
             clock: operationsClock,
           });
+          const missing = serverOps.flat();
           const newClock = await ctx.saveOperations({ docId, operations });
+          const snapshotClock = serverDoc?.clock ?? clock;
+          // The response may omit a prefix the writer already has. Recover
+          // its size once on a cold subscription, or after an outside write.
+          // Clocks identify batches, never the number of operations in them.
+          let pending = missing.length + operations.length;
+          if (operationsClock > snapshotClock) {
+            if (known?.clock === newClock) pending = known.count;
+            else if (known?.clock === operationsClock) pending += known.count;
+            else {
+              pending = countOperations(
+                await ctx.getOperations({ docId, clock: snapshotClock }),
+              );
+            }
+          }
 
           return {
-            operations: serverOps.flat(),
+            pending,
+            operations: missing,
             serializedDoc: responseSerializedDoc,
             clock: newClock,
             needsSerializedDoc: false,
@@ -198,10 +222,12 @@ export function handleSync<
           res: data,
           durationMs: Date.now() - startTime,
         });
-        return 0;
+        return;
       }
 
-      const { needsSerializedDoc, ...res } = result;
+      const { needsSerializedDoc, pending, ...res } = result;
+      if (docRoom && pending !== undefined)
+        pendingByRoom.set(docRoom, { clock: res.clock, count: pending });
       if (socket.rooms.has(room)) {
         let subscribedDocs = socketToDocsMap.get(socket.id);
         if (!subscribedDocs) {
@@ -235,7 +261,6 @@ export function handleSync<
               },
       });
 
-      const docRoom = io.sockets.adapter.rooms.get(room);
       const devicesInRoom = new Set<string>();
       const savedBatch = operations.length > 0 && !needsSerializedDoc;
       if (savedBatch && server["_authorize"])
@@ -278,7 +303,15 @@ export function handleSync<
         devicesCount: devicesInRoom.size,
       });
 
-      return res.operations.length;
+      if (pending !== undefined && pending >= OPERATION_THRESHOLD) {
+        try {
+          const remaining = await squash(docId);
+          if (docRoom && remaining) pendingByRoom.set(docRoom, remaining);
+        } catch {
+          // The append already committed. Keep its count and retry on the
+          // next sync, even if that sync has no new edits.
+        }
+      }
     } catch (error) {
       return fail(
         {
@@ -335,13 +368,13 @@ export function handleSync<
   };
 
   /**
-   * Squashes the operation log into the snapshot. It saves no batch, so it can
-   * run outside the document's order.
+   * Stay in the document queue after acknowledging the write. Later syncs
+   * share the result. Other servers can still get the provider lock first.
    */
   const squash = async (docId: string) => {
     const provider = server["_provider"];
     const docBinding = server["_docBinding"];
-    await provider.transaction(
+    return provider.transaction(
       { mode: "readwrite", docIds: [docId] },
       async (ctx) => {
         const current = await ctx.getSerializedDoc({ docId });
@@ -351,34 +384,31 @@ export function handleSync<
           docId,
           clock: current.clock,
         });
-        if (batches.length === 0) return;
+        const count = countOperations(batches);
+        const clock = await ctx.saveOperations({ docId, operations: [] });
+        if (count < OPERATION_THRESHOLD) return { clock, count };
 
         const doc = docBinding.deserialize(current.serializedDoc, docId);
-        batches.flat().forEach((operation) => {
-          docBinding.applyOperations(doc, operation);
-        });
-        await ctx.saveSerializedDoc({
-          docId,
-          serializedDoc: docBinding.serialize(doc),
-          // Read here, not taken from the response: a sync that landed in
-          // between is part of `batches` and must be covered by the clock.
-          clock: await ctx.saveOperations({ docId, operations: [] }),
-        });
-        await ctx.deleteOperations({ docId, count: batches.length });
+        try {
+          for (const batch of batches) {
+            for (const operation of batch)
+              docBinding.applyOperations(doc, operation);
+          }
+          await ctx.saveSerializedDoc({
+            docId,
+            serializedDoc: docBinding.serialize(doc),
+            clock,
+          });
+          await ctx.deleteOperations({ docId, count: batches.length });
+          return { clock, count: 0 };
+        } finally {
+          docBinding.dispose(doc);
+        }
       },
     );
   };
 
-  socket.on("sync", async (req, cb) => {
-    const returnedOperations = await server["_inDocOrder"](req.docId, () =>
-      sync(req, cb),
-    );
-    if (returnedOperations >= OPERATION_THRESHOLD) {
-      try {
-        await squash(req.docId);
-      } catch {
-        // The log stays as it was; a later sync squashes it.
-      }
-    }
-  });
+  socket.on("sync", (req, cb) =>
+    server["_inDocOrder"](req.docId, () => sync(req, cb)),
+  );
 }

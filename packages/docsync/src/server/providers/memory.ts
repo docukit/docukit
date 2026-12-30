@@ -9,25 +9,11 @@ export function inMemoryServerProvider<
   S extends object = never,
   O extends object = never,
 >(): ServerProvider<S, O> {
-  const docs = new Map<
-    string,
-    { serializedDoc: S; clock: number } | { deleted: true }
-  >();
-  const operationsMap = new Map<string, { operations: O[]; clock: number }[]>();
-  const clockCounterByDocId = new Map<string, number>();
+  type Snapshot = { serializedDoc: S; clock: number } | { deleted: true };
+  type Batch = { operations: O[]; clock: number };
+  const docs = new Map<string, Snapshot>();
+  const operationsMap = new Map<string, Batch[]>();
   const queueByDocId = new Map<string, Promise<void>>();
-
-  function nextClock(docId: string, snapshotClock: number): number {
-    // A snapshot can arrive with a clock this counter never reached, e.g. a
-    // client restoring a doc the server lost. New batches must go after it.
-    const current = Math.max(
-      clockCounterByDocId.get(docId) ?? 0,
-      snapshotClock,
-    );
-    const next = current + 1;
-    clockCounterByDocId.set(docId, next);
-    return next;
-  }
 
   // Reserve all IDs together so overlapping batches cannot deadlock.
   function write<T>(ids: readonly string[], run: () => Promise<T>) {
@@ -55,33 +41,33 @@ export function inMemoryServerProvider<
       }: { mode: "readonly" | "readwrite"; docIds: readonly string[] },
       callback: (ctx: ServerProviderContext<S, O>) => Promise<T>,
     ): Promise<T> {
-      // Deletions wait here until the callback ends, so an error undoes them.
-      const deleted = new Set<string>();
-      const remainingBatches = new Map<
-        string,
-        { operations: O[]; clock: number }[]
-      >();
+      // Publish the snapshot, trims and appends together only after commit.
+      // Stage appends separately so a write never copies the existing log.
+      const snapshots = new Map<string, Snapshot>();
+      const remainingBatches = new Map<string, Batch[]>();
+      const appends = new Map<string, Batch[]>();
+      const snapshotFor = (id: string) => snapshots.get(id) ?? docs.get(id);
       function batchesFor(id: string) {
         if (!docIds.includes(id)) throw new Error("Unexpected document ID");
         return remainingBatches.get(id) ?? operationsMap.get(id) ?? [];
       }
+      function allBatches(id: string) {
+        const batches = batchesFor(id);
+        const added = appends.get(id);
+        return added ? batches.concat(added) : batches;
+      }
 
       const ctx: ServerProviderContext<S, O> = {
         isDeleted: ({ docId }) => {
-          const doc = docs.get(docId);
-          return Promise.resolve(
-            deleted.has(docId) || (doc !== undefined && "deleted" in doc),
-          );
+          const doc = snapshotFor(docId);
+          return Promise.resolve(doc !== undefined && "deleted" in doc);
         },
 
-        getSerializedDoc: ({ docId }) =>
-          Promise.resolve(
-            deleted.has(docId) ? { deleted: true } : docs.get(docId),
-          ),
+        getSerializedDoc: ({ docId }) => Promise.resolve(snapshotFor(docId)),
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         getOperations: async ({ docId: id, clock }) => {
-          return batchesFor(id)
+          return allBatches(id)
             .filter((op) => op.clock > clock)
             .map((op) => op.operations);
         },
@@ -92,35 +78,38 @@ export function inMemoryServerProvider<
             throw new Error("Invalid operation deletion");
           remainingBatches.set(
             docId,
-            count === "all" ? [] : batchesFor(docId).slice(count),
+            count === "all" ? [] : allBatches(docId).slice(count),
           );
+          appends.delete(docId);
         },
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         saveOperations: async ({ docId, operations }) => {
-          const snapshot = docs.get(docId);
+          const snapshot = snapshotFor(docId);
           const snapshotClock =
             snapshot && "clock" in snapshot ? snapshot.clock : 0;
           const batches = batchesFor(docId);
-          if (operations.length === 0) {
-            // A trimmed log must not rewind the clock of the document.
-            return Math.max(snapshotClock, batches.at(-1)?.clock ?? 0);
-          }
+          const added = appends.get(docId) ?? [];
+          const current = Math.max(
+            snapshotClock,
+            added.at(-1)?.clock ?? batches.at(-1)?.clock ?? 0,
+          );
+          if (!operations.length) return current;
 
-          const newClock = nextClock(docId, snapshotClock);
-          batches.push({ operations, clock: newClock });
-          if (!remainingBatches.has(docId)) operationsMap.set(docId, batches);
-          return newClock;
+          const clock = current + 1;
+          added.push({ operations, clock });
+          appends.set(docId, added);
+          return clock;
         },
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         saveSerializedDoc: async ({ docId, serializedDoc, clock }) => {
-          docs.set(docId, { serializedDoc, clock });
+          snapshots.set(docId, { serializedDoc, clock });
         },
 
         // eslint-disable-next-line @typescript-eslint/require-await -- sync implementation of async interface
         deleteSerializedDoc: async ({ docId }) => {
-          deleted.add(docId);
+          snapshots.set(docId, { deleted: true });
         },
 
         prepareDeletion: ({ docIds }) => Promise.resolve({ allowed: docIds }),
@@ -134,10 +123,13 @@ export function inMemoryServerProvider<
           if (batches.length) operationsMap.set(docId, batches);
           else operationsMap.delete(docId);
         }
-        for (const docId of deleted) {
-          docs.set(docId, { deleted: true });
-          clockCounterByDocId.delete(docId);
+        for (const [docId, added] of appends) {
+          const batches = operationsMap.get(docId);
+          if (batches) {
+            for (const batch of added) batches.push(batch);
+          } else operationsMap.set(docId, added);
         }
+        for (const [docId, snapshot] of snapshots) docs.set(docId, snapshot);
         return value;
       });
     },
