@@ -39,8 +39,8 @@ export type DocStream<O> = {
   isMissing?: boolean;
   /** The batch that waits for a gap in storage, see `watchStorageGap`. */
   gap?: { waiting: Fold<O>; timer: ReturnType<typeof setTimeout> };
-  /** The stored batch whose push is awaited, see `awaitPushes`. */
-  behind?: { clock: number; timer: ReturnType<typeof setTimeout> };
+  /** The last stored batch whose push is awaited, see `awaitPushes`. */
+  behind?: { latest: number };
 };
 
 /**
@@ -277,15 +277,20 @@ function awaitPushes<D extends object, S extends object, O extends object>(
   args: { docId: string; stream: DocStream<O>; clock: number },
 ) {
   const { docId, stream, clock } = args;
-  if (stream.behind && stream.behind.clock >= clock) return;
-  clearTimeout(stream.behind?.timer);
-  stream.behind = {
-    clock,
-    timer: setTimeout(() => {
-      delete stream.behind;
-      if (stream.clock < clock) restartIfCurrent(client, docId, stream);
-    }, client["_storageGapTimeout"]),
-  };
+  // The wait under way goes on: starting it again on every batch would never
+  // end while someone keeps typing.
+  if (stream.behind) {
+    stream.behind.latest = Math.max(stream.behind.latest, clock);
+    return;
+  }
+  const behind = { latest: clock };
+  stream.behind = behind;
+  setTimeout(() => {
+    delete stream.behind;
+    if (stream.clock < clock) restartIfCurrent(client, docId, stream);
+    else if (stream.clock < behind.latest)
+      awaitPushes(client, { docId, stream, clock: behind.latest });
+  }, client["_storageGapTimeout"]);
 }
 
 /** Subscribes again, unless `stream` already ended. */

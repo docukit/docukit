@@ -15,6 +15,7 @@ import {
   observeWithoutCreating,
   recordPushes,
   syncFast,
+  texts,
   tick,
   waitForSubscriptions,
 } from "./utils.js";
@@ -95,6 +96,49 @@ describe("A device recovers its place in the order", () => {
           await expect
             .poll(() => sibling.client["_docsCache"].get(docId)?.stream?.clock)
             .toBe(await reference.storedClock());
+        },
+        { port: server.port },
+      );
+    } finally {
+      await otherProcess.stop();
+      await server.stop();
+    }
+  });
+
+  test("when that happens again and again, without waiting for a pause", async () => {
+    const server = await startOwnServer();
+    const otherProcess = await startOwnServer(server);
+    try {
+      await testWrapper(
+        async (clients) => {
+          const { reference, otherDevice } = clients;
+          const { identity } = await reference.client["_localPromise"];
+          const sibling = await clients.addNewDevice({
+            userId: identity.userId,
+            port: otherProcess.port,
+          });
+          const devices = [reference, sibling, otherDevice];
+          for (const device of devices) await device.loadDoc();
+          syncFast(devices);
+          sibling.client["_storageGapTimeout"] = 100;
+          await waitForSubscriptions(clients, devices);
+
+          let isTyping = true;
+          const typing = (async () => {
+            while (isTyping) {
+              prependChild(otherDevice, "Remote");
+              await tick(10);
+            }
+          })();
+          try {
+            await expect.poll(() => texts(sibling)).toContain("Remote");
+          } finally {
+            isTyping = false;
+            await typing;
+          }
+          await expect
+            .poll(() => texts(sibling))
+            .toStrictEqual(texts(otherDevice));
         },
         { port: server.port },
       );
