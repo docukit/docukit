@@ -1,7 +1,7 @@
 import type { Doc, DocNode } from "@docukit/docnode";
 import {
-  _INTERNAL_letterId as letterId,
   _INTERNAL_letterRuns as letterRuns,
+  _INTERNAL_lettersIn as lettersIn,
 } from "@docukit/docnode/internal";
 import {
   $getNodeByKey,
@@ -78,18 +78,7 @@ export function $lineOfDoc(
 export function nodesWith(ranges: Range[], doc: Doc) {
   const nodes = new Set<DocNode>();
   for (const { session, start, end } of ranges)
-    for (let clock = start; clock < end; ) {
-      const node = doc.getLetterById(letterId(session, clock))?.node;
-      // What an open say has comes with its letters.
-      if (!node && end === Infinity) break;
-      const at = clock++;
-      if (!node) continue;
-      nodes.add(node);
-      const run = textRangesOf(node).find(
-        (each) => each.session === session && each.start <= at && at < each.end,
-      );
-      if (run) clock = run.end;
-    }
+    for (const { node } of lettersIn(doc, session, start, end)) nodes.add(node);
   return nodes;
 }
 
@@ -180,8 +169,8 @@ function $updateInline(
   ignored: Set<string>,
 ) {
   if ($updateProps(node, jsonOf(inline))) $findIgnored(node, inline, ignored);
-  if (inline.children && $isElementNode(node))
-    $showLine(node, inline.children, ignored);
+  // One that has nothing in it now is a letter (see `$inlineOf`).
+  if ($isElementNode(node)) $showLine(node, inline.children ?? [], ignored);
 }
 
 /** Finds the props that a node was given and does not have (see `Binding`). */

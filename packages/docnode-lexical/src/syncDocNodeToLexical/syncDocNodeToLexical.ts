@@ -31,6 +31,7 @@ import {
   type Binding,
 } from "../show.js";
 import {
+  $absorption,
   $placesOf,
   $shownType,
   $viewParent,
@@ -166,16 +167,24 @@ function $showChanges(
   /**
    * What is in a block changes place when the block is absorbed, or is not any
    * more, and when it gets another type: a list goes out of a list item that
-   * becomes a paragraph.
+   * becomes a paragraph. The one that an absorbed block shows in is touched
+   * already.
    */
-  const $touchChildren = (docNode: DocNode) => {
-    if (docNode.first) $touch(docNode);
+  const $touchChildren = (
+    docNode: DocNode,
+    absorption = $absorption(docNode),
+  ) => {
+    if (docNode.first && !absorption) $touch(docNode);
     for (let child = docNode.first; child; child = child.next) {
       $touchLine(child.id);
       $touchShown(child);
       if (!child.is(LexicalDocNode)) continue;
       const shown = $lexicalNodeOf(child, keyBinding);
-      if (shown?.getType() !== $shownType(child)) $touchChildren(child);
+      if (shown?.getType() !== $shownType(child))
+        $touchChildren(
+          child,
+          $absorption(child, () => absorption),
+        );
     }
   };
   for (const ids of [inserted, moved])

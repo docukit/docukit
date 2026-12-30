@@ -3,6 +3,7 @@ import {
   _INTERNAL_letterId as letterId,
   _INTERNAL_letterOf as letterOf,
   _INTERNAL_letterRuns as letterRuns,
+  _INTERNAL_lettersIn as lettersIn,
   _INTERNAL_nextLetter as nextLetter,
   _INTERNAL_valuesOf as valuesOf,
 } from "@docukit/docnode/internal";
@@ -223,6 +224,36 @@ describe("the ids of many letters", () => {
     );
   });
 
+  test("lettersIn finds the ones of a range that are in the document", () => {
+    const { doc, node, body } = docWithParagraph();
+    body.insert(0, "Hello world");
+    doc.forceCommit();
+    const [session, clock] = letterOf(body.idAt(0));
+    const found = (start: number, end: number) =>
+      [...lettersIn(doc, session, clock + start, clock + end)].map((each) => [
+        each.node.is(Paragraph) && each.node.state.body.get(),
+        each.clock - clock,
+        each.index,
+        each.length,
+      ]);
+    // In the order of the ids, not of the text.
+    body.delete(0, 2);
+    body.delete(3, 1);
+    enter(doc, node, 5);
+    doc.forceCommit();
+    expect(found(0, Infinity)).toStrictEqual([
+      ["llowo", 2, 0, 3],
+      ["llowo", 6, 3, 2],
+      ["rld", 8, 0, 3],
+    ]);
+    expect(found(3, 7)).toStrictEqual([
+      ["llowo", 3, 1, 2],
+      ["llowo", 6, 3, 1],
+    ]);
+    expect(found(0, 2)).toStrictEqual([]);
+    expect([...lettersIn(doc, "someone", 0, Infinity)]).toStrictEqual([]);
+  });
+
   test("nextLetter is the id that the next letter gets", () => {
     const { doc, body } = docWithParagraph();
     const next = letterId(...nextLetter(doc));
@@ -242,6 +273,7 @@ describe("the ids of many letters", () => {
   test("a document without texts has none", () => {
     const doc = docWithoutTexts();
     expect(letterRuns(doc.root, "body")).toStrictEqual([]);
+    expect([...lettersIn(doc, "someone", 0, Infinity)]).toStrictEqual([]);
     expect(nextLetter(doc)[1]).toBe(0);
   });
 
@@ -257,6 +289,7 @@ describe("the ids of many letters", () => {
         },
       });
       expect(nextLetter(doc)).toStrictEqual(["", 0]);
+      expect([...lettersIn(doc, "someone", 0, Infinity)]).toStrictEqual([]);
     },
   );
 

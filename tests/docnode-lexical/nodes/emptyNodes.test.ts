@@ -18,6 +18,7 @@ import {
   $textAt,
   createPeer,
   createPeers,
+  sync,
   update,
   type Peer,
 } from "../utils.js";
@@ -31,6 +32,16 @@ class CellNode extends ElementNode {
     return false;
   }
   override isShadowRoot() {
+    return true;
+  }
+}
+
+/** An element in a line, as a mention, that can have nothing in it. */
+class ChipNode extends ElementNode {
+  override $config() {
+    return this.config("chip", { extends: ElementNode });
+  }
+  override isInline() {
     return true;
   }
 }
@@ -123,4 +134,33 @@ test("a selection that ends in an empty paragraph stays in a text that gets shor
     if ($isRangeSelection(selection)) selection.insertText("X");
   });
   expect(shownIn(peer!)).toBe("paragraph(abcX)");
+});
+
+test("an element in a line shows what it has for everyone, also once it has nothing", () => {
+  const peers = createPeers(
+    () =>
+      $getRoot().append(
+        $createParagraphNode().append(
+          $create(ChipNode).append($createTextNode("tent")),
+        ),
+      ),
+    2,
+    [ChipNode],
+  );
+  const shown = [
+    () => void $getRoot().getFirstDescendant()?.remove(),
+    () => {
+      const chip = $getRoot().getFirstDescendant();
+      if ($isElementNode(chip)) chip.append($createTextNode("food"));
+    },
+  ].map((edit) => {
+    update(peers[0]!, edit);
+    sync(peers);
+    return peers.map(shownIn);
+  });
+  const [empty, food] = ["paragraph(chip())", "paragraph(chip(food))"];
+  expect(shown).toStrictEqual([
+    [empty, empty],
+    [food, food],
+  ]);
 });

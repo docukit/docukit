@@ -33,7 +33,12 @@ import {
   $writeLexicalNode,
   $writeProps,
 } from "./lexicalDocNode.js";
-import { matchLetters, type Segment } from "./matchLetters.js";
+import {
+  matchLetters,
+  splitsPair,
+  type Join,
+  type Segment,
+} from "./matchLetters.js";
 import { longestIncreasing } from "./order.js";
 import {
   $isLetterShown,
@@ -54,11 +59,13 @@ import {
   $viewChildren,
   $viewParent,
   $viewSiblings,
+  $absorption,
   BETWEEN_BLOCKS,
   IN_LINE,
   setAbsorbed,
   $isAbsorbed,
   $ownerOf,
+  type Absorption,
 } from "./view.js";
 import { $writeLooks, writeLetters, type Line } from "./writeLetters.js";
 
@@ -124,7 +131,10 @@ export function syncLexicalToDocNode(editor: LexicalEditor, binding: Binding) {
               // Structure first, letters next (both DocNodes of a move must
               // be in the document), deletes and looks last.
               $collectLines(sync, taken);
-              const { segments, lost } = matchLetters([...sync.lines.values()]);
+              const { segments, lost } = matchLetters(
+                [...sync.lines.values()],
+                $joinOf(sync),
+              );
               sync.segments = segments;
               $planJoined(sync);
               $planAbsorbed(sync);
@@ -246,6 +256,62 @@ function $collectLines(sync: Sync, taken: Set<DocNode>) {
       }
   };
   for (const key of sync.dirtyElements.keys()) $add(key);
+}
+
+/**
+ * Finds whether this update joined lines at the cursor: Backspace at the start
+ * of one, or a delete from the middle of a line to the middle of a later one,
+ * maybe with something typed over it. All the lines that left the editor are
+ * right after the one with the cursor, and what is after the cursor is the end
+ * of the last one.
+ */
+function $joinOf(sync: Sync): Join<Line> | undefined {
+  const { lines, prevState, replaced, editor } = sync;
+  let line: Line | undefined;
+  let left = 0;
+  for (const each of lines.values())
+    if (!each.element) left++;
+    else if (each.cursor !== undefined) line = each;
+    else if (each.next !== each.old) return undefined;
+  const { next = "", cursor, key } = line ?? {};
+  if (!line || !key || cursor === undefined || left === 0) return undefined;
+  const rest = next.slice(cursor);
+  if (!rest) return undefined;
+  const last = prevState.read(
+    () => {
+      let found: Line | undefined;
+      let node = $getNodeByKey(replaced?.get(key) ?? key) ?? undefined;
+      while (node && left > 0) {
+        node = $nextBlock(node);
+        const each = node && lines.get(node.getKey());
+        if (each && !each.element) {
+          found = each;
+          left--;
+        } else if ($isElementNode(node) && $inlineChildren(node).length > 0)
+          return undefined;
+      }
+      return left > 0 ? undefined : found;
+    },
+    { editor },
+  );
+  if (!last?.old.endsWith(rest)) return undefined;
+  return splitsPair(last.old, last.old.length - rest.length)
+    ? undefined
+    : { line, last };
+}
+
+/** The block after `node` in the document. */
+function $nextBlock(node: LexicalNode) {
+  const child = $isElementNode(node) && $blockChildren(node)[0];
+  if (child) return child;
+  let up = node;
+  for (;;) {
+    const next = up.getNextSibling();
+    if (next) return next;
+    const parent = up.getParent();
+    if (!parent) return undefined;
+    up = parent;
+  }
 }
 
 /** How many letters of a line are before the cursor, if it is there. */
@@ -843,13 +909,14 @@ const MAX_ABSORBED = 20;
 function $dropOldAbsorbed(owner: DocNode, absorbed: Set<DocNode>, sync: Sync) {
   let count = 0;
   const old: DocNode[] = [];
-  const $visit = (docNode: DocNode, inOld: boolean) => {
+  const $visit = (docNode: DocNode, inOld: boolean, around?: Absorption) => {
     for (let child = docNode.first; child; child = child.next) {
-      if (!$isAbsorbed(child)) continue;
+      const absorption = $absorption(child, () => around);
+      if (!absorption) continue;
       count++;
       const isOld = !inOld && !absorbed.has(child) && !$hasContent(child);
       if (isOld) old.push(child);
-      $visit(child, inOld || isOld);
+      $visit(child, inOld || isOld, absorption);
     }
   };
   $visit(owner, false);

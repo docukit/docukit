@@ -1,6 +1,6 @@
 import type { Doc, DocNode, Json } from "@docukit/docnode";
 import {
-  _INTERNAL_letterId as letterId,
+  _INTERNAL_lettersIn as lettersIn,
   _INTERNAL_nextLetter as nextLetter,
 } from "@docukit/docnode/internal";
 import type { ElementNode, NodeKey } from "lexical";
@@ -137,9 +137,9 @@ export function $writeLooks(
 
   /** What this update typed: the first and the last letters. */
   const typed = lines.flatMap((line) =>
-    slicesOf(line.letters)
-      .filter(({ range }) => isFresh(range))
-      .map(({ range, at }) => {
+    partsIn(line.letters, 0, Infinity)
+      .filter(({ part }) => isFresh(part))
+      .map(({ part: range, at }) => {
         const skip = Math.max(clock - range.start, 0);
         return { line, from: at + skip, to: at + range.end - range.start };
       }),
@@ -147,11 +147,8 @@ export function $writeLooks(
   const [first] = typed;
   const typedCount = typed.reduce((sum, { from, to }) => sum + to - from, 0);
 
-  const isAlive = ({ session, start, end }: Range) => {
-    for (let at = start; at < end; at++)
-      if (doc.getLetterById(letterId(session, at))) return true;
-    return false;
-  };
+  const isAlive = ({ session, start, end }: Range) =>
+    !lettersIn(doc, session, start, end).next().done;
   const rangesOf = ({ pieces }: Say, end: number) =>
     pieces
       .flat()
@@ -190,37 +187,32 @@ export function $writeLooks(
     ...lost.map(({ line, start, end }) => ({ line, from: start, to: end })),
     ...changes,
   ].flatMap(({ line, from, to }) => rangesIn(line.letters, from, to));
-  const byNode = new Map(
-    lines.flatMap((line) =>
-      line.docNode
-        ? $textsOf(line.docNode).map((text) => [text, line] as const)
-        : [],
-    ),
-  );
-  /** The attributes that a letter has now in the editor. */
-  const wantedAt = (id: string) => {
-    const letter = doc.getLetterById(id);
-    if (!letter) return "gone";
-    const line = byNode.get(letter.node as LexicalDocNode);
-    if (!line?.docNode) return undefined;
-    let at = letter.index;
-    for (const text of $textsOf(line.docNode)) {
-      if (text === letter.node) break;
+  /** The line of each node, and how many letters of it are before the node. */
+  const places = new Map<DocNode, { line: Line; at: number }>();
+  for (const line of lines) {
+    let at = 0;
+    for (const text of line.docNode ? $textsOf(line.docNode) : []) {
+      places.set(text, { line, at });
       at += text.state.t.length;
     }
-    return slice(line.runs, at, at + 1)[0]?.attrs;
-  };
+  }
+  /** Whether no letter has now in the editor what `say` gives. */
   const isOver = (say: Say) => {
     const names = Object.entries(say.attrs);
-    for (const range of rangesOf(say, end))
-      for (let at = range.start; at < range.end; at++) {
-        const wanted = wantedAt(letterId(range.session, at));
-        if (wanted === "gone") continue;
-        if (
-          !wanted ||
-          names.some(([name, value]) => equalJson(wanted[name] ?? null, value))
-        )
-          return false;
+    for (const { session, start, end: to } of rangesOf(say, end))
+      for (const letter of lettersIn(doc, session, start, to)) {
+        const place = places.get(letter.node);
+        if (!place) return false;
+        const from = place.at + letter.index;
+        for (const { attrs } of slice(
+          place.line.runs,
+          from,
+          from + letter.length,
+        ))
+          if (
+            names.some(([name, value]) => equalJson(attrs[name] ?? null, value))
+          )
+            return false;
       }
     return true;
   };
@@ -289,36 +281,51 @@ function $withIgnored(
 /** The most letters that a key types: an emoji has two. */
 const MAX_TYPED = 2;
 
-/** The parts of a list of texts, each one with the letters before it. */
-function slicesOf(letters: TextRange[]) {
-  let at = 0;
-  return letters.map((range) => {
-    const slice = { range, at };
-    at += range.text.length;
-    return slice;
-  });
+/** Where each part of a line ends. A line does not change. */
+const ends = new WeakMap<object, number[]>();
+
+/**
+ * The parts of a line that have letters from `from` to `to`, each one with how
+ * many letters are before it. It does not go through the others: a line can
+ * have thousands, and somebody can ask for each of them.
+ */
+function partsIn<Part extends { text: string }>(
+  line: Part[],
+  from: number,
+  to: number,
+) {
+  let own = ends.get(line);
+  if (!own) {
+    let end = 0;
+    own = line.map(({ text }) => (end += text.length));
+    ends.set(line, own);
+  }
+  let low = 0;
+  for (let high = line.length; low < high; ) {
+    const middle = (low + high) >> 1;
+    if (own[middle]! <= from) low = middle + 1;
+    else high = middle;
+  }
+  const parts: { part: Part; at: number }[] = [];
+  for (; low < line.length; low++) {
+    const at = own[low - 1] ?? 0;
+    if (at >= to) break;
+    parts.push({ part: line[low]!, at });
+  }
+  return parts;
 }
 
 /** The ranges of the letters of a line from `from` to `to`. */
 const rangesIn = (letters: TextRange[], from: number, to: number): Range[] =>
-  slicesOf(letters).flatMap(({ range: { session, start, end }, at }) => {
-    const range = {
-      session,
-      start: start + Math.max(from - at, 0),
-      end: Math.min(end, start + to - at),
-    };
-    return range.start < range.end ? [range] : [];
-  });
+  partsIn(letters, from, to).map(({ part: { session, start, end }, at }) => ({
+    session,
+    start: start + Math.max(from - at, 0),
+    end: Math.min(end, start + to - at),
+  }));
 
 /** The runs of a line from `from` to `to`. */
-function slice(runs: Run[], from: number, to: number) {
-  let at = 0;
-  return runs.filter(({ text }) => {
-    const start = at;
-    at += text.length;
-    return start < to && at > from;
-  });
-}
+const slice = (runs: Run[], from: number, to: number) =>
+  partsIn(runs, from, to).map(({ part }) => part);
 
 /** Where two lines with the same letters differ, and what they have to get. */
 function changesOf(now: Run[], wanted: Run[]) {

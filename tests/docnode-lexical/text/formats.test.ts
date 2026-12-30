@@ -1,3 +1,4 @@
+import { LexicalDocNode } from "@docukit/docnode-lexical";
 import { $createLinkNode, $isLinkNode, $toggleLink } from "@lexical/link";
 import {
   $createMarkNode,
@@ -71,6 +72,10 @@ const $withFormat = (selection: RangeSelection) => {
 const format = (type: TextFormatType) =>
   edit((selection) => $withFormat(selection).formatText(type));
 const bold = format("bold");
+const unbold = edit((selection) => {
+  selection.toggleFormat("bold");
+  selection.formatText("bold");
+});
 const italic = format("italic");
 const style = (styles: Record<string, string | null>) =>
   edit((selection) => $patchStyleText(selection, styles));
@@ -211,6 +216,59 @@ describe("two people give a look to letters at the same time", () => {
   });
 });
 
+describe("typing in bold, once another person has it", () => {
+  /** Types `abc` in bold after `Hi`, a letter at a time. */
+  function typedInBold() {
+    const [a, b] = createTextPeers("Hi", 2);
+    update(a!, () => {
+      const selection = $textAt(0).select(2, 2);
+      selection.toggleFormat("bold");
+      selection.insertText("a");
+    });
+    type("b")("Hia|")(a!);
+    type("c")("Hiab|")(a!);
+    sync([a!, b!]);
+    return [a!, b!] as const;
+  }
+
+  // The range of the format starts at the first letter that was typed.
+  test.for([
+    ["first", "Hi[a]bc", "Hi[bc]", "Hibc"],
+    ["middle", "Hia[b]c", "Hi[ac]", "Hiac"],
+  ] as const)(
+    "loses the format for everyone after its %s letter is deleted",
+    ([, letter, rest, line]) => {
+      const [a, b] = typedInBold();
+      type("")(letter)(a);
+      sync([a, b]);
+      unbold(rest)(a);
+      sync([a, b]);
+      expect(seenBy(b)).toStrictEqual([line]);
+      // An edit of the other person does not bring it back.
+      type("Z")("|" + line)(b);
+      sync([a, b]);
+      for (const peer of [a, b])
+        expect(seenBy(peer)).toStrictEqual(["Z" + line]);
+    },
+  );
+});
+
+test("a style keeps the quotes and the semicolons of its values", () => {
+  const styles = {
+    "font-family": `"O'Reilly; (Sans", 'say \\'hi\\';'`,
+    "background-image": `url(data:image/png;base64,AA) , url("a;)b")`,
+    color: "red",
+  };
+  const [a, b] = createTextPeers("tent");
+  style(styles)("[tent]")(a!);
+  sync([a!, b!]);
+  expect(looksStored(b!)).toStrictEqual([
+    Object.fromEntries(
+      Object.entries(styles).map(([name, value]) => [":" + name, value]),
+    ),
+  ]);
+});
+
 describe("the look of letters that go to another line", () => {
   test.for<[string, string[], (p: Peer) => void, (p: Peer) => void, string[]]>([
     [
@@ -273,6 +331,23 @@ describe("what is stored of the look of letters", () => {
     sync([a!, b!]);
     for (const peer of [a!, b!])
       expect(seenBy(peer)).toStrictEqual(["Hiabc{bold}de"]);
+  });
+
+  test("letters that are not in the document take no time, and a broken key does nothing", () => {
+    const [a] = createTextPeers("red tent", 1);
+    const { doc } = a!;
+    const text = doc.root.first;
+    if (!text?.is(LexicalDocNode)) throw new Error("No line");
+    const id = text.state.t.idAt(0);
+    const root: LexicalDocNode["additionalState"] = doc.root.additionalState;
+    root.set("~a.0", [1, { "+1": 1 }, 0, id, 1e12]);
+    root.set("~a.1", [2, { "+2": 1 }, 0, id, "many"]);
+    root.set("~a.2", [3, { "+2": 1 }, 0, id, 1, -1e9, 1]);
+    doc.forceCommit();
+    expect(seenBy(a!)).toStrictEqual(["red tent{bold}"]);
+    unbold("[red tent]")(a!);
+    expect(seenBy(a!)).toStrictEqual(["red tent"]);
+    expect(Object.keys(storedAt(a!))).toStrictEqual(["~a.1", "~a.2"]);
   });
 
   test("two equal texts that Lexical does not join stay two", () => {

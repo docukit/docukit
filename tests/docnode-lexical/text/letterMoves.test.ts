@@ -136,6 +136,14 @@ describe("letters that go to another text node or line keep their ids", () => {
     expect(docTextsOf(a!)).toStrictEqual([["Hello", " wXorld"]]);
   });
 
+  test("Backspace between two equal lines keeps what others type in each", () => {
+    const [a, b] = createParagraphPeers(["Hello", "Hello"]);
+    backspaceAtStart(a!, 1);
+    typeIn(b!, [1, 0], 1, "X");
+    sync([a!, b!]);
+    expectBoth([a!, b!], ["HelloHXello"]);
+  });
+
   describe("a delete from the middle of a line to the middle of a later one", () => {
     /** Deletes from letter `start` to letter `end` of line `last`, and types `text` there. */
     const deleteAcross = (
@@ -158,6 +166,10 @@ describe("letters that go to another text node or line keep their ids", () => {
       ["Pack light water", "Bring sunscreen and water|"],
       ["Pack light clothes", "Bring warm clo|thes"],
       ["Pack light", "water wat|er"],
+      // What stays is the same as what was deleted.
+      ["Pack light", "Bring lig|ht"],
+      ["Pack light clothes", "Bring lig|ht"],
+      ["Pack lights", "Bring lig|ht"],
       ["Pack summer clothes", "Bring su|nscreen"],
     ] as const)(
       "keeps what others type in the rest: %s / %s",
@@ -182,6 +194,24 @@ describe("letters that go to another text node or line keep their ids", () => {
       typeIn(b!, [2, 0], 8, " d.");
       sync([a!, b!]);
       expectBoth([a!, b!], ["Pack no c. d."]);
+    });
+
+    test("also with a line between them that ends the same", () => {
+      const lines = ["Pack light", "", "Bring light", "Bring light"];
+      const [a, b] = createParagraphPeers(lines);
+      deleteAcross(a!, { last: 3 });
+      typeIn(b!, [3, 0], 9, "Y");
+      sync([a!, b!]);
+      expectBoth([a!, b!], ["Pack ligYht"]);
+    });
+
+    test("an emoji at the edge stays whole", () => {
+      // The two emojis have the same first half.
+      const [a, b] = createParagraphPeers(["Pack 😀", "Bring 😁 now"]);
+      deleteAcross(a!, { text: "😂" });
+      typeIn(b!, [1, 0], 12, "!");
+      sync([a!, b!]);
+      expectBoth([a!, b!], ["Pack 😂😁 now!"]);
     });
 
     test("also with another text over the whole first line", () => {

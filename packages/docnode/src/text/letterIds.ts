@@ -1,5 +1,6 @@
 import type { Doc, DocNode } from "../main.js";
 import { clockAt, numberToBase64 } from "../idGenerator.js";
+import { sizeOf } from "./runs.js";
 
 // The ids of many letters at once, for `@docukit/docnode-lexical`, which keeps
 // the formats of the letters by their ids. `idAt` and `getLetterById` are for
@@ -28,6 +29,34 @@ export function letterRuns(node: DocNode, key: string): LetterRun[] {
     // In `crdt()`, a run can be a mark of deleted letters.
     if (text) runs.push({ session: ids.session(s), clock: c, text });
   return runs;
+}
+
+/**
+ * Where the letters of `session` from clock `start` to `end` (not in it) are
+ * in the document, by their clocks: a deleted letter is in none. It does not go
+ * through the deleted ones, nor the ones that were never made: `end` can be
+ * `Infinity`.
+ *
+ * @internal Exported as `_INTERNAL_lettersIn`.
+ */
+export function* lettersIn(
+  doc: Doc,
+  session: string,
+  start: number,
+  end: number,
+) {
+  const ids = doc["_nodeIds"];
+  if (!ids) return;
+  for (let clock = start; clock < end; ) {
+    // It also makes the lists of runs of the document, the first time.
+    const letter = doc.getLetterById(letterId(session, clock));
+    const runs = doc["_letters"] ?? doc["_crdt"]?.items;
+    const run = runs?.from(ids.register(session), clock);
+    if (!run) return;
+    const next = run.c + sizeOf(run);
+    if (letter) yield { ...letter, clock, length: Math.min(next, end) - clock };
+    clock = run.c > clock ? run.c : next;
+  }
 }
 
 /**

@@ -199,18 +199,19 @@ export function $inlineOf(node: LexicalNode): Inline {
   return { type, attrs, children };
 }
 
-/** The CSS properties of a style. A value can have a `;` in it. */
+/** The CSS properties of a style. A string or a `url()` can have a `;` in it. */
 function* stylesOf(style: string) {
-  const count = (text: string, char: string) => text.split(char).length - 1;
   let part = "";
-  for (const piece of style.split(";")) {
-    part += piece;
-    if (
-      count(part, '"') % 2 ||
-      count(part, "'") % 2 ||
-      count(part, "(") > count(part, ")")
-    ) {
-      part += ";";
+  let quote = "";
+  let depth = 0;
+  // An escape is two characters.
+  for (const [char] of (style + ";").matchAll(/\\?[\s\S]/g)) {
+    if (char !== ";" || quote || depth > 0) {
+      part += char;
+      if (quote) quote = char === quote ? "" : quote;
+      else if (char === '"' || char === "'") quote = char;
+      else if (char === "(") depth++;
+      else if (char === ")") depth--;
       continue;
     }
     const colon = part.indexOf(":");

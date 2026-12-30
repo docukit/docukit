@@ -19,6 +19,12 @@ export type Segment<Line> =
   | { text: string }
   | { line: Line; start: number; length: number };
 
+/**
+ * Lines that are one now: `line` stayed, and what is after its cursor is the
+ * end of `last`, which left the editor.
+ */
+export type Join<Line> = { line: Line; last: Line };
+
 /** Old letters of a line that are not in any line now. */
 export type Lost<Line> = { line: Line; start: number; end: number };
 
@@ -32,10 +38,25 @@ const MAX_LETTERS = 1_000_000;
 const MIN_SHARED = 8;
 
 /** Finds where the letters of each line come from, and which ones are gone. */
-export function matchLetters<Line extends LineChange>(lines: Line[]) {
+export function matchLetters<Line extends LineChange>(
+  lines: Line[],
+  join?: Join<Line>,
+) {
   const segments = new Map<Line, Segment<Line>[]>();
   const lost: Lost<Line>[] = [];
   const whole = (line: Line) => ({ line, start: 0, end: line.old.length });
+
+  // Not by the letters: the ones that were deleted can be the same as the ones
+  // that stay ("Pack [light" and "Bring ]light").
+  if (join) {
+    for (const each of lines) {
+      if (each === join.line) segments.set(each, joinLines(join, lost));
+      else if (each.next !== undefined)
+        segments.set(each, [segmentOf(whole(each))]);
+      else if (each !== join.last) lost.push(whole(each));
+    }
+    return { segments, lost };
+  }
 
   const changed: Line[] = [];
   for (const line of lines)
@@ -250,6 +271,24 @@ function matchLine<Line extends LineChange>(
   ].filter((segment) => !("length" in segment) || segment.length > 0);
 }
 
+/** What the line of a join is made of. */
+function joinLines<Line extends LineChange>(
+  { line, last }: Join<Line>,
+  lost: Lost<Line>[],
+): Segment<Line>[] {
+  const { old, next = "", cursor = 0 } = line;
+  let start = sharedStart(old, next.slice(0, cursor));
+  if (splitsPair(old, start) || splitsPair(next, start)) start--;
+  const from = last.old.length - (next.length - cursor);
+  if (start < old.length) lost.push({ line, start, end: old.length });
+  if (from > 0) lost.push({ line: last, start: 0, end: from });
+  return [
+    ...(start > 0 ? [{ line, start: 0, length: start }] : []),
+    ...textSegment(next.slice(start, cursor)),
+    { line: last, start: from, length: last.old.length - from },
+  ];
+}
+
 /** How many letters `a` and `b` share at their start. */
 function sharedStart(a: string, b: string) {
   let count = 0;
@@ -284,7 +323,7 @@ function longestShared(a: string, b: string) {
 }
 
 /** Whether `index` is between the two halves of an emoji. */
-const splitsPair = (text: string, index: number) =>
+export const splitsPair = (text: string, index: number) =>
   /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(
     text.slice(Math.max(index - 1, 0), index + 1),
   );

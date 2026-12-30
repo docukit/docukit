@@ -101,14 +101,21 @@ export const $isAbsorbed = (docNode: DocNode) =>
 /** How a block is absorbed: what the document stores, as short as it can. */
 export const IN_LINE = 1;
 export const BETWEEN_BLOCKS = 2;
-type Absorption = typeof IN_LINE | typeof BETWEEN_BLOCKS;
+export type Absorption = typeof IN_LINE | typeof BETWEEN_BLOCKS;
 
 /**
  * How `docNode` is absorbed, if it is. Someone else can move it, or what it is
  * in, at the same time: it is not absorbed in a place where its text cannot
  * be.
+ *
+ * It depends on how its parent is absorbed, so what goes down a tree gives that
+ * as `$around`. Joining lines from the last one up puts each one in the next:
+ * going up from each of them again is slow with hundreds.
  */
-function $absorption(docNode: DocNode): Absorption | undefined {
+export function $absorption(
+  docNode: DocNode,
+  $around = (parent: DocNode) => $absorption(parent),
+): Absorption | undefined {
   const { parent } = docNode;
   if (!parent || !docNode.is(LexicalDocNode)) return undefined;
   const absorbed = docNode.additionalState.get(OWN_KEY);
@@ -116,7 +123,7 @@ function $absorption(docNode: DocNode): Absorption | undefined {
   if (absorbed === BETWEEN_BLOCKS)
     return docNode.state.t.length === 0 ? absorbed : undefined;
   if (absorbed !== IN_LINE) return undefined;
-  const around = $absorption(parent);
+  const around = $around(parent);
   const isLine = around ? around === IN_LINE : $isLine(parent);
   return isLine ? absorbed : undefined;
 }
@@ -132,9 +139,19 @@ export function setAbsorbed(docNode: DocNode, how?: Absorption) {
 
 /** The node that `docNode` is in, without the absorbed ones. */
 export function $ownerOf(docNode: DocNode) {
-  let { parent } = docNode;
-  while (parent && $isAbsorbed(parent)) parent = parent.parent;
-  return parent;
+  let owner = docNode.parent;
+  const above: DocNode[] = [];
+  while (owner?.is(LexicalDocNode) && owner.additionalState.get(OWN_KEY)) {
+    above.push(owner);
+    owner = owner.parent;
+  }
+  // From the top down (see `$absorption`).
+  let around: Absorption | undefined;
+  for (const node of above.reverse()) {
+    around = $absorption(node, () => around);
+    if (!around) owner = node;
+  }
+  return owner;
 }
 
 /**
@@ -157,9 +174,10 @@ const isListRole = (role: Role) => role === "list" || role === "item";
 export function $viewChildren(docNode: DocNode): DocNode[] {
   const children: DocNode[] = [];
   const role = $roleOf(docNode);
-  const $addShown = (from: DocNode) => {
+  const $addShown = (from: DocNode, around?: Absorption) => {
     for (let child = from.first; child; child = child.next) {
-      if ($isAbsorbed(child)) $addShown(child);
+      const absorption = $absorption(child, () => around);
+      if (absorption) $addShown(child, absorption);
       else if (!$isMisplaced(child, role)) {
         children.push(child);
         if (!isListRole(role) && child.first) $addMisplaced(child, child);
@@ -167,17 +185,22 @@ export function $viewChildren(docNode: DocNode): DocNode[] {
     }
   };
   /** Adds what is misplaced in `owner`, from the children of `from` on. */
-  const $addMisplaced = (from: DocNode, owner: DocNode) => {
+  const $addMisplaced = (
+    from: DocNode,
+    owner: DocNode,
+    around?: Absorption,
+  ) => {
     const ownerRole = $roleOf(owner);
     for (let child = from.first; child; child = child.next) {
-      if ($isAbsorbed(child)) $addMisplaced(child, owner);
+      const absorption = $absorption(child, () => around);
+      if (absorption) $addMisplaced(child, owner, absorption);
       else if ($isMisplaced(child, ownerRole)) {
         children.push(child);
         $addMisplaced(child, child);
       } else if (isListRole(ownerRole)) $addMisplaced(child, child);
     }
   };
-  $addShown(docNode);
+  $addShown(docNode, $absorption(docNode));
   return children;
 }
 
@@ -187,13 +210,13 @@ export function $viewChildren(docNode: DocNode): DocNode[] {
  */
 export function $textsOf(docNode: DocNode) {
   const texts: LexicalDocNode[] = [];
-  const $add = (node: DocNode) => {
+  const $add = (node: DocNode, around?: Absorption) => {
     if (!node.is(LexicalDocNode)) return;
     texts.push(node);
     for (let child = node.first; child; child = child.next)
-      if ($absorption(child) === IN_LINE) $add(child);
+      if ($absorption(child, () => around) === IN_LINE) $add(child, IN_LINE);
   };
-  $add(docNode);
+  $add(docNode, $absorption(docNode));
   return texts;
 }
 

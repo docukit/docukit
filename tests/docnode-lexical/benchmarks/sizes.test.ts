@@ -100,15 +100,15 @@ describe("sizes", { timeout: 8000 }, () => {
 });
 
 test.runIf(only("ordered", "the binding is the same in both modes"))(
-  "only the binding, smaller than @lexical/y's and at most 50% bigger than @lexical/yjs's",
+  "only the binding, smaller than @lexical/y's and at most 55% bigger than @lexical/yjs's",
   async () => {
     const { gzip } = await docNodeBinding();
     const yjs = savedBindings();
     expect(gzip).toBeLessThan(yjs["@lexical/y"].gzip);
     // What keeps the text of lines that people join or split at once (see
     // `view.ts`) is 2.4 kB, and what keeps the formats that they give to the
-    // same letters (see `letters.ts`) is 3.9 kB: the binding of Yjs 13 loses
+    // same letters (see `letters.ts`) is 4.3 kB: the binding of Yjs 13 loses
     // both.
-    expect(gzip).toBeLessThan(yjs["@lexical/yjs"].gzip * 1.5);
+    expect(gzip).toBeLessThan(yjs["@lexical/yjs"].gzip * 1.55);
   },
 );

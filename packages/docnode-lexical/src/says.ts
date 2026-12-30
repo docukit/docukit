@@ -266,6 +266,7 @@ function parseSay(key: string, value: unknown): Say | undefined {
     let start = end + Number(first);
     if (typeof first === "string") [session, start] = letterOf(first);
     end = start + Math.abs(length);
+    if (start < 0 || !Number.isSafeInteger(start + end)) return undefined;
     if (isOpen && i === stored.length - 2) end = Infinity;
     if (length < 0 || pieces.length === 0) pieces.push([]);
     pieces.at(-1)?.push({ session, start, end });

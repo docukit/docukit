@@ -231,6 +231,36 @@ test("undo of a join gives the line back, with what others typed in it", () => {
   }
 });
 
+test("lines joined before go with the one that someone else moves", () => {
+  const apart = ["A", "D", "E", "BC"];
+  expect(
+    linesInBothOrders(
+      () => {
+        const peers = createParagraphPeers(["A", "B", "C", "D", "E"]);
+        backspace(peers[0]!, "C");
+        sync(peers);
+        return peers;
+      },
+      (peer) => backspace(peer, "BC"),
+      (peer) => update(peer, () => void $getRoot().append($line("BC"))),
+    ),
+  ).toStrictEqual([apart, byMode({ ordered: ["ABC", "D", "E"], crdt: apart })]);
+});
+
+// Each line is in the one before it: as deep as there are lines.
+test(
+  "joining many lines from the last one up is not slow",
+  { timeout: 5000 },
+  () => {
+    const lines = Array.from({ length: 250 }, (_, i) => `${i} `);
+    const [a, b] = createParagraphPeers(lines);
+    for (let i = lines.length - 1; i > 0; i--) backspace(a!, i);
+    type(a!, 0, "end");
+    sync([a!, b!]);
+    expect(linesOf(b!)).toStrictEqual([lines.join("") + "end"]);
+  },
+);
+
 test("a line that gets others again and again does not grow without end", () => {
   const [a, b] = createParagraphPeers(["one", "two"]);
   for (let i = 0; i < 100; i++) {
