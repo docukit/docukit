@@ -1,8 +1,6 @@
 import type { ClientToServerEvents } from "../../shared/types.js";
 import type { ClientSocket } from "../types.js";
 
-const DEFAULT_REQUEST_TIMEOUT_MS = 5000;
-
 type ResponseOf<S, O, E extends keyof ClientToServerEvents<S, O>> = Parameters<
   Parameters<ClientToServerEvents<S, O>[E]>[1]
 >[0];
@@ -15,7 +13,7 @@ export function request<S, O, E extends keyof ClientToServerEvents<S, O>>(
   socket: ClientSocket<S, O>,
   event: E,
   payload: Parameters<ClientToServerEvents<S, O>[E]>[0],
-  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+  timeoutMs: number,
 ): Promise<ResponseOf<S, O, E>> {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(

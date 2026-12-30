@@ -164,6 +164,18 @@ const connectIfIdle = (device: Device) => {
   if (!device.client["_socket"].active) device.connect();
 };
 
+/** Waits until no device has anything left to send. */
+export const waitForSettled = async (clients: Clients, devices: Device[]) => {
+  await expect
+    .poll(async () => {
+      const settled = await Promise.all(
+        devices.map((device) => isSettled(device, clients.docId)),
+      );
+      return settled.every(Boolean);
+    })
+    .toBe(true);
+};
+
 /**
  * Waits until no device has anything left to send, then loads the document
  * from the server on a new device and expects every live doc to match it.
@@ -173,14 +185,7 @@ export const expectLiveDocsToMatchServer = async (
   devices: Device[],
 ) => {
   for (const device of devices) connectIfIdle(device);
-  await expect
-    .poll(async () => {
-      const settled = await Promise.all(
-        devices.map((device) => isSettled(device, clients.docId)),
-      );
-      return settled.every(Boolean);
-    })
-    .toBe(true);
+  await waitForSettled(clients, devices);
   const server = await clients.addNewDevice();
   await server.loadDoc({ createIfMissing: false });
   const expected = serialize(server);

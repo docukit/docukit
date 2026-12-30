@@ -32,8 +32,15 @@ export type DocStream<O> = {
   folds: Fold<O>[];
   /** The last integration queued, see `inStreamOrder`. */
   tail: Promise<void>;
-  /** Set while a batch waits for a gap in storage, see `watchStorageGap`. */
-  gapTimer?: ReturnType<typeof setTimeout>;
+  /**
+   * The subscription found no document. Creating one locally needs another
+   * subscription, which uploads it.
+   */
+  isMissing?: boolean;
+  /** The batch that waits for a gap in storage, see `watchStorageGap`. */
+  gap?: { waiting: Fold<O>; timer: ReturnType<typeof setTimeout> };
+  /** The stored batch whose push is awaited, see `awaitPushes`. */
+  behind?: { clock: number; timer: ReturnType<typeof setTimeout> };
 };
 
 /**
@@ -49,7 +56,7 @@ export function startDocStream<
 >(
   client: DocSyncClient<D, S, O>,
   docId: string,
-  stream: { generation: number; clock: number },
+  stream: { generation: number; clock: number; isMissing: boolean },
 ) {
   const cacheEntry = client["_docsCache"].get(docId);
   if (!cacheEntry) return;
@@ -65,11 +72,12 @@ export function startDocStream<
 }
 
 /**
- * Forgets the stream and syncs again from the stored clock, which subscribes
- * anew. Batches pushed before the new response are in it; the ones after it
- * are numbered from its clock.
+ * Stops counting the pushed batches, once this client cannot tell their clocks:
+ * they are ignored until a sync subscribes again, from the stored clock.
+ * Batches pushed before that response are in it; the ones after it are numbered
+ * from its clock.
  */
-export function restartDocStream<
+export function endDocStream<
   D extends object,
   S extends object,
   O extends object,
@@ -78,6 +86,15 @@ export function restartDocStream<
   if (!cacheEntry?.stream) return;
   const { folds, tail } = cacheEntry.stream;
   cacheEntry.stream = { generation: -1, clock: 0, folds, tail };
+}
+
+/** Ends the stream and subscribes again right away. */
+export function restartDocStream<
+  D extends object,
+  S extends object,
+  O extends object,
+>(client: DocSyncClient<D, S, O>, docId: string) {
+  endDocStream(client, docId);
   void handleSync(client, docId);
 }
 
@@ -213,7 +230,8 @@ export function announceStoredBatches<
  * - A subscribed tab receives every batch itself, but a batch it received may
  *   be waiting for this storage: the one before it came from that sibling
  *   tab. It stores what it can now and brings its live doc up to it, in the
- *   stream's order.
+ *   stream's order. If the stored batches are ahead of the ones it received,
+ *   it waits for them: see `awaitPushes`.
  * - A tab that is not subscribed, because it is offline, receives no pushes:
  *   it brings its live doc up to storage, with its pending local operations
  *   on top, in the stream's order.
@@ -227,8 +245,10 @@ export function receiveStoredBatches<
   if (!cacheEntry) return;
   const subscribed = cacheEntry.stream;
   if (isStreaming(client, subscribed)) {
-    if (subscribed.folds.length === 0) return;
     const { clock } = subscribed;
+    if (args.clock > clock)
+      awaitPushes(client, { ...args, stream: subscribed });
+    if (subscribed.folds.length === 0) return;
     void inStreamOrder(subscribed, () =>
       catchUpLiveDoc(client, { docId: args.docId, stream: subscribed, clock }),
     );
@@ -241,6 +261,41 @@ export function receiveStoredBatches<
     tail: Promise.resolve(),
   });
   void inStreamOrder(stream, () => catchUpLiveDoc(client, { ...args, stream }));
+}
+
+/**
+ * Storage holds a batch that this tab was not pushed. It is usually on its way,
+ * but it never comes if the tab that stored it is connected to another server
+ * process: after `_storageGapTimeout`, this tab subscribes again.
+ *
+ * The live doc is not rebuilt from storage meanwhile. It would lose what the
+ * other tab broadcast and has yet to store, and the push that follows takes
+ * for granted that the live doc has it.
+ */
+function awaitPushes<D extends object, S extends object, O extends object>(
+  client: DocSyncClient<D, S, O>,
+  args: { docId: string; stream: DocStream<O>; clock: number },
+) {
+  const { docId, stream, clock } = args;
+  if (stream.behind && stream.behind.clock >= clock) return;
+  clearTimeout(stream.behind?.timer);
+  stream.behind = {
+    clock,
+    timer: setTimeout(() => {
+      delete stream.behind;
+      if (stream.clock < clock) restartIfCurrent(client, docId, stream);
+    }, client["_storageGapTimeout"]),
+  };
+}
+
+/** Subscribes again, unless `stream` already ended. */
+function restartIfCurrent<D extends object, S extends object, O extends object>(
+  client: DocSyncClient<D, S, O>,
+  docId: string,
+  stream: DocStream<O>,
+) {
+  if (client["_docsCache"].get(docId)?.stream !== stream) return;
+  if (isStreaming(client, stream)) restartDocStream(client, docId);
 }
 
 /**
@@ -437,15 +492,17 @@ function watchStorageGap<D extends object, S extends object, O extends object>(
 ) {
   const { docId, stream, storedClock } = args;
   const waiting = stream.folds[0];
-  if (!waiting || waiting.clock <= storedClock + 1 || stream.gapTimer) return;
-  stream.gapTimer = setTimeout(() => {
-    delete stream.gapTimer;
-    const cacheEntry = client["_docsCache"].get(docId);
-    // Stored meanwhile, or this stream already ended.
-    if (cacheEntry?.stream !== stream || stream.folds[0] !== waiting) return;
-    if (!isStreaming(client, stream)) return;
-    restartDocStream(client, docId);
-  }, client["_storageGapTimeout"]);
+  const hasGap = waiting !== undefined && waiting.clock > storedClock + 1;
+  if (hasGap && stream.gap?.waiting === waiting) return;
+  clearTimeout(stream.gap?.timer);
+  delete stream.gap;
+  if (!hasGap) return;
+  stream.gap = {
+    waiting,
+    timer: setTimeout(() => {
+      restartIfCurrent(client, docId, stream);
+    }, client["_storageGapTimeout"]),
+  };
 }
 
 /** A batch pushed by the server: `operations` is absent for a sibling tab's. */

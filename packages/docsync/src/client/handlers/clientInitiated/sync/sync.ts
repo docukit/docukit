@@ -17,6 +17,7 @@ import {
   type DocStream,
   announceStoredBatches,
   catchUpLiveDoc,
+  endDocStream,
   getLiveClock,
   inStreamOrder,
   isStreaming,
@@ -117,6 +118,13 @@ async function runSyncAttempt<
     await client["_flushLocalOperations"](docId, { sync: false });
   }
   if (!isLive()) return stale;
+  // Batches pushed on the previous connection may still be on their way to
+  // storage: a clock read before them would ask the server for them again.
+  const previousStream = client["_docsCache"].get(docId)?.stream;
+  if (previousStream && previousStream.generation !== token.generation) {
+    await previousStream.tail;
+    if (!isLive()) return stale;
+  }
   const requestLocalVersion = getLocalDocVersion(client, docId);
 
   const { provider } = await client["_localPromise"];
@@ -166,7 +174,10 @@ async function runSyncAttempt<
     }
   }
 
-  let subscribed = isStreaming(client, cacheEntry.stream);
+  let subscribed =
+    isStreaming(client, cacheEntry.stream) &&
+    // Created here since: the server has no document to push batches of.
+    !(cacheEntry.stream.isMissing && stored);
   // Subscribed and nothing to send: the server pushes everything else.
   if (subscribed && operationsBatches.length === 0) return { type: "synced" };
   const clock = stored?.clock ?? 0;
@@ -184,9 +195,12 @@ async function runSyncAttempt<
         serializedDoc: clock === 0 ? (stored?.serializedDoc ?? null) : null,
       };
 
+  const { dirtyCount } = cacheEntry;
+  const send = () =>
+    request(client["_socket"], "sync", req, client["_requestTimeout"]);
   let response: SyncResponse<S, O>;
   try {
-    response = await request(client["_socket"], "sync", req);
+    response = await send();
     while (stored && response.data && "needsSerializedDoc" in response.data) {
       if (!isLive()) return stale;
       if ((await client["_checkDeletion"](docId)) || !isLive()) return stale;
@@ -202,10 +216,13 @@ async function runSyncAttempt<
         operations,
         serializedDoc: isLost ? stored.serializedDoc : null,
       };
-      response = await request(client["_socket"], "sync", req);
+      response = await send();
     }
   } catch (error) {
     if (!isLive()) return stale;
+    // The server may have saved this batch, and then the ones pushed from here
+    // on have other clocks than the client would count.
+    endDocStream(client, docId);
     const queryError = new DocSyncError(
       "NetworkError",
       error instanceof Error ? error.message : String(error),
@@ -281,8 +298,11 @@ async function runSyncAttempt<
     };
   }
   const stream = startDocStream(client, docId, {
-    generation: token.generation,
+    // Told meanwhile that it lacks batches, which this response may lack too:
+    // it is still reconciled, and the rerun `dirty` asked for subscribes again.
+    generation: cacheEntry.dirtyCount === dirtyCount ? token.generation : -1,
     clock: data.clock,
+    isMissing: !stored && data.serializedDoc === null && data.clock === 0,
   });
   if (!stream) return stale;
   clearSyncRetry(client, docId);
@@ -296,7 +316,7 @@ async function runSyncAttempt<
       operationsBatches,
       operations,
       requestLocalVersion,
-      requestClock: req.clock ?? 0,
+      requested: stored,
       data,
     }),
   );
@@ -320,7 +340,8 @@ async function reconcileSubscription<
     operationsBatches: OperationsBatch<O>[];
     operations: O[];
     requestLocalVersion: number;
-    requestClock: number;
+    /** The stored copy the request was made from. */
+    requested: { serializedDoc: S; clock: number } | undefined;
     data: LiveSyncData<S, O>;
   },
 ): Promise<SyncAttemptOutcome> {
@@ -332,7 +353,7 @@ async function reconcileSubscription<
     operationsBatches,
     operations,
     requestLocalVersion,
-    requestClock,
+    requested,
     data,
   } = args;
   const isLive = () => isLiveSyncAttempt(client, docId, token);
@@ -357,6 +378,7 @@ async function reconcileSubscription<
     docId,
     operationsBatches,
     localOperations: operations,
+    requested,
     data,
     isCurrent: isLive,
   });
@@ -405,8 +427,9 @@ async function reconcileSubscription<
     // live doc at that clock, or with nothing to apply, the live doc ends at
     // the response's clock; otherwise the catch-up below rebuilds it.
     const isAtRequestClock =
-      liveDoc !== undefined && getLiveClock(client, liveDoc) === requestClock;
-    if (reconcileResult.type === "applyServerOperations") {
+      liveDoc !== undefined &&
+      getLiveClock(client, liveDoc) === (requested?.clock ?? 0);
+    if (isAtRequestClock && reconcileResult.type === "applyServerOperations") {
       await applyServerOperations(client, {
         docId,
         operations: reconcileResult.operations,
