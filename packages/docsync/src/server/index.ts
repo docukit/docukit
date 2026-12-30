@@ -47,8 +47,6 @@ export class DocSyncServer<
   private _provider: ServerProvider<S, O>;
   private _authenticate: ServerConfig<TContext, D, S, O>["authenticate"];
   private _authorize?: ServerConfig<TContext, D, S, O>["authorize"];
-  // TODO: see comment in sync
-  private _LRUCache = new Map<string, { deviceId: string; clock: number }>();
   // Track presence state per document: docId -> Record<clientId, presence data>
   private _presenceByDoc = new Map<string, Presence>();
   /**
@@ -271,7 +269,6 @@ export class DocSyncServer<
     }
     this._io.in(room).socketsLeave(room);
     this._presenceByDoc.delete(docId);
-    this._LRUCache.delete(docId);
     for (const { userId, deviceId, clientId } of subscribers) {
       this._emit(this._docUnsubscribeEventListeners, {
         userId,

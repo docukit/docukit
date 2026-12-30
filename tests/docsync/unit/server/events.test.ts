@@ -463,6 +463,50 @@ describe("Server Events", () => {
       await server.close();
     });
 
+    test("a permission check that does not end only holds its own document", async () => {
+      let release: (() => void) | undefined;
+      let isSlow = false;
+      const server = new DocSyncServer({
+        docBinding: DocNodeBinding([]),
+        port: testPort(7),
+        provider: inMemoryServerProvider(),
+        authenticate: ({ token }) => ({ userId: token ?? "" }),
+        authorize: ({ userId }) =>
+          !isSlow ||
+          userId !== "reader" ||
+          new Promise<boolean>((resolve) => {
+            release = () => resolve(true);
+          }),
+      });
+      const url = `ws://localhost:${testPort(7)}`;
+      await testWrapper({ auth: tokenAuth("writer"), url }, async (writer) => {
+        await testWrapper(
+          { auth: tokenAuth("reader"), url, port: testPort(8) },
+          async (reader) => {
+            await writer.syncOperations("doc-1", 1);
+            await writer.syncOperations("doc-2", 1);
+            await reader.sync({ docId: "doc-1" });
+            const pushed: string[] = [];
+            reader.socket.on("operations", (docId) => pushed.push(docId));
+
+            isSlow = true;
+            const write = (docId: string) =>
+              writer.push(docId, [createTestOperation()]);
+            expect(await write("doc-1")).toStrictEqual({ data: { clock: 2 } });
+            await expect.poll(() => release).toBeDefined();
+            expect(await write("doc-2")).toStrictEqual({ data: { clock: 2 } });
+            expect(pushed).toStrictEqual([]);
+
+            isSlow = false;
+            release?.();
+            expect(await write("doc-1")).toStrictEqual({ data: { clock: 3 } });
+            await expect.poll(() => pushed).toStrictEqual(["doc-1", "doc-1"]);
+          },
+        );
+      });
+      await server.close();
+    });
+
     test("should include request context in all cases", async () => {
       const auth = tokenAuth("valid-user11");
       await testWrapper({ auth }, async (T) => {
