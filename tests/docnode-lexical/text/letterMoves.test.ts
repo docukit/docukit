@@ -129,7 +129,8 @@ describe("letters that go to another text node keep their ids", () => {
     expect(letterOperationsSent(a!)).toStrictEqual(["move"]);
     sync([a!, b!]);
     expectBoth([a!, b!], ["Hello wXorld"]);
-    expect(docTextsOf(a!)).toStrictEqual([["Hello wXorld"]]);
+    // The second paragraph is in the first one, for what others write in it.
+    expect(docTextsOf(a!)).toStrictEqual([["Hello wXorld", ""]]);
   });
 
   describe("a delete from the middle of a line to the middle of a later one", () => {
@@ -164,7 +165,12 @@ describe("letters that go to another text node keep their ids", () => {
         deleteAcross(a!);
         typeIn(b!, [0, 0], 2, "X");
         typeIn(b!, [1, 0], caret, "Y");
-        expect(letterOperationsSent(a!)).toStrictEqual(["delete", "move"]);
+        // Each line has its own delete.
+        expect(letterOperationsSent(a!)).toStrictEqual([
+          "delete",
+          "move",
+          "delete",
+        ]);
         sync([a!, b!]);
         expectBoth([a!, b!], ["PaXck " + next.replace("|", "Y").slice(6)]);
       },

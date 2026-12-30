@@ -383,8 +383,9 @@ export function serverOrder(
   first: Peer,
   second: Peer,
   others: Peer[] = [],
+  nodes: Klass<LexicalNode>[] = [],
 ): Peer {
-  const rebased = createPeer(second.start);
+  const rebased = createPeer(second.start, nodes);
   for (const batch of first.sent)
     for (const to of [rebased, ...others]) apply(to, batch);
   for (const batch of second.sent)

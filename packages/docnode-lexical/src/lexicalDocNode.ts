@@ -20,6 +20,8 @@ import {
   type SerializedPartialNode,
 } from "lexical";
 
+import { $shownType } from "./view.js";
+
 /**
  * A Lexical node, stored from its compact JSON (`exportJSON(true)`), which
  * leaves out each prop at its default (parsing restores it):
@@ -41,8 +43,14 @@ export const LexicalDocNode = defineNode({
 
 type LexicalDocNode = DocNode<typeof LexicalDocNode>;
 
+/**
+ * The key of `additionalState` that says that the node is absorbed in the one
+ * that it is in (see `$isAbsorbed`).
+ */
+export const ABSORBED = "~";
+
 /** The keys of `LexicalDocNode` that are not props. */
-const OWN_KEYS = new Set(["t", "k"]);
+const OWN_KEYS = new Set(["t", "k", ABSORBED]);
 
 /**
  * The key of a prop: its name, or `_` and its name for a name that is one of
@@ -124,7 +132,12 @@ function $isListItem(node: LexicalNode): node is ElementNode {
  * Lexical write the node twice.
  */
 function $serializedOf(docNode: LexicalDocNode): SerializedPartialNode {
-  const json = propsOf(docNode.additionalState, docNode.state.k.get());
+  const type = $shownType(docNode);
+  // One that shows with another type has none of the props of that one.
+  const json: SerializedPartialNode =
+    type === docNode.state.k.get()
+      ? propsOf(docNode.additionalState, type)
+      : { type };
   if ($isTextType(json.type)) json.text = docNode.state.t.get();
   else json.children = [];
   return json;
@@ -141,6 +154,7 @@ function propsOf(
   const json: SerializedPartialNode = { type };
   let nodeState: Record<string, Json> | undefined;
   for (const key of props.keys()) {
+    if (key === ABSORBED) continue;
     const [inState, name] = placeOf(key);
     const value = valueOf(toJson(props.get(key)) ?? null);
     setOwn(inState ? (nodeState ??= {}) : json, name, value);
@@ -181,7 +195,7 @@ export function $hasTextPropsOf(textNode: TextNode, docNode: LexicalDocNode) {
 }
 
 /** Whether nodes of `type` are `TextNode`s in the current editor. */
-function $isTextType(type: string) {
+export function $isTextType(type: string) {
   const klass = getRegisteredNode($getEditor(), type)?.klass;
   return klass === TextNode || klass?.prototype instanceof TextNode;
 }
@@ -248,7 +262,9 @@ export function $writeProps(
   }
   for (const [key, value] of props)
     if (!equalJson(additional.get(key), value)) additional.set(key, value);
-  const missing = [...additional.keys()].filter((key) => !props.has(key));
+  const missing = [...additional.keys()].filter(
+    (key) => !props.has(key) && key !== ABSORBED,
+  );
   if (missing.length === 0) return;
   const known = $knownKeys(lexicalNode, $jsonBefore());
   for (const key of missing)

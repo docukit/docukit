@@ -1,21 +1,10 @@
-import { type Doc, type DocNode } from "@docukit/docnode";
-import {
-  $getRoot,
-  $isElementNode,
-  COLLABORATION_TAG,
-  type LexicalEditor,
-  type LexicalNode,
-} from "lexical";
+import { type Doc } from "@docukit/docnode";
+import { $getRoot, COLLABORATION_TAG, type LexicalEditor } from "lexical";
 
-import {
-  $createLexicalNode,
-  $updateLexicalRoot,
-  LexicalDocNode,
-} from "./lexicalDocNode.js";
+import { $updateLexicalRoot } from "./lexicalDocNode.js";
 import {
   $recordNormalized,
-  $isHidden,
-  placing,
+  $showChildren,
   type Normalized,
 } from "./normalization.js";
 import type { KeyBinding } from "./types.js";
@@ -39,7 +28,6 @@ export function initializeEditorFromDoc(
     lexicalKeyToDocNodeId: new Map<string, string>(),
     docNodeIdToLexicalKey: new Map<string, string>(),
   };
-  const { lexicalKeyToDocNodeId, docNodeIdToLexicalKey } = keyBinding;
 
   // Lexical merges neighbour text nodes with the same format when it loads
   // them: they are synced back with the next local update.
@@ -66,31 +54,8 @@ export function initializeEditorFromDoc(
         root.clear();
         $updateLexicalRoot(doc.root);
 
-        const processChildren = (
-          parentDocNode: DocNode,
-          parentLexicalNode: LexicalNode,
-        ) => {
-          parentDocNode.children().forEach((child) => {
-            if (!child.is(LexicalDocNode))
-              throw new Error("Expected child to be a LexicalDocNode");
-            const lexicalNode = $createLexicalNode(child);
-            if ($isElementNode(lexicalNode) && $isHidden(child, lexicalNode))
-              return;
-            lexicalKeyToDocNodeId.set(lexicalNode.getKey(), child.id);
-            docNodeIdToLexicalKey.set(child.id, lexicalNode.getKey());
-
-            if ($isElementNode(parentLexicalNode)) {
-              placing.append.call(parentLexicalNode, lexicalNode);
-            }
-
-            if ($isElementNode(lexicalNode)) {
-              processChildren(child, lexicalNode);
-            }
-          });
-        };
-
         try {
-          processChildren(doc.root, root);
+          $showChildren(doc.root, root, keyBinding, normalized);
         } catch (error) {
           onNotShown();
           throw error;

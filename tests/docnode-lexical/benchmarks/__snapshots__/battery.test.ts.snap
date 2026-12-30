@@ -9,7 +9,7 @@ exports[`battery > battery/bold-and-unbold-overlap, fails today 1`] = `
 
 exports[`battery > battery/bold-in-paragraph-joined-with-previous 1`] = `
 {
-  "a>b": "paragraph("one two ")",
+  "a>b": "paragraph("one two " "three"{1} " four")",
   "b>a": "paragraph("one two three four")",
 }
 `;
