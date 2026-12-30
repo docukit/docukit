@@ -86,7 +86,7 @@ test("a deleted ID discards a late first upload and stays deleted offline after 
       .poll(reference.client.getDocObserver(args).getSnapshot)
       .toStrictEqual(deleted(docId));
     const { identity } = await reference.client["_localPromise"];
-    const reload = await addNewDevice(identity.userId);
+    const reload = await addNewDevice({ userId: identity.userId });
     reload.disconnect();
     await reload.loadDoc();
     expect(reload.client.getDocObserver(args).getSnapshot()).toStrictEqual(

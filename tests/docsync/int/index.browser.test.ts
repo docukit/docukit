@@ -14,7 +14,7 @@ describe("Local-First", () => {
   test("shares presence across devices of the same account", async () => {
     await testWrapper(async ({ docId, reference, addNewDevice }) => {
       const { userId } = (await reference.client["_localPromise"]).identity;
-      const peer = await addNewDevice(userId);
+      const peer = await addNewDevice({ userId });
       // Separate browsers cannot exchange presence over BroadcastChannel.
       peer.client["_bcHelper"]?.close();
       await reference.loadDoc();
@@ -539,14 +539,10 @@ describe("Local-First", () => {
       reference.connect();
       otherTab.connect();
       otherDevice.connect();
+      // Each tab follows the server's order once it syncs, whatever order its
+      // own edits and the other tab's reached it in.
       const doc = await orderIn(reference, ["A", "B", "C"]);
-      // TODO: it must be only `doc`, the order of the server. In ordered(), a tab
-      // that uploads first, or after the other one, keeps its own order: race 6
-      // of https://github.com/docukit/docukit/issues/97.
-      await otherTab.assertMemoryDoc(
-        doc,
-        isCrdt() ? undefined : ["B", "A", "C"],
-      );
+      await otherTab.assertMemoryDoc(doc);
       await otherDevice.assertMemoryDoc(doc);
 
       await reference.assertIDBDoc({ doc, ops: [] });

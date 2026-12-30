@@ -211,6 +211,11 @@ export async function testWrapper(
     sync: (
       payload: SyncPayloadInput,
     ) => Promise<Pick<TestSyncEvent, "data" | "error">>;
+    /** Sends operations over the subscription that an earlier `sync` opened. */
+    push: (
+      docId: string,
+      operations: Operations[],
+    ) => Promise<Pick<TestSyncEvent, "data" | "error">>;
     /** Sends `count` operations to the server, one sync per operation. */
     syncOperations: (docId: string, count: number) => Promise<void>;
     /** Stores a snapshot at clock 0, then `count` operations after it. */
@@ -245,8 +250,11 @@ export async function testWrapper(
     new Promise<Error>((resolve) => {
       socket.on("connect_error", resolve);
     });
+  // It carries a clock, so the server answers as to a subscription.
   const sync = (payload: SyncPayloadInput) =>
     socket.emitWithAck("sync", s(payload));
+  const push = (docId: string, operations: Operations[]) =>
+    socket.emitWithAck("sync", { docId, operations });
 
   const syncOperations = async (docId: string, count: number) => {
     for (let clock = 0; clock < count; clock++) {
@@ -287,6 +295,7 @@ export async function testWrapper(
     waitForError,
     socket,
     sync,
+    push,
     syncOperations,
   });
   await server.close();

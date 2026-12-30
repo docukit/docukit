@@ -27,7 +27,7 @@ export function handleDisconnect<
     const subscribedDocs = socketToDocsMap.get(socket.id);
 
     if (subscribedDocs) {
-      for (const docId of subscribedDocs) {
+      for (const docId of subscribedDocs.keys()) {
         applyPresenceUpdate(presenceByDoc, socket, clientId, {
           docId,
           presence: null,

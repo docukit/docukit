@@ -3,6 +3,7 @@ import type { ServerConnectionSocket } from "../types.js";
 import type { DocSyncServer } from "../index.js";
 import { broadcastCollaborationState } from "../utils/broadcastCollaborationState.js";
 import { presenceOnJoin } from "../utils/applyPresenceUpdate.js";
+import { endSubscription } from "../utils/endSubscription.js";
 
 const OPERATION_THRESHOLD = 100;
 
@@ -31,151 +32,185 @@ export function handleSync<
   clientId: string;
   context: TContext;
 }): void {
-  socket.on(
-    "sync",
-    async (
-      req: SyncRequest<S, O>,
-      cb: (res: SyncResponse<S, O>) => void,
-    ): Promise<void> => {
-      const { docId, operations, serializedDoc, clock } = req;
-      const startTime = Date.now();
+  /** Returns how many stored operations it read, to know when to squash. */
+  const sync = async (
+    req: SyncRequest<S, O>,
+    cb: (res: SyncResponse<S, O>) => void,
+  ) => {
+    const { docId, operations } = req;
+    const startTime = Date.now();
 
-      const fail = (
-        error: NonNullable<SyncResponse["error"]>,
-        cause?: unknown,
-      ) => {
-        server["_emit"](server["_syncRequestEventListeners"], {
-          userId,
-          deviceId,
-          clientId,
-          status: "error",
-          req,
-          error: {
-            ...error,
-            stack: cause instanceof Error ? (cause.stack ?? null) : null,
-          },
-          durationMs: Date.now() - startTime,
-        });
-        cb({ error });
-      };
-      if (typeof docId !== "string" || !docId)
-        return fail({
-          type: "ValidationError",
-          message: "Invalid document ID",
-        });
+    const fail = (
+      error: NonNullable<SyncResponse["error"]>,
+      cause?: unknown,
+    ) => {
+      server["_emit"](server["_syncRequestEventListeners"], {
+        userId,
+        deviceId,
+        clientId,
+        status: "error",
+        req,
+        error: {
+          ...error,
+          stack: cause instanceof Error ? (cause.stack ?? null) : null,
+        },
+        durationMs: Date.now() - startTime,
+      });
+      cb({ error });
+      return 0;
+    };
+    if (typeof docId !== "string" || !docId)
+      return fail({ type: "ValidationError", message: "Invalid document ID" });
 
+    try {
       const authorized = server["_authorize"]
         ? await server["_authorize"]({ type: "sync", req, userId, context })
         : true;
       if (!authorized)
         return fail({ type: "AuthorizationError", message: "Access denied" });
 
+      // The connection closed while this sync waited (behind other syncs of the
+      // document, or for `_authorize`): nobody would get the answer or the
+      // pushes, and the client sends these operations again when it reconnects.
+      if (socket.disconnected) return 0;
+
       const io = server["_io"];
       const provider = server["_provider"];
-      const docBinding = server["_docBinding"];
       const socketToDocsMap = server["_socketToDocsMap"];
       const presenceByDoc = server["_presenceByDoc"];
+
+      // Only a subscription says where the client's copy is. Without one the
+      // server cannot tell what the client lacks, so it saves nothing.
+      const sentClock = socketToDocsMap.get(socket.id)?.get(docId);
+      if (req.clock === undefined && sentClock === undefined)
+        return fail({
+          type: "ValidationError",
+          message: `Not subscribed to document ${docId}`,
+        });
 
       // Join before the read so a concurrent deletion reaches this socket.
       // Admit presence only after sync has verified the document is live.
       const room = `doc:${docId}`;
       if (!socket.rooms.has(room)) await socket.join(room);
 
-      try {
-        const result = await provider.transaction(
-          { mode: "readwrite", docIds: [docId] },
-          async (ctx) => {
-            const serverDoc = await ctx.getSerializedDoc({ docId });
-            if (serverDoc?.deleted) return null;
-
-            // The client already synced this doc (clock > 0), but the server
-            // has nothing for it, for example because it expired. Ask for the
-            // client's copy instead of saving operations with no doc under them.
-            // A log without a snapshot is still the doc, so it is kept as is.
-            if (
-              serverDoc === undefined &&
-              serializedDoc === null &&
-              clock > 0 &&
-              (await ctx.getOperations({ docId, clock: 0 })).length === 0
-            ) {
-              return {
-                docId,
-                operations: [],
-                serializedDoc: null,
-                clock,
-                needsSerializedDoc: true,
-              };
-            }
-
-            if (serverDoc === undefined && serializedDoc !== null) {
-              await ctx.saveSerializedDoc({ docId, serializedDoc, clock });
-            }
-
-            // Clients send their doc while they are at clock 0, so a request at
-            // clock 0 without one comes from a client with no local copy. Any
-            // other client only needs the doc when it is behind the snapshot.
-            const clientHasDoc = serializedDoc !== null || clock > 0;
-            let responseSerializedDoc: S | null = null;
-            let operationsClock = clock;
-            if (
-              serverDoc !== undefined &&
-              (!clientHasDoc || serverDoc.clock > clock)
-            ) {
-              responseSerializedDoc = serverDoc.serializedDoc;
-              operationsClock = serverDoc.clock;
-            }
-
-            const serverOps = await ctx.getOperations({
-              docId,
-              clock: operationsClock,
-            });
-            const newClock = await ctx.saveOperations({ docId, operations });
-
+      const result = await provider.transaction(
+        { mode: "readwrite", docIds: [docId] },
+        async (ctx) => {
+          if (req.clock === undefined) {
+            // A subscribed client already has every batch up to `sentClock`,
+            // so it only needs the clock of its own. Nothing here reads the
+            // document, unless it is still at clock 0.
+            if (await ctx.isDeleted({ docId })) return null;
+            const current = await ctx.saveOperations({ docId, operations: [] });
+            const isLost =
+              current === 0 &&
+              (await ctx.getSerializedDoc({ docId })) === undefined;
+            // The server lost the doc, for example because it expired, or
+            // someone saved a batch outside a sync: the client has to
+            // subscribe again before anything of it is saved.
+            const needsSerializedDoc = isLost || current !== sentClock;
             return {
-              docId,
-              operations: serverOps.flat(),
-              serializedDoc: responseSerializedDoc,
-              clock: newClock,
-              needsSerializedDoc: false,
+              operations: [],
+              serializedDoc: null,
+              clock: needsSerializedDoc
+                ? current
+                : await ctx.saveOperations({ docId, operations }),
+              needsSerializedDoc,
             };
-          },
-        );
-
-        if (result === null) {
-          await socket.leave(room);
-          presenceByDoc.delete(docId);
-          const docs = socketToDocsMap.get(socket.id);
-          if (docs?.delete(docId)) {
-            if (!docs.size) socketToDocsMap.delete(socket.id);
-            server["_emit"](server["_docUnsubscribeEventListeners"], {
-              userId,
-              deviceId,
-              clientId,
-              docId,
-              reason: "doc-deleted",
-            });
           }
-          const data = { docId, deleted: true } as const;
-          cb({ data });
-          server["_emit"](server["_syncRequestEventListeners"], {
+          const { serializedDoc, clock } = req;
+          const serverDoc = await ctx.getSerializedDoc({ docId });
+          if (serverDoc?.deleted) return null;
+
+          // The client already synced this doc (clock > 0), but the server
+          // has nothing for it, for example because it expired. Ask for the
+          // client's copy instead of saving operations with no doc under them.
+          // A log without a snapshot is still the doc, so it is kept as is.
+          if (
+            serverDoc === undefined &&
+            serializedDoc === null &&
+            clock > 0 &&
+            (await ctx.getOperations({ docId, clock: 0 })).length === 0
+          ) {
+            return {
+              operations: [],
+              serializedDoc: null,
+              clock,
+              needsSerializedDoc: true,
+            };
+          }
+
+          if (serverDoc === undefined && serializedDoc !== null) {
+            await ctx.saveSerializedDoc({ docId, serializedDoc, clock });
+          }
+
+          // Clients send their doc while they are at clock 0, so a request at
+          // clock 0 without one comes from a client with no local copy. Any
+          // other client only needs the doc when it is behind the snapshot.
+          const clientHasDoc = serializedDoc !== null || clock > 0;
+          let responseSerializedDoc: S | null = null;
+          let operationsClock = clock;
+          if (
+            serverDoc !== undefined &&
+            (!clientHasDoc || serverDoc.clock > clock)
+          ) {
+            responseSerializedDoc = serverDoc.serializedDoc;
+            operationsClock = serverDoc.clock;
+          }
+
+          const serverOps = await ctx.getOperations({
+            docId,
+            clock: operationsClock,
+          });
+          const newClock = await ctx.saveOperations({ docId, operations });
+
+          return {
+            operations: serverOps.flat(),
+            serializedDoc: responseSerializedDoc,
+            clock: newClock,
+            needsSerializedDoc: false,
+          };
+        },
+      );
+
+      if (result === null) {
+        await socket.leave(room);
+        presenceByDoc.delete(docId);
+        const docs = socketToDocsMap.get(socket.id);
+        if (docs?.delete(docId)) {
+          if (!docs.size) socketToDocsMap.delete(socket.id);
+          server["_emit"](server["_docUnsubscribeEventListeners"], {
             userId,
             deviceId,
             clientId,
-            status: "success",
-            req,
-            res: data,
-            durationMs: Date.now() - startTime,
+            docId,
+            reason: "doc-deleted",
           });
-          return;
         }
-        let subscribedDocs = socketToDocsMap.get(socket.id);
-        if (socket.rooms.has(room) && !subscribedDocs?.has(docId)) {
-          if (!subscribedDocs) {
-            subscribedDocs = new Set();
-            socketToDocsMap.set(socket.id, subscribedDocs);
-          }
-          subscribedDocs.add(docId);
+        const data = { docId, deleted: true } as const;
+        cb({ data });
+        server["_emit"](server["_syncRequestEventListeners"], {
+          userId,
+          deviceId,
+          clientId,
+          status: "success",
+          req,
+          res: data,
+          durationMs: Date.now() - startTime,
+        });
+        return 0;
+      }
 
+      const { needsSerializedDoc, ...res } = result;
+      if (socket.rooms.has(room)) {
+        let subscribedDocs = socketToDocsMap.get(socket.id);
+        if (!subscribedDocs) {
+          subscribedDocs = new Map();
+          socketToDocsMap.set(socket.id, subscribedDocs);
+        }
+        const isNew = !subscribedDocs.has(docId);
+        if (isNew || !needsSerializedDoc) subscribedDocs.set(docId, res.clock);
+        if (isNew) {
           server["_emit"](server["_docSubscribeEventListeners"], {
             userId,
             deviceId,
@@ -187,95 +222,163 @@ export function handleSync<
           if (presence) socket.emit("presence", { docId, presence });
           broadcastCollaborationState(server, docId);
         }
-
-        cb({
-          data: {
-            docId: result.docId,
-            operations: result.operations,
-            serializedDoc: result.serializedDoc,
-            clock: result.clock,
-            ...(result.needsSerializedDoc && { needsSerializedDoc: true }),
-          },
-        });
-
-        const docRoom = io.sockets.adapter.rooms.get(`doc:${docId}`);
-        const devicesInRoom = new Set<string>();
-        const shouldNotifyClients =
-          operations.length > 0 && !result.needsSerializedDoc;
-
-        if (docRoom) {
-          for (const socketId of docRoom) {
-            const targetSocket = io.sockets.sockets.get(socketId);
-            if (!targetSocket) continue;
-
-            const targetDeviceId = (targetSocket.data as { deviceId: string })
-              .deviceId;
-            devicesInRoom.add(targetDeviceId);
-
-            if (shouldNotifyClients) {
-              if (
-                targetSocket.id !== socket.id &&
-                targetDeviceId !== deviceId
-              ) {
-                targetSocket.emit("dirty", { docId });
-              }
-            }
-          }
-        }
-
-        server["_emit"](server["_syncRequestEventListeners"], {
-          userId,
-          deviceId,
-          clientId,
-          status: "success",
-          req,
-          res: {
-            operations: result.operations,
-            serializedDoc: result.serializedDoc,
-            clock: result.clock,
-          },
-          durationMs: Date.now() - startTime,
-          clientsCount: docRoom?.size ?? 0,
-          devicesCount: devicesInRoom.size,
-        });
-
-        if (result.operations.length >= OPERATION_THRESHOLD) {
-          await provider.transaction(
-            { mode: "readwrite", docIds: [docId] },
-            async (ctx) => {
-              const current = await ctx.getSerializedDoc({ docId });
-              // Without a snapshot the log is the only copy of these edits.
-              if (!current || current.deleted) return;
-              const batches = await ctx.getOperations({
-                docId,
-                clock: current.clock,
-              });
-              if (batches.length === 0) return;
-
-              const doc = docBinding.deserialize(current.serializedDoc, docId);
-              batches.flat().forEach((operation) => {
-                docBinding.applyOperations(doc, operation);
-              });
-              await ctx.saveSerializedDoc({
-                docId,
-                serializedDoc: docBinding.serialize(doc),
-                // Read here, not taken from the response: a sync that landed in
-                // between is part of `batches` and must be covered by the clock.
-                clock: await ctx.saveOperations({ docId, operations: [] }),
-              });
-              await ctx.deleteOperations({ docId, count: batches.length });
-            },
-          );
-        }
-      } catch (error) {
-        fail(
-          {
-            type: "DatabaseError",
-            message: error instanceof Error ? error.message : String(error),
-          },
-          error,
-        );
       }
-    },
-  );
+
+      cb({
+        data:
+          req.clock === undefined && !needsSerializedDoc
+            ? { clock: res.clock }
+            : {
+                docId,
+                ...res,
+                ...(needsSerializedDoc && { needsSerializedDoc: true }),
+              },
+      });
+
+      const docRoom = io.sockets.adapter.rooms.get(room);
+      const devicesInRoom = new Set<string>();
+      const savedBatch = operations.length > 0 && !needsSerializedDoc;
+      if (savedBatch && server["_authorize"])
+        await endDeniedSubscriptions(docId);
+
+      for (const socketId of docRoom ?? []) {
+        const targetSocket = io.sockets.sockets.get(socketId);
+        if (!targetSocket) continue;
+        const target = targetSocket.data;
+        devicesInRoom.add(target.deviceId);
+        if (!savedBatch || targetSocket.id === socket.id) continue;
+        const targetDocs = socketToDocsMap.get(socketId);
+        const targetClock = targetDocs?.get(docId);
+        if (targetClock === undefined) continue;
+        // It lacks a batch saved outside a sync, so it would number this one
+        // wrong: it subscribes again and gets both.
+        if (targetClock !== res.clock - 1) {
+          targetSocket.emit("dirty", { docId });
+          continue;
+        }
+        targetDocs?.set(docId, res.clock);
+        // It has these operations already, and only needs to know that the
+        // batch took the next place in the order.
+        if (sharesStorage(targetSocket)) {
+          targetSocket.emit("operations", docId);
+        } else {
+          targetSocket.emit("operations", docId, operations);
+        }
+      }
+
+      server["_emit"](server["_syncRequestEventListeners"], {
+        userId,
+        deviceId,
+        clientId,
+        status: "success",
+        req,
+        res,
+        durationMs: Date.now() - startTime,
+        clientsCount: docRoom?.size ?? 0,
+        devicesCount: devicesInRoom.size,
+      });
+
+      return res.operations.length;
+    } catch (error) {
+      return fail(
+        {
+          type: "DatabaseError",
+          message: error instanceof Error ? error.message : String(error),
+        },
+        error,
+      );
+    }
+  };
+
+  /**
+   * Whether the socket is a tab of the same device and user as this one, this
+   * one included: they share a storage (one per user), so a batch of one is
+   * already there for the others.
+   */
+  const sharesStorage = ({ data }: ServerConnectionSocket<TContext, S, O>) =>
+    data.deviceId === deviceId && data.userId === userId;
+
+  /**
+   * A push hands over content, so its receivers are authorized before each
+   * one, as if they asked for it: access can be revoked while they are
+   * subscribed. The denied ones subscribe again, which tells them why.
+   */
+  const endDeniedSubscriptions = async (docId: string) => {
+    const io = server["_io"];
+    const subscriptions = server["_socketToDocsMap"];
+    const check = async (target: ServerConnectionSocket<TContext, S, O>) => {
+      const { userId, context } = target.data;
+      const req: SyncRequest<S, O> = { docId, operations: [] };
+      try {
+        if (
+          await server["_authorize"]?.({ type: "sync", req, userId, context })
+        )
+          return;
+      } catch {
+        // Not known to be allowed. Subscribing again reports the failure.
+      }
+      if (!subscriptions.get(target.id)?.has(docId)) return;
+      await endSubscription(server, {
+        socket: target,
+        docId,
+        reason: "access-denied",
+      });
+      target.emit("dirty", { docId });
+    };
+    const checks = [];
+    for (const id of io.sockets.adapter.rooms.get(`doc:${docId}`) ?? []) {
+      const target = io.sockets.sockets.get(id);
+      if (!target || sharesStorage(target)) continue;
+      if (subscriptions.get(id)?.has(docId)) checks.push(check(target));
+    }
+    await Promise.all(checks);
+  };
+
+  /**
+   * Squashes the operation log into the snapshot. It saves no batch, so it can
+   * run outside the document's order.
+   */
+  const squash = async (docId: string) => {
+    const provider = server["_provider"];
+    const docBinding = server["_docBinding"];
+    await provider.transaction(
+      { mode: "readwrite", docIds: [docId] },
+      async (ctx) => {
+        const current = await ctx.getSerializedDoc({ docId });
+        // Without a snapshot the log is the only copy of these edits.
+        if (!current || current.deleted) return;
+        const batches = await ctx.getOperations({
+          docId,
+          clock: current.clock,
+        });
+        if (batches.length === 0) return;
+
+        const doc = docBinding.deserialize(current.serializedDoc, docId);
+        batches.flat().forEach((operation) => {
+          docBinding.applyOperations(doc, operation);
+        });
+        await ctx.saveSerializedDoc({
+          docId,
+          serializedDoc: docBinding.serialize(doc),
+          // Read here, not taken from the response: a sync that landed in
+          // between is part of `batches` and must be covered by the clock.
+          clock: await ctx.saveOperations({ docId, operations: [] }),
+        });
+        await ctx.deleteOperations({ docId, count: batches.length });
+      },
+    );
+  };
+
+  socket.on("sync", async (req, cb) => {
+    const returnedOperations = await server["_inDocOrder"](req.docId, () =>
+      sync(req, cb),
+    );
+    if (returnedOperations >= OPERATION_THRESHOLD) {
+      try {
+        await squash(req.docId);
+      } catch {
+        // The log stays as it was; a later sync squashes it.
+      }
+    }
+  });
 }

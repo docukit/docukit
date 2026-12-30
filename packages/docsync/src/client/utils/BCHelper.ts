@@ -1,5 +1,6 @@
 import type { DocSyncClient } from "../index.js";
 import { applyPresencePatch } from "./applyPresencePatch.js";
+import { receiveStoredBatches } from "./docStream.js";
 import { getOwnPresencePatch } from "./getOwnPresencePatch.js";
 
 type BroadcastSource = "network" | "local-broadcast";
@@ -14,6 +15,7 @@ type BroadcastMessage<O> =
       presence: Record<string, unknown>;
     }
   | { type: "PRESENCE"; docId: string; presence: Record<string, unknown> }
+  | { type: "STORED"; docId: string; clock: number }
   | { type: "DELETION_CHANGED"; docId: string }
   | { type: "PRESENCE_REQUEST"; docId: string };
 
@@ -52,6 +54,10 @@ export class BCHelper<
         const cacheEntry = client["_docsCache"].get(docId);
         if (cacheEntry)
           applyPresencePatch(client["_clientId"], cacheEntry, presence);
+        return;
+      }
+      if (msg.type === "STORED") {
+        receiveStoredBatches(client, { docId: msg.docId, clock: msg.clock });
         return;
       }
       if (msg.type === "PRESENCE") {

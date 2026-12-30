@@ -4,7 +4,7 @@ import { testWrapper } from "./utils.js";
 test("a delayed remote update cannot restore a cleared selection in a local tab", async () => {
   await testWrapper(async ({ docId, reference, otherTab, addNewDevice }) => {
     const { userId } = (await reference.client["_localPromise"]).identity;
-    const otherProfile = await addNewDevice(userId);
+    const otherProfile = await addNewDevice({ userId });
     otherProfile.client["_bcHelper"]?.close();
     await reference.loadDoc();
     await otherTab.loadDoc();
@@ -55,7 +55,7 @@ test("a delayed remote update cannot restore a cleared selection in a local tab"
 test("a new local tab reads the latest selection even while the server has an older one", async () => {
   await testWrapper(async ({ docId, reference, otherTab, addNewDevice }) => {
     const { userId } = (await reference.client["_localPromise"]).identity;
-    const otherProfile = await addNewDevice(userId);
+    const otherProfile = await addNewDevice({ userId });
     otherProfile.client["_bcHelper"]?.close();
     await reference.loadDoc();
     await otherProfile.loadDoc();

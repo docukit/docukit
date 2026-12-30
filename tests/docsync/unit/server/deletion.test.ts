@@ -367,3 +367,58 @@ test("overlapping batches in opposite order serialize and both retries succeed",
     expect(unsubscribe).toHaveBeenCalledTimes(2);
   });
 });
+
+test("a subscribed device cannot edit a document that another server process deleted", async () => {
+  const { provider } = createHoldableProvider();
+  const transact = provider.transaction.bind(provider);
+  // A provider can keep the clock of a deleted document.
+  provider.transaction = (request, callback) =>
+    transact(request, (ctx) =>
+      callback({
+        ...ctx,
+        saveOperations: (args) =>
+          args.operations.length > 0
+            ? ctx.saveOperations(args)
+            : Promise.resolve(1),
+      }),
+    );
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    await T.seedDocument(docId, 1);
+    // The processes share the database, not the subscriptions.
+    await provider.transaction(
+      { docIds: [docId], mode: "readwrite" },
+      async (ctx) => {
+        await ctx.deleteSerializedDoc({ docId });
+        await ctx.deleteOperations({ docId, count: "all" });
+      },
+    );
+    expect(await T.push(docId, [createTestOperation()])).toStrictEqual(deleted);
+    expect(await T.storedState(docId)).toStrictEqual({
+      snapshot: { deleted: true },
+      batches: [],
+    });
+  });
+});
+
+test("a subscribed device that lacks a batch saved outside a sync has to subscribe again", async () => {
+  const { provider } = createHoldableProvider();
+  await testWrapper({ auth, provider }, async (T) => {
+    await T.waitForConnect();
+    await T.seedDocument(docId, 1);
+    const outside = [createTestOperation()];
+    const own = [createTestOperation()];
+    await provider.transaction({ docIds: [docId], mode: "readwrite" }, (ctx) =>
+      ctx.saveOperations({ docId, operations: outside }),
+    );
+    // Saving it here would give it a clock that this device cannot count to.
+    expect(await T.push(docId, own)).toMatchObject({
+      data: { needsSerializedDoc: true },
+    });
+    expect((await T.storedState(docId)).batches).toHaveLength(2);
+    expect(await T.sync({ docId, clock: 1, operations: own })).toMatchObject({
+      data: { clock: 3, operations: outside },
+    });
+    expect(await T.push(docId, own)).toStrictEqual({ data: { clock: 4 } });
+  });
+});

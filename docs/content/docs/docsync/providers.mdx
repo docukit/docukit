@@ -25,6 +25,7 @@ type ServerProvider<S, O> = {
 };
 
 type ServerProviderContext<S, O> = {
+  isDeleted(arg: { docId: string }): Promise<boolean>;
   getSerializedDoc(arg: {
     docId: string;
   }): Promise<
@@ -113,6 +114,8 @@ The `documents` row stores a saved copy and its `clock`. The `operations` table 
 
 Suppose the saved copy includes edits through 7 and the log contains edits 8 and 9. The next batch gets 10. If the server saves a new copy at 9 and clears the log, the next batch still gets 10.
 
+Always add exactly one, and count each document separately. Don't use a timestamp or a sequence shared by all documents (`bigserial`): they skip numbers.
+
 ##### Optional fields
 
 Anything DocSync doesn't read is yours to add. Common additions:
@@ -200,6 +203,14 @@ export const postgresProvider: ServerProvider<JsonDoc, Operations> = {
         };
 
         return callback({
+          isDeleted: async ({ docId }) => {
+            const row = await tx.query.documents.findFirst({
+              where: eq(documents.docId, docId),
+              columns: { deleted: true },
+            });
+            return row?.deleted ?? false;
+          },
+
           getSerializedDoc: async ({ docId }) => {
             const row = await tx.query.documents.findFirst({
               where: eq(documents.docId, docId),
@@ -328,6 +339,9 @@ An isolation level is not enough on its own, because a write can take a lower cl
 ### Method semantics
 
 <dl>
+  <dt>`isDeleted({ docId })`</dt>
+  <dd>Return whether the document was permanently deleted. DocSync calls it on every edit, so don't load the document here.</dd>
+
   <dt>`getSerializedDoc({ docId })`</dt>
   <dd>Return the latest snapshot and its `clock`, or `undefined` if there is no snapshot. A document can still have operations without a snapshot. Return `{ deleted: true }` for a permanently deleted ID.</dd>
 
@@ -335,7 +349,7 @@ An isolation level is not enough on its own, because a write can take a lower cl
   <dd>Return all operation batches for `docId` whose clock is strictly greater than the given `clock`, in clock order. Each entry in the returned array is one batch (one `saveOperations` call's worth).</dd>
 
   <dt>`saveOperations({ docId, operations })`</dt>
-  <dd>Append a new batch and return its assigned clock, which must be greater than both the snapshot clock and the latest operation clock. If `operations` is empty, return `max(snapshotClock, latestOperationClock)`, or `0` if the doc has neither. Squashing trims the log, so the snapshot clock must count or clients would be sent a clock that went backwards.</dd>
+  <dd>Append a new batch and return its clock: the current clock plus one. The current clock is `max(snapshotClock, latestOperationClock)`, or `0` if the doc has neither. If `operations` is empty, save nothing and return the current clock.</dd>
 
   <dt>`deleteOperations({ docId, count })`</dt>
   <dd>Remove the oldest `count` batches after compaction, or every batch if `count` is `"all"`.</dd>
@@ -437,7 +451,7 @@ new DocSyncClient({
 });
 ```
 
-Upgrade the client and server to v5 together. Each DocSync version opens a fresh database, so older tabs can stay open. Documents come back from the server when they sync. **Unsent edits stay in the old database and won't appear in the new version.**
+Upgrade the client and server to v6 together. Each DocSync version opens a fresh database, so older tabs can stay open. Documents come back from the server when they sync. **Unsent edits stay in the old database and won't appear in the new version.**
 
 After deletion, `docs` keeps only `{ docId, status: "deleted" }` so the device remembers it offline.
 

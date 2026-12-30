@@ -67,6 +67,13 @@ export function inMemoryServerProvider<
       }
 
       const ctx: ServerProviderContext<S, O> = {
+        isDeleted: ({ docId }) => {
+          const doc = docs.get(docId);
+          return Promise.resolve(
+            deleted.has(docId) || (doc !== undefined && "deleted" in doc),
+          );
+        },
+
         getSerializedDoc: ({ docId }) =>
           Promise.resolve(
             deleted.has(docId) ? { deleted: true } : docs.get(docId),

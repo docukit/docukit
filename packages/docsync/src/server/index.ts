@@ -47,12 +47,15 @@ export class DocSyncServer<
   private _provider: ServerProvider<S, O>;
   private _authenticate: ServerConfig<TContext, D, S, O>["authenticate"];
   private _authorize?: ServerConfig<TContext, D, S, O>["authorize"];
-  // TODO: see comment in sync
-  private _LRUCache = new Map<string, { deviceId: string; clock: number }>();
   // Track presence state per document: docId -> Record<clientId, presence data>
   private _presenceByDoc = new Map<string, Presence>();
-  // Track which sockets are subscribed to which documents (for cleanup on disconnect)
-  private _socketToDocsMap = new Map<string, Set<string>>();
+  /**
+   * The documents each socket subscribed to, with the clock of the last batch
+   * it was sent. A batch is only pushed to a socket that has the one before.
+   */
+  private _socketToDocsMap = new Map<string, Map<string, number>>();
+  /** The last task queued per document; see `_inDocOrder`. */
+  private _docQueues = new Map<string, Promise<void>>();
 
   // Event listeners (observers); distinct from socket request/response handlers
   // ClientConnectEventListener and SyncRequestEventListener use default (unknown) to allow covariance
@@ -69,7 +72,7 @@ export class DocSyncServer<
 
     this._io = new Server<
       ClientToServerEvents<S, O>,
-      ServerToClientEvents,
+      ServerToClientEvents<O>,
       Record<string, never>,
       AuthenticatedSocketData<TContext>
     >(port, {
@@ -201,7 +204,7 @@ export class DocSyncServer<
       handleDisconnect({ server, socket, userId, deviceId, clientId });
       // prettier-ignore
       handleSync({ server, socket, userId, deviceId, clientId, context });
-      handleUnsubscribeDoc({ server, socket, userId, deviceId, clientId });
+      handleUnsubscribeDoc({ server, socket });
       handlePresence({ server, socket, userId, clientId, context });
     });
   }
@@ -266,7 +269,6 @@ export class DocSyncServer<
     }
     this._io.in(room).socketsLeave(room);
     this._presenceByDoc.delete(docId);
-    this._LRUCache.delete(docId);
     for (const { userId, deviceId, clientId } of subscribers) {
       this._emit(this._docUnsubscribeEventListeners, {
         userId,
@@ -283,6 +285,29 @@ export class DocSyncServer<
    */
   async close(): Promise<void> {
     await this._io.close();
+  }
+
+  /**
+   * Runs `task` once every task queued earlier for `docId` has finished.
+   *
+   * Syncs and unsubscribes of a document go through here in the order they
+   * arrive. A batch is saved and pushed to every subscriber before the next
+   * one is saved, so each connection receives the batches of a document in
+   * the order of their clocks, and a subscription takes either a batch in its
+   * response or as a push, never both and never neither.
+   */
+  private _inDocOrder<T>(docId: string, task: () => Promise<T>) {
+    const previous = this._docQueues.get(docId) ?? Promise.resolve();
+    const result = previous.then(task);
+    const settled = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    this._docQueues.set(docId, settled);
+    void settled.then(() => {
+      if (this._docQueues.get(docId) === settled) this._docQueues.delete(docId);
+    });
+    return result;
   }
 
   // ============================================================================

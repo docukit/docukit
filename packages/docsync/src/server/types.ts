@@ -62,6 +62,7 @@ export type SyncRequestEvent<O = unknown, S = unknown> = {
   status: "success" | "error";
 
   req: SyncRequest<S, O>;
+
   res?:
     | {
         deleted?: never;
@@ -133,6 +134,11 @@ export type ServerConfig<
     ev: AuthenticateInput,
   ): MaybePromise<AuthenticateResult<TContext> | undefined>;
 
+  /**
+   * Whether a user can do an operation. A `sync` is also checked for every
+   * receiver of a saved batch, with no operations, before the batch is pushed
+   * to it. The document's next syncs wait for it.
+   */
   authorize?(ev: {
     type: DocSyncEventName;
     req: unknown;
@@ -158,8 +164,16 @@ export type ServerProviderContext<S extends object, O extends object> = {
     | undefined
   >;
   getOperations(arg: { docId: string; clock: number }): Promise<O[][]>;
+  /** Whether `deleteSerializedDoc` was called, without loading the document. */
+  isDeleted(arg: { docId: string }): Promise<boolean>;
   /** Remove the oldest batches after compaction, or all of them. */
   deleteOperations(arg: { docId: string; count: number | "all" }): Promise<void>;
+  /**
+   * Saves a batch and returns its clock: exactly one more than the greatest
+   * clock of the document, counting its snapshot. Pushed batches carry no
+   * clock, so clients number them by counting. With no operations it saves
+   * nothing and returns that greatest clock, or `0`.
+   */
   saveOperations(arg: { docId: string; operations: O[] }): Promise<number>;
   saveSerializedDoc(arg: SerializedDocPayload<S>): Promise<void>;
   /** Replace the document with a tombstone, even if it was never stored. */
@@ -214,7 +228,7 @@ export type ServerSocket<
   O extends object = object,
 > = Server<
   ClientToServerEvents<S, O>,
-  ServerToClientEvents,
+  ServerToClientEvents<O>,
   Record<string, never>,
   AuthenticatedSocketData<TContext>
 >;
@@ -226,7 +240,7 @@ export type ServerConnectionSocket<
   O extends object = object,
 > = Socket<
   ClientToServerEvents<S, O>,
-  ServerToClientEvents,
+  ServerToClientEvents<O>,
   Record<string, never>,
   AuthenticatedSocketData<TContext>
 >;

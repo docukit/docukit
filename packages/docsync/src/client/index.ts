@@ -20,6 +20,7 @@ import { createClientEventEmitter } from "./utils/events.js";
 import { handleConnect } from "./handlers/connection/connect.js";
 import { handleDisconnect } from "./handlers/connection/disconnect.js";
 import { handleCollaboration } from "./handlers/serverInitiated/collaboration.js";
+import { handleOperations } from "./handlers/serverInitiated/operations.js";
 import {
   receiveDeletion,
   invalidateDeletedDoc,
@@ -44,6 +45,7 @@ import { setupDocChangeListener } from "./utils/setupDocChangeListener.js";
 import { pauseQueries } from "./utils/pauseQueries.js";
 import { setupLocalPromise } from "./utils/setupLocalPromise.js";
 import { clearSyncRetry, type SyncRetryState } from "./utils/syncRetry.js";
+import type { DocStream } from "./utils/docStream.js";
 import { DocSyncError } from "./utils/DocSyncError.js";
 import { VERSION } from "../shared/version.js";
 
@@ -76,7 +78,7 @@ type SyncQueueSlot = {
 type ChangeOrigin = "local" | "network" | "local-broadcast";
 type LocalLoadMode = "load" | "loadOrCreate";
 type QueryListener = (result: QueryResult<DocData<object> | undefined>) => void;
-type DocCacheEntry<D> = {
+type DocCacheEntry<D, O> = {
   promisedDoc: Promise<D | undefined>;
   refCount: number;
   localVersion: number;
@@ -88,9 +90,18 @@ type DocCacheEntry<D> = {
   queryListeners: Set<QueryListener>;
   presence: Presence;
   presenceListeners: Set<(presence: Presence) => void>;
+  /** Server batches of this document on the current connection. */
+  stream?: DocStream<O>;
+  /**
+   * How many times the server said that this client lacks batches it did not
+   * push. A subscription asked for before the last one may lack them too.
+   */
+  dirtyCount?: number;
 };
 
 const LOCAL_IDB_MAX_DEBOUNCE = 50;
+const STORAGE_GAP_TIMEOUT = 2000;
+const REQUEST_TIMEOUT = 5000;
 
 export class DocSyncClient<
   D extends object = object,
@@ -100,7 +111,16 @@ export class DocSyncClient<
   protected _docBinding: DocBinding<D, S, O>;
   // A failed local purge still blocks loading and sync until it can be retried.
   protected _deletions = new Map<string, Promise<void> | "retry">();
-  protected _docsCache = new Map<string, DocCacheEntry<D>>();
+  protected _docsCache = new Map<string, DocCacheEntry<D, O>>();
+  /**
+   * How long a server batch may wait for another tab of this device to store
+   * the one before it, before this tab subscribes again (see `docStream.ts`).
+   */
+  protected _storageGapTimeout = STORAGE_GAP_TIMEOUT;
+  /** How long a sync request waits for its response. */
+  protected _requestTimeout = REQUEST_TIMEOUT;
+  /** The server clock each live doc shows under its local edits. */
+  protected _liveClocks = new WeakMap<D, number>();
   protected _localPromise: Promise<LocalResolved<S, O>>;
   /** Client-generated id for presence (works offline; sent in auth so server uses same key) */
   protected _clientId: string;
@@ -123,6 +143,8 @@ export class DocSyncClient<
   // Flow control state (batching, debouncing, push queueing)
   protected _localOpsBatchState = new Map<string, LocalOpsBatchState<O>>();
   protected _localWrites = new Map<string, Promise<void>>();
+  /** Writes to IndexedDB finished so far, for any document. */
+  protected _finishedLocalWrites = 0;
   protected _syncDebounceState = new Map<string, SyncDebounceState>();
   protected _collabMaxDebounce: number;
   protected _singleClientMaxDebounce: number;
@@ -214,6 +236,7 @@ export class DocSyncClient<
     handleConnect({ client: this });
     handleDisconnect({ client: this });
     handleCollaboration({ client: this });
+    handleOperations({ client: this });
     handleDirty({ client: this });
     this._socket.on("doc-deleted", ({ docId }) => {
       void receiveDeletion(this, docId);
@@ -391,7 +414,7 @@ export class DocSyncClient<
         createIfMissing ? type : undefined,
       );
       const queryResult = this._initialQueryResult();
-      const cacheEntry: DocCacheEntry<D> = {
+      const cacheEntry: DocCacheEntry<D, O> = {
         promisedDoc,
         refCount: 1,
         localVersion: 0,
@@ -580,6 +603,7 @@ export class DocSyncClient<
 
       if (stored) {
         const doc = this._docBinding.deserialize(stored.serializedDoc, docId);
+        this._liveClocks.set(doc, stored.clock);
         localOperations.forEach(({ operations: operationsBatch }) => {
           operationsBatch.forEach((operations) => {
             this._docBinding.applyOperations(doc, operations, {
@@ -593,6 +617,7 @@ export class DocSyncClient<
       // Create new doc if type provided
       if (type) {
         const { doc } = this._docBinding.create(type, docId);
+        this._liveClocks.set(doc, 0);
         if (localOperations.length)
           throw new Error(
             `Doc ${docId} has operations stored locally but no serialized doc found`,
@@ -675,10 +700,9 @@ export class DocSyncClient<
           });
         }
         this._clearDocState(docId);
-        if (doc) {
-          await handleUnsubscribe(this._socket, { docId });
-          this._docBinding.dispose(doc);
-        }
+        // Also without a document: the server pushes it once it exists.
+        await handleUnsubscribe(this._socket, { docId });
+        if (doc) this._docBinding.dispose(doc);
       }
     }
   }
@@ -792,6 +816,7 @@ export class DocSyncClient<
         throw error;
       } finally {
         this._localWrites.delete(docId);
+        this._finishedLocalWrites += 1;
       }
       if (options?.sync !== false) void handleSync(this, docId);
       return true;

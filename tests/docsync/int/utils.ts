@@ -4,6 +4,7 @@ import {
   indexedDBProvider,
   type ClientConfig,
 } from "@docukit/docsync/client";
+import type { DocBinding } from "@docukit/docsync";
 import { DocNodeBinding } from "@docukit/docsync/docnode";
 import {
   type Doc,
@@ -99,9 +100,10 @@ declare global {
  * Get the test server URL with the dynamically assigned port.
  * The port is set by globalSetup.ts and stored in globalThis.
  */
-export const getTestServerUrl = (): string => {
+export const getTestServerUrl = (ownPort?: number): string => {
   const injectedPort: number | undefined = inject("testServerPort");
-  const port = injectedPort ?? globalThis.__TEST_SERVER_PORT__ ?? 8082;
+  const port =
+    ownPort ?? injectedPort ?? globalThis.__TEST_SERVER_PORT__ ?? 8082;
   return `ws://localhost:${port}`;
 };
 
@@ -124,9 +126,10 @@ const createDocBinding = () => DocNodeBinding([testDocConfig]);
 const runId = crypto.randomUUID();
 let clientCounter = 0;
 
-const generateUserId = () => `integration-user-${runId}-${++clientCounter}`;
+export const generateUserId = () =>
+  `integration-user-${runId}-${++clientCounter}`;
 
-const generateDocId = () => ulid().toLowerCase();
+export const generateDocId = () => ulid().toLowerCase();
 
 // ============================================================================
 // Token Helpers
@@ -136,7 +139,7 @@ const generateDocId = () => ulid().toLowerCase();
  * Creates a test token for authentication.
  * Token format: "test-token-{userId}"
  */
-const createTestToken = (userId: string) => `test-token-${userId}`;
+export const createTestToken = (userId: string) => `test-token-${userId}`;
 
 // ============================================================================
 // Types
@@ -156,8 +159,7 @@ type ClientUtils = {
   addChild: (text: string) => void;
   addChildSkippingUndo: (text: string) => void;
   assertIDBDoc: (expected?: { doc: string[]; ops: string[] }) => Promise<void>;
-  /** With `orElse`, the document can have those children instead. */
-  assertMemoryDoc: (children?: string[], orElse?: string[]) => Promise<void>;
+  assertMemoryDoc: (children?: string[]) => Promise<void>;
   assertCanUndo: (expected: boolean) => Promise<void>;
   /** The clock of the copy this client saved in IndexedDB. */
   storedClock: () => Promise<number | undefined>;
@@ -205,13 +207,23 @@ const summarizeResponse = (response: unknown) => {
   };
 };
 
+type DeviceOptions = {
+  userId?: string;
+  deviceId?: string;
+  /** Connects to this server of the test instead of the one of the others. */
+  port?: number;
+};
+
 type ClientsSetup = {
   docId: string;
   reference: ClientUtils;
   otherTab: ClientUtils;
   otherDevice: ClientUtils;
-  /** A new device ID, with a fresh account unless a user ID is provided. */
-  addNewDevice: (userId?: string) => Promise<ClientUtils>;
+  /**
+   * A new device ID with a fresh account. `userId` gives it an existing
+   * account, and `deviceId` the browser of another device.
+   */
+  addNewDevice: (options?: DeviceOptions) => Promise<ClientUtils>;
   /**
    * Another tab of the reference user that runs another DocSync version, like
    * a tab left open across a deploy. The server rejects it, so it works
@@ -232,14 +244,18 @@ type ClientsSetup = {
  */
 export const testWrapper = async (
   callback: (clients: ClientsSetup) => Promise<void>,
+  /** A server of the test's own (see `startOwnServer`) instead of the shared one. */
+  options?: { port?: number },
 ): Promise<void> => {
-  const clients = await setupClients();
+  const url = getTestServerUrl(options?.port);
+  const clients = await setupClients(url);
   const newDevices: ClientUtils[] = [];
-  const addNewDevice = async (userId?: string) => {
+  const addNewDevice = async (options?: DeviceOptions) => {
     const device = await createDevice(
       clients.docId,
       createDocBinding(),
-      userId,
+      options?.port ? getTestServerUrl(options.port) : url,
+      options,
     );
     newDevices.push(device);
     return device;
@@ -249,6 +265,7 @@ export const testWrapper = async (
       .identity;
     let versionMismatches = 0;
     const client = await createClientWithConfig({
+      url,
       userId,
       deviceId: crypto.randomUUID(),
       token: createTestToken(userId),
@@ -307,22 +324,27 @@ export const testWrapper = async (
 /**
  * Creates a DocSyncClient with specific configuration.
  */
-const createClientWithConfig = async (config: {
+export const createClientWithConfig = async <
+  D extends object,
+  S extends object,
+  O extends object,
+>(config: {
+  url: string;
   userId: string;
   deviceId: string;
   token: string;
-  docBinding: ReturnType<typeof createDocBinding>;
+  docBinding: DocBinding<D, S, O>;
   /** Runs this client as another DocSync version. */
   version?: number;
   /** Runs right after the constructor, before the client can connect. */
-  beforeConnect?: (client: DocSyncClient<Doc, JsonDoc, Operations>) => void;
+  beforeConnect?: (client: DocSyncClient<D, S, O>) => void;
 }) => {
   await seedMetadata(config.userId, config.deviceId);
   const { version } = config;
 
-  const clientConfig: ClientConfig<Doc, JsonDoc, Operations> = {
+  const clientConfig: ClientConfig<D, S, O> = {
     server: {
-      url: getTestServerUrl(),
+      url: config.url,
       auth: { mode: "token", getToken: () => config.token },
     },
     timing: { collabMaxDebounce: 50, singleClientMaxDebounce: 50 },
@@ -358,20 +380,25 @@ const createClientWithConfig = async (config: {
 const createDevice = async (
   docId: string,
   docBinding: ReturnType<typeof createDocBinding>,
-  userId = generateUserId(),
+  url: string,
+  {
+    userId = generateUserId(),
+    deviceId = crypto.randomUUID(),
+  }: DeviceOptions = {},
 ): Promise<ClientUtils> => {
   const client = await createClientWithConfig({
+    url,
     userId,
-    deviceId: crypto.randomUUID(),
+    deviceId,
     token: createTestToken(userId),
     docBinding,
   });
   return createClientUtils(client, docId, userId);
 };
 
-const setupClients = async (): Promise<
-  Omit<ClientsSetup, "addNewDevice" | "addTabOfVersion">
-> => {
+const setupClients = async (
+  url: string,
+): Promise<Omit<ClientsSetup, "addNewDevice" | "addTabOfVersion">> => {
   const docId = generateDocId();
   const docBinding = createDocBinding();
 
@@ -379,6 +406,7 @@ const setupClients = async (): Promise<
   const referenceUserId = generateUserId();
   const referenceDeviceId = crypto.randomUUID();
   const referenceClient = await createClientWithConfig({
+    url,
     userId: referenceUserId,
     deviceId: referenceDeviceId,
     token: createTestToken(referenceUserId),
@@ -387,6 +415,7 @@ const setupClients = async (): Promise<
 
   // OtherTab: local + RT + BC enabled (same userId1 as reference)
   const otherTabClient = await createClientWithConfig({
+    url,
     userId: referenceUserId, // Same user for broadcast channel and IDB sharing
     deviceId: referenceDeviceId,
     token: createTestToken(referenceUserId),
@@ -394,7 +423,7 @@ const setupClients = async (): Promise<
   });
 
   // OtherDevice: local enabled with different userId2, RT enabled, BC disabled
-  const otherDevice = await createDevice(docId, docBinding);
+  const otherDevice = await createDevice(docId, docBinding, url);
 
   return {
     docId,
@@ -568,7 +597,7 @@ const createClientUtils = async (
         })
         .toBe(true);
     },
-    assertMemoryDoc: async (expectedChildren, orElse) => {
+    assertMemoryDoc: async (expectedChildren) => {
       await expect
         .poll(() => {
           if (!expectedChildren) {
@@ -585,10 +614,7 @@ const createClientUtils = async (
             actualChildren.push(typedChild.state.value.get());
           });
 
-          const isOther = orElse?.join() === actualChildren.join();
-          expect(actualChildren).toStrictEqual(
-            isOther ? orElse : expectedChildren,
-          );
+          expect(actualChildren).toStrictEqual(expectedChildren);
           return true;
         })
         .toBe(true);
@@ -622,7 +648,7 @@ const createClientUtils = async (
         }
         sendToServer(event, payload, (response) => {
           syncs.push({
-            sentDoc: payload.serializedDoc !== null,
+            sentDoc: (payload.serializedDoc ?? null) !== null,
             ...summarizeResponse(response),
           });
           ack?.(response);

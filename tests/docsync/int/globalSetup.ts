@@ -7,7 +7,13 @@
 import { DocNodeBinding } from "@docukit/docsync/docnode";
 import { docConfigOf } from "./docConfig.js";
 import type {} from "./serverRegistry.js";
-import { DocSyncServer, inMemoryServerProvider } from "@docukit/docsync/server";
+import type { ModeName } from "../../utils/modes.js";
+import {
+  DocSyncServer,
+  inMemoryServerProvider,
+  type ServerProvider,
+} from "@docukit/docsync/server";
+import type { JsonDoc, Operations } from "@docukit/docnode";
 import type { TestProject } from "vitest/node";
 import { createServer } from "node:net";
 
@@ -24,14 +30,16 @@ declare global {
   var __TEST_SERVER_PORT__: number | undefined;
 }
 
+type Provider = ServerProvider<JsonDoc, Operations>;
+
 /**
  * In-memory provider that can lose one document, like a server whose copy
  * expired or was wiped while clients kept theirs.
  */
 const createForgetfulProvider = () => {
-  const base = inMemoryServerProvider();
-  const replacements = new Map<string, typeof base>();
-  const provider: typeof base = {
+  const base: Provider = inMemoryServerProvider();
+  const replacements = new Map<string, Provider>();
+  const provider: Provider = {
     transaction: (options, callback) => {
       const [id] = options.docIds;
       if (!id || options.docIds.length !== 1)
@@ -42,7 +50,31 @@ const createForgetfulProvider = () => {
   const forgetDoc = (docId: string) => {
     replacements.set(docId, inMemoryServerProvider());
   };
-  return { provider, forgetDoc };
+  const editDuringDeletion = async (
+    server: DocSyncServer,
+    docId: string,
+    operations: Operations[],
+  ) => {
+    const deletedId = `deleted-with-${docId}`;
+    const inner: Provider = inMemoryServerProvider();
+    replacements.set(deletedId, {
+      transaction: (options, callback) =>
+        inner.transaction(options, (ctx) =>
+          callback({
+            ...ctx,
+            prepareDeletion: async ({ docIds }) => {
+              await provider.transaction(
+                { mode: "readwrite", docIds: [docId] },
+                (ctx) => ctx.saveOperations({ docId, operations }),
+              );
+              return { allowed: docIds, changed: [docId] };
+            },
+          }),
+        ),
+    });
+    await server.deleteDocs({ docIds: [deletedId], userId: "test-job" });
+  };
+  return { provider, forgetDoc, editDuringDeletion };
 };
 
 /**
@@ -77,15 +109,15 @@ const parseTestToken = (token: string): string | undefined => {
   return token.slice(prefix.length);
 };
 
-export async function setup(project: TestProject) {
-  // Find an available port
-  const serverPort = await findAvailablePort(PREFERRED_PORT);
-
-  const { provider, forgetDoc } = createForgetfulProvider();
-  const { mode } = project.getProvidedContext();
-  const server = new DocSyncServer({
+const createTestServer = (
+  mode: ModeName,
+  port: number,
+  provider: Provider,
+  revokedUsers?: Set<string>,
+) =>
+  new DocSyncServer({
     docBinding: DocNodeBinding([docConfigOf(mode)]),
-    port: serverPort,
+    port,
     provider,
     authenticate: ({ token }) => {
       if (!token) return undefined;
@@ -93,7 +125,57 @@ export async function setup(project: TestProject) {
       if (!userId) return undefined;
       return { userId };
     },
+    ...(revokedUsers && {
+      authorize: async ({ userId }) => {
+        await Promise.resolve();
+        return !revokedUsers.has(userId);
+      },
+    }),
   });
+
+const createOwnServers = (mode: ModeName) => {
+  const servers = new Map<
+    number,
+    { server: DocSyncServer; provider: Provider; revokedUsers: Set<string> }
+  >();
+  const start = async (storageOf?: number) => {
+    // The two modes run at the same time: a shared range would let both take
+    // the same free port.
+    const port = await findAvailablePort(
+      PREFERRED_PORT + (mode === "crdt" ? 200 : 100),
+    );
+    const provider: Provider =
+      servers.get(storageOf ?? 0)?.provider ?? inMemoryServerProvider();
+    const revokedUsers = new Set<string>();
+    const server = createTestServer(mode, port, provider, revokedUsers);
+    servers.set(port, { server, provider, revokedUsers });
+    return port;
+  };
+  const restart = async (port: number) => {
+    const own = servers.get(port);
+    if (!own) throw new Error(`No test server on port ${port}`);
+    await own.server.close();
+    own.server = createTestServer(mode, port, own.provider, own.revokedUsers);
+  };
+  const revoke = (port: number, userId: string) => {
+    servers.get(port)?.revokedUsers.add(userId);
+  };
+  const stop = async (port: number) => {
+    await servers.get(port)?.server.close();
+    servers.delete(port);
+  };
+  const stopAll = () => Promise.all([...servers.keys()].map(stop));
+  return { start, restart, revoke, stop, stopAll };
+};
+
+export async function setup(project: TestProject) {
+  // Find an available port
+  const serverPort = await findAvailablePort(PREFERRED_PORT);
+
+  const { provider, forgetDoc, editDuringDeletion } = createForgetfulProvider();
+  const { mode } = project.getProvidedContext();
+  const server = createTestServer(mode, serverPort, provider);
+  const { stopAll, ...ownServers } = createOwnServers(mode);
 
   const deleteDoc = async (docId: string) => {
     const result = await server.deleteDocs({
@@ -104,7 +186,13 @@ export async function setup(project: TestProject) {
       throw new Error("Test deletion failed");
   };
   globalThis.__DOCSYNC_SERVERS__ ??= new Map();
-  globalThis.__DOCSYNC_SERVERS__.set(mode, { deleteDoc, forgetDoc });
+  globalThis.__DOCSYNC_SERVERS__.set(mode, {
+    deleteDoc,
+    forgetDoc,
+    editDuringDeletion: (docId, operations) =>
+      editDuringDeletion(server, docId, operations),
+    ownServers,
+  });
   // Give the server a short moment to finish binding before browser workers connect.
   await new Promise((resolve) => setTimeout(resolve, 10));
   console.log(`✅ Test server ready on port ${serverPort}\n`);
@@ -115,6 +203,7 @@ export async function setup(project: TestProject) {
 
   return async () => {
     globalThis.__DOCSYNC_SERVERS__?.delete(mode);
+    await stopAll();
     await server.close();
     console.log("✅ Test server stopped\n");
   };

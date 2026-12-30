@@ -46,6 +46,8 @@ export async function prepareSyncReconciliation<
     docId: string;
     operationsBatches: OperationsBatch<O>[];
     localOperations: O[];
+    /** The stored copy the request was made from. */
+    requested: { serializedDoc: S; clock: number } | undefined;
     data: LiveSyncData<S, O>;
     isCurrent: () => boolean;
   },
@@ -55,6 +57,7 @@ export async function prepareSyncReconciliation<
     docId,
     operationsBatches,
     localOperations,
+    requested,
     data,
     isCurrent,
   } = args;
@@ -70,6 +73,18 @@ export async function prepareSyncReconciliation<
     if (await ctx.isDeleted({ docId })) return "deleted";
     const stored = await ctx.getSerializedDoc({ docId });
     if (!isCurrent()) return;
+    // Another tab stored server batches since the request, this whole response
+    // among them: the operations it acknowledges are in the copy already.
+    if (
+      requested !== undefined &&
+      stored !== undefined &&
+      stored.clock > requested.clock &&
+      stored.clock >= data.clock
+    ) {
+      if (acknowledgedIds.size > 0)
+        await ctx.deleteOperations({ docId, ids: [...acknowledgedIds] });
+      return;
+    }
     // A newer sync already updated IndexedDB; this response must not rewind it.
     if (stored !== undefined && stored.clock > data.clock) {
       return;
@@ -83,7 +98,11 @@ export async function prepareSyncReconciliation<
       return;
     }
 
-    const baseSerializedDoc = data.serializedDoc ?? stored?.serializedDoc;
+    // The response follows the copy the request was made from. If another tab
+    // stored the first of its batches since, they would be applied twice on
+    // the current one.
+    const baseSerializedDoc =
+      data.serializedDoc ?? (stored && (requested ?? stored).serializedDoc);
     if (baseSerializedDoc === undefined) return;
 
     if (

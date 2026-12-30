@@ -179,6 +179,7 @@ export function sqliteProvider({
           },
 
           // The demo does not delete documents.
+          isDeleted: () => Promise.resolve(false),
           prepareDeletion: () => Promise.resolve({ allowed: [] }),
           deleteSerializedDoc: () =>
             Promise.reject(new Error("The demo does not delete documents")),

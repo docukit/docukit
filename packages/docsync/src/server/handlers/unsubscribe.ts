@@ -4,8 +4,7 @@ import type {
 } from "../../shared/types.js";
 import type { ServerConnectionSocket } from "../types.js";
 import type { DocSyncServer } from "../index.js";
-import { applyPresenceUpdate } from "../utils/applyPresenceUpdate.js";
-import { broadcastCollaborationState } from "../utils/broadcastCollaborationState.js";
+import { endSubscription } from "../utils/endSubscription.js";
 
 export type UnsubscribeDocHandler = (
   payload: UnsubscribeDocRequest,
@@ -20,18 +19,11 @@ export function handleUnsubscribeDoc<
 >({
   server,
   socket,
-  userId,
-  deviceId,
-  clientId,
 }: {
   server: DocSyncServer<TContext, D, S, O>;
   socket: ServerConnectionSocket<TContext, S, O>;
-  userId: string;
-  deviceId: string;
-  clientId: string;
 }): void {
   const socketToDocsMap = server["_socketToDocsMap"];
-  const presenceByDoc = server["_presenceByDoc"];
 
   socket.on(
     "unsubscribe-doc",
@@ -39,31 +31,22 @@ export function handleUnsubscribeDoc<
       { docId }: UnsubscribeDocRequest,
       cb: (res: UnsubscribeDocResponse) => void,
     ): Promise<void> => {
-      await socket.leave(`doc:${docId}`);
+      const room = `doc:${docId}`;
+      // Its first sync is still running: leaving the room now keeps that sync
+      // from ever counting this socket as a subscriber.
+      if (!socketToDocsMap.get(socket.id)?.has(docId)) void socket.leave(room);
 
-      const subscribedDocs = socketToDocsMap.get(socket.id);
-      if (!subscribedDocs?.delete(docId)) {
+      // The rest goes in the document's order: the syncs this connection sent
+      // before still need the subscription, and a later one opens it again.
+      await server["_inDocOrder"](docId, async () => {
+        await endSubscription(server, {
+          socket,
+          docId,
+          reason: "unsubscribe-doc",
+          localTabsNotified: true,
+        });
         cb({ success: true });
-        return;
-      }
-      if (!subscribedDocs.size) socketToDocsMap.delete(socket.id);
-
-      applyPresenceUpdate(presenceByDoc, socket, clientId, {
-        docId,
-        presence: null,
-        localTabsNotified: true,
       });
-      broadcastCollaborationState(server, docId);
-
-      server["_emit"](server["_docUnsubscribeEventListeners"], {
-        userId,
-        deviceId,
-        clientId,
-        docId,
-        reason: "unsubscribe-doc",
-      });
-
-      cb({ success: true });
     },
   );
 }

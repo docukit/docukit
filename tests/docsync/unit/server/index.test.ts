@@ -186,22 +186,24 @@ describe("collaboration", () => {
         waiting.on("collaboration", (event) =>
           updates.push(event.hasCollaborators),
         );
-        const { sync } = await provider.transaction(
+        const { sync, left } = await provider.transaction(
           { docIds: [docId], mode: "readwrite" },
           async () => {
+            // Each presence answer means that the request before it arrived.
+            const arrived = () =>
+              waiting.emitWithAck("presence", { docId, presence: null });
             const sync = waiting.emitWithAck("sync", req);
-            // The second request on this socket arrives after its first sync starts.
-            await waiting.emitWithAck("presence", { docId, presence: null });
-            const next = nextCollaboration();
-            await departing.emitWithAck("unsubscribe-doc", { docId });
-            expect(await next).toBe(false);
-            expect(
-              await waiting.emitWithAck("unsubscribe-doc", { docId }),
-            ).toStrictEqual({ success: true });
-            return { sync };
+            await arrived();
+            const left = waiting.emitWithAck("unsubscribe-doc", { docId });
+            await arrived();
+            return { sync, left };
           },
         );
         await sync;
+        expect(await left).toStrictEqual({ success: true });
+        const next = nextCollaboration();
+        await departing.emitWithAck("unsubscribe-doc", { docId });
+        expect(await next).toBe(false);
         expect(changes).toStrictEqual(["leave user2"]);
         expect(updates).toStrictEqual([]);
       } finally {
@@ -602,7 +604,7 @@ describe("sync", () => {
       expect("error" in saveRes).toBe(false);
 
       const loadRes = await T.sync({ docId, clock: 0 });
-      assert(loadRes.data && !loadRes.data.deleted);
+      assert(loadRes.data && "operations" in loadRes.data);
       expect(loadRes.data.serializedDoc).toStrictEqual(serializedDoc);
     });
   });
@@ -633,7 +635,9 @@ describe("sync", () => {
         serializedDoc: null,
         clock: 0,
       });
-      assert(noLocalSnapshotRes.data && !noLocalSnapshotRes.data.deleted);
+      assert(
+        noLocalSnapshotRes.data && "operations" in noLocalSnapshotRes.data,
+      );
       expect(noLocalSnapshotRes.data.serializedDoc).toStrictEqual(
         serializedDoc,
       );
@@ -655,7 +659,7 @@ describe("sync", () => {
       // First sync from clock 0: should receive all 100 operations
       const res1 = await T.sync({ docId, serializedDoc });
 
-      assert(res1.data && !res1.data.deleted);
+      assert(res1.data && "operations" in res1.data);
       expect(res1.data.clock).toBe(100);
       expect(res1.data.operations).toHaveLength(100);
       expect(res1.data.serializedDoc).toBe(null);
@@ -673,14 +677,14 @@ describe("sync", () => {
       // because previous fetch triggered squashing (>= 100 operations)
       const res2 = await T.sync({ docId, clock: 100 });
 
-      assert(res2.data && !res2.data.deleted);
+      assert(res2.data && "operations" in res2.data);
       expect(res2.data.clock).toBe(100);
       expect(res2.data.serializedDoc).toBeDefined();
       expect(res2.data.operations).toStrictEqual([]);
 
       const res3 = await T.sync({ docId, clock: 0 });
 
-      assert(res3.data && !res3.data.deleted);
+      assert(res3.data && "operations" in res3.data);
       expect(res3.data.clock).toBe(100);
       expect(res3.data.serializedDoc).toBeDefined();
       expect(res3.data.operations).toStrictEqual([]);
@@ -704,7 +708,7 @@ describe("sync", () => {
 
       const res = await T.sync({ docId });
       expect(res).toMatchObject({ data: { clock: 100, serializedDoc: null } });
-      assert(res.data && !res.data.deleted);
+      assert(res.data && "operations" in res.data);
       expect(res.data.operations).toHaveLength(100);
     });
   });
@@ -751,17 +755,16 @@ describe("sync", () => {
     });
   });
 
-  test("does not delete a newer write when two squashes overlap", async () => {
-    const { provider, hold } = createHoldableProvider();
-    await testWrapper({ auth: validAuth, provider }, async (T) => {
+  test("does not delete a newer write when two syncs reach the threshold together", async () => {
+    await testWrapper({ auth: validAuth }, async (T) => {
       await T.waitForConnect();
       const docId = "01kfpgjsabrpdcw0qgh5evhy2p";
       const serializedDoc = await T.seedDocument(docId, 100);
       const lateOperation = createTestOperation();
 
-      // 1-2: two syncs that both trigger a squash, 3-4: the squashes,
-      // 5: a late write. Each hold makes sure the next ones have been requested.
-      hold({ transaction: 1, until: 2 }, { transaction: 3, until: 5 });
+      // Syncs of a document run one at a time, so the second one is answered
+      // after the first one's squash was queued, and both squashes cannot
+      // read the same log.
       await Promise.all([
         T.sync({ docId, serializedDoc }),
         T.sync({ docId, serializedDoc }),
