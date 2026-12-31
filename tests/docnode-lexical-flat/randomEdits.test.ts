@@ -412,3 +412,39 @@ test.each(Object.entries(starts))(
       expect(shownByAll(peers)).toBe(before);
     }),
 );
+
+/** Types `words` in some places. Returns what the editor shows then. */
+function typeWords(peer: Peer, random: Random, words: readonly string[]) {
+  for (const word of words)
+    update(peer, () => {
+      if ($lines().length === 0) $getRoot().append($createParagraphNode());
+      const line = oneOf(random, $lines());
+      const at = Math.floor(random() * (line.getTextContentSize() + 1));
+      $selectIn(line, at, at).insertText(word);
+    });
+}
+
+test.each(Object.entries(starts))(
+  "to undo some steps leaves what another person did since then: %s",
+  { timeout: seedTimeout(8000) },
+  (_name, $start) =>
+    seeds((random) => {
+      const peers = createPeers($start);
+      const [ana, bob] = peers;
+      for (let i = 0; i < 3; i++) edit(ana!, random);
+      syncAll(peers);
+      for (let i = 0; i < 3; i++) edit(bob!, random);
+      const words = ["①", "②", "③"];
+      typeWords(bob!, random, words);
+      syncAll(peers);
+      for (let i = 0; i < 3; i++) {
+        undo(ana!);
+        syncAll(peers);
+        const text = shownByAll(peers);
+        for (const word of words) expect(text).toContain(word);
+      }
+      for (let i = 0; i < 3; i++) redo(ana!);
+      syncAll(peers);
+      shownByAll(peers);
+    }),
+);

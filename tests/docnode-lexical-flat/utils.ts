@@ -76,6 +76,8 @@ export type PeerOptions = {
   onError?: (error: Error) => void;
   /** Puts the editor in the page, and keeps what it sends of its selection. */
   isInPage?: boolean;
+  /** Edits with less time than this between them are one step of the undo. */
+  mergeInterval?: number;
 };
 
 /** Undoes the last thing that `peer` did, or does it again. */
@@ -84,15 +86,7 @@ export const undo = ({ editor }: Peer) =>
 export const redo = ({ editor }: Peer) =>
   editor.dispatchCommand(REDO_COMMAND, undefined);
 
-const config = {
-  ...createLexicalDocNodeConfig({
-    mode: testMode(),
-    undoManager: { maxUndoSteps: 100, mergeInterval: 0 },
-  }),
-  id: "01kc52hq510g6y44jhq0wqrjb3",
-};
-
-const EMPTY = Doc.fromJSON(config, ["docnode-lexical-flat", {}]).toJSON();
+const EMPTY = open(["docnode-lexical-flat", {}], {}).toJSON();
 
 const CORE_NODES: Klass<LexicalNode>[] = [
   HeadingNode,
@@ -112,7 +106,14 @@ const throwIt = (error: Error) => {
   throw error;
 };
 
-function open(json: JsonDoc) {
+function open(json: JsonDoc, { mergeInterval = 0 }: PeerOptions) {
+  const config = {
+    ...createLexicalDocNodeConfig({
+      mode: testMode(),
+      undoManager: { maxUndoSteps: 100, mergeInterval },
+    }),
+    id: "01kc52hq510g6y44jhq0wqrjb3",
+  };
   const doc = Doc.fromJSON(config, json);
   // Else the first edit, right after this, is one more change of the load.
   doc.forceCommit();
@@ -141,7 +142,7 @@ export function createPeer(json = EMPTY, options: PeerOptions = {}): Peer {
     if (!tags.has(COLLABORATION_TAG)) edited.set(editor, editorState);
   });
   const peer: Peer = {
-    doc: open(json),
+    doc: open(json, options),
     editor,
     options,
     sent: [],
@@ -277,7 +278,7 @@ export function syncAll(peers: readonly Peer[]) {
       peer.unbind();
       // Another session each time: two letters never have the same id.
       const session = 100 * peer.opened++ + index;
-      peer.doc = withSession(session, () => open(peer.shared));
+      peer.doc = withSession(session, () => open(peer.shared, peer.options));
       for (const own of sent) receive(peer, own.batches);
       peer.doc.undoManager.importHistory(history);
       bind(peer);

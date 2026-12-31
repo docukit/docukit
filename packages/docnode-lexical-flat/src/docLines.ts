@@ -104,11 +104,12 @@ type Draft = Pick<DocLine, "start" | "from" | "text" | "runs">;
  * HIDDEN. It is one still if no letter goes after it (see `isEndAt`).
  */
 export function readLines(
-  { ranges, containers }: Binding,
+  binding: Binding,
   holder: Holder,
   from: number,
   to: number,
 ): DocLine[] {
+  const { ranges } = binding;
   const text = holder.state.t;
   const isHidden = (id: string) => ranges.isHidden(id);
   const lines: DocLine[] = [];
@@ -130,7 +131,7 @@ export function readLines(
           mark === undefined
             ? NO_ATTRS
             : without(ranges.ofMark(mark), (key) => key === "x");
-        const container = containers.get(name);
+        const container = binding.containerOf(name);
         // Somebody deleted the container.
         if (attrs.c && !container && !attrs.type) continue;
         lines.push({ ...part, name, holder, to: at, attrs, container });

@@ -76,13 +76,13 @@ export class Dirt {
     for (const id of diff.inserted) {
       const node = doc.getNodeById(id);
       if (!node?.is(LexicalDocNode)) continue;
-      containers.set(node.state.l.get(), node);
+      containers.set(node.state.l.get(), id);
       this.addLine(node.state.l.get());
     }
     for (const node of diff.deleted.values()) {
       if (!node.is(LexicalDocNode)) continue;
       const line = node.state.l.get();
-      if (containers.get(line) === node) containers.delete(line);
+      if (containers.get(line) === node.id) containers.delete(line);
       this.addLine(line);
     }
     for (const id of diff.updated) {

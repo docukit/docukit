@@ -119,15 +119,43 @@ export class Say {
     this._add([...found, ...needs]);
   }
 
-  /** The leaves of a line, with what this app does not know of their letters. */
+  /**
+   * The leaves of a line, with what this app does not know of their letters. A
+   * letter that is new in a node gets what the node has, from the letters next
+   * to it. Two inline elements side by side never have the same (`apart`).
+   */
   private _withUnknown({ text, runs, leaves }: Said): Leaf[] {
     const { _binding: binding } = this;
     const chunks = binding.ranges.chunksOf(text, runs);
-    return partsOf(chunks, leaves).map(({ from, to, has, leaf }) => ({
-      ...leaf,
-      text: text.slice(from, to),
-      attrs: binding.withUnknown(leaf.attrs, has),
-    }));
+    const parts = partsOf(chunks, leaves).map(({ from, to, has, leaf }) => {
+      const { type } = leaf.attrs;
+      const isOld = typeof type === "string" && has.type === type;
+      return {
+        text: text.slice(from, to),
+        has,
+        leaf,
+        attrs: binding.withUnknown(leaf.attrs, has),
+        unknown: isOld ? binding.unknown(has, type) : undefined,
+      };
+    });
+    type Part = (typeof parts)[number];
+    const pass = (from: Part, to: Part) => {
+      const isNew = (name: string) =>
+        name.startsWith("w:") &&
+        !(name in to.has) &&
+        sameJson(from.leaf.attrs[name], to.leaf.attrs[name]);
+      if (Object.keys(to.leaf.attrs).some(isNew))
+        to.attrs = binding.withUnknown(
+          to.attrs,
+          without(from.attrs, (name) => !isNew(name)),
+        );
+      if (from.leaf.key !== to.leaf.key || !from.unknown || to.unknown) return;
+      to.unknown = from.unknown;
+      to.attrs = { ...from.unknown, ...to.attrs };
+    };
+    for (let i = 1; i < parts.length; i++) pass(parts[i - 1]!, parts[i]!);
+    for (let i = parts.length - 1; i > 0; i--) pass(parts[i]!, parts[i - 1]!);
+    return parts.map(({ text, leaf, attrs }) => ({ ...leaf, text, attrs }));
   }
 
   /** What the letters of some lines do not have, or should not. */

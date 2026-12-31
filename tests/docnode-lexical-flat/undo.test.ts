@@ -26,6 +26,7 @@ import {
   $table,
   createPeers,
   editAt,
+  openAgain,
   redo,
   selected,
   shown,
@@ -168,6 +169,31 @@ describe("an undo keeps what another person", () => {
       "p: «InXXtro!\np: light\np: End",
     ],
     [
+      "wrote after a new word, whose first letter they deleted",
+      (ana) => typeAt(ana, "Intro\n[lig]ht\nEnd", "XYZ"),
+      (bob) => {
+        editAt(bob, "Intro\n[X]YZht\nEnd", (x) => x.removeText());
+        typeAt(bob, "Intro\nYZ|ht\nEnd", "BBB");
+      },
+      // The undo of `ordered()` leaves what is typed at once if its first letter
+      // is gone.
+      isCrdt()
+        ? "p: Intro\np: ligBBBht\np: End"
+        : "p: Intro\np: YZligBBBht\np: End",
+    ],
+    [
+      "joined where two lines had been",
+      (ana) =>
+        update(ana, () => $getRoot().append($line("Intro"), $line("light"))),
+      (bob) => {
+        update(bob, () => void $line("End").insertBefore($paragraph("Start")));
+        editAt(bob, "Start\n|End\nIntro\nlight", (x) =>
+          x.deleteCharacter(true),
+        );
+      },
+      "p: Intro\np: light\np: StartEnd",
+    ],
+    [
       "wrote in a new table",
       (ana) =>
         update(
@@ -235,6 +261,124 @@ describe("an undo keeps what another person", () => {
     redo(ana!);
     syncAll(peers);
     expect(shownByAll(peers)).toBe(`p: a!\n${table.replace("p: b", "p: ?b")}`);
+  });
+
+  test("joined where a line had been", () => {
+    const peers = createPeers(() => $paragraphs("one", "two", "three", "four"));
+    const [ana, bob] = peers;
+    update(ana!, () => void $line("one").insertAfter($line("three")));
+    syncAll(peers);
+    editAt(bob!, "one\nthree\ntwo\n|four", (x) => x.deleteCharacter(true));
+    syncAll(peers);
+    for (let i = 0; i < 2; i++) {
+      undo(ana!);
+      syncAll(peers);
+      expect(shownByAll(peers)).toBe("p: one\np: twofour\np: three");
+      redo(ana!);
+      syncAll(peers);
+      expect(shownByAll(peers)).toBe("p: one\np: three\np: twofour");
+    }
+  });
+
+  const TABLE = "table:\n  tablerow:\n    tablecell:\n      p: ";
+
+  // What is done with less than half a second between is one step.
+  test("wrote in the new table, which stays with all of its step", () => {
+    const peers = createPeers(() => $paragraphs("a"), { mergeInterval: 500 });
+    const [ana, bob] = peers;
+    typeAt(ana!, "a|", " sentence");
+    update(ana!, () => void $line("a sentence").insertAfter($table([["b"]])));
+    syncAll(peers);
+    typeAt(bob!, "a sentence\nb|", "!");
+    syncAll(peers);
+    undo(ana!);
+    syncAll(peers);
+    expect(shownByAll(peers)).toBe(`p: a sentence\n${TABLE}b!`);
+    expect(ana!.doc.undoManager.canUndo()).toBe(false);
+  });
+
+  // `ordered()` made the nodes of the table again.
+  test("wrote in the new table, where the user goes on", () => {
+    const peers = createPeers(() => $paragraphs("a"));
+    const [ana, bob] = peers;
+    update(ana!, () => void $line("a").insertAfter($table([["b"]])));
+    syncAll(peers);
+    typeAt(bob!, "a\nb|", "!");
+    syncAll(peers);
+    const other = openAgain(ana!);
+    undo(ana!);
+    typeAt(ana!, "a\nb!|", "?");
+    typeAt(other, "a\nb!?|", ".");
+    syncAll(peers);
+    expect(shownByAll([...peers, other])).toBe(`p: a\n${TABLE}b!?.`);
+  });
+
+  test("wrote in a new table, where a line of before is too", () => {
+    const peers = createPeers(() => $paragraphs("a"));
+    const [ana, bob] = peers;
+    update(ana!, () => {
+      $getRoot().append($table([["z"]]));
+      $line("z").insertAfter($line("a"));
+    });
+    syncAll(peers);
+    typeAt(bob!, "z|\na", "!");
+    syncAll(peers);
+    undo(ana!);
+    syncAll(peers);
+    expect(shownByAll(peers)).toBe(`${TABLE}z!\n      p: a`);
+  });
+
+  test("wrote in a table that an undo gave back: a redo leaves it", () => {
+    const peers = createPeers(() =>
+      $getRoot().append($paragraph("a"), $table([["b"]])),
+    );
+    const [ana, bob] = peers;
+    update(ana!, () => $getRoot().getLastChildOrThrow().remove());
+    syncAll(peers);
+    undo(ana!);
+    syncAll(peers);
+    typeAt(bob!, "a\nb|", "!");
+    syncAll(peers);
+    redo(ana!);
+    syncAll(peers);
+    expect(shownByAll(peers)).toBe(`p: a\n${TABLE}b!`);
+    expect(ana!.doc.undoManager.canRedo()).toBe(false);
+  });
+
+  test("moved to between two lines that were in it", () => {
+    const peers = createPeers(() => {
+      $getRoot().append($table([["x"]]));
+      $line("x").insertAfter($paragraph("a"));
+      $line("a").insertAfter($paragraph("b"));
+    });
+    const [ana, bob] = peers;
+    update(ana!, () => $getRoot().append($line("a"), $line("b")));
+    syncAll(peers);
+    update(bob!, () => {
+      $line("a").insertAfter($getRoot().getFirstChildOrThrow());
+    });
+    syncAll(peers);
+    undo(ana!);
+    syncAll(peers);
+    // In `ordered()` the table would go in itself: all stays where it is.
+    expect(shownByAll(peers)).toBe(
+      isCrdt() ? `${TABLE}x\n      p: a\n      p: b` : `p: a\n${TABLE}x\np: b`,
+    );
+  });
+
+  test("wrote after a word that a step typed over twice", () => {
+    const peers = createPeers(() => $paragraphs("one two"), {
+      mergeInterval: 500,
+    });
+    const [ana, bob] = peers;
+    typeAt(ana!, "[one] two", "XYZ");
+    typeAt(ana!, "[XYZ] two", "ABC");
+    syncAll(peers);
+    typeAt(bob!, "ABC| two", "!");
+    syncAll(peers);
+    undo(ana!);
+    syncAll(peers);
+    expect(shownByAll(peers)).toBe("p: one! two");
   });
 
   // The way back, and again: nothing that Bob wrote moves or goes.
@@ -348,6 +492,66 @@ describe("the commands of the editor", () => {
     expect(editor.dispatchCommand(REDO_COMMAND, undefined)).toBe(true);
     expect(said).toStrictEqual(["undo true"]);
     expect(shown(ana!)).toBe("p: one!");
+  });
+
+  test("say when somebody else took out all of the last step", () => {
+    const peers = createPeers(() => $paragraphs("a"));
+    const [ana, bob] = peers;
+    const said: boolean[] = [];
+    const say = (can: boolean) => {
+      said.push(can);
+      return false;
+    };
+    const { editor } = openAgain(ana!);
+    for (const own of [ana!.editor, editor])
+      own.registerCommand(CAN_UNDO_COMMAND, say, COMMAND_PRIORITY_LOW);
+    typeAt(ana!, "a|", "X");
+    syncAll(peers);
+    editAt(bob!, "a[X]", (selection) => selection.removeText());
+    syncAll(peers);
+    undo(ana!);
+    expect(said).toStrictEqual([true, true, false, false]);
+  });
+
+  describe("after an edit that Lexical did not commit yet", () => {
+    const $type = (line: string, text: string) =>
+      void $line(line).selectEnd().insertText(text);
+
+    test.each<[string, (ana: Peer) => void]>([
+      [
+        "in another update",
+        (ana) => {
+          ana.editor.update(() => $type("ab", "c"));
+          undo(ana);
+        },
+      ],
+      [
+        "in the same one",
+        (ana) =>
+          ana.editor.update(() => {
+            $type("ab", "c");
+            undo(ana);
+          }),
+      ],
+    ])("undo takes it back: %s", async (_, run) => {
+      const [ana] = createPeers(() => $paragraphs("a"));
+      typeAt(ana!, "a|", "b");
+      run(ana!);
+      await Promise.resolve();
+      expect(shown(ana!)).toBe("p: ab");
+      redo(ana!);
+      expect(shown(ana!)).toBe("p: abc");
+    });
+
+    test("there is nothing to redo", async () => {
+      const [ana] = createPeers(() => $paragraphs("a"));
+      typeAt(ana!, "a|", "b");
+      undo(ana!);
+      ana!.editor.update(() => $type("a", "c"));
+      redo(ana!);
+      await Promise.resolve();
+      expect(shown(ana!)).toBe("p: ac");
+    });
   });
 
   const open = (maxUndoSteps: number) =>

@@ -1,5 +1,7 @@
 import type { Doc } from "@docukit/docnode";
 import {
+  $flushSyncAfterUpdate,
+  $onUpdate,
   CAN_REDO_COMMAND,
   CAN_UNDO_COMMAND,
   COMMAND_PRIORITY_EDITOR,
@@ -42,18 +44,12 @@ export function setUpUndo(
   let isUndoing = false;
   let pushed: Map<string, unknown> | undefined;
   let popped: unknown;
-  const go = (type: "undo" | "redo") => () => {
-    const can = type === "undo" ? undoManager.canUndo() : undoManager.canRedo();
-    if (!can) return false;
+  const go = (type: "undo" | "redo") => {
     isUndoing = true;
     try {
       pushed = popped = undefined;
       const note = goStep(binding, type);
-      if (!note) {
-        // Nothing changed, and there is one step less.
-        tell();
-        return true;
-      }
+      if (!note) return;
       // The way back does the same.
       if (pushed) addNote(pushed, note);
       if (isSelection(popped)) {
@@ -62,8 +58,20 @@ export function setUpUndo(
       }
     } finally {
       isUndoing = false;
+      // Also if nothing changed: there is one step less.
+      tell();
     }
-    return true;
+  };
+  const $go = (type: "undo" | "redo") => () => {
+    // What the user did just now is not in the document yet: it is the last step.
+    if (editor._dirtyType !== 0 || editor._updates.length > 0) {
+      $flushSyncAfterUpdate();
+      $onUpdate(() => go(type));
+      return true;
+    }
+    const can = type === "undo" ? undoManager.canUndo() : undoManager.canRedo();
+    if (can) go(type);
+    return can;
   };
 
   const offs = [
@@ -82,10 +90,11 @@ export function setUpUndo(
       if (isUndoing) popped = selection;
       else if (isSelection(selection))
         select(() => $select(selection, binding));
+      tell();
     }),
     // Before the ones of `HistoryPlugin`, if the app has it.
-    editor.registerCommand(UNDO_COMMAND, go("undo"), COMMAND_PRIORITY_HIGH),
-    editor.registerCommand(REDO_COMMAND, go("redo"), COMMAND_PRIORITY_HIGH),
+    editor.registerCommand(UNDO_COMMAND, $go("undo"), COMMAND_PRIORITY_HIGH),
+    editor.registerCommand(REDO_COMMAND, $go("redo"), COMMAND_PRIORITY_HIGH),
   ];
   return () => {
     for (const off of offs) off();

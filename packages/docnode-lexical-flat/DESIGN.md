@@ -42,7 +42,8 @@ the form of a range.
   then, not all that is different from the document. While the user composes, a
   change of that line waits: also if it splits it, joins it to another one or
   makes it a list item, as the browser ends a composition whose nodes go.
-- **An app of an older version** keeps the props that it does not know. If it
+- **An app of an older version** keeps the props that it does not know, and gives
+  them to what the user types in the same node. If it
   does not have the class of a node, the editor shows the rest and is read-only,
   and `onError` gets the types.
 
@@ -53,11 +54,16 @@ then (`doc.undoManager`). Where that goes depends on what the step did, so the
 binding keeps a note of it in the step, and puts it in its place before the undo
 is committed (`src/undoStep.ts`). It is one change for everyone else.
 
-| The step                               | Somebody else then       | Undo                                                            |
-| -------------------------------------- | ------------------------ | --------------------------------------------------------------- |
-| Moves a line                           | Types in it              | The line goes back with what they typed                         |
-| Types over a word                      | Types after the new word | The old word comes back before what they typed                  |
-| Inserts a table (or another container) | Types in it              | It stays whole, and the step is gone. `@lexical/y` keeps it too |
+| The step                                   | Somebody else then                     | Undo                                                                                                 |
+| ------------------------------------------ | -------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Moves a line                               | Types in it                            | The line goes back with what they typed                                                              |
+| Moves a line                               | Joins the two ones that were around it | It goes after that line, which is one still                                                          |
+| Types over a word                          | Types after the new word               | The old word comes back before what they typed                                                       |
+| Inserts a table (or another container)     | Types in it                            | All of the step stays, and it is not one any more. `@lexical/y` keeps the table, and undoes the rest |
+| Moves lines out of a table, in `ordered()` | Moves the table to between them        | The same: the table would go in itself                                                               |
+
+A redo does the same: one that would delete a table where somebody else typed
+since the undo does nothing.
 
 That is for `UNDO_COMMAND` and `REDO_COMMAND`: an app that calls
 `doc.undoManager.undo()` does only what the document does.
@@ -89,15 +95,22 @@ else types after that word at the same time is after the new one.
 
 ## Choices with a price
 
-- The undo of a step that made a table where somebody else wrote does nothing, so
-  what else was in that step stays too: the empty line that was made for the table
-  less than half a second before. `@lexical/y` undoes that part.
+- The undo of a step that made a table where somebody else wrote does nothing, and
+  that step is gone. What is done with less than half a second between is one step
+  (`mergeInterval`), so it can have more: a paragraph typed right before the table
+  stays, and no undo takes it back. `@lexical/y` undoes that part. Here the
+  document has undone all when the binding can look at it, and to undo only a part
+  needs a hook in its undo.
 - A delete of many lines names each one, about 19 bytes for each in `ordered()`:
   a delete of a range does nothing if somebody moved a part of it away.
 
 ## What it does not do
 
 - What somebody types inside something that another person deletes goes with it.
+- A line that somebody moves to between two lines that another person joins at the
+  same time splits them again: nothing is lost, but the join is.
+- The undo of `ordered()` leaves letters that were typed at once if somebody else
+  deleted the first or the last one of them. The binding does not change that.
 - Two tables that go one into the other at the same time are not in the document.
   In `crdt()` an undo of one of the two moves gives both back. In `ordered()`
   nothing does.

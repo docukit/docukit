@@ -10,6 +10,7 @@ import {
 } from "lexical";
 import { without, type Attrs, type Wrapper } from "./attrs.js";
 import { LexicalDocNode, rootOf, type Holder } from "./config.js";
+import { holderIn } from "./docLines.js";
 import { Ranges, type Run } from "./ranges.js";
 import { isRecord } from "./json.js";
 import type { Kept } from "./selection.js";
@@ -54,8 +55,11 @@ export class Binding {
   readonly shown = new Map<NodeKey, Shown>();
   /** The same of the containers without lines (see `$isBare`). */
   readonly bare = new Map<NodeKey, Shown>();
-  /** The containers of the document (see `LexicalDocNode`), by their line. */
-  readonly containers = new Map<string, Holder>();
+  /**
+   * The ids of the containers of the document (see `LexicalDocNode`), by their
+   * line. Not the nodes: an abort of `ordered()` makes them again.
+   */
+  readonly containers = new Map<string, string>();
   /** The keys of NodeState that are sets (see `$attrsOf`). */
   readonly sets = new Set<string>();
   private readonly _listTypes: ReadonlyMap<string, string>;
@@ -87,7 +91,7 @@ export class Binding {
     this.ranges = new Ranges(this.root.additionalState);
     for (let node = this.root.first; node; node = node.next)
       if (node.is(LexicalDocNode))
-        this.containers.set(node.state.l.get(), node);
+        this.containers.set(node.state.l.get(), node.id);
   }
 
   bind(name: string, key: NodeKey) {
@@ -124,12 +128,17 @@ export class Binding {
     return key === undefined ? undefined : ($getNodeByKey(key) ?? undefined);
   }
 
+  /** The container that a line is. */
+  containerOf(name: string): Holder | undefined {
+    const id = this.containers.get(name);
+    return id === undefined ? undefined : holderIn(this, id);
+  }
+
   /** The holder of the text of a zone of the editor (see `LexicalDocNode`). */
   holderOf(key: NodeKey): Holder | undefined {
     if (key === "root") return this.root;
     const name = this.names.get(key);
-    const holder = name === undefined ? undefined : this.containers.get(name);
-    return holder && this.isIn(holder) ? holder : undefined;
+    return name === undefined ? undefined : this.containerOf(name);
   }
 
   /** The element of the editor that shows the text of `holder`. */
@@ -183,6 +192,11 @@ export class Binding {
   known(attrs: Attrs, type: string): Attrs {
     if (this.knowsAll) return attrs;
     return without(attrs, (name) => this._unknown.has(`${type} ${name}`));
+  }
+
+  /** What a node of this app does not keep of `attrs`. */
+  unknown(attrs: Attrs, type: string): Attrs {
+    return without(attrs, (name) => !this._unknown.has(`${type} ${name}`));
   }
 
   /** An inline element as a node of this app has it (see `known`). */

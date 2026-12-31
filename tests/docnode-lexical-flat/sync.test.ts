@@ -6,6 +6,7 @@ import {
 import { $insertList } from "@lexical/list";
 import { $createHeadingNode } from "@lexical/rich-text";
 import {
+  $create,
   $createParagraphNode,
   $createTextNode,
   $getNodeByKey,
@@ -585,6 +586,24 @@ class NewBoxNode extends ElementNode {
   }
 }
 
+/** The same in a text. */
+class WordNode extends TextNode {
+  override $config() {
+    return this.config("word", { extends: TextNode });
+  }
+}
+
+class NewWordNode extends TextNode {
+  __color = "";
+  override $config() {
+    const color = withField(stringValue(""), { field: "__color" });
+    return this.config("word", {
+      extends: TextNode,
+      json: nodeSchema<NewWordNode>()({ color }),
+    });
+  }
+}
+
 /** The same in a line. */
 class ChipNode extends BoxNode {
   override $config() {
@@ -658,6 +677,42 @@ describe("a prop that an older version of the app does not know", () => {
     });
     syncAll([newer!, older]);
     expect(jsonOf(newer!)).toContain('"width":"L","color":"red"');
+    // What is typed at its ends is in it too.
+    typeAt(older, "a wo--rd|", ">");
+    update(older, () => {
+      const text = $line("a wo--rd>").getAllTextNodes().at(-1);
+      text!.select(0, 0).insertText("<");
+    });
+    syncAll([newer!, older]);
+    expect(shown(newer!)).toBe("p: a [chip][bold]<wo--rd>[/][/]");
+    expect(shown(older)).toBe(shown(newer!));
+    // Another one next to it is not the same.
+    update(older, () => {
+      const chip = Object.assign(new ChipNode(), { __width: "L" });
+      $line("a <wo--rd>").append(chip.append($createTextNode("new")));
+    });
+    syncAll([newer!, older]);
+    expect(shown(newer!)).toBe("p: a [chip][bold]<wo--rd>[/][/][chip]new[/]");
+    expect(shown(older)).toBe(shown(newer!));
+  });
+
+  test("of a text is the one of what somebody types at its ends", () => {
+    const $build = () => {
+      const tag = $create(NewWordNode).setTextContent("word");
+      $paragraphs("a ");
+      $line("a ").append(Object.assign(tag, { __color: "red" }));
+    };
+    const [newer] = createPeers($build, { count: 1, nodes: [NewWordNode] });
+    const older = createPeer(newer!.doc.toJSON(), { nodes: [WordNode] });
+    typeAt(older, "a word|", ">");
+    update(older, () => {
+      const text = $line("a word>").getAllTextNodes().at(-1);
+      text!.select(0, 0).insertText("<");
+    });
+    syncAll([newer!, older]);
+    expect(shown(newer!)).toBe("p: a [word]<word>[/]");
+    expect(shown(older)).toBe("p: a [word]<word>[/]");
+    expect(jsonOf(newer!)).toContain('"color":"red"');
   });
 
   test("goes when somebody changes the type of the node there", () => {

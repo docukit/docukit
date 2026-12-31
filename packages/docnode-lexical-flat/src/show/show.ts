@@ -10,6 +10,7 @@ import { jsonOf, NO_ATTRS, sameAttrs, type Attrs } from "../attrs.js";
 import type { Binding } from "../binding.js";
 import type { Holder } from "../config.js";
 import {
+  holderIn,
   isBareIn,
   isInDocument,
   readLetters,
@@ -99,7 +100,9 @@ export function $planOf(dirt: Dirt, binding: Binding): Plan {
     composed: binding.$composed(),
     rest: new Dirt(binding),
   };
-  for (const holder of dirt.holders) {
+  for (const { id } of dirt.holders) {
+    const holder = holderIn(binding, id);
+    if (!holder) continue;
     const node = binding.$elementOf(holder);
     if (!node) continue;
     const attrs = holderAttrs(holder);
@@ -109,7 +112,9 @@ export function $planOf(dirt: Dirt, binding: Binding): Plan {
     else dirt.addLine(holder.state.l.get());
   }
   const all: Part = { from: 0, to: Infinity, hasMarks: true };
-  for (const holder of new Set([...dirt.whole, ...dirt.parts.keys()])) {
+  for (const own of new Set([...dirt.whole, ...dirt.parts.keys()])) {
+    const holder = holderIn(binding, own.id);
+    if (!holder) continue;
     const element = binding.$elementOf(holder);
     // One that is new is shown with the line that it is in.
     if (!element?.isAttached() || !$isElementNode(element)) continue;
@@ -119,8 +124,8 @@ export function $planOf(dirt: Dirt, binding: Binding): Plan {
       else plan.letters.push({ element, line: readLetters(binding, holder) });
     } else {
       // It could be shown without lines until now.
-      const isWhole = dirt.whole.has(holder) || holder.state.i.get();
-      const parts = isWhole ? [all] : (dirt.parts.get(holder) ?? []);
+      const isWhole = dirt.whole.has(own) || holder.state.i.get();
+      const parts = isWhole ? [all] : (dirt.parts.get(own) ?? []);
       $planZone(holder, element, parts, plan, binding);
     }
   }

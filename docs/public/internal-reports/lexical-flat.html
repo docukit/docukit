@@ -100,7 +100,7 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
       <tr><td>Paste + delete</td><td>0 %</td><td>0 % (6.9 % lost)</td><td>0 %</td></tr>
     </tbody>
   </table></div>
-  <p class="note">Lost: what somebody types inside a text that another person deletes at the same time goes with it. Accepted in <code>ordered()</code>.</p>
+  <p class="note">Lost: what somebody types inside a text that another person deletes at the same time goes with it. Accepted in <code>ordered()</code>. A join that does not stay is not in the table: when somebody moves <i>one</i> to between <i>two</i> and <i>three</i> while another person joins those two, Flat ends with <i>two / one / three</i>, and <code>@lexical/y</code> with <i>twoone / three</i>.</p>
   <p>Random sessions, with <b>several edits each</b>. The mix of edits decides who wins, so each row is another mix:</p>
   <div class="scroll"><table class="num">
     <thead><tr><th>Sessions</th><th>Flat, crdt()</th><th>Flat, ordered()</th><th>@lexical/y</th></tr></thead>
@@ -119,7 +119,7 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
   <div class="scroll"><table class="num">
     <thead><tr><th>One person&hellip;</th><th>Flat, crdt()</th><th>@lexical/y</th><th style="text-align:left">What is left</th></tr></thead>
     <tbody>
-      <tr><td>undoes, after another one edited there</td><td>20 of 21</td><td>20 of 21</td><td style="text-align:left;white-space:normal">Flat: the undo of a new table where somebody wrote also leaves the empty lines around it. <code>@lexical/y</code>: what somebody typed in a pasted paragraph goes to the next line.</td></tr>
+      <tr><td>undoes, after another one edited there</td><td>20 of 21</td><td>20 of 21</td><td style="text-align:left;white-space:normal">Flat: the undo of a new table where somebody wrote leaves all that was done with it, less than half a second apart: here, the empty lines around it. <code>@lexical/y</code>: what somebody typed in a pasted paragraph goes to the next line.</td></tr>
       <tr><td>moves a block while another one edits it</td><td class="good">10 of 10</td><td class="bad">2 of 10</td><td style="text-align:left;white-space:normal"><code>@lexical/y</code> deletes the block and writes it again.</td></tr>
       <tr><td>writes Japanese while another one edits the line</td><td>19 of 19</td><td>19 of 19</td><td></td></tr>
     </tbody>
@@ -148,10 +148,10 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
       <tr><td>1,000 plain paragraphs, saved</td><td class="good">117 kB</td><td class="good">117 kB</td><td>144 kB</td></tr>
       <tr><td>The same with 4,000 bold words and 100 links</td><td class="good">153 kB</td><td class="good">151 kB</td><td class="bad">444 kB</td></tr>
       <tr><td>A list of 1,000 items</td><td class="good">123 kB</td><td class="good">123 kB</td><td>242 kB</td></tr>
-      <tr><td>Code of the binding, gzip</td><td class="good">28.8 kB</td><td class="good">28.8 kB</td><td class="bad">132 kB</td></tr>
+      <tr><td>Code of the binding, gzip</td><td class="good">29.9 kB</td><td class="good">29.9 kB</td><td class="bad">132 kB</td></tr>
     </tbody>
   </table></div>
-  <p class="note">The 28.8 kB are 24.8 for the sync, 1.5 more for undo, 1.8 for the cursors of other people, and the rest for the config and React. The tree binding is 12.5 kB; an app with both has 40.6 kB. DocNode is not counted.</p>
+  <p class="note">The 29.9 kB are 25.1 for the sync, 2.2 more for undo, 1.8 for the cursors of other people, and the rest for the config and React. The tree binding is 12.5 kB; an app with both has 41.7 kB. DocNode is not counted.</p>
 </section>
 
 <section id="marks">

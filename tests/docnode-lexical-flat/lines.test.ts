@@ -262,6 +262,16 @@ describe("moves", () => {
     expect(shownByAll(peers)).toBe("p: end\np: a\np: b");
   });
 
+  // The join is lost: the line went to between the two that are one now.
+  test("a line that moves to where somebody joins two lines", () => {
+    const peers = createPeers(() => $paragraphs("one", "two", "three"));
+    const [ana, bob] = peers;
+    update(ana!, () => void $line("two").insertAfter($line("one")));
+    editAt(bob!, "one\ntwo\n|three", (x) => x.deleteCharacter(true));
+    syncAll(peers);
+    expect(shownByAll(peers)).toBe("p: two\np: one\np: three");
+  });
+
   test("many lines side by side move at once", () => {
     const peers = createPeers(() => $paragraphs("1", "2", "3", "4", "5"));
     update(peers[0]!, () => $getRoot().append($line("1"), $line("2")));

@@ -46,7 +46,7 @@ import { END, isEnd, isStart, START } from "../marks.js";
 import { MARKS, partsOf, type Run } from "../ranges.js";
 import { $isBare, $kindOf } from "../structure.js";
 import { align, longestUp, type Edit } from "../align.js";
-import { newNote } from "../undoStep.js";
+import { heldBy, newNote } from "../undoStep.js";
 import { originsOf } from "./origins.js";
 import { Say, type Said, type Typed } from "./say.js";
 import { $changesOf, type EditorUpdate, type Segment } from "./segments.js";
@@ -206,6 +206,8 @@ class Writer {
     for (const line of written) this._note(line);
     this._deleteOldEnds();
     for (const key of holders) this._$setProps(key);
+    for (const holder of this._made.values())
+      binding.note.held.push(heldBy(holder));
     return segments.flatMap(({ isInPlace, was, now }) =>
       now.flatMap(({ key, attrs }) => {
         const name = binding.names.get(key);
@@ -340,7 +342,8 @@ class Writer {
       target.holder.state.t,
       index,
     );
-    binding.note.moved.push([start, end]);
+    for (const { start: first, end: last } of lines)
+      if (first && last) binding.note.moved.push([first, last]);
     return true;
   }
 
@@ -435,8 +438,10 @@ class Writer {
     const run = this._type(into, index, letters);
     const [first, last] = [idAt(was.runs, at), idAt(was.runs, wasEnd - 1)];
     if (wasEnd > at && first !== undefined && last !== undefined) {
-      const typed = letterId(run.session, run.clock);
-      this._binding.note.over.push([typed, first, last]);
+      const { session, clock, length } = run;
+      const typed = letterId(session, clock);
+      const lastTyped = letterId(session, clock + length - 1);
+      this._binding.note.over.push([typed, lastTyped, first, last]);
     }
     return { at: from, ...run };
   }
@@ -663,7 +668,7 @@ class Writer {
         binding.containers.delete(l.get());
         l.set(name);
       }
-      binding.containers.set(name, holder);
+      binding.containers.set(name, holder.id);
     }
   }
 
