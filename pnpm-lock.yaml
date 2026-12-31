@@ -349,6 +349,28 @@ importers:
         specifier: 0.54.0
         version: 0.54.0(typescript@5.9.3)
 
+  packages/docnode-lexical-flat:
+    dependencies:
+      '@docukit/docnode':
+        specifier: workspace:*
+        version: link:../docnode
+      react:
+        specifier: ^19.0.0
+        version: 19.2.3
+    devDependencies:
+      '@lexical/react':
+        specifier: 0.54.0
+        version: 0.54.0(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@5.9.3)(yjs@13.6.29)
+      '@lexical/selection':
+        specifier: 0.54.0
+        version: 0.54.0(typescript@5.9.3)
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.1.8
+      lexical:
+        specifier: 0.54.0
+        version: 0.54.0(typescript@5.9.3)
+
   packages/docsync:
     dependencies:
       idb:
@@ -430,6 +452,9 @@ importers:
       '@docukit/docnode-lexical':
         specifier: workspace:*
         version: link:../packages/docnode-lexical
+      '@docukit/docnode-lexical-flat':
+        specifier: workspace:*
+        version: link:../packages/docnode-lexical-flat
       '@docukit/docsync':
         specifier: workspace:*
         version: link:../packages/docsync
@@ -467,6 +492,9 @@ importers:
       '@docukit/docnode-v041':
         specifier: npm:@docukit/docnode@0.4.1
         version: '@docukit/docnode@0.4.1'
+      '@lexical/code-core':
+        specifier: 0.54.0
+        version: 0.54.0(typescript@5.9.3)
       '@lexical/headless':
         specifier: 0.54.0
         version: 0.54.0(typescript@5.9.3)

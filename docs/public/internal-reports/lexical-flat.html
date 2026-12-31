@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lexical flat</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* The look of the other reports, with only what this page uses. */
+:root {
+  color-scheme: light;
+  --bg: #f5f7f6; --surface: #ffffff; --fg: #17211d; --muted: #5a6a63; --line: #d9e1dd;
+  --accent: #23705a; --accent-soft: #e2f1eb;
+  --hi: #1d5c2e; --hi-bg: #dff1e3; --mid: #8a5a00; --mid-bg: #fbf1dc; --bad: #a23a2a; --bad-bg: #f8e3df;
+  --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #101614; --surface: #17201d; --fg: #e3ebe7; --muted: #93a49c; --line: #2a3632;
+    --accent: #6fd0b0; --accent-soft: #1a332b;
+    --hi: #9ad8a8; --hi-bg: #1c3524; --mid: #e3b55c; --mid-bg: #2e2512; --bad: #f08a78; --bad-bg: #3a1f1a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 var(--font-body); padding: 32px 16px 64px; }
+.wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+header, section { display: flex; flex-direction: column; gap: 12px; }
+.eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+h1, h2 { font-family: var(--font-display); margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
+h1 { font-size: clamp(28px, 4vw, 38px); line-height: 1.1; }
+h2 { font-size: 21px; }
+p { margin: 0; max-width: 74ch; }
+.note { font-size: 13.5px; color: var(--muted); max-width: 84ch; }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+thead th { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+tbody tr:last-child td { border-bottom: 0; }
+a { color: var(--accent); }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; white-space: nowrap; }
+td b { font-weight: 600; }
+.good { color: var(--hi); background: var(--hi-bg); }
+.bad { color: var(--bad); background: var(--bad-bg); }
+.mid { color: var(--mid); background: var(--mid-bg); }
+code { font-family: var(--font-mono); font-size: 0.9em; }
+pre { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; font: 13px/1.6 var(--font-mono); }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .c { color: var(--muted); }
+.rule { border: 2px solid var(--accent); border-radius: 10px; background: var(--accent-soft); padding: 14px 16px; }
+details { border: 1px dashed var(--line); border-radius: 10px; padding: 10px 14px; font-size: 13px; color: var(--muted); }
+details > summary { cursor: pointer; }
+details p { margin-top: 10px; max-width: 84ch; }
+summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+
+<header>
+  <span class="eyebrow">DocNode + Lexical · not published · 2026-12-30</span>
+  <h1>Lexical flat</h1>
+  <p>A second Lexical binding for DocNode, in its own package (<code>@docukit/docnode-lexical-flat</code>). It keeps all the lines of a document in <b>one text</b>, as <code>@lexical/y</code> does on Yjs. The binding that exists keeps a tree of nodes.</p>
+<pre><span class="c">hello</span>                    <span class="k">‹</span>hello<span class="k">›‹</span>world<span class="k">›</span>
+<span class="c">world</span>            →       one text, with a mark at the start and at the end of each line</pre>
+  <p class="rule"><b>The rule:</b> the default is what <code>@lexical/y</code> does. What is different needs a reason, and a measurement when there is one.</p>
+</header>
+
+<section>
+  <h2>What we do differently, and why</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Choice</th><th>@lexical/y</th><th>Flat</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><b>Moving a line</b></td><td>Deletes it and writes it again</td><td>Moves it</td><td>What somebody types in the line goes with it. Yjs has no move; DocNode does. Typing in a line that another person moves goes wrong in 0 % of the sessions, against 9.1 % in <code>@lexical/y</code>.</td></tr>
+      <tr><td><b>Bold, links, comments</b></td><td>A pair of items inside the text</td><td>A range, outside the text</td><td>A pair can lose one of its two items, and then it needs rules and a cleanup on the server. A range has nothing to lose. Bold on 10 lines: 168 bytes, against 944.</td></tr>
+      <tr><td><b>CSS of a text</b></td><td>One value for all of it</td><td>One for each property</td><td>One person sets the color and another the size: both stay.</td></tr>
+      <tr><td><b>Marks of a line</b></td><td>One, at its end</td><td>One at its start and one at its end</td><td>They are two places. See <a href="#marks">why two marks</a>.</td></tr>
+      <tr><td><b>Lists of an item</b></td><td>The item says all of them, with the outer ones</td><td>The item says only its own</td><td>A change of an outer list does not write in the items of the inner ones.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>Results</h2>
+  <p>Two people make <b>one edit each</b>, without seeing the other. 45 pairs of edits, 1,000 sessions each. How many end with a wrong text or place, in the pairs where somebody is wrong:</p>
+  <div class="scroll"><table class="num">
+    <thead><tr><th>Conflict</th><th>Flat, crdt()</th><th>Flat, ordered()</th><th>@lexical/y</th></tr></thead>
+    <tbody>
+      <tr><td>Type + move</td><td class="good">0 %</td><td class="good">0 %</td><td class="bad">9.1 %</td></tr>
+      <tr><td>Paste + move</td><td class="good">0 %</td><td class="good">0 %</td><td class="bad">6.6 %</td></tr>
+      <tr><td>Move + move</td><td>0.6 %</td><td>0.5 %</td><td class="bad">2.1 %</td></tr>
+      <tr><td>Delete + move</td><td>0.1 %</td><td class="good">0 %</td><td class="bad">1.9 %</td></tr>
+      <tr><td>Join + move</td><td class="good">0 %</td><td class="good">0 %</td><td class="bad">1.2 %</td></tr>
+      <tr><td>Format + move</td><td class="good">0 %</td><td class="good">0 %</td><td class="bad">1.1 %</td></tr>
+      <tr><td>Type + delete</td><td>0.2 %</td><td>0 % (5.8 % lost)</td><td>0.2 %</td></tr>
+      <tr><td>Delete + delete</td><td>0.1 %</td><td>0.2 % (4.4 % lost)</td><td>0.1 %</td></tr>
+      <tr><td>Paste + delete</td><td>0 %</td><td>0 % (6.9 % lost)</td><td>0 %</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Lost: what somebody types inside a text that another person deletes at the same time goes with it. Accepted in <code>ordered()</code>.</p>
+  <p>Random sessions, with <b>several edits each</b>. The mix of edits decides who wins, so each row is another mix:</p>
+  <div class="scroll"><table class="num">
+    <thead><tr><th>Sessions</th><th>Flat, crdt()</th><th>Flat, ordered()</th><th>@lexical/y</th></tr></thead>
+    <tbody>
+      <tr><td>Everyday edits, 2 to 5 each</td><td>0.04 %</td><td>0.31 %</td><td>0.05 %</td></tr>
+      <tr><td>Everyday edits, 6 to 12 each</td><td>0.53 %</td><td class="bad">2.55 %</td><td>0.48 %</td></tr>
+      <tr><td>Everyday edits, 13 to 20 each</td><td class="good">1.67 %</td><td class="bad">7.70 %</td><td>2.12 %</td></tr>
+      <tr><td>Everyday edits, 8 syncs</td><td>0.25 %</td><td></td><td class="good">0.15 %</td></tr>
+      <tr><td>Every kind of edit, nobody moves a line</td><td class="good">0.08 %</td><td>0.26 %</td><td>0.47 %</td></tr>
+      <tr><td>Every kind of edit, somebody moves a line</td><td class="good">0.34 %</td><td>0.56 %</td><td class="bad">6.04 %</td></tr>
+      <tr><td>Every kind of edit, a move, 8 syncs</td><td class="good">0.52 %</td><td></td><td class="bad">8.58 %</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">In all of them, everybody ends with the same document, and each editor shows it. Formats: 43 of 43 cases right in both modes (<code>@lexical/y</code> 41).</p>
+  <p>Two people in the <b>playground of Lexical</b>, in a real browser. Cases that end right:</p>
+  <div class="scroll"><table class="num">
+    <thead><tr><th>One person&hellip;</th><th>Flat, crdt()</th><th>@lexical/y</th><th style="text-align:left">What is left</th></tr></thead>
+    <tbody>
+      <tr><td>undoes, after another one edited there</td><td>20 of 21</td><td>20 of 21</td><td style="text-align:left;white-space:normal">Flat: the undo of a new table where somebody wrote also leaves the empty lines around it. <code>@lexical/y</code>: what somebody typed in a pasted paragraph goes to the next line.</td></tr>
+      <tr><td>moves a block while another one edits it</td><td class="good">10 of 10</td><td class="bad">2 of 10</td><td style="text-align:left;white-space:normal"><code>@lexical/y</code> deletes the block and writes it again.</td></tr>
+      <tr><td>writes Japanese while another one edits the line</td><td>19 of 19</td><td>19 of 19</td><td></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>Speed and size</h2>
+  <div class="scroll"><table class="num">
+    <thead><tr><th>1,000 paragraphs, ms: own edit / another person's</th><th>Flat, crdt()</th><th>Flat, ordered()</th><th>@lexical/y</th></tr></thead>
+    <tbody>
+      <tr><td>One key</td><td>0.12 / 0.06</td><td>0.08 / 0.14</td><td>0.09 / 0.07</td></tr>
+      <tr><td>Enter</td><td>0.15 / 0.07</td><td>0.11 / 0.14</td><td>0.20 / 0.11</td></tr>
+      <tr><td>Bold a line</td><td>0.15 / 0.05</td><td>0.12 / 0.16</td><td>0.13 / 0.10</td></tr>
+      <tr><td>One key in a list of 1,000 items</td><td>0.14</td><td>0.09</td><td>0.23</td></tr>
+      <tr><td>One key, 10,000 paragraphs</td><td>0.14</td><td></td><td>0.11</td></tr>
+      <tr><td>Enter, 10,000 paragraphs</td><td class="good">0.18 / 0.08</td><td></td><td>0.41 / 0.53</td></tr>
+    </tbody>
+  </table></div>
+  <div class="scroll"><table class="num">
+    <thead><tr><th>Size</th><th>Flat, crdt()</th><th>Flat, ordered()</th><th>@lexical/y</th></tr></thead>
+    <tbody>
+      <tr><td>Bold a word</td><td>103 bytes</td><td>90 bytes</td><td class="good">79 bytes</td></tr>
+      <tr><td>Bold 10 lines</td><td class="good">168 bytes</td><td class="good">155 bytes</td><td class="bad">944 bytes</td></tr>
+      <tr><td>Center a heading</td><td class="bad">109 bytes</td><td class="bad">96 bytes</td><td class="good">44 bytes</td></tr>
+      <tr><td>1,000 plain paragraphs, saved</td><td class="good">117 kB</td><td class="good">117 kB</td><td>144 kB</td></tr>
+      <tr><td>The same with 4,000 bold words and 100 links</td><td class="good">153 kB</td><td class="good">151 kB</td><td class="bad">444 kB</td></tr>
+      <tr><td>A list of 1,000 items</td><td class="good">123 kB</td><td class="good">123 kB</td><td>242 kB</td></tr>
+      <tr><td>Code of the binding, gzip</td><td class="good">28.8 kB</td><td class="good">28.8 kB</td><td class="bad">132 kB</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The 28.8 kB are 24.8 for the sync, 1.5 more for undo, 1.8 for the cursors of other people, and the rest for the config and React. The tree binding is 12.5 kB; an app with both has 40.6 kB. DocNode is not counted.</p>
+</section>
+
+<section id="marks">
+  <h2>Why two marks for each line</h2>
+  <p>With one mark, the end of a line and the start of the next one are <b>the same place</b>. Two people can want different things there, and nothing says which one goes first.</p>
+<pre><span class="c">A types X at the end of "hello". B adds the line "new" after it.</span>
+
+one mark    <span class="k">‹</span>hello <b>▲</b> <span class="k">‹</span>world          both go at ▲: <span class="k">‹</span>helloX<span class="k">‹</span>new, or <span class="k">‹</span>hello<span class="k">‹</span>newX
+two marks   <span class="k">‹</span>hello <b>X</b> <span class="k">›</span> <b>‹new›</b> <span class="k">‹</span>world<span class="k">›</span>   X goes before <span class="k">›</span>, the new line after it</pre>
+  <p>This was measured in the first prototype, which could use one mark or two. 13 conflicts at the border of a line, each with 24 pairs of people, in <code>crdt()</code>:</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Conflict</th><th>Start and end</th><th>Only the start</th><th>Only the end</th><th>@lexical/y</th></tr></thead>
+    <tbody>
+      <tr><td>Type at the end of a line + new line after it</td><td class="good">right</td><td class="bad">wrong half of the time</td><td class="good">right</td><td class="good">right</td></tr>
+      <tr><td>Type at the start of a line + new line before it (2 cases)</td><td class="good">right</td><td class="good">right</td><td class="bad">wrong half of the time</td><td class="bad">wrong half of the time</td></tr>
+      <tr><td>Type at the end of a line + another line moves there</td><td class="good">right</td><td class="bad">wrong</td><td class="good">right</td><td class="good">right</td></tr>
+      <tr><td>Type at the start of a line + another line moves there</td><td class="good">right</td><td class="good">right</td><td class="good">right</td><td class="bad">wrong half of the time</td></tr>
+      <tr><td>Type in a line + that line moves (2 cases)</td><td class="good">right</td><td class="good">right</td><td class="good">right</td><td class="bad">wrong</td></tr>
+      <tr><td>Join two lines + a line moves (2 cases)</td><td class="good">right</td><td class="bad">joins another line</td><td class="bad">joins another line</td><td class="bad">joins another line</td></tr>
+      <tr><td>Join two lines + a new line between them</td><td class="mid">not joined</td><td class="bad">joins the new line</td><td class="bad">joins the new line</td><td class="bad">joins the new line</td></tr>
+      <tr><td>Join two lines + delete the second</td><td class="good">right</td><td class="good">right</td><td class="bad">joins another line</td><td class="bad">joins another line</td></tr>
+      <tr><td>Join two lines + the other 2 cases</td><td class="good">right</td><td class="good">right</td><td class="good">right</td><td class="good">right</td></tr>
+    </tbody>
+  </table></div>
+  <p>Long random sessions: 8 syncs, 6,000 sessions, <code>crdt()</code>. How many end with a wrong text or place:</p>
+  <div class="scroll"><table class="num">
+    <thead><tr><th>Sessions</th><th>Start and end</th><th>Only the start</th><th>Only the end</th><th>@lexical/y</th></tr></thead>
+    <tbody>
+      <tr><td>Everyday edits, no moves</td><td>0.27 %</td><td>0.23 %</td><td>0.27 %</td><td class="good">0.15 %</td></tr>
+      <tr><td>Every kind of edit, with a move</td><td class="good">0.67 %</td><td>1.68 %</td><td>2.24 %</td><td>8.58 %</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The package has 0.25 % and 0.52 % with two marks. Without moves, our three versions fail in almost the same sessions, so the marks are not the reason that <code>@lexical/y</code> is better there.</p>
+  <p><b>Can one mark be enough?</b> Only if an insert could say which side it is on: "after the last letter" or "before the next mark".</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Mode</th><th>Text "after the letter", line "before the mark"</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>ordered()</code></td><td class="good">right 180 of 180</td><td>The server puts one after the other, and each one names its own neighbour.</td></tr>
+      <tr><td><code>crdt()</code></td><td class="bad">right 72 of 180</td><td>Two inserts at one place are sorted by the id of the person. The other three ways to say it are not right either.</td></tr>
+    </tbody>
+  </table></div>
+  <p>So one mark needs a new order rule in the core of <code>crdt()</code>, and the joins would still be wrong. The second mark costs <b>2.5 % of the saved size</b> (24,319 bytes against 23,708 with 200 paragraphs) and no code size.</p>
+  <p class="note">The price of two: a line can lose one of them. The binding reads the line without it, and does not write it again. When it did, everyday sessions failed more (0.37 % against 0.27 %). In <code>ordered()</code>, the end of a line that was joined stays hidden for the next 50 joins (about 60 bytes each), and is deleted then.</p>
+</section>
+
+<section>
+  <h2>What we take from @lexical/y</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Idea</th><th>What it gives</th></tr></thead>
+    <tbody>
+      <tr><td><b>All the lines in one text</b></td><td>Enter and joining lines do not move any text</td></tr>
+      <tr><td><b>Lists are built from their items</b></td><td>There is no list node that two people can break</td></tr>
+      <tr><td><b>The class of a node says how it is stored</b></td><td>The nodes of each app work, with no names written by hand</td></tr>
+      <tr><td><b>Lexical records the exact edits</b></td><td>No guess about which letter was typed when several are equal</td></tr>
+      <tr><td><b>Nobody repairs what others left</b></td><td>Two people do not repair the same thing twice</td></tr>
+      <tr><td><b>A replaced text goes by whole words</b></td><td>Two people who correct one word do not mix its letters</td></tr>
+      <tr><td><b>Keep the props that we do not know</b></td><td>An old version of an app does not erase what a new one wrote</td></tr>
+      <tr><td><b>Wait while somebody composes</b></td><td>Japanese and Chinese input is not cut by a remote change, also if it splits the line or joins it to another one</td></tr>
+      <tr><td><b>An undo does not take out a table where somebody else wrote</b></td><td>Nobody loses what they wrote because of the undo of another person</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>What it does not do yet</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Missing</th><th>@lexical/y</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><b>List items with blocks</b> (a quote in an item)</td><td>Yes</td><td>They need a newer Lexical than the one in this repo.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The tree binding keeps 14 of 14 unusual trees (a heading in a heading, for example); this one and <code>@lexical/y</code> keep the same 10.</p>
+</section>
+
+<section>
+  <h2>Open question: named slots and nested editors</h2>
+  <p>They look like the same problem. In both cases a node has a part inside that people edit on its own: the title of a card, the author of a quote, the caption of an image.</p>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Named slots (<code>$setSlot</code>)</th><th>Nested editors</th></tr></thead>
+    <tbody>
+      <tr><td><code>@lexical/yjs</code></td><td>Synced</td><td>Synced</td></tr>
+      <tr><td><code>@lexical/y</code></td><td>Synced: &ldquo;editing a slot is just editing the one tree&rdquo;</td><td>Only their JSON is saved</td></tr>
+      <tr><td>Flat</td><td>Not stored yet</td><td>Only their JSON is saved</td></tr>
+    </tbody>
+  </table></div>
+  <p><b>1.</b> Do slots replace nested editors, or should one solution work for both?</p>
+  <p><b>2.</b> If two people put a different node in the same slot at the same time, <code>@lexical/y</code> keeps only one. Is that enough? For the title of a card or the author of a quote, it looks like it is.</p>
+  <p class="note">Until there is an answer, slots are not in any measurement of this page. They can be added later with no change to saved documents.</p>
+</section>
+
+<details>
+  <summary>How it was measured</summary>
+  <p>The results are of the package. Everyday edits are typing, Enter, joining, deleting, pasting, bold, headings and lists; every kind adds links, comments, moves and the rest. Sessions for each row: 10,000 with 2 to 5 edits, 5,000 with 6 to 12, 2,500 with 13 to 20, 6,000 with 8 syncs (3,000 for <code>@lexical/y</code> with moves), 20,000 of every kind. Times are medians on a busy machine: compare columns.</p>
+  <p>The table of borders: three lines, one edit for each person, 24 pairs of session ids. The table of sides: DocNode alone, with the insert rows written by hand; 60 pairs of ids for each of three ways to make the lines.</p>
+  <p>Seeds, scripts and results are in the research notes, folder <code>flat/</code>.</p>
+</details>
+
+</main>
+</body>
+</html>

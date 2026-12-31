@@ -23,7 +23,15 @@ export type Splice = [index: number, deleted: string, inserted: string];
 type DiffPart = number | { insert: string } | { delete: number };
 
 /** What every mode's text has: `S` of `TextParts`. */
-type TextLike = { readonly length: number };
+type TextLike = {
+  readonly length: number;
+  /** Its runs of letters (see `TextTree`). */
+  readonly tree: {
+    /** The letters before the run that `find` gave last. */
+    readonly before: number;
+    find(index: number): { s: number; c: number; text: string };
+  };
+};
 
 /**
  * What `TextMethods` asks of the texts of a mode, whose text is `S` (its
