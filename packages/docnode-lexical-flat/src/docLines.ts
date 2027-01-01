@@ -2,7 +2,6 @@ import type { TextMethods } from "@docukit/docnode";
 import {
   _INTERNAL_letterCodeAt as letterCodeAt,
   _INTERNAL_letterId as letterId,
-  _INTERNAL_runAt as runAt,
 } from "@docukit/docnode/internal";
 import { align } from "./align.js";
 import { NO_ATTRS, without, type Attrs } from "./attrs.js";
@@ -15,6 +14,7 @@ import {
   nextMark,
   pieceEnd,
   pieceStart,
+  runsIn,
 } from "./marks.js";
 import type { Ranges, Run } from "./ranges.js";
 
@@ -138,11 +138,11 @@ export function readLines(
       }
     line = undefined;
   };
-  for (let index = from; index < to; ) {
-    const run = runAt(text, index);
-    if (!run) break;
-    const { session, clock } = run;
-    const letters = run.text.slice(0, to - index);
+  for (const { at: index, session, clock, text: letters } of runsIn(
+    text,
+    from,
+    to,
+  )) {
     ranges.see(session, clock + letters.length - 1);
     for (let at = 0; at < letters.length; ) {
       const next = nextMark(letters, at);
@@ -174,7 +174,6 @@ export function readLines(
       }
       at = next + 1;
     }
-    index += letters.length;
   }
   finish(to);
   return lines;
@@ -220,19 +219,16 @@ function partsOf(line: Draft, end: string | undefined, ranges: Ranges) {
 export function readLetters({ ranges }: Binding, { state }: Holder) {
   let text = "";
   const runs: Run[] = [];
-  for (let index = 0, run = runAt(state.t, 0); run; ) {
-    const { session, clock } = run;
-    ranges.see(session, clock + run.text.length - 1);
-    for (let at = 0; at < run.text.length; ) {
-      const next = nextMark(run.text, at);
+  for (const { session, clock, text: letters } of runsIn(state.t)) {
+    ranges.see(session, clock + letters.length - 1);
+    for (let at = 0; at < letters.length; ) {
+      const next = nextMark(letters, at);
       const length = next - at;
       if (length > 0)
         runs.push({ at: text.length, session, clock: clock + at, length });
-      text += run.text.slice(at, next);
+      text += letters.slice(at, next);
       at = next + 1;
     }
-    index += run.text.length;
-    run = runAt(state.t, index);
   }
   return { text, runs };
 }
@@ -287,14 +283,5 @@ export function linesAt(binding: Binding, holder: Holder, index: number) {
     holder,
     pieceStart(text, index),
     pieceEnd(text, index),
-  );
-}
-
-/** The line `name` of the document, if it is there. */
-export function lineNamed(binding: Binding, name: string) {
-  const letter = findLetter(binding, name);
-  return (
-    letter &&
-    linesAt(binding, letter.holder, letter.index).find((x) => x.name === name)
   );
 }

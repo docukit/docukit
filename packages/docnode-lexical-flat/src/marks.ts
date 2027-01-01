@@ -52,33 +52,32 @@ export function pieceStart(text: TextMethods, index: number) {
 
 /** Where the piece of the letter at `index` ends. */
 export function pieceEnd(text: TextMethods, index: number) {
-  let from = index + 1;
-  for (let run = runAt(text, from); run; run = runAt(text, from)) {
+  for (const run of runsIn(text, index + 1)) {
     const at = run.text.indexOf(START);
-    if (at >= 0) return from + at;
-    from += run.text.length;
+    if (at >= 0) return run.at + at;
   }
   return text.length;
 }
 
-/** Whether a line starts in a text. */
-export function hasStart(text: TextMethods) {
-  for (let at = 0, run = runAt(text, 0); run; run = runAt(text, at)) {
-    if (run.text.includes(START)) return true;
-    at += run.text.length;
+/** The letters of a text from `from` to `to`, as runs: each one at `at` in it. */
+export function* runsIn(text: TextMethods, from = 0, to = text.length) {
+  for (let at = from; at < to; ) {
+    const run = runAt(text, at);
+    if (!run) return;
+    const letters = run.text.slice(0, to - at);
+    yield { at, session: run.session, clock: run.clock, text: letters };
+    at += letters.length;
   }
-  return false;
 }
+
+/** Whether a line starts in a text. */
+export const hasStart = (text: TextMethods) => pieceEnd(text, -1) < text.length;
 
 /** How many letters are from `from` to `to`, without the marks. */
 export function countLetters(text: TextMethods, from: number, to: number) {
   let count = 0;
-  for (let at = from, run = runAt(text, at); run && at < to; ) {
-    const letters = run.text.slice(0, to - at);
-    count += letters.replace(MARKS, "").length;
-    at += letters.length;
-    run = runAt(text, at);
-  }
+  for (const run of runsIn(text, from, to))
+    count += run.text.replace(MARKS, "").length;
   return count;
 }
 

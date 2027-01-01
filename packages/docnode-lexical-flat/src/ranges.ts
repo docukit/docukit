@@ -158,11 +158,8 @@ export class Ranges {
     }
     return [was, now].flatMap((range) => {
       const areMarks = range?.kind === MARKS;
+      if (areMarks) this._marks.clear();
       return (range?.runs ?? []).map(({ session, clock, end }) => {
-        if (areMarks && end - clock > this._marks.size) this._marks.clear();
-        else if (areMarks)
-          for (let c = clock; c < end; c++)
-            this._marks.delete(letterId(session, c));
         const last = (this._seen.get(session) ?? 0) + 1;
         return { session, clock, end: Math.min(end, last), areMarks };
       });
@@ -219,11 +216,6 @@ export class Ranges {
     return [...this._hiding]
       .flatMap((key) => this._byKey.get(key) ?? [])
       .sort((a, b) => a.order - b.order);
-  }
-
-  /** How many there are. */
-  get hidingCount() {
-    return this._hiding.size;
   }
 
   /** Whether the mark is the end of a line that goes on (see `readLines`). */

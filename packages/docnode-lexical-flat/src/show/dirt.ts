@@ -44,9 +44,9 @@ export class Dirt {
   }
 
   add(holder: Holder, part: Part) {
-    const parts = this.parts.get(holder);
-    if (parts) parts.push(part);
-    else this.parts.set(holder, [part]);
+    const parts = this.parts.get(holder) ?? [];
+    this.parts.set(holder, parts);
+    if (parts.push(part) > MAX_PARTS) this.whole.add(holder);
   }
 
   /**
@@ -109,8 +109,6 @@ export class Dirt {
     holder: Holder,
     splices: readonly (readonly [number, string, string])[],
   ) {
-    const parts = this.parts.get(holder) ?? [];
-    this.parts.set(holder, parts);
     const { kept } = this._binding;
     const places = new Set([kept?.anchor.place, kept?.focus.place]);
     for (const [at, deleted, inserted] of splices) {
@@ -123,6 +121,7 @@ export class Dirt {
           : index > at + deleted.length
             ? index - deleted.length + inserted.length
             : inIt;
+      const parts = this.parts.get(holder) ?? [];
       for (const part of parts) {
         part.from = place(part.from, at);
         part.to = place(part.to, end);
@@ -136,14 +135,13 @@ export class Dirt {
         last.hasMarks ||= isStructure;
         last.isEdited = true;
       } else
-        parts.push({
+        this.add(holder, {
           from: at,
           to: end,
           hasMarks: isStructure,
           isEdited: true,
         });
     }
-    if (parts.length > MAX_PARTS) this.whole.add(holder);
   }
 
   /** The letters of a session from `clock` to `end`, wherever they are. */
@@ -164,8 +162,6 @@ export class Dirt {
       const run = runAt(holder.state.t, from);
       const length = Math.min(end - c, run?.text.length ?? 1);
       this.add(holder, { from, to: from + length, hasMarks: areMarks });
-      if ((this.parts.get(holder)?.length ?? 0) > MAX_PARTS)
-        this.whole.add(holder);
       c += length;
     }
   }

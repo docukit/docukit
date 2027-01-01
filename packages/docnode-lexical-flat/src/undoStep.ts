@@ -10,7 +10,7 @@ import type { Binding } from "./binding.js";
 import { beforeCommit, type Holder } from "./config.js";
 import { findLetter, holderIn, isEndAt, isInDocument } from "./docLines.js";
 import { isRecord } from "./json.js";
-import { isEnd, isStart } from "./marks.js";
+import { isEnd, isStart, runsIn } from "./marks.js";
 import { Ranges, type Run } from "./ranges.js";
 
 // The document undoes what a step did, and leaves what other people wrote since
@@ -124,13 +124,10 @@ export function goStep(binding: Binding, type: "undo" | "redo") {
 
 /** The letters that a container has now (see `Note`). */
 export function heldBy({ id, state }: Holder): Note["held"][number] {
-  const runs: [string, number][] = [];
-  let at = 0;
-  for (let run = runAt(state.t, at); run; run = runAt(state.t, at)) {
-    const { session, clock, text } = run;
-    runs.push([letterId(session, clock), text.length]);
-    at += text.length;
-  }
+  const runs = [...runsIn(state.t)].map(
+    ({ session, clock, text }) =>
+      [letterId(session, clock), text.length] as const,
+  );
   return [id, ...runs];
 }
 
@@ -257,16 +254,9 @@ function runsBetween(binding: Binding, first: string, last: string) {
   const part = partBetween(binding, first, last);
   if (!part) return undefined;
   const { holder, from, to } = part;
-  const runs: Run[] = [];
-  for (let at = from; at < to; ) {
-    const run = runAt(holder.state.t, at);
-    if (!run) break;
-    const { session, clock } = run;
-    const length = Math.min(run.text.length, to - at);
-    runs.push({ at, session, clock, length });
-    at += length;
-  }
-  return runs;
+  return [...runsIn(holder.state.t, from, to)].map(
+    ({ text, ...run }): Run => ({ ...run, length: text.length }),
+  );
 }
 
 /**
@@ -296,16 +286,12 @@ function afterTyped(
     );
     return next < 0 ? undefined : afterTyped(binding, over, next);
   }
-  const { t } = place.holder.state;
-  let at = place.index;
   // What the user typed later was undone before this step.
-  for (let run = runAt(t, at); run; run = runAt(t, at)) {
+  for (const run of runsIn(place.holder.state.t, place.index))
     if (run.session !== session || run.clock < first) {
       const id = letterId(run.session, run.clock);
       return binding.ranges.isHidden(id) ? undefined : id;
     }
-    at += run.text.length;
-  }
   return undefined;
 }
 

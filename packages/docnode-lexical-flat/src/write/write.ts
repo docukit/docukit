@@ -11,7 +11,6 @@ import {
   $getSelection,
   $isElementNode,
   $isRangeSelection,
-  type LexicalNode,
   type NodeKey,
 } from "lexical";
 import {
@@ -31,7 +30,6 @@ import {
   findLetter,
   idAt,
   isEndAt,
-  lineNamed,
   linesAt,
   readLetters,
   sliceRuns,
@@ -48,7 +46,7 @@ import { sameJson } from "../json.js";
 import { END, isEnd, isStart, START } from "../marks.js";
 import { MARKS, partsOf, type Run } from "../ranges.js";
 import { $spansIn, ROW_SPAN } from "../spans.js";
-import { $isBare, $kindOf } from "../structure.js";
+import { $isBare } from "../structure.js";
 import { align, longestUp, type Edit } from "../align.js";
 import { heldBy, newNote } from "../undoStep.js";
 import { originsOf } from "./origins.js";
@@ -198,7 +196,7 @@ class Writer {
         const line = lineOf(own, now.lines.get(own.key) ?? 0, now.runs);
         const isLost = own.text === "" && !line.start && !line.end;
         const place = last
-          ? this._after(runsOf(last), Infinity)
+          ? this._endOf(last)
           : this._placeAt(was.runs, 0, segment, holder);
         // It had no marks, and its letters go now.
         if (isLost && !own.isBare && place) {
@@ -212,7 +210,7 @@ class Writer {
     this._delete();
     for (const line of written) this._close(line);
     this._bind(written);
-    this._$deleteContainers(segments);
+    this._deleteContainers(segments);
     this._sayAll(old, written, unseen);
     for (const line of written) this._note(line);
     this._deleteOldEnds();
@@ -344,8 +342,7 @@ class Writer {
       return false;
     const length = to.index + 1 - from.index;
     const target =
-      (last && this._after(runsOf(last), Infinity)) ??
-      this._startOf(segment, holder);
+      (last && this._endOf(last)) ?? this._startOf(segment, holder);
     let { index } = target;
     if (target.holder === from.holder && index > from.index) index -= length;
     from.holder.state.t.moveTo(
@@ -373,6 +370,11 @@ class Writer {
     return undefined;
   }
 
+  /** The place after the last letter, or mark, that the document has of a line. */
+  private _endOf({ start, end, runs }: Omit<Line, "line">) {
+    return this._after([...markOf(start), ...runs, ...markOf(end)], Infinity);
+  }
+
   /** The place before the first letter from `at` on that the document has. */
   private _before(runs: readonly Run[], at: number): Place | undefined {
     for (const run of runs)
@@ -394,23 +396,16 @@ class Writer {
       key !== undefined;
       key = $lineBefore(key)
     ) {
-      const name = binding.names.get(key);
-      const own = name === undefined ? undefined : lineNamed(binding, name);
-      const line = own ?? this._lineOfShown(key);
+      const own = binding.shown.get(key);
+      const end = own && this._endOf(own);
+      if (!end) continue;
+      const at = end.index - 1;
+      const line = linesAt(binding, end.holder, at).findLast(
+        ({ from }) => from <= at,
+      );
       if (line) return pastEnds(line.holder, line.to);
     }
     return pastEnds(holder, 0);
-  }
-
-  /** The line of the document that has the last letters of one of the editor. */
-  private _lineOfShown(key: NodeKey) {
-    const own = this._binding.shown.get(key);
-    const place = own && this._after(own.runs, Infinity);
-    if (!place) return undefined;
-    const at = place.index - 1;
-    return linesAt(this._binding, place.holder, at).find(
-      ({ from, to }) => from <= at && at < to,
-    );
   }
 
   /** The place of what goes at `at` of the letters of a segment. */
@@ -583,7 +578,7 @@ class Writer {
   private _deleteOldEnds() {
     const { _binding: binding } = this;
     const { ranges } = binding;
-    if (this._hidden.size === 0 || ranges.hidingCount <= MAX_HIDDEN) return;
+    if (this._hidden.size === 0) return;
     const deleted: Run[] = [];
     for (const { runs } of ranges.hiding().slice(0, -MAX_HIDDEN))
       for (const { session, clock, end } of runs)
@@ -631,7 +626,7 @@ class Writer {
   /** Types the marks that a line does not have. */
   private _addMarks(line: Line) {
     this._addStart(line);
-    const after = this._after(runsOf(line), Infinity);
+    const after = this._endOf(line);
     if (!line.end && after) line.end = this._mark(after, END);
   }
 
@@ -702,31 +697,20 @@ class Writer {
   }
 
   /** Deletes the containers that are not in the editor now. */
-  private _$deleteContainers(segments: readonly Segment[]) {
+  private _deleteContainers(segments: readonly Segment[]) {
     const { _binding: binding } = this;
-    const { editor, prevState, state } = this._update;
-    const isGone = (key: NodeKey) => !state._nodeMap.has(key);
-    const gone: NodeKey[] = [];
-    const $find = (node: LexicalNode) => {
-      if (!$isElementNode(node)) return;
-      if (isGone(node.getKey()) && $kindOf(node) === "container")
-        gone.push(node.getKey());
-      node.getChildren().forEach($find);
-    };
-    prevState.read(
-      () => {
-        for (const { was } of segments)
-          for (const { key, container } of was)
-            if (container && isGone(key)) $find(container);
-      },
-      { editor },
+    const isGone = (key: NodeKey) => !this._update.state._nodeMap.has(key);
+    const isAny = segments.some(({ was }) =>
+      was.some(({ key, container }) => container && isGone(key)),
     );
+    if (!isAny) return;
     const letters: Run[] = [];
-    for (const key of gone) {
-      const holder = binding.holderOf(key);
-      if (!holder) continue;
+    for (const name of [...binding.containers.keys()]) {
+      const key = binding.keys.get(name);
+      const holder = binding.containerOf(name);
+      if (!holder || key === undefined || !isGone(key)) continue;
       letters.push(...readLetters(binding, holder).runs);
-      binding.containers.delete(holder.state.l.get());
+      binding.containers.delete(name);
       holder.delete();
     }
     this._say.forget(letters);
@@ -978,13 +962,14 @@ const runOf = (id: string): Run => {
   return { at: 0, session, clock, length: 1 };
 };
 
+const markOf = (id: string | undefined, at = 0): Run[] =>
+  id === undefined ? [] : [{ ...runOf(id), at }];
+
 /** The ids of a line in the text of a `Side`. */
 function runsOf({ line, start, end, runs }: Line): readonly Run[] {
   if (line.isBare) return runs;
   const all = runs.map((run) => ({ ...run, at: run.at + 1 }));
-  const add = (id: string | undefined, at: number) =>
-    id === undefined ? [] : [{ ...runOf(id), at }];
-  return [...add(start, 0), ...all, ...add(end, line.text.length + 1)];
+  return [...markOf(start), ...all, ...markOf(end, line.text.length + 1)];
 }
 
 /** A line of a `Side`, which starts at `at`. */
