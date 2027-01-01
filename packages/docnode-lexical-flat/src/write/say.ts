@@ -199,7 +199,8 @@ export class Say {
    * It takes the key of the one that it replaces if it says the same names of the
    * same letters: a text that changes color a hundred times has one range. Any
    * other one has a new key: another person can write the old one at the same
-   * time, and only one of both values stays.
+   * time, and only one of both values stays. So has one that replaces the range
+   * of another person, whose undo takes out what its key has.
    */
   private _add(needs: readonly Need[]) {
     const { _binding: binding } = this;
@@ -231,7 +232,8 @@ export class Say {
     const letters = runs.map(({ session, clock, end }) => {
       return { session, clock, length: end - clock };
     });
-    this._free.set(saidOf(attrs, letters), key);
+    if (this._binding.isOwnKey(key))
+      this._free.set(saidOf(attrs, letters), key);
   }
 
   /** An open range of another person: only its author writes it. */

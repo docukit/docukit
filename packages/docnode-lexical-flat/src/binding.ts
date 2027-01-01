@@ -123,6 +123,11 @@ export class Binding {
     return key;
   }
 
+  /** Whether this binding made the key of a range. */
+  isOwnKey(key: string) {
+    return key.startsWith(`~${this._tag}`);
+  }
+
   /** The node of the line `name`, if the editor has it. */
   $nodeOf(name: string): LexicalNode | undefined {
     const key = this.keys.get(name);

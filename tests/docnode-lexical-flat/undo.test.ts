@@ -4,6 +4,7 @@ import {
   syncLexicalWithDoc,
 } from "@docukit/docnode-lexical-flat";
 import { Doc } from "@docukit/docnode";
+import { $patchStyleText } from "@lexical/selection";
 import {
   $getRoot,
   CAN_REDO_COMMAND,
@@ -44,6 +45,8 @@ afterEach(() => {
 });
 
 const enter = (selection: RangeSelection) => void selection.insertParagraph();
+const color = (value: string) => (selection: RangeSelection) =>
+  $patchStyleText(selection, { color: value });
 const bold = (selection: RangeSelection) => selection.formatText("bold");
 
 describe("undo and redo of each edit", () => {
@@ -141,6 +144,12 @@ describe("an undo keeps what another person", () => {
       (ana) => editAt(ana, "Intro\n[light]\nEnd", bold),
       (bob) => editAt(bob, "Intro\n[light]\nEnd", bold),
       "p: Intro\np: light\np: End",
+    ],
+    [
+      "gave another color",
+      (ana) => editAt(ana, "Intro\n[light]\nEnd", color("red")),
+      (bob) => editAt(bob, "Intro\n[light]\nEnd", color("blue")),
+      "p: Intro\np: [color: blue;]light[/]\np: End",
     ],
     [
       "wrote after a word that was typed over",
