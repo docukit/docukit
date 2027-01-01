@@ -55,9 +55,8 @@ export type Changes = {
 /** Where a node is: the block of a zone that it is in, and the line. */
 type Spot = { zone: NodeKey; block: NodeKey; line: NodeKey | undefined };
 
-/** The two states of an update: before, and now. */
-const SIDES = [0, 1] as const;
-type Side = (typeof SIDES)[number];
+/** Something of both states of an update: before, and now. */
+type Both<T> = readonly [was: T, now: T];
 
 /**
  * What an update changed. Lexical marks each node that it writes, and it writes
@@ -67,56 +66,53 @@ type Side = (typeof SIDES)[number];
  */
 export function $changesOf(update: EditorUpdate, sets: Set<string>): Changes {
   const { editor, prevState, state } = update;
-  const maps: [NodeMap, NodeMap] = [prevState._nodeMap, state._nodeMap];
-  const $in = <T>(side: Side, $read: () => T): T =>
-    side ? $read() : prevState.read($read, { editor });
+  const maps: Both<NodeMap> = [prevState._nodeMap, state._nodeMap];
+  const $both = <T>($read: (side: 0 | 1) => T): Both<T> => [
+    prevState.read(() => $read(0), { editor }),
+    $read(1),
+  ];
 
   const holders = new Set<NodeKey>();
   /** The blocks that changed place, or are new, by zone. */
-  const blocks = [
-    new Map<NodeKey, Set<NodeKey>>(),
-    new Map<NodeKey, Set<NodeKey>>(),
-  ] as const;
+  const blocks = new Map<NodeKey, Both<Set<NodeKey>>>();
   /** The lines where only what is in them changed, and their zones. */
-  const lines = new Map<NodeKey, Spot>();
-  /** The zones to read whole. */
-  const whole = new Set<NodeKey>();
+  const lines = new Map<NodeKey, NodeKey>();
   const zones = new Set<NodeKey>();
 
-  const $spotOf = (side: Side, key: NodeKey) => {
-    const spot = $in(side, () => $spot(key));
-    if (spot) zones.add(spot.zone);
-    return spot;
+  const $spotsOf = (key: NodeKey) => {
+    const spots = $both(() => $spot(key));
+    for (const spot of spots) if (spot) zones.add(spot.zone);
+    return spots;
   };
   /** Adds the block of a node, where it was and where it is. */
   const $addBlock = (first: NodeKey) => {
     const keys = [first];
-    for (const key of keys)
-      for (const side of SIDES) {
-        const spot = $spotOf(side, key);
+    for (const key of keys) {
+      const spots = $spotsOf(key);
+      for (const side of [0, 1] as const) {
+        const spot = spots[side];
         if (!spot) continue;
-        let set = blocks[side].get(spot.zone);
-        if (!set) blocks[side].set(spot.zone, (set = new Set()));
-        if (set.has(spot.block)) continue;
-        set.add(spot.block);
+        const both = blocks.get(spot.zone) ?? [new Set(), new Set()];
+        blocks.set(spot.zone, both);
+        if (both[side].has(spot.block)) continue;
+        both[side].add(spot.block);
         keys.push(spot.block);
       }
+    }
   };
 
   const touched = touchedKeys(update, maps);
-  for (const key of touched.keys()) {
-    if (!touched.get(key)) continue;
-    const [was, now] = [maps[0].get(key), maps[1].get(key)];
+  for (const [key, isOwn] of touched) {
+    if (!isOwn) continue;
     if (key === "root") {
       holders.add(key);
       continue;
     }
-    const kinds = SIDES.map((side) =>
-      $in(side, () => {
-        const node = $getNodeByKey(key);
-        return node && $kindOf(node);
-      }),
-    );
+    const [was, now] = [maps[0].get(key), maps[1].get(key)];
+    const kinds = $both(() => {
+      const node = $getNodeByKey(key);
+      return node && $kindOf(node);
+    });
     const kind = kinds[1] ?? kinds[0];
     if (now && kind === "container") holders.add(key);
     const isPlaced =
@@ -126,111 +122,92 @@ export function $changesOf(update: EditorUpdate, sets: Set<string>): Changes {
       was.__next === now.__next &&
       was.__type === now.__type;
     // An item that only has a list is no line, whatever Lexical writes in it.
-    const areNests = SIDES.map((side) =>
-      $in(side, () => $isNest($getNodeByKey(key))),
-    );
+    const areNests = $both(() => $isNest($getNodeByKey(key)));
     if (isPlaced && !areNests.includes(false)) continue;
-    if (
-      kind !== "inline" &&
-      (!isPlaced || kind === "group" || areNests.includes(true))
-    ) {
-      $addBlock(key);
-      continue;
-    }
-    if (kind === "container") {
-      zones.add(key);
-      continue;
-    }
-    const before = was && $spotOf(0, key);
-    const after = now && $spotOf(1, key);
-    if (before?.line !== after?.line || !after?.line) {
-      if (before) $addBlock(before.line ?? before.block);
-      if (after) $addBlock(after.line ?? after.block);
-    } else if (maps[0].has(after.line) && maps[1].has(after.line))
-      lines.set(after.line, after);
-    else $addBlock(after.line);
+    const isLine = isPlaced && kind !== "group" && !areNests.includes(true);
+    const [before, after] = $spotsOf(key);
+    if (isLine && kind === "container") zones.add(key);
+    else if (kind !== "inline" && !isLine) $addBlock(key);
+    else if (after?.line && before?.line === after.line)
+      lines.set(after.line, after.zone);
+    else
+      for (const spot of [before, after])
+        if (spot) $addBlock(spot.line ?? spot.block);
   }
+  // Letters can go from a line to the one next to it, as in a join with the first
+  // item of a list.
+  for (const [key, zone] of lines) if (blocks.has(zone)) $addBlock(key);
+  // The list after another one: whether it is one more list, or goes on with that
+  // one, is in its first line.
+  for (const both of blocks.values())
+    for (const side of [0, 1] as const)
+      for (const key of both[side]) {
+        const next = maps[side].get(key)?.__next;
+        if (
+          $isGroup(maps[side].get(key)) &&
+          next &&
+          $isGroup(maps[side].get(next))
+        )
+          $addBlock(next);
+      }
 
+  const segments: Segment[] = [];
+  const add = (
+    zone: NodeKey,
+    [was, now]: Both<EditorLine[]>,
+    isInPlace = false,
+    left?: NodeKey,
+  ) => {
+    if (was.length + now.length > 0)
+      segments.push({ zone, left, isInPlace, was, now });
+  };
+  const $read = (places: readonly Place[]) =>
+    places.map((place) => $readPlace(place, sets));
+  /** The zones that are read whole. */
+  const whole = new Set<NodeKey>();
   // An element without lines (see `$isBare`), or that was one.
   for (const zone of zones) {
     if (zone === "root") continue;
-    const areBare = SIDES.map((side) =>
-      $in(side, () => {
+    const $isBareNow = () => {
+      const node = $getNodeByKey(zone);
+      return $isElementNode(node) && $isBare(node);
+    };
+    if (!$both($isBareNow).includes(true)) continue;
+    whole.add(zone);
+    add(
+      zone,
+      $both(() => {
         const node = $getNodeByKey(zone);
-        return $isElementNode(node) ? $isBare(node) : undefined;
-      }),
-    );
-    if (areBare.includes(true)) whole.add(zone);
-  }
-
-  $grow(blocks, lines, maps, $in, $addBlock);
-
-  // Now the lines of each part.
-  const segments: Segment[] = [];
-  const isClean = (key: NodeKey) => !touched.has(key);
-  for (const zone of whole) {
-    const [was = [], now = []] = SIDES.map((side) =>
-      $in(side, () => {
-        const node = $getNodeByKey(zone);
-        if (!$isElementNode(node)) return undefined;
+        if (!$isElementNode(node)) return [];
         if ($isBare(node)) return [$readBare(node, sets)];
-        return $placesOf(node.getChildren(), sets).map((place) =>
-          $readPlace(place, sets),
-        );
+        return $read($placesOf(node.getChildren(), sets));
       }),
     );
-    segments.push({ zone, left: undefined, isInPlace: false, was, now });
   }
-  for (const zone of new Set([...blocks[0].keys(), ...blocks[1].keys()])) {
+  for (const [zone, both] of blocks) {
     if (whole.has(zone)) continue;
-    const [was, now] = SIDES.map((side) =>
-      runsOf(maps[side], blocks[side].get(zone)),
-    );
-    for (const at of new Set([...was!.keys(), ...now!.keys()])) {
-      const places = [was, now].map((runs, side) =>
-        $in(side === 0 ? 0 : 1, () => $placesOf(runs?.get(at) ?? [], sets)),
-      );
-      const [a = [], b = []] = places;
-      const { start, end } = trim(a, b, isClean);
-      const left =
-        a[start - 1]?.key ??
-        $in(1, () => {
-          const node = at === "" ? undefined : $getNodeByKey(at);
-          return node ? $lastLineIn(node) : undefined;
-        });
-      const read = (side: Side, all: Place[]) =>
-        $in(side, () =>
-          all
-            .slice(start, all.length - end)
-            .map((place) => $readPlace(place, sets)),
-        );
-      const segment = {
+    const runs = [runsOf(maps[0], both[0]), runsOf(maps[1], both[1])] as const;
+    for (const at of new Set([...runs[0].keys(), ...runs[1].keys()])) {
+      const places = $both((side) => $placesOf(runs[side].get(at) ?? [], sets));
+      const { start, end } = trim(...places, (key) => !touched.has(key));
+      const before = at === "" ? null : $getNodeByKey(at);
+      add(
         zone,
-        left,
-        isInPlace: false,
-        was: read(0, a),
-        now: read(1, b),
-      };
-      if (segment.was.length + segment.now.length > 0) segments.push(segment);
+        $both((side) =>
+          $read(places[side].slice(start, places[side].length - end)),
+        ),
+        false,
+        places[0][start - 1]?.key ?? (before ? $lastLineIn(before) : undefined),
+      );
     }
   }
-  for (const [key, { zone, block }] of lines) {
-    if (whole.has(zone) || blocks[1].get(zone)?.has(block)) continue;
-    const read = (side: Side) =>
-      $in(side, () => {
-        const node = $getNodeByKey(key);
-        return node
-          ? $placesOf([node], sets).map((x) => $readPlace(x, sets))
-          : [];
-      });
-    segments.push({
-      zone,
-      left: undefined,
-      isInPlace: true,
-      was: read(0),
-      now: read(1),
-    });
-  }
+  for (const [key, zone] of lines)
+    if (!whole.has(zone) && !blocks.has(zone))
+      add(
+        zone,
+        $both(() => $read($placesOf([$getNodeByKey(key)!], sets))),
+        true,
+      );
   return { segments, holders };
 }
 
@@ -258,7 +235,7 @@ const parentOf = (node: LexicalNode) => node.getParent() ?? undefined;
  */
 function touchedKeys(
   { dirtyElements, dirtyLeaves }: EditorUpdate,
-  maps: [NodeMap, NodeMap],
+  maps: Both<NodeMap>,
 ) {
   const touched = new Map<NodeKey, boolean>();
   const touch = (key: NodeKey) => {
@@ -310,53 +287,10 @@ function isSameNode(
 }
 
 /**
- * Adds what is next to the blocks that changed and can change with them.
- *
- * - A line whose letters changed: they can go from one line to the other, as in
- *   a join with the first item of a list.
- * - The list after another one: whether it is one more list, or goes on with
- *   that one, is in its first line.
- */
-function $grow(
-  blocks: readonly [Map<NodeKey, Set<NodeKey>>, Map<NodeKey, Set<NodeKey>>],
-  lines: ReadonlyMap<NodeKey, Spot>,
-  maps: [NodeMap, NodeMap],
-  $in: <T>(side: Side, $read: () => T) => T,
-  $addBlock: (key: NodeKey) => void,
-) {
-  for (const side of SIDES)
-    for (const set of [...blocks[side].values()])
-      for (const key of [...set]) {
-        const next = maps[side].get(key)?.__next;
-        if (!next || set.has(next)) continue;
-        const areLists = $in(
-          side,
-          () => $isGroup($getNodeByKey(key)) && $isGroup($getNodeByKey(next)),
-        );
-        if (areLists) $addBlock(next);
-      }
-  const rest = new Map(lines);
-  for (let isMore = true; isMore; ) {
-    isMore = false;
-    for (const [key, { zone, block }] of rest) {
-      const isNext = SIDES.some((side) => {
-        const set = blocks[side].get(zone);
-        const { __prev: prev, __next: next } = maps[side].get(block) ?? {};
-        return set && [prev, next].some((other) => other && set.has(other));
-      });
-      if (!isNext) continue;
-      $addBlock(key);
-      rest.delete(key);
-      isMore = true;
-    }
-  }
-}
-
-/**
  * The blocks of a set that are side by side, by the block before them, which
  * did not change: `""` at the start of the zone.
  */
-function runsOf(map: NodeMap, set: ReadonlySet<NodeKey> = new Set()) {
+function runsOf(map: NodeMap, set: ReadonlySet<NodeKey>) {
   const runs = new Map<NodeKey, LexicalNode[]>();
   const seen = new Set<NodeKey>();
   for (const key of set) {

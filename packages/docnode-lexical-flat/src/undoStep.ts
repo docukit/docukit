@@ -39,7 +39,7 @@ export type Note = {
   held: (readonly [id: string, ...runs: (readonly [string, number])[]])[];
 };
 
-const NOTE = "note";
+const NOTE = "docnode-lexical-flat:note";
 
 export const newNote = (): Note => ({ moved: [], over: [], held: [] });
 
@@ -55,30 +55,8 @@ export function addNote(meta: Map<string, unknown>, note: Note) {
   });
 }
 
-const isIds = (value: unknown, length: number): value is string[] =>
-  Array.isArray(value) &&
-  value.length === length &&
-  value.every((id) => typeof id === "string");
-
-const isHeld = (value: unknown) =>
-  Array.isArray(value) &&
-  value.every((part, i) =>
-    i === 0
-      ? typeof part === "string"
-      : Array.isArray(part) &&
-        typeof part[0] === "string" &&
-        typeof part[1] === "number",
-  );
-
-/** An app can keep the steps of the undo, and load them. */
-const isNote = (value: unknown): value is Note =>
-  isRecord(value) &&
-  Array.isArray(value.moved) &&
-  value.moved.every((ids) => isIds(ids, 2)) &&
-  Array.isArray(value.over) &&
-  value.over.every((ids) => isIds(ids, 4)) &&
-  Array.isArray(value.held) &&
-  value.held.every(isHeld);
+/** An app can keep the steps of the undo, and load them: as they were. */
+const isNote = (value: unknown): value is Note => isRecord(value);
 
 function noteIn(meta: ReadonlyMap<string, unknown> | undefined) {
   const note = meta?.get(NOTE);

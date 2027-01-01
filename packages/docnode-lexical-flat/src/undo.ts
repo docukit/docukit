@@ -15,7 +15,7 @@ import { $select, selectionOf, type Selected } from "./selection.js";
 import type { sync } from "./sync.js";
 import { addNote, goStep } from "./undoStep.js";
 
-const SELECTION = "selection";
+const SELECTION = "docnode-lexical-flat:selection";
 
 /**
  * The undo of the editor is the one of the document (`doc.undoManager`): it
@@ -101,18 +101,8 @@ export function setUpUndo(
   };
 }
 
-const isPoint = (value: unknown) =>
-  isRecord(value) &&
-  typeof value.key === "string" &&
-  typeof value.offset === "number";
-
-/** An app can keep the steps of the undo, and load them. */
-const isSelection = (value: unknown): value is Selected =>
-  isRecord(value) &&
-  isPoint(value.anchor) &&
-  isPoint(value.focus) &&
-  ["number", "undefined"].includes(typeof value.format) &&
-  ["string", "undefined"].includes(typeof value.style);
+/** An app can keep the steps of the undo, and load them: as they were. */
+const isSelection = (value: unknown): value is Selected => isRecord(value);
 
 function warnOfHistoryPlugin(editor: LexicalEditor) {
   queueMicrotask(() => {

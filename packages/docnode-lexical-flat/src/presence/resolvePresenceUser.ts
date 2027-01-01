@@ -1,7 +1,6 @@
 import type { PresenceUser } from "../types.js";
 
-const DEFAULT_PRESENCE_NAME = "Anonymous";
-const DEFAULT_PRESENCE_COLORS = [
+const COLORS = [
   "#2563eb",
   "#16a34a",
   "#db2777",
@@ -16,37 +15,13 @@ const DEFAULT_PRESENCE_COLORS = [
   "#0284c7",
 ];
 
-function createDefaultPresenceColor(): string {
-  return (
-    DEFAULT_PRESENCE_COLORS[
-      Math.floor(Math.random() * DEFAULT_PRESENCE_COLORS.length)
-    ] ?? "#2563eb"
-  );
-}
-
-function createPresenceColorFromName(name: string): string {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = (hash * 31 + name.charCodeAt(i)) | 0;
-  }
-
-  return (
-    DEFAULT_PRESENCE_COLORS[Math.abs(hash) % DEFAULT_PRESENCE_COLORS.length] ??
-    "#2563eb"
-  );
-}
-
-export function resolvePresenceUser(user: PresenceUser | undefined): {
-  name: string;
-  color: string;
-} {
-  const name = user?.name ?? DEFAULT_PRESENCE_NAME;
+/** Who a user is for the others: the color goes with the name, or it is any. */
+export function resolvePresenceUser({ name, color }: PresenceUser = {}) {
+  let hash = name === undefined ? Math.floor(Math.random() * COLORS.length) : 0;
+  for (const letter of name ?? "")
+    hash = (hash * 31 + letter.charCodeAt(0)) | 0;
   return {
-    name,
-    color:
-      user?.color ??
-      (user?.name == null
-        ? createDefaultPresenceColor()
-        : createPresenceColorFromName(user.name)),
+    name: name ?? "Anonymous",
+    color: color ?? COLORS[Math.abs(hash) % COLORS.length]!,
   };
 }

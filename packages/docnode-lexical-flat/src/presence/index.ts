@@ -18,14 +18,9 @@ import type {
   PresenceSelection,
   syncLexicalWithDocPresenceOptions,
 } from "../types.js";
-import {
-  createCursor,
-  createCursorSelection,
-  destroyCursor,
-  updateCursor,
-} from "./cursorRendering.js";
+import { drawCursor } from "./drawCursor.js";
 import { resolvePresenceUser } from "./resolvePresenceUser.js";
-import type { Presence, PresenceBinding } from "./types.js";
+import type { Presence } from "./types.js";
 
 type Shown = { show: (presence: Presence) => void; last: Presence | undefined };
 const shownByEditor = new WeakMap<LexicalEditor, Shown>();
@@ -60,17 +55,31 @@ export function syncPresence(
   };
 
   const rootElement = editor.getRootElement();
-  const cursorsContainer = addContainer(
-    rootElement?.parentElement ?? undefined,
-  );
-  const cursors: PresenceBinding = {
-    editor,
-    cursorsContainer,
-    cursors: new Map(),
-  };
+  const container = addContainer(rootElement?.parentElement ?? undefined);
+  /** What shows each one of the others. */
+  const cursors = new Map<string, HTMLElement[]>();
   const own: Shown = {
     last: undefined,
-    show: (presence) => showCursors(cursors, presence, binding),
+    show: (presence) => {
+      const page = container?.offsetParent?.getBoundingClientRect();
+      if (!page) return;
+      for (const [id, other] of Object.entries(presence)) {
+        if (!other) continue;
+        // Each point by its letters: what a third person types before it does not
+        // shift it until its owner sends it again.
+        const [anchor, focus] = editor
+          .getEditorState()
+          .read(() => [
+            $spotOf(other.anchor, false, binding),
+            $spotOf(other.focus, false, binding),
+          ]);
+        // Else its line has not arrived yet: it stays where it was.
+        if (anchor && focus)
+          cursors.set(id, drawCursor(editor, page, other, anchor, focus));
+      }
+      for (const id of cursors.keys()) if (!presence[id]) cursors.delete(id);
+      container?.replaceChildren(...[...cursors.values()].flat());
+    },
   };
   shownByEditor.set(editor, own);
   const showAgain = () => {
@@ -112,9 +121,7 @@ export function syncPresence(
   return () => {
     for (const off of offs) off();
     resizeObserver?.disconnect();
-    for (const cursor of cursors.cursors.values())
-      destroyCursor(cursors, cursor);
-    cursorsContainer?.remove();
+    container?.remove();
     shownByEditor.delete(editor);
   };
 }
@@ -129,46 +136,4 @@ function addContainer(parent: HTMLElement | undefined) {
     "position:absolute;top:0;left:0;right:0;bottom:0;pointer-events:none;overflow:hidden;";
   parent.appendChild(container);
   return container;
-}
-
-function showCursors(
-  shown: PresenceBinding,
-  presence: Presence,
-  binding: Binding,
-) {
-  const { editor, cursors } = shown;
-  const state = editor.getEditorState();
-  for (const [id, own] of Object.entries(presence)) {
-    if (!own) continue;
-    // Each point by its letters: what a third person types before it does not
-    // shift it until its owner sends it again.
-    const [anchor, focus] = state.read(() => [
-      $spotOf(own.anchor, false, binding),
-      $spotOf(own.focus, false, binding),
-    ]);
-    // Its line has not arrived yet.
-    if (!anchor || !focus) continue;
-    let cursor = cursors.get(id);
-    if (!cursor) {
-      cursor = createCursor(own.name, own.color);
-      cursors.set(id, cursor);
-    }
-    const selection =
-      cursor.selection ??
-      createCursorSelection(
-        cursor,
-        anchor.key,
-        anchor.offset,
-        focus.key,
-        focus.offset,
-      );
-    Object.assign(selection.anchor, { key: anchor.key, offset: anchor.offset });
-    Object.assign(selection.focus, { key: focus.key, offset: focus.offset });
-    updateCursor(shown, cursor, selection, state._nodeMap);
-  }
-  for (const [id, cursor] of cursors) {
-    if (presence[id]) continue;
-    destroyCursor(shown, cursor);
-    cursors.delete(id);
-  }
 }
