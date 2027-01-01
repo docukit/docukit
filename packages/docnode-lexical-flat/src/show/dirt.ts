@@ -1,15 +1,13 @@
 import type { ChangeEvent } from "@docukit/docnode";
 import {
   _INTERNAL_changedKeys as changedKeys,
-  _INTERNAL_letterId as letterId,
   _INTERNAL_parseLetterId as parseLetterId,
-  _INTERNAL_runAt as runAt,
   _INTERNAL_textChanges as textChanges,
 } from "@docukit/docnode/internal";
 import type { NodeKey } from "lexical";
 import type { Binding } from "../binding.js";
 import { LexicalDocNode, type Holder } from "../config.js";
-import { findLetter, holderIn } from "../docLines.js";
+import { findLetter, piecesOf, holderIn } from "../docLines.js";
 import { hasMarks as areLines } from "../marks.js";
 import { isRangeKey } from "../ranges.js";
 
@@ -152,17 +150,8 @@ export class Dirt {
     areMarks: boolean,
   ) {
     const { _binding: binding } = this;
-    for (let c = clock; c < end; ) {
-      const letter = findLetter(binding, letterId(session, c));
-      if (!letter) {
-        c++;
-        continue;
-      }
-      const { holder, index: from } = letter;
-      const run = runAt(holder.state.t, from);
-      const length = Math.min(end - c, run?.text.length ?? 1);
+    const runs = [{ session, clock, length: end - clock }];
+    for (const { holder, index: from, length } of piecesOf(binding, runs))
       this.add(holder, { from, to: from + length, hasMarks: areMarks });
-      c += length;
-    }
   }
 }

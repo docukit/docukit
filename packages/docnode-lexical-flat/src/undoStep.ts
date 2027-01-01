@@ -4,11 +4,16 @@ import {
   _INTERNAL_letterId as letterId,
   _INTERNAL_nextStep as nextStep,
   _INTERNAL_parseLetterId as parseLetterId,
-  _INTERNAL_runAt as runAt,
 } from "@docukit/docnode/internal";
 import type { Binding } from "./binding.js";
 import { beforeCommit, type Holder } from "./config.js";
-import { findLetter, holderIn, isEndAt, isInDocument } from "./docLines.js";
+import {
+  findLetter,
+  holderIn,
+  isEndAt,
+  isInDocument,
+  piecesOf,
+} from "./docLines.js";
 import { isRecord } from "./json.js";
 import { isEnd, isStart, runsIn } from "./marks.js";
 import { Ranges, type Run } from "./ranges.js";
@@ -133,27 +138,18 @@ export function heldBy({ id, state }: Holder): Note["held"][number] {
 
 /** The containers of a step (see `Note`) where somebody else wrote since then. */
 function writtenSince(binding: Binding, { held }: Note) {
+  const idsOf = ([first, length]: readonly [string, number]) => {
+    const [session, clock] = parseLetterId(first);
+    return Array.from({ length }, (_, i) => letterId(session, clock + i));
+  };
   return held.flatMap(([id, ...runs]) => {
     const holder = binding.doc.getNodeById(id) && holderIn(binding, id);
     if (!holder) return [];
-    const had = runs.map(([first, length]) => {
-      const [session, clock] = parseLetterId(first);
-      return { session, clock, end: clock + length };
-    });
+    const had = new Set(runs.flatMap(idsOf));
+    const isOld = (letter: string) =>
+      parseLetterId(letter)[0] === binding.typist.session || had.has(letter);
     const [, ...now] = heldBy(holder);
-    const isOld = ([first, length]: readonly [string, number]) => {
-      const [session, clock] = parseLetterId(first);
-      if (session === binding.typist.session) return true;
-      let left = length;
-      for (const run of had)
-        if (run.session === session)
-          left -= Math.max(
-            0,
-            Math.min(run.end, clock + length) - Math.max(run.clock, clock),
-          );
-      return left === 0;
-    };
-    return now.every(isOld) ? [] : [holder];
+    return now.flatMap(idsOf).every(isOld) ? [] : [holder];
   });
 }
 
@@ -306,28 +302,18 @@ function gather(
   runs: readonly Run[],
 ) {
   let last: string | undefined;
-  for (const { session, clock, length } of runs)
-    for (let k = 0; k < length; ) {
-      const id = letterId(session, clock + k);
-      const letter = findLetter(binding, id);
-      if (!letter) {
-        k++;
-        continue;
-      }
-      const { holder, index } = letter;
-      const { t } = holder.state;
-      const size = Math.min(length - k, runAt(t, index)?.text.length ?? 1);
-      const part = partBetween(binding, start, end);
-      if (!part) return;
-      const isIn =
-        holder === part.holder && index >= part.from && index < part.to;
-      const before = last === undefined ? undefined : findLetter(binding, last);
-      if (!isIn && before) {
-        const isAfter = holder === before.holder && index < before.index;
-        const to = before.index + 1 - (isAfter ? size : 0);
-        t.moveTo(index, size, before.holder.state.t, to);
-      }
-      last = letterId(session, clock + k + size - 1);
-      k += size;
+  for (const piece of piecesOf(binding, runs)) {
+    const { holder, index, session, clock, length } = piece;
+    const part = partBetween(binding, start, end);
+    if (!part) return;
+    const isIn =
+      holder === part.holder && index >= part.from && index < part.to;
+    const before = last === undefined ? undefined : findLetter(binding, last);
+    if (!isIn && before) {
+      const isAfter = holder === before.holder && index < before.index;
+      const to = before.index + 1 - (isAfter ? length : 0);
+      holder.state.t.moveTo(index, length, before.holder.state.t, to);
     }
+    last = letterId(session, clock + length - 1);
+  }
 }

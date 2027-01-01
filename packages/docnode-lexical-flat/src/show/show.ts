@@ -484,15 +484,10 @@ const hasStart = (
   node: LexicalNode,
 ): node is LexicalNode & { getStart(): number } => "getStart" in node;
 
-function $numbersOf(list: ElementNode) {
-  let number = hasStart(list) ? list.getStart() : 1;
-  return list
-    .getChildren()
-    .filter(hasNumber)
-    .map((item) => [item, $isNest(item) ? number : number++] as const);
-}
-
 function $number(list: ElementNode) {
-  for (const [item, number] of $numbersOf(list))
+  let number = hasStart(list) ? list.getStart() : 1;
+  for (const item of list.getChildren().filter(hasNumber)) {
     if (item.getValue() !== number) item.setValue(number);
+    if (!$isNest(item)) number++;
+  }
 }

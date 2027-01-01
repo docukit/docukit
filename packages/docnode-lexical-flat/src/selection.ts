@@ -15,7 +15,7 @@ import {
 } from "lexical";
 import type { Binding } from "./binding.js";
 import type { Holder } from "./config.js";
-import { common, findLetter, idAt, isBareIn, linesAt } from "./docLines.js";
+import { common, findLetter, idAt, isBareIn, lineAt } from "./docLines.js";
 import { $isGroup } from "./editorLines.js";
 import { countLetters, OBJECT, withoutMarks } from "./marks.js";
 import type { Run } from "./ranges.js";
@@ -220,9 +220,7 @@ function $spotAt(
     // It has only letters.
     return $isElementNode(element) ? $spotIn(element, index) : undefined;
   }
-  const line = linesAt(binding, holder, at)
-    .filter(({ from }) => from <= at)
-    .at(-1);
+  const line = lineAt(binding, holder, at);
   const node = line && binding.$nodeOf(line.name);
   if (!line || !node?.isAttached()) return undefined;
   const offset = countLetters(state.t, line.from, index);

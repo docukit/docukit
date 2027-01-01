@@ -3,6 +3,7 @@ import {
   createLexicalDocNodeConfig,
   syncLexicalWithDoc,
 } from "@docukit/docnode-lexical-flat";
+import { $toggleLink } from "@lexical/link";
 import { $insertList } from "@lexical/list";
 import { $createHeadingNode } from "@lexical/rich-text";
 import {
@@ -141,6 +142,13 @@ describe("two editors of one document, and one has an edit that it did not commi
       (selection) => selection.insertParagraph(),
       "one\ntwo|\nend",
       "p: one\np: t\np: wo!\np: end",
+    ],
+    [
+      "makes a link of the line",
+      "one\n[two]\nend",
+      () => $toggleLink("https://docukit.dev"),
+      "one\ntwo|\nend",
+      "p: one\np: [link]two[/]!\np: end",
     ],
     [
       "makes the line bold",

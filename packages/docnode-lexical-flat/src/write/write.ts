@@ -3,7 +3,6 @@ import {
   _INTERNAL_letterCodeAt as letterCodeAt,
   _INTERNAL_letterId as letterId,
   _INTERNAL_parseLetterId as parseLetterId,
-  _INTERNAL_runAt as runAt,
 } from "@docukit/docnode/internal";
 import {
   $getNodeByKey,
@@ -17,6 +16,7 @@ import {
   $attrsOf,
   difference,
   isFormat,
+  isOfNode,
   merge,
   NO_ATTRS,
   sameAttrs,
@@ -30,7 +30,8 @@ import {
   findLetter,
   idAt,
   isEndAt,
-  linesAt,
+  lineAt,
+  piecesOf,
   readLetters,
   sliceRuns,
 } from "../docLines.js";
@@ -43,7 +44,7 @@ import {
   type MaybeNode,
 } from "../editorLines.js";
 import { sameJson } from "../json.js";
-import { END, isEnd, isStart, START } from "../marks.js";
+import { END, isEnd, isStart, pieceEnd, START } from "../marks.js";
 import { MARKS, partsOf, type Run } from "../ranges.js";
 import { $spansIn, ROW_SPAN } from "../spans.js";
 import { $isBare } from "../structure.js";
@@ -399,10 +400,7 @@ class Writer {
       const own = binding.shown.get(key);
       const end = own && this._endOf(own);
       if (!end) continue;
-      const at = end.index - 1;
-      const line = linesAt(binding, end.holder, at).findLast(
-        ({ from }) => from <= at,
-      );
+      const line = lineAt(binding, end.holder, end.index - 1);
       if (line) return pastEnds(line.holder, line.to);
     }
     return pastEnds(holder, 0);
@@ -493,30 +491,23 @@ class Writer {
 
   /** Deletes the letters that go. */
   private _delete() {
+    const { _binding: binding } = this;
     for (const id of [...this._hidden].slice(MAX_HIDDEN)) {
       this._hidden.delete(id);
       this._removed.push(runOf(id));
     }
     const parts = new Map<Holder, { from: number; to: number }[]>();
-    for (const { session, clock, length } of this._removed)
-      for (let k = 0; k < length; ) {
-        const letter = findLetter(this._binding, letterId(session, clock + k));
-        if (!letter) {
-          k++;
-          continue;
-        }
-        const { holder, index } = letter;
-        const text = runAt(holder.state.t, index)?.text ?? "";
-        const size = Math.min(length - k, text.length);
-        // Each line apart: another person can have moved one of them.
-        const next = text.indexOf(START, 1);
-        const count = next > 0 ? Math.min(size, next) : size;
-        const part = this._withUnused(holder.state.t, index, index + count);
-        const all = parts.get(holder);
-        if (all) all.push(part);
-        else parts.set(holder, [part]);
-        k += count;
+    for (const { holder, index, length } of piecesOf(binding, this._removed)) {
+      const { t } = holder.state;
+      const all = parts.get(holder) ?? [];
+      parts.set(holder, all);
+      // Each line apart: another person can have moved one of them.
+      for (let from = index; from < index + length; ) {
+        const to = Math.min(index + length, pieceEnd(t, from));
+        all.push(this._withUnused(t, from, to));
+        from = to;
       }
+    }
     for (const id of this._hidden) {
       const end = findLetter(this._binding, id);
       if (!end) continue;
@@ -551,21 +542,14 @@ class Writer {
    * same lines leave them, and they would be of the line that is there next.
    */
   private _withUnused(text: Holder["state"]["t"], from: number, to: number) {
+    const isOther = (index: number, isKind: typeof isStart) =>
+      isKind(letterCodeAt(text, index)) && !this._isTyped(text.idAt(index));
     const part = { from, to };
-    const isOther = (index: number, isKind: boolean) =>
-      isKind && !this._isTyped(text.idAt(index));
     if (isStart(letterCodeAt(text, from)))
-      while (
-        part.from > 0 &&
-        isOther(part.from - 1, isStart(letterCodeAt(text, part.from - 1)))
-      )
-        part.from--;
+      while (part.from > 0 && isOther(part.from - 1, isStart)) part.from--;
     if (isEnd(letterCodeAt(text, to - 1)))
-      while (
-        part.to < text.length &&
-        isOther(part.to, isEnd(letterCodeAt(text, part.to)))
-      )
-        part.to++;
+      while (part.to < text.length && isOther(part.to, isEnd)) part.to++;
+    return part;
     return part;
   }
 
@@ -587,8 +571,7 @@ class Writer {
           const letter = findLetter(binding, id);
           if (!letter) continue;
           const { holder, index } = letter;
-          if (linesAt(binding, holder, index).some((line) => line.end === id))
-            continue;
+          if (lineAt(binding, holder, index)?.end === id) continue;
           holder.state.t.delete(index, 1);
           deleted.push({ at: 0, session, clock: c, length: 1 });
         }
@@ -869,8 +852,8 @@ function unseenOf(lines: readonly Line[], { ranges }: Binding): Unseen {
 /**
  * The letters of a line with what the editor did not show of them: the user only
  * changed the rest. A letter that the user typed has what the one next to it in
- * its node has, or else the one before it. Not the format that somebody else
- * gave to that one: it has it only if it is between two that have it.
+ * its node has, or else the one before it. Not the format, or the link, that
+ * somebody else gave to that one: it has it only if it is between two that have it.
  */
 function seenIn(
   leaves: readonly Leaf[],
@@ -896,7 +879,9 @@ function seenIn(
         ...leaf,
         text: leaf.text.charAt(i),
         attrs: isSame ? merge(attrs, was, has) : attrs,
-        free: free.filter(isFormat),
+        free: free.filter(
+          (name) => isFormat(name) || !(isOfNode(name) || name in was),
+        ),
       });
     }
   }
@@ -974,19 +959,14 @@ function runsOf({ line, start, end, runs }: Line): readonly Run[] {
 
 /** A line of a `Side`, which starts at `at`. */
 function lineOf(line: EditorLine, at: number, runs: readonly Run[]): Line {
-  const { length } = line.text;
-  if (line.isBare)
-    return {
-      line,
-      start: undefined,
-      end: undefined,
-      runs: sliceRuns(runs, at, at + length, 0),
-    };
+  const { isBare, text } = line;
+  const from = isBare ? at : at + 1;
+  const to = from + text.length;
   return {
     line,
-    start: idAt(runs, at),
-    end: idAt(runs, at + 1 + length),
-    runs: sliceRuns(runs, at + 1, at + 1 + length, 0),
+    start: isBare ? undefined : idAt(runs, at),
+    end: isBare ? undefined : idAt(runs, to),
+    runs: sliceRuns(runs, from, to, 0),
   };
 }
 

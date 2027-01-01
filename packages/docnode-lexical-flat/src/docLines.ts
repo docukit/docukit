@@ -2,6 +2,7 @@ import type { TextMethods } from "@docukit/docnode";
 import {
   _INTERNAL_letterCodeAt as letterCodeAt,
   _INTERNAL_letterId as letterId,
+  _INTERNAL_runAt as runAt,
 } from "@docukit/docnode/internal";
 import { align } from "./align.js";
 import { NO_ATTRS, without, type Attrs } from "./attrs.js";
@@ -255,6 +256,24 @@ export function findLetter(binding: Binding, id: string) {
 }
 
 /**
+ * The letters of some runs that the document has, wherever they are, in pieces
+ * side by side.
+ */
+export function* piecesOf(
+  binding: Binding,
+  runs: Iterable<Pick<Run, "session" | "clock" | "length">>,
+) {
+  for (const { session, clock: first, length: all } of runs)
+    for (let clock = first; clock < first + all; ) {
+      const letter = findLetter(binding, letterId(session, clock));
+      const text = letter && runAt(letter.holder.state.t, letter.index)?.text;
+      const length = Math.min(first + all - clock, text?.length ?? 1);
+      if (letter) yield { ...letter, session, clock, length };
+      clock += length;
+    }
+}
+
+/**
  * Whether the text of a holder is in the document. Two people can put two
  * tables one in the other at the same time: then none of them is in it.
  */
@@ -275,13 +294,13 @@ export function holderIn({ root, doc }: Binding, id: string) {
   return node?.is(LexicalDocNode) ? node : undefined;
 }
 
-/** The lines around a letter of a holder: its own one is one of them. */
-export function linesAt(binding: Binding, holder: Holder, index: number) {
+/** The line that the letter at `index` of a holder is in, or the one before. */
+export function lineAt(binding: Binding, holder: Holder, index: number) {
   const text = holder.state.t;
   return readLines(
     binding,
     holder,
     pieceStart(text, index),
     pieceEnd(text, index),
-  );
+  ).findLast(({ from }) => from <= index);
 }
