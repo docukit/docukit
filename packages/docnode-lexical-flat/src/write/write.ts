@@ -7,6 +7,7 @@ import {
 } from "@docukit/docnode/internal";
 import {
   $getNodeByKey,
+  $getRoot,
   $getSelection,
   $isElementNode,
   $isRangeSelection,
@@ -44,6 +45,7 @@ import {
 import { sameJson } from "../json.js";
 import { END, isEnd, isStart, START } from "../marks.js";
 import { MARKS, partsOf, type Run } from "../ranges.js";
+import { $spansIn, ROW_SPAN } from "../spans.js";
 import { $isBare, $kindOf } from "../structure.js";
 import { align, longestUp, type Edit } from "../align.js";
 import { heldBy, newNote } from "../undoStep.js";
@@ -93,6 +95,12 @@ const isLines = (text: string, from: number, to: number) =>
  */
 const MAX_HIDDEN = 50;
 
+/**
+ * With more lines than these, a delete of all the document is one range (see
+ * `deleteLines`).
+ */
+const MANY_LINES = MAX_HIDDEN;
+
 /** The most that a line weighs when some of them moved (see `align`). */
 const LINE_WEIGHT = 1e9;
 
@@ -120,6 +128,8 @@ class Writer {
   private readonly _removed: Run[] = [];
   /** The ENDs that are hidden instead (see `readLines`). */
   private readonly _hidden = new Set<string>();
+  /** The user deleted all the lines of the document (see `deleteLines`). */
+  private _isAllGone = false;
 
   constructor(
     private readonly _binding: Binding,
@@ -175,6 +185,7 @@ class Writer {
       const { kept, edits } = align(was.text, now.text, pins, caret, isLines);
       for (const { was: from, now: at, length } of kept)
         now.runs.push(...sliceRuns(was.runs, from, from + length, at));
+      this._isAllGone ||= this._isAll(segment);
       // From the last one: what is before an edit is where it was.
       for (const edit of edits.reverse()) {
         const run = this._insert(edit, segment, was, now, holder);
@@ -206,6 +217,7 @@ class Writer {
     for (const line of written) this._note(line);
     this._deleteOldEnds();
     for (const key of holders) this._$setProps(key);
+    if (!this._isBehind) for (const { zone } of segments) this._$setSpans(zone);
     for (const holder of this._made.values())
       binding.note.held.push(heldBy(holder));
     return segments.flatMap(({ isInPlace, was, now }) =>
@@ -455,9 +467,22 @@ class Writer {
     return { session, clock, length };
   }
 
+  /** Whether many lines go, and they were all the ones of the document. */
+  private _isAll({ zone, was, now }: Segment) {
+    return (
+      zone === "root" &&
+      was.length > MANY_LINES &&
+      now.length <= 1 &&
+      now.every(({ text, container }) => text === "" && !container) &&
+      $getRoot().getChildrenSize() === now.length &&
+      !this._isBehind &&
+      !keepsDeleted(this._binding.doc)
+    );
+  }
+
   /** Notes the letters that an edit deletes: they go once all have been typed. */
   private _remove(side: Side, { was, wasEnd }: Edit) {
-    if (keepsDeleted(this._binding.doc)) {
+    if (this._isAllGone || keepsDeleted(this._binding.doc)) {
       this._removed.push(...sliceRuns(side.runs, was, wasEnd, was));
       return;
     }
@@ -513,9 +538,13 @@ class Writer {
       for (let i = 0; i < all.length; ) {
         const { to } = all[i]!;
         let { from } = all[i]!;
-        while (all[++i]?.to === from && !isStart(letterCodeAt(state.t, from)))
+        while (
+          all[++i]?.to === from &&
+          (this._isAllGone || !isStart(letterCodeAt(state.t, from)))
+        )
           from = all[i]!.from;
-        state.t.delete(from, to - from);
+        if (this._isAllGone) deleteLines(state.t, from, to);
+        else state.t.delete(from, to - from);
       }
     }
     this._say.forget(this._removed);
@@ -777,6 +806,21 @@ class Writer {
     return typed;
   }
 
+  /**
+   * The rows of a table changed: a cell that the editor showed over fewer rows
+   * than the document says goes over those ones (see `spans.ts`).
+   */
+  private _$setSpans(zone: NodeKey) {
+    const { _binding: binding } = this;
+    const table = zone === "root" ? null : $getNodeByKey(zone);
+    if (!$isElementNode(table)) return;
+    for (const { node, holder } of $spansIn(table, binding)) {
+      const span = $attrsOf(node, binding.sets)[ROW_SPAN] ?? null;
+      if (!sameJson(holder.additionalState.get(ROW_SPAN), span))
+        holder.additionalState.set(ROW_SPAN, span);
+    }
+  }
+
   /** Writes the props of a container, or of the root. */
   private _$setProps(key: NodeKey) {
     const { _binding: binding } = this;
@@ -877,6 +921,26 @@ function $lineBefore(key: NodeKey) {
     block = parent;
   }
   return undefined;
+}
+
+/**
+ * Deletes some lines of `ordered()` at once. A delete of a range does nothing if
+ * somebody else deleted its first or its last letter at the same time, and nobody
+ * deletes an END: so the one of all the lines goes from an END to another one.
+ * What is at its sides goes apart, and a START too: a join deletes it.
+ */
+function deleteLines(text: Holder["state"]["t"], from: number, to: number) {
+  let first = from;
+  while (first < to && !isEnd(letterCodeAt(text, first))) first++;
+  let last = to;
+  while (last > first && !isEnd(letterCodeAt(text, last - 1))) last--;
+  const letters =
+    last < to && isStart(letterCodeAt(text, last)) ? last + 1 : to;
+  const cuts = [from, first, last, letters, to];
+  for (let i = cuts.length - 1; i > 0; i--) {
+    const [start, end] = [cuts[i - 1]!, cuts[i]!];
+    if (start < end) text.delete(start, end - start);
+  }
 }
 
 const isStartIn = ({ holder, index }: Place) =>

@@ -25,6 +25,7 @@ import {
 } from "../editorLines.js";
 import { changesLines, isStart, pieceEnd, pieceStart } from "../marks.js";
 import { isRangeKey } from "../ranges.js";
+import { $spansIn, shownAttrs } from "../spans.js";
 import { Dirt, type Part } from "./dirt.js";
 import {
   $areShown,
@@ -105,7 +106,7 @@ export function $planOf(dirt: Dirt, binding: Binding): Plan {
     if (!holder) continue;
     const node = binding.$elementOf(holder);
     if (!node) continue;
-    const attrs = holderAttrs(holder);
+    const attrs = shownAttrs(holderAttrs(holder), holder, binding);
     if (holder === binding.root || node.getType() === typeOf(attrs))
       plan.holders.push({ node, attrs });
     // Its line is another node.
@@ -126,7 +127,14 @@ export function $planOf(dirt: Dirt, binding: Binding): Plan {
       // It could be shown without lines until now.
       const isWhole = dirt.whole.has(own) || holder.state.i.get();
       const parts = isWhole ? [all] : (dirt.parts.get(own) ?? []);
+      const { length } = plan.regions;
       $planZone(holder, element, parts, plan, binding);
+      if (holder === binding.root || plan.regions.length === length) continue;
+      for (const { node, holder: cell } of $spansIn(element, binding)) {
+        const attrs = shownAttrs(holderAttrs(cell), cell, binding);
+        if (node.getType() === typeOf(attrs))
+          plan.holders.push({ node, attrs });
+      }
     }
   }
   return plan;
@@ -477,7 +485,9 @@ class Show {
     const { name, container, text } = line;
     const found = binding.$nodeOf(name);
     if (found && !isDirty) return found;
-    const attrs = container ? holderAttrs(container) : line.attrs;
+    const attrs = container
+      ? shownAttrs(holderAttrs(container), container, binding)
+      : line.attrs;
     const type = typeOf(attrs);
     const isElement = container !== undefined || !attrs.c;
     if (found?.getType() === type) {

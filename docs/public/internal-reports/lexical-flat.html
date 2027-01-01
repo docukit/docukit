@@ -61,7 +61,7 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
 <main class="wrap">
 
 <header>
-  <span class="eyebrow">DocNode + Lexical · not published · 2026-12-30</span>
+  <span class="eyebrow">DocNode + Lexical · not published · 2027-01-01</span>
   <h1>Lexical flat</h1>
   <p>A second Lexical binding for DocNode, in its own package (<code>@docukit/docnode-lexical-flat</code>). It keeps all the lines of a document in <b>one text</b>, as <code>@lexical/y</code> does on Yjs. The binding that exists keeps a tree of nodes.</p>
 <pre><span class="c">hello</span>                    <span class="k">‹</span>hello<span class="k">›‹</span>world<span class="k">›</span>
@@ -78,6 +78,7 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
       <tr><td><b>Bold, links, comments</b></td><td>A pair of items inside the text</td><td>A range, outside the text</td><td>A pair can lose one of its two items, and then it needs rules and a cleanup on the server. A range has nothing to lose. Bold on 10 lines: 168 bytes, against 944.</td></tr>
       <tr><td><b>CSS of a text</b></td><td>One value for all of it</td><td>One for each property</td><td>One person sets the color and another the size: both stay.</td></tr>
       <tr><td><b>Marks of a line</b></td><td>One, at its end</td><td>One at its start and one at its end</td><td>They are two places. See <a href="#marks">why two marks</a>.</td></tr>
+      <tr><td><b>An empty line that one deletes while another types in it</b></td><td>The line goes: the text is at the start of the next line</td><td>The line stays, with the text</td><td>It was deleted because it was empty, and it is not. <i>Intro / hello / End</i>, and not <i>Intro / helloEnd</i>.</td></tr>
       <tr><td><b>Lists of an item</b></td><td>The item says all of them, with the outer ones</td><td>The item says only its own</td><td>A change of an outer list does not write in the items of the inner ones.</td></tr>
     </tbody>
   </table></div>
@@ -145,13 +146,14 @@ summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; b
       <tr><td>Bold a word</td><td>103 bytes</td><td>90 bytes</td><td class="good">79 bytes</td></tr>
       <tr><td>Bold 10 lines</td><td class="good">168 bytes</td><td class="good">155 bytes</td><td class="bad">944 bytes</td></tr>
       <tr><td>Center a heading</td><td class="bad">109 bytes</td><td class="bad">96 bytes</td><td class="good">44 bytes</td></tr>
+      <tr><td>Delete all of 4,000 lines</td><td>29 bytes</td><td>68 bytes</td><td class="good">15 bytes</td></tr>
       <tr><td>1,000 plain paragraphs, saved</td><td class="good">117 kB</td><td class="good">117 kB</td><td>144 kB</td></tr>
       <tr><td>The same with 4,000 bold words and 100 links</td><td class="good">153 kB</td><td class="good">151 kB</td><td class="bad">444 kB</td></tr>
       <tr><td>A list of 1,000 items</td><td class="good">123 kB</td><td class="good">123 kB</td><td>242 kB</td></tr>
-      <tr><td>Code of the binding, gzip</td><td class="good">29.9 kB</td><td class="good">29.9 kB</td><td class="bad">132 kB</td></tr>
+      <tr><td>Code of the binding, gzip</td><td class="good">30.5 kB</td><td class="good">30.5 kB</td><td class="bad">132 kB</td></tr>
     </tbody>
   </table></div>
-  <p class="note">The 29.9 kB are 25.1 for the sync, 2.2 more for undo, 1.8 for the cursors of other people, and the rest for the config and React. The tree binding is 12.5 kB; an app with both has 41.7 kB. DocNode is not counted.</p>
+  <p class="note">The 30.5 kB are 25.7 for the sync, 2.2 more for undo, 1.7 for the cursors of other people, and the rest for the config and React. The tree binding is 12.5 kB; an app with both has 41.3 kB. DocNode is not counted.</p>
 </section>
 
 <section id="marks">

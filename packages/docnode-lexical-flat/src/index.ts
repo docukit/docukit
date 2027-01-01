@@ -1,4 +1,5 @@
 import type { Doc } from "@docukit/docnode";
+import { _INTERNAL_isChanging as isChanging } from "@docukit/docnode/internal";
 import type { LexicalEditor } from "lexical";
 import { syncPresence } from "./presence/index.js";
 import { $selectAgain, type Kept } from "./selection.js";
@@ -65,6 +66,9 @@ export function bindLexicalToDoc(
   offs.push(own.stop);
   const { binding } = own;
   const getSelection = () => binding.kept;
+  // A document that was just loaded takes what comes next as a part of the load,
+  // which has no undo.
+  if (!isChanging(doc)) doc.forceCommit();
   try {
     own.start(previous && (() => $selectAgain(previous, binding)));
   } catch (error) {

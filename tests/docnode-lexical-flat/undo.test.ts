@@ -586,6 +586,23 @@ describe("the commands of the editor", () => {
   });
 });
 
+test("the first edit has an undo, also right after the document is loaded", () => {
+  const [ana] = createPeers(() => $paragraphs("one"));
+  const config = createLexicalDocNodeConfig({
+    mode: testMode(),
+    undoManager: { maxUndoSteps: 10 },
+  });
+  const { doc: saved } = ana!;
+  const doc = Doc.fromJSON({ ...config, id: saved.root.id }, saved.toJSON());
+  const editor = createEditor();
+  syncLexicalWithDoc(editor, doc);
+  const loaded = { ...ana!, editor, doc };
+  typeAt(loaded, "one|", "!");
+  expect(shown(loaded)).toBe("p: one!");
+  undo(loaded);
+  expect(shown(loaded)).toBe("p: one");
+});
+
 test("the steps stay when the document is bound again", () => {
   const [ana] = createPeers(() => $paragraphs("one"));
   typeAt(ana!, "one|", "!");

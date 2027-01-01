@@ -1,5 +1,5 @@
 import { $createHeadingNode } from "@lexical/rich-text";
-import { $getRoot, $isElementNode } from "lexical";
+import { $createTextNode, $getRoot, $isElementNode } from "lexical";
 import { describe, expect, test } from "vitest";
 import { isCrdt, only } from "../utils/mode.js";
 import {
@@ -156,6 +156,26 @@ describe("Enter and Backspace", () => {
     expect(shownByAll(peers)).toBe("p: onetwo!");
   });
 
+  // It went because it was empty, and it is not. `@lexical/y` puts what is typed
+  // at the start of the next line.
+  test.each(["Intro||End", "|Intro|End", "Intro|End|"])(
+    "an empty line that somebody deletes stays if somebody else types in it: %s",
+    (lines) => {
+      const texts = lines.split("|");
+      const empty = texts.indexOf("");
+      for (const isBackward of empty > 0 ? [true, false] : [false]) {
+        if (!isBackward && empty === 2) continue;
+        const peers = createPeers(() => $paragraphs(...texts));
+        const [ana, bob] = peers;
+        update(ana!, () => $line("").selectStart().deleteCharacter(isBackward));
+        update(bob!, () => $line("").selectStart().insertText("hello"));
+        syncAll(peers);
+        const all = texts.map((text) => `p: ${text || "hello"}`).join("\n");
+        expect(shownByAll(peers)).toBe(all);
+      }
+    },
+  );
+
   test("two people who press Enter in the same place make two lines", () => {
     const peers = createPeers(() => $paragraphs("ab"));
     for (const peer of peers)
@@ -220,6 +240,89 @@ describe("deletes", () => {
     update(peers[1]!, () => $paragraphs("new"));
     syncAll(peers);
     expect(shownByAll(peers)).toBe("p: new");
+  });
+});
+
+describe("everything goes from a long document", () => {
+  const texts = Array.from({ length: 200 }, (_, i) => `line ${i}`);
+  const all = texts.map((text) => `p: ${text}`);
+  /** As Lexical does when somebody selects all and presses Backspace. */
+  const $clear = () => $getRoot().select(0, 200).removeText();
+  const $renew = () => $getRoot().clear().append($paragraph());
+
+  test.each([
+    ["a selection", $clear],
+    ["a new paragraph", $renew],
+    ["nothing is left", () => void $getRoot().clear()],
+  ])("in one short message, and an undo gives it back: %s", (_, $edit) => {
+    const peers = createPeers(() => {
+      $paragraphs(...texts);
+      $line("line 7")
+        .getFirstChild()
+        ?.replace($createTextNode("line 7").toggleFormat("bold"));
+    });
+    const [ana] = peers;
+    const before = shownByAll(peers);
+    update(ana!, $edit);
+    expect(JSON.stringify(ana!.sent).length).toBeLessThan(isCrdt() ? 250 : 200);
+    syncAll(peers);
+    const after = shownByAll(peers);
+    expect(after).toMatch(/^(p:)?$/);
+    undo(ana!);
+    syncAll(peers);
+    expect(shownByAll(peers)).toBe(before);
+    redo(ana!);
+    syncAll(peers);
+    expect(shownByAll(peers)).toBe(after);
+  });
+
+  test.each<[string, (peer: Peer) => void]>([
+    [
+      "types in a line",
+      (x) => update(x, () => void $line("line 9").selectEnd().insertText("!")),
+    ],
+    [
+      "deletes the first line",
+      (x) => update(x, () => $line("line 0").remove()),
+    ],
+    [
+      "deletes the last line",
+      (x) => update(x, () => $line("line 199").remove()),
+    ],
+    [
+      "deletes the first letter",
+      (x) =>
+        update(
+          x,
+          () => void $line("line 0").getAllTextNodes()[0]?.spliceText(0, 1, ""),
+        ),
+    ],
+    [
+      "joins the first two lines",
+      (x) =>
+        update(x, () => $line("line 1").selectStart().deleteCharacter(true)),
+    ],
+    [
+      "joins the last two lines",
+      (x) =>
+        update(x, () => $line("line 199").selectStart().deleteCharacter(true)),
+    ],
+    [
+      "splits the last line",
+      (x) =>
+        update(x, () => void $line("line 199").select(0, 0).insertParagraph()),
+    ],
+    ["does the same", (x) => update(x, $clear)],
+  ])("while another person %s", (_, edit) => {
+    for (const order of [0, 1]) {
+      const peers = createPeers(() => $paragraphs(...texts));
+      update(peers[order]!, $clear);
+      edit(peers[1 - order]!);
+      syncAll(peers);
+      const left = shownByAll(peers).split("\n");
+      expect(left.filter((line) => all.includes(line))).toStrictEqual([]);
+      expect(left.length).toBeLessThan(4);
+    }
   });
 });
 

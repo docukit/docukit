@@ -102,7 +102,16 @@ else types after that word at the same time is after the new one.
   document has undone all when the binding can look at it, and to undo only a part
   needs a hook in its undo.
 - A delete of many lines names each one, about 19 bytes for each in `ordered()`:
-  a delete of a range does nothing if somebody moved a part of it away.
+  a delete of a range does nothing if somebody moved a part of it away. Only a
+  delete of all the document, with more than 50 lines, is one range: 4,000 lines
+  are 68 bytes, not 70 kB. What somebody else writes between them goes too, and if
+  they move the first or the last line away at the same time, the rest can stay.
+- A merged cell can say more rows than its table has, if somebody else deleted
+  one, and then the commands of a table of Lexical throw. The editor shows it
+  until the last row, and the document stays as it is: an undo of the other person
+  gives the row back. Who adds or deletes a row there writes what they see.
+- An empty line that somebody deletes stays if somebody else types in it. It is
+  one more Backspace for the first one, and no text goes to another line.
 
 ## What it does not do
 

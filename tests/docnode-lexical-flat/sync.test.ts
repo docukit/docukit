@@ -332,6 +332,26 @@ describe("while the user composes a letter", () => {
     expect(selected(ana!)).toBe("1one\n2twoに!|");
   });
 
+  test("a composition that starts in the update that puts the caret there", () => {
+    const peers = createPeers(() => $paragraphs("one", "two"));
+    const [ana, bob] = peers;
+    update(ana!, () => {
+      const [text] = $line("two").getAllTextNodes();
+      text?.select(1, 1);
+      $setCompositionKey(text?.getKey() ?? null);
+      text?.spliceText(1, 0, "に");
+    });
+    typeAt(bob!, "|one\ntwo", "1");
+    syncAll(peers);
+    update(ana!, () => {
+      const node = $getNodeByKey(ana!.editor._compositionKey ?? "");
+      if ($isTextNode(node)) node.setTextContent("t日本語wo");
+      $setCompositionKey(null);
+    });
+    syncAll(peers);
+    expect(shownByAll(peers)).toBe("p: 1one\np: t日本語wo");
+  });
+
   test("another person splits that line, and makes it bold: not what is typed", () => {
     const peers = createPeers(() => $paragraphs("one", "two"));
     const [ana, bob] = peers;

@@ -1,6 +1,7 @@
 import {
   $createTableCellNode,
   $createTableRowNode,
+  $insertTableRowAtNode,
   $isTableCellNode,
   $isTableNode,
   $isTableRowNode,
@@ -379,4 +380,67 @@ test("a container that moves into another one goes with what is in it", () => {
       "            p: b!",
     ].join("\n"),
   );
+});
+
+describe("one merges two cells, and the other deletes the second row", () => {
+  const $cell = (row: number, index: number) => {
+    const cell = $row(row).getChildAtIndex(index);
+    if (!$isTableCellNode(cell)) throw new Error("No cell");
+    return cell;
+  };
+  const $merge = () => {
+    $cell(0, 0).setRowSpan(2);
+    $cell(1, 0).remove();
+  };
+  const span = ({ editor }: Peer) =>
+    editor.read(() => $cell(0, 0).getRowSpan());
+
+  const merged = () => {
+    const peers = createPeers($square);
+    update(peers[0]!, $merge);
+    update(peers[1]!, () => $row(1).remove());
+    syncAll(peers);
+    expect(allCells(peers)).toStrictEqual(["a b"]);
+    return peers;
+  };
+
+  test("the cell goes over the rows that there are", () => {
+    expect(merged().map(span)).toStrictEqual([1, 1]);
+  });
+
+  test("the row comes back with an undo, and the cell goes over it", () => {
+    const peers = merged();
+    undo(peers[1]!);
+    syncAll(peers);
+    expect(peers.map(span)).toStrictEqual([2, 2]);
+    shownByAll(peers);
+  });
+
+  test("the commands of a table work, and the new row has all its cells", () => {
+    const peers = merged();
+    update(peers[1]!, () => void $insertTableRowAtNode($cell(0, 0)));
+    syncAll(peers);
+    expect(allCells(peers)).toStrictEqual(["a b", " "]);
+    expect(peers.map(span)).toStrictEqual([1, 1]);
+    undo(peers[1]!);
+    syncAll(peers);
+    expect(allCells(peers)).toStrictEqual(["a b"]);
+  });
+
+  test("a cell over three rows that are two now", () => {
+    const peers = createPeers(() =>
+      $getRoot().append($table([["a", "b"], ["c"], ["d"]])),
+    );
+    update(peers[0]!, () => void $cell(0, 0).setRowSpan(3));
+    update(peers[1]!, () => $row(1).remove());
+    syncAll(peers);
+    expect(peers.map(span)).toStrictEqual([2, 2]);
+    // An edit of something else of the cell leaves the rows as they are.
+    update(peers[0]!, () => void $cell(0, 0).setBackgroundColor("red"));
+    syncAll(peers);
+    undo(peers[1]!);
+    syncAll(peers);
+    expect(peers.map(span)).toStrictEqual([3, 3]);
+    shownByAll(peers);
+  });
 });
