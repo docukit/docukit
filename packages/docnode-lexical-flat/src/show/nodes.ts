@@ -12,9 +12,10 @@ import {
 import {
   $attrsOf,
   $wrapperAttrs,
-  apart,
   jsonOf,
   learnSets,
+  merge,
+  NO_ATTRS,
   sameAttrs,
   unwrap,
   without,
@@ -22,10 +23,11 @@ import {
   type Attrs,
   type Wrapper,
 } from "../attrs.js";
+import { sameEnds } from "../align.js";
 import type { Binding } from "../binding.js";
 import { OBJECT } from "../marks.js";
 import type { Chunk } from "../ranges.js";
-import { isRecord, sameJson, valueOf } from "../json.js";
+import { isRecord } from "../json.js";
 import { factsOf } from "../structure.js";
 
 /**
@@ -45,9 +47,9 @@ export function $specsOf(chunks: readonly Chunk[], binding: Binding): Spec[] {
   let open: WrapperSpec[] = [];
   for (const { text, attrs } of chunks) {
     const { own, wrappers: all } = unwrap(attrs);
-    const wrappers = all
-      .filter(({ type }) => binding.has(decodeURIComponent(type)))
-      .map((wrapper) => binding.knownWrapper(wrapper));
+    const wrappers = all.filter(({ type }) =>
+      binding.has(decodeURIComponent(type)),
+    );
     const isIn = (wrapper: Wrapper, depth: number) =>
       open[depth]?.wrapper.type === wrapper.type &&
       sameAttrs(open[depth].wrapper.attrs, wrapper.attrs);
@@ -96,10 +98,19 @@ function $isTextType(type: string) {
 
 /** Whether the editor has a node with what `attrs` says. */
 export const $hasAttrs = (node: LexicalNode, attrs: Attrs, binding: Binding) =>
-  sameAttrs(
-    propsOf($attrsOf(node, binding.sets)),
-    binding.known(propsOf(attrs), node.getType()),
-  );
+  isMadeWith(node, $attrsOf(node, binding.sets), attrs, binding);
+
+/** Whether a node that says `has` is the one for `attrs` (see `Binding.lacks`). */
+function isMadeWith(
+  node: LexicalNode,
+  has: Attrs,
+  attrs: Attrs,
+  { lacks }: Binding,
+) {
+  const lack = lacks.get(node.getKey());
+  const all = lack ? merge(has, NO_ATTRS, lack) : has;
+  return sameAttrs(propsOf(all), propsOf(attrs));
+}
 
 /** Whether `nodes` are the ones that `specs` says. */
 export function $areShown(
@@ -109,35 +120,25 @@ export function $areShown(
 ): boolean {
   return (
     nodes.length === specs.length &&
-    specs.every((spec, index) => $isShown(nodes, index, spec, binding))
+    specs.every((spec, index) => $isShown(nodes[index], spec, binding))
   );
 }
 
 function $isShown(
-  nodes: readonly LexicalNode[],
-  index: number,
+  node: LexicalNode | undefined,
   spec: Spec,
   binding: Binding,
 ): boolean {
-  const node = nodes[index];
   if (node?.getType() !== spec.type) return false;
   if ("wrapper" in spec)
     return (
       $isElementNode(node) &&
-      $hasWrapper(node, spec.wrapper) &&
+      isMadeWith(node, $wrapperAttrs(node), spec.wrapper.attrs, binding) &&
       $areShown(node.getChildren(), spec.children, binding)
     );
   if ($isTextNode(node) && node.getTextContent() !== spec.text) return false;
   if ($isElementNode(node) && node.getChildrenSize() > 0) return false;
   return $hasAttrs(node, spec.attrs, binding);
-}
-
-function $hasWrapper(node: ElementNode, { type, attrs }: Wrapper) {
-  const has = $wrapperAttrs(node);
-  return (
-    sameAttrs(has, attrs) ||
-    sameAttrs(apart(has, decodeURIComponent(type)), attrs)
-  );
 }
 
 /** Gives an element the nodes that `specs` says: it keeps the ones it has. */
@@ -147,16 +148,9 @@ export function $showSpecs(
   binding: Binding,
 ) {
   const nodes = element.getChildren();
-  let start = 0;
-  while (start < specs.length && $isShown(nodes, start, specs[start]!, binding))
-    start++;
-  let end = 0;
-  while (
-    end < specs.length - start &&
-    end < nodes.length - start &&
-    $isShown(nodes, nodes.length - 1 - end, specs.at(-1 - end)!, binding)
-  )
-    end++;
+  const { start, end } = sameEnds(nodes.length, specs.length, (i, j) =>
+    $isShown(nodes[i], specs[j]!, binding),
+  );
   const rest = nodes.slice(start, nodes.length - end);
   const wanted = specs.slice(start, specs.length - end);
   $setChildren(element, [
@@ -176,11 +170,13 @@ function $nodeFor(
   if ("wrapper" in spec) {
     const json = wrapperJson(spec.wrapper);
     const has = isSame && $isElementNode(node) ? node : undefined;
-    if (has && !$hasWrapper(has, spec.wrapper))
+    const { attrs } = spec.wrapper;
+    if (has && !isMadeWith(has, $wrapperAttrs(has), attrs, binding))
       has.getWritable().updateFromJSON(json);
     const element = has ?? $parseSerializedNode(json);
-    if ($isElementNode(element)) $learnWrapper(element, spec.wrapper, binding);
-    if ($isElementNode(element)) $showSpecs(element, spec.children, binding);
+    if (!$isElementNode(element)) return element;
+    keepLack(element, $wrapperAttrs(element), attrs, binding);
+    $showSpecs(element, spec.children, binding);
     return element;
   }
   const json = jsonOf(spec.attrs, spec.type);
@@ -207,48 +203,33 @@ function $update(
   return $learn(node.getWritable().updateFromJSON(json), attrs, binding);
 }
 
-/** Compares what a node was made with and what it has (see `Binding.learn`). */
 function $learn(node: LexicalNode, attrs: Attrs, binding: Binding) {
   learnSets(attrs, binding.sets);
-  const has = $attrsOf(node, binding.sets);
-  const made = propsOf(attrs);
-  for (const name in made)
-    if (
-      !(name in has) &&
-      !(name.startsWith("p:") && isHidden(node, name.slice(2), made[name]))
-    )
-      binding.learn(node.getType(), name);
+  keepLack(node, $attrsOf(node, binding.sets), propsOf(attrs), binding);
   return node;
 }
 
-/** The same of an inline element. */
-function $learnWrapper(
-  element: ElementNode,
-  { attrs }: Wrapper,
-  binding: Binding,
+/** Keeps what a node was made with and does not say (see `Binding.lacks`). */
+function keepLack(
+  node: LexicalNode,
+  has: Attrs,
+  attrs: Attrs,
+  { lacks }: Binding,
 ) {
-  const has = $wrapperAttrs(element);
-  for (const name in attrs) {
-    const [made, own] = [attrs[name], has[name] ?? {}];
-    if (!isRecord(made) || !isRecord(own)) continue;
-    for (const prop in made)
-      if (
-        prop !== "+" &&
-        !(prop in own) &&
-        !isHidden(element, prop, made[prop])
-      )
-        binding.learn(name, prop);
-  }
+  const lack = lackOf(attrs, has);
+  if (lack) lacks.set(node.getKey(), lack);
+  else lacks.delete(node.getKey());
 }
 
-/**
- * Whether a node has a prop that it does not say where it is now: an item only
- * says that it is `checked` in a check list.
- */
-const isHidden = (node: LexicalNode, name: string, value: unknown) =>
-  Object.entries(node).some(
-    ([field, own]) => field.slice(2) === name && sameJson(own, valueOf(value)),
-  );
+function lackOf(attrs: Attrs, has: Attrs): Attrs | undefined {
+  const lack: Record<string, unknown> = {};
+  for (const name in attrs) {
+    const [made, own] = [attrs[name], has[name]];
+    const part = isRecord(made) && isRecord(own) ? lackOf(made, own) : made;
+    if (own === undefined || (part !== made && part)) lack[name] = part;
+  }
+  return Object.keys(lack).length > 0 ? lack : undefined;
+}
 
 /** Gives a node the props of `attrs`, and no others. */
 export function $setAttrs(node: LexicalNode, attrs: Attrs, binding: Binding) {
@@ -272,17 +253,11 @@ export function $setChildren(
   nodes: readonly LexicalNode[],
 ) {
   const keys = element.getChildrenKeys();
-  const isIn = (index: number, node: LexicalNode | undefined) =>
-    node !== undefined && keys[index] === node.getKey();
-  let start = 0;
-  while (start < keys.length && isIn(start, nodes[start])) start++;
-  let end = 0;
-  while (
-    end < keys.length - start &&
-    end < nodes.length - start &&
-    isIn(keys.length - 1 - end, nodes.at(-1 - end))
-  )
-    end++;
+  const { start, end } = sameEnds(
+    keys.length,
+    nodes.length,
+    (i, j) => keys[i] === nodes[j]!.getKey(),
+  );
   const size = keys.length - start - end;
   const added = nodes.slice(start, nodes.length - end);
   if (size > 0 || added.length > 0)

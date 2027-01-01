@@ -8,7 +8,7 @@ import {
   type LexicalNode,
   type NodeKey,
 } from "lexical";
-import { without, type Attrs, type Wrapper } from "./attrs.js";
+import type { Attrs } from "./attrs.js";
 import { LexicalDocNode, rootOf, type Holder } from "./config.js";
 import { holderIn } from "./docLines.js";
 import { Ranges, type Run } from "./ranges.js";
@@ -64,10 +64,10 @@ export class Binding {
   readonly sets = new Set<string>();
   private readonly _listTypes: ReadonlyMap<string, string>;
   /**
-   * What the nodes of this app do not keep, as `type name`: an app of another
+   * What the document has of a node and that node does not say: an app of another
    * version wrote it. It stays in the document.
    */
-  private readonly _unknown = new Set<string>();
+  readonly lacks = new Map<NodeKey, Attrs>();
   /** The types of the document that this app does not have: see `has`. */
   readonly missing = new Set<string>();
   /** The last letter that the user typed, in any editor of the document. */
@@ -111,6 +111,7 @@ export class Binding {
     this.names.delete(key);
     this.shown.delete(key);
     this.bare.delete(key);
+    this.lacks.delete(key);
   }
 
   /** A key for a new range (see `ranges.ts`), which nobody else has. */
@@ -181,51 +182,5 @@ export class Binding {
 
   isIn(holder: Holder) {
     return this.doc.getNodeById(holder.id) === holder;
-  }
-
-  /** Whether the nodes of this app keep all that the document has. */
-  get knowsAll() {
-    return this._unknown.size === 0;
-  }
-
-  /** `attrs` as a node of this app has them once it is made with them. */
-  known(attrs: Attrs, type: string): Attrs {
-    if (this.knowsAll) return attrs;
-    return without(attrs, (name) => this._unknown.has(`${type} ${name}`));
-  }
-
-  /** What a node of this app does not keep of `attrs`. */
-  unknown(attrs: Attrs, type: string): Attrs {
-    return without(attrs, (name) => !this._unknown.has(`${type} ${name}`));
-  }
-
-  /** An inline element as a node of this app has it (see `known`). */
-  knownWrapper({ type, attrs }: Wrapper): Wrapper {
-    if (this.knowsAll) return { type, attrs };
-    const known: Record<string, unknown> = {};
-    for (const name in attrs) {
-      const props = attrs[name];
-      known[name] = isRecord(props)
-        ? without(props, (prop) => this._unknown.has(`${name} ${prop}`))
-        : props;
-    }
-    return { type, attrs: known };
-  }
-
-  /** `attrs` with what this app does not know of the same inline elements. */
-  withUnknown(attrs: Attrs, has: Attrs): Attrs {
-    const all: Record<string, unknown> = { ...attrs };
-    for (const name in attrs) {
-      const [own, old] = [attrs[name], has[name]];
-      if (!name.startsWith("w:") || !isRecord(own) || !isRecord(old)) continue;
-      const isKnown = (prop: string) => !this._unknown.has(`${name} ${prop}`);
-      all[name] = { ...own, ...without(old, isKnown) };
-    }
-    return all;
-  }
-
-  /** The nodes of a type do not keep a prop. */
-  learn(type: string, name: string) {
-    this._unknown.add(`${type} ${name}`);
   }
 }

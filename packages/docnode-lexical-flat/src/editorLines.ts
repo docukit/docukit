@@ -25,8 +25,8 @@ export type Leaf = {
   key: NodeKey;
   text: string;
   attrs: Attrs;
-  /** What other people changed in it and the editor does not show yet. */
-  theirs?: readonly string[];
+  /** What its letters take from the ones around them, whatever it is. */
+  free?: readonly string[];
 };
 
 /** Where a line is in the editor, without what is in it. */

@@ -17,6 +17,8 @@ import {
 import {
   $attrsOf,
   difference,
+  isFormat,
+  merge,
   NO_ATTRS,
   sameAttrs,
   without,
@@ -157,9 +159,7 @@ class Writer {
     const old = new Map<string | undefined, Attrs>();
     for (const { line, start, end } of [...before.values()].flat())
       old.set(start ?? end, line.attrs);
-    const unseen = this._isBehind
-      ? unseenOf([...before.values()].flat(), binding)
-      : undefined;
+    const unseen = unseenOf([...before.values()].flat(), binding);
     this._moveLines(segments, before);
 
     const origins = originsOf(
@@ -736,7 +736,7 @@ class Writer {
   private _sayAll(
     old: ReadonlyMap<string | undefined, Attrs>,
     lines: readonly Line[],
-    unseen: Unseen | undefined,
+    unseen: Unseen,
   ) {
     const { _binding: binding, _say: say } = this;
     say.close(this._typedIn(lines));
@@ -777,9 +777,7 @@ class Writer {
     }
     const said = lines.map(({ line: { text, leaves }, runs }): Said => {
       const isTyped = (id: string | undefined) => this._isTyped(id);
-      const all = unseen?.size
-        ? leavesBehind(leaves, runs, unseen, isTyped)
-        : leaves;
+      const all = unseen.size ? seenIn(leaves, runs, unseen, isTyped) : leaves;
       return { text, runs, leaves: all };
     });
     say.write(said, needs);
@@ -858,21 +856,26 @@ function hidden(has: Attrs, { attrs, text, shared }: EditorLine): Attrs {
 }
 
 /**
- * What the document has in a letter and the editor did not show, by its id, and
- * what the editor showed.
+ * The letters, by id, of which the editor did not show all that the document
+ * has: somebody else changed it since then, or this app does not know it.
  */
-type Unseen = Map<string, { was: Attrs; names: readonly string[] }>;
+type Unseen = Map<string, { was: Attrs; has: Attrs }>;
 
 function unseenOf(lines: readonly Line[], { ranges }: Binding): Unseen {
   const unseen: Unseen = new Map();
   for (const { line, runs } of lines) {
     const chunks = ranges.chunksOf(line.text, runs);
     for (const { from, to, has, leaf } of partsOf(chunks, line.leaves)) {
-      const was = leaf.attrs;
-      const names = Object.keys(difference(was, has) ?? {});
-      for (let i = from; names.length > 0 && i < to; i++) {
+      // Whether it is another node than the one before is as the editor says.
+      const isOther = (name: string) => name === "+";
+      const own = {
+        was: without(leaf.attrs, isOther),
+        has: without(has, isOther),
+      };
+      if (sameAttrs(own.was, own.has)) continue;
+      for (let i = from; i < to; i++) {
         const id = idAt(runs, i);
-        if (id !== undefined) unseen.set(id, { was, names });
+        if (id !== undefined) unseen.set(id, own);
       }
     }
   }
@@ -880,11 +883,12 @@ function unseenOf(lines: readonly Line[], { ranges }: Binding): Unseen {
 }
 
 /**
- * The letters of a line with what is not to be written of each one: what other
- * people changed, unless the user changed it too. A letter that the user typed
- * has what the one before it has.
+ * The letters of a line with what the editor did not show of them: the user only
+ * changed the rest. A letter that the user typed has what the one next to it in
+ * its node has, or else the one before it. Not the format that somebody else
+ * gave to that one: it has it only if it is between two that have it.
  */
-function leavesBehind(
+function seenIn(
   leaves: readonly Leaf[],
   runs: readonly Run[],
   unseen: Unseen,
@@ -894,17 +898,22 @@ function leavesBehind(
   let at = 0;
   let own: ReturnType<Unseen["get"]>;
   for (const leaf of leaves) {
-    for (const letter of leaf.text.split("")) {
-      const id = idAt(runs, at++);
-      if (!isTyped(id)) own = id === undefined ? undefined : unseen.get(id);
-      const { was, names = [] } = own ?? {};
-      const isSame = (name: string) =>
-        sameJson(was?.[name] ?? null, leaf.attrs[name] ?? null);
-      const theirs = names.filter(isSame);
-      const last = all.at(-1);
-      if (last?.key === leaf.key && sameJson(last.theirs, theirs))
-        last.text += letter;
-      else all.push({ ...leaf, text: letter, theirs });
+    const { attrs } = leaf;
+    const ids = leaf.text.split("").map(() => idAt(runs, at++));
+    const first = ids.find((id) => !isTyped(id));
+    if (first !== undefined) own = unseen.get(first);
+    for (const [i, id] of ids.entries()) {
+      const isNew = isTyped(id);
+      if (!isNew) own = id === undefined ? undefined : unseen.get(id);
+      const { was, has } = own ?? { was: attrs, has: attrs };
+      const isSame = was.type === attrs.type;
+      const free = Object.keys(isNew ? (difference(was, has) ?? {}) : {});
+      all.push({
+        ...leaf,
+        text: leaf.text.charAt(i),
+        attrs: isSame ? merge(attrs, was, has) : attrs,
+        free: free.filter(isFormat),
+      });
     }
   }
   return all;

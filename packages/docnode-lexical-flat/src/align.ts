@@ -22,6 +22,20 @@ function whole<T extends Kept>(pin: T, was: string, now: string): T {
   return { ...pin, was: a, now: b, length };
 }
 
+/** How many items of two lists are the same at the start, and then at the end. */
+export function sameEnds(
+  was: number,
+  now: number,
+  isSame: (was: number, now: number) => boolean,
+) {
+  const most = Math.min(was, now);
+  let start = 0;
+  while (start < most && isSame(start, start)) start++;
+  let end = 0;
+  while (end < most - start && isSame(was - 1 - end, now - 1 - end)) end++;
+  return { start, end };
+}
+
 const isWord = (text: string, index: number) =>
   /[\p{L}\p{N}_]/u.test(text.charAt(index));
 const isSpace = (text: string, index: number) => /\s/.test(text.charAt(index));
@@ -54,14 +68,13 @@ export function align(
     else kept.push({ was: a, now: b, length });
   };
   const compare = (a: number, aEnd: number, b: number, bEnd: number) => {
-    const most = Math.min(aEnd - a, bEnd - b);
-    let start = 0;
-    while (start < most && was[a + start] === now[b + start]) start++;
+    let { start, end } = sameEnds(
+      aEnd - a,
+      bEnd - b,
+      (i, j) => was[a + i] === now[b + j],
+    );
     while (start > 0 && (isCut(was, a + start) || isCut(now, b + start)))
       start--;
-    let end = 0;
-    while (end < most - start && was[aEnd - 1 - end] === now[bEnd - 1 - end])
-      end++;
     while (end > 0 && (isCut(was, aEnd - end) || isCut(now, bEnd - end))) end--;
     const removed = aEnd - a - start - end;
     const added = bEnd - b - start - end;
@@ -186,66 +199,35 @@ export function longestUp(
   return places.reverse();
 }
 
-/** The most words that changed for which two texts are still compared. */
-const MAX_CHANGES = 1000;
+/** With more pairs of equal words than these, two texts are not compared. */
+const MAX_PAIRS = 1e6;
 
 /**
- * The words that two texts have in common, in order (the algorithm of Myers). A
- * word goes with the spaces after it: two texts have most of their spaces in
- * common, and that says nothing.
+ * The words that two texts have in common, in order: of all the pairs of equal
+ * words, the most ones that go up in both. A word goes with the spaces after it:
+ * two texts have most of their spaces in common, and that says nothing.
  */
 function commonWords(was: string, now: string): Kept[] {
-  const [a, b] = [wordsOf(was), wordsOf(now)];
-  const [n, m] = [a.length, b.length];
-  const steps: Map<number, number>[] = [];
-  let ends = new Map<number, number>([[1, 0]]);
-  for (let d = 0; d <= Math.min(n + m, MAX_CHANGES); d++) {
-    steps.push(ends);
-    ends = new Map(ends);
-    for (let k = -d; k <= d; k += 2) {
-      const isDown =
-        k === -d ||
-        (k !== d && (ends.get(k - 1) ?? -1) < (ends.get(k + 1) ?? -1));
-      let x = isDown ? (ends.get(k + 1) ?? 0) : (ends.get(k - 1) ?? 0) + 1;
-      while (x < n && x - k < m && a[x]!.word === b[x - k]!.word) x++;
-      ends.set(k, x);
-      if (x >= n && x - k >= m) return matchesOf(a, b, steps);
-    }
+  /** Where each word of `was` is, the last one first. */
+  const places = new Map<string, number[]>();
+  for (const { 0: word, index } of wordsOf(was).reverse()) {
+    const own = places.get(word);
+    if (own) own.push(index);
+    else places.set(word, [index]);
   }
-  return [];
+  const pairs: Kept[] = [];
+  for (const { 0: word, index } of wordsOf(now))
+    for (const place of places.get(word) ?? [])
+      if (
+        pairs.push({ was: place, now: index, length: word.length }) > MAX_PAIRS
+      )
+        return [];
+  return longestUp(
+    pairs.map((pair) => pair.was),
+    pairs.map(() => 1),
+  ).map((index) => pairs[index]!);
 }
 
-type Word = { at: number; word: string };
-
-const wordsOf = (text: string): Word[] =>
-  Array.from(
-    text.matchAll(/[\p{L}\p{N}_]+[^\S\n]*|[^\p{L}\p{N}_]/gu),
-    ({ 0: word, index: at }) => ({ at, word }),
-  );
-
-/** Goes back over the steps of `commonWords`, from the end of both texts. */
-function matchesOf(
-  a: readonly Word[],
-  b: readonly Word[],
-  steps: readonly ReadonlyMap<number, number>[],
-) {
-  const matches: Kept[] = [];
-  let [x, y] = [a.length, b.length];
-  for (let d = steps.length - 1; d >= 0; d--) {
-    const ends = steps[d]!;
-    const k = x - y;
-    const isDown =
-      k === -d ||
-      (k !== d && (ends.get(k - 1) ?? -1) < (ends.get(k + 1) ?? -1));
-    const from = isDown ? k + 1 : k - 1;
-    const start = d === 0 ? 0 : (ends.get(from) ?? 0);
-    const stop = d === 0 ? 0 : start - from;
-    while (x > start && y > stop) {
-      x--;
-      y--;
-      matches.push({ was: a[x]!.at, now: b[y]!.at, length: a[x]!.word.length });
-    }
-    [x, y] = [start, stop];
-  }
-  return matches.reverse();
-}
+const wordsOf = (text: string) => [
+  ...text.matchAll(/[\p{L}\p{N}_]+[^\S\n]*|[^\p{L}\p{N}_]/gu),
+];

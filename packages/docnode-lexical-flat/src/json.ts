@@ -54,22 +54,3 @@ export const valueOf = (value: unknown): unknown =>
 const isWrapped = (value: unknown): value is readonly unknown[] =>
   isList(value) &&
   (value.length === 0 || (value.length === 1 && isList(value[0])));
-
-/**
- * Sets `name` of `object` as a prop of its own: `object.__proto__ = value`
- * would set its prototype instead.
- */
-export function setOwn(
-  object: Record<string, unknown>,
-  name: string,
-  value: unknown,
-) {
-  if (name !== "__proto__") object[name] = value;
-  else
-    Object.defineProperty(object, name, {
-      value,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
-}

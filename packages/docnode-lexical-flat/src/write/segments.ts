@@ -18,6 +18,7 @@ import {
   type EditorLine,
   type Place,
 } from "../editorLines.js";
+import { sameEnds } from "../align.js";
 import { sameAttrs } from "../attrs.js";
 import { $isBare, $kindOf, factsOf } from "../structure.js";
 
@@ -389,11 +390,5 @@ function trim(
     a.list?.shared === b.list?.shared &&
     a.list?.isNew === b.list?.isNew &&
     (!a.list || !b.list || sameAttrs(a.list.props, b.list.props));
-  const most = Math.min(was.length, now.length);
-  let start = 0;
-  while (start < most && isSame(was[start], now[start])) start++;
-  let end = 0;
-  while (end < most - start && isSame(was.at(-1 - end), now.at(-1 - end)))
-    end++;
-  return { start, end };
+  return sameEnds(was.length, now.length, (i, j) => isSame(was[i], now[j]));
 }

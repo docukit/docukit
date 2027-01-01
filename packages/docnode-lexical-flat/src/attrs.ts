@@ -6,15 +6,7 @@ import {
   type LexicalNode,
   type SerializedPartialNode,
 } from "lexical";
-import {
-  isList,
-  isRecord,
-  sameJson,
-  setOwn,
-  stored,
-  toJson,
-  valueOf,
-} from "./json.js";
+import { isList, isRecord, sameJson, stored, toJson, valueOf } from "./json.js";
 import { factsOf } from "./structure.js";
 
 /**
@@ -239,7 +231,7 @@ export function $wrapperAttrs(element: ElementNode): Attrs {
       continue;
     }
     const own = toJson(value);
-    if (own !== undefined) setOwn(props, prop, own);
+    if (own !== undefined) props[prop] = own;
   }
   if (Object.keys(attrs).length === 0 || Object.keys(props).length > 0)
     attrs[name] = props;
@@ -302,10 +294,9 @@ export function wrapperJson({ type, attrs }: Wrapper): SerializedPartialNode {
     const props = attrs[name];
     if (isRecord(props))
       for (const key of Object.keys(props))
-        if (key !== "+") setOwn(json, key, copyOf(props[key]));
+        if (key !== "+") json[key] = copyOf(props[key]);
   }
-  for (const [prop, list] of lists)
-    setOwn(json, decodeURIComponent(prop), list);
+  for (const [prop, list] of lists) json[decodeURIComponent(prop)] = list;
   return json;
 }
 
@@ -327,13 +318,13 @@ export function jsonOf(attrs: Attrs, type: string): SerializedPartialNode {
   for (const name of Object.keys(attrs).sort()) {
     const value = attrs[name];
     const key = name.slice(2);
-    if (name.startsWith("p:")) setOwn(json, key, copyOf(valueOf(value)));
+    if (name.startsWith("p:")) json[key] = copyOf(valueOf(value));
     else if (name.startsWith("$"))
-      setOwn(state, name.slice(1), copyOf(valueOf(value)));
+      state[name.slice(1)] = copyOf(valueOf(value));
     else if (name.startsWith("#")) {
       const [set, member] = split(name.slice(1));
-      const members = Object.hasOwn(state, set) ? state[set] : undefined;
-      setOwn(state, set, [...(isList(members) ? members : []), member]);
+      const members = state[set];
+      state[set] = [...(isList(members) ? members : []), member];
     } else if (name.startsWith("f:"))
       format |=
         FORMATS.find((x) => x.name === name && x.value === value)?.bit ??
@@ -374,6 +365,24 @@ export function difference(left: Attrs, right: Attrs): Attrs | undefined {
   return diff;
 }
 
+/**
+ * `has` with what changed from `was` to `now`, also in the props of one value: a
+ * change by somebody who does not see all that it has.
+ */
+export function merge(now: Attrs, was: Attrs, has: Attrs): Attrs {
+  const all: Draft = { ...has };
+  for (const name in { ...was, ...now }) {
+    const [value, old] = [now[name], was[name]];
+    if (sameJson(value, old)) continue;
+    const own = has[name];
+    if (isRecord(value) && isRecord(own))
+      all[name] = merge(value, isRecord(old) ? old : NO_ATTRS, own);
+    else if (value === undefined) delete all[name];
+    else all[name] = value;
+  }
+  return all;
+}
+
 /** `attrs` without the ones that `isOut` says. */
 export function without(attrs: Attrs, isOut: (name: string) => boolean): Attrs {
   let rest: Draft | undefined;
@@ -389,6 +398,8 @@ export function without(attrs: Attrs, isOut: (name: string) => boolean): Attrs {
 export const isOfNode = (name: string) =>
   name === "type" || name === "+" || name.startsWith("p:");
 
+export const isFormat = (name: string) =>
+  name.startsWith("f:") || name.startsWith("s:");
+
 /** The look of a text, which a line break does not have. */
-export const isLook = (name: string) =>
-  name.startsWith("f:") || name.startsWith("s:") || name.startsWith("p:");
+export const isLook = (name: string) => isFormat(name) || name.startsWith("p:");

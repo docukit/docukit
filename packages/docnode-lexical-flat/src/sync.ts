@@ -15,12 +15,7 @@ import { Binding } from "./binding.js";
 import { SKIP_UNDO_TAG } from "./constants.js";
 import { $keep, $kept, $restore } from "./selection.js";
 import { Dirt } from "./show/dirt.js";
-import {
-  $isPlanShown,
-  $planOf,
-  $showDocument,
-  $showPlan,
-} from "./show/show.js";
+import { $planOf, $showDocument, $showPlan } from "./show/show.js";
 import type { EditorUpdate } from "./write/segments.js";
 import { $write } from "./write/write.js";
 
@@ -170,12 +165,16 @@ export function sync(
     } finally {
       isWriting = false;
     }
-    // Nearly always the editor has already what it would show.
     for (const { name, isMoved } of lines) dirt.addLine(name, isMoved);
     state.read(
       () => {
         const plan = $planOf(dirt, binding);
-        if ($isPlanShown(plan, binding)) wait(plan.rest);
+        try {
+          $showPlan(plan, binding);
+          wait(plan.rest);
+        } catch {
+          // Nearly always the editor shows it all already. Else `show` writes it.
+        }
       },
       { editor },
     );
@@ -243,7 +242,7 @@ export function sync(
             }
             keep(editorState);
             if (edits.length > 0) return;
-            for (const key of dirtyElements.keys())
+            for (const key of [...dirtyElements.keys(), ...dirtyLeaves])
               if (!editorState._nodeMap.has(key)) binding.forget(key);
             show();
           },

@@ -17,12 +17,7 @@ import {
   readLines,
   type DocLine,
 } from "../docLines.js";
-import {
-  $isGroup,
-  $listProps,
-  lineAttrs,
-  type MaybeNode,
-} from "../editorLines.js";
+import { $isGroup, lineAttrs, type MaybeNode } from "../editorLines.js";
 import { changesLines, isStart, pieceEnd, pieceStart } from "../marks.js";
 import { isRangeKey } from "../ranges.js";
 import { $spansIn, shownAttrs } from "../spans.js";
@@ -302,22 +297,6 @@ function group(lines: readonly Wanted[], binding: Binding): Block[] {
   return blocks;
 }
 
-/**
- * Whether the editor shows all of a plan, as it does after most local edits.
- * Then it notes which letters they are.
- */
-export function $isPlanShown(plan: Plan, binding: Binding) {
-  const isShown = $isShown(plan, binding);
-  if (!isShown) return false;
-  for (const { element, line } of plan.letters) note(element, line, binding);
-  for (const { lines } of plan.regions)
-    for (const { line, isDirty } of lines) {
-      const node = isDirty && binding.$nodeOf(line.name);
-      if (node) note(node, line, binding);
-    }
-  return true;
-}
-
 /** Keeps the ids of the letters that a node shows (see `Binding.shown`). */
 function note(node: LexicalNode, line: Letters, binding: Binding) {
   const { name, start, end, text, runs, container } = line;
@@ -328,97 +307,8 @@ function note(node: LexicalNode, line: Letters, binding: Binding) {
   if (name !== undefined && !isContainer) binding.bare.delete(node.getKey());
 }
 
-function $isShown(plan: Plan, binding: Binding) {
-  return (
-    plan.holders.every(({ node, attrs }) => $hasAttrs(node, attrs, binding)) &&
-    plan.letters.every(({ element, line }) =>
-      $hasLetters(element, line, binding),
-    ) &&
-    plan.regions.every((region) => $isRegionShown(region, binding))
-  );
-}
-
-const $hasLetters = (
-  element: ElementNode,
-  { text, runs }: Letters,
-  binding: Binding,
-) =>
-  $areShown(
-    element.getChildren(),
-    $specsOf(binding.ranges.chunksOf(text, runs), binding),
-    binding,
-  );
-
-function $isRegionShown(
-  { element, left, right, lines }: Region,
-  binding: Binding,
-) {
-  const blocks = group(lines, binding);
-  const nodes: LexicalNode[] = [];
-  let node = left ? left.getNextSibling() : element.getFirstChild();
-  for (; node && !node.is(right ?? null); node = node.getNextSibling())
-    nodes.push(node);
-  return (
-    $areBlocks(blocks, nodes, binding) &&
-    lines.every(
-      ({ line, isDirty }) =>
-        !isDirty || $isLineShown(line, binding.$nodeOf(line.name), binding),
-    )
-  );
-}
-
-function $isLineShown(
-  line: DocLine,
-  node: LexicalNode | undefined,
-  binding: Binding,
-) {
-  if (!node) return false;
-  if (line.container)
-    return node.getType() === typeOf(holderAttrs(line.container));
-  return (
-    node.getType() === typeOf(line.attrs) &&
-    $hasAttrs(node, lineAttrs(line.attrs, line.text), binding) &&
-    (!$isElementNode(node) || $hasLetters(node, line, binding))
-  );
-}
-
-const $areBlocks = (
-  blocks: readonly Block[],
-  nodes: readonly LexicalNode[],
-  binding: Binding,
-): boolean =>
-  blocks.length === nodes.length &&
-  blocks.every((block, index) => $isBlock(block, nodes[index]!, binding));
-
-/** Whether a node is a line, or a list with the same lines. */
-function $isBlock(block: Block, node: LexicalNode, binding: Binding): boolean {
-  if ("line" in block)
-    return binding.$nodeOf(block.line.name)?.is(node) ?? false;
-  if (!$isGroup(node)) return false;
-  const items = node.getChildren();
-  return (
-    $hasListProps(node, block.props, binding) &&
-    items.length === block.items.length &&
-    $isNumbered(node) &&
-    block.items.every((item, index) =>
-      "line" in item
-        ? $isBlock(item, items[index]!, binding)
-        : $areBlocks([item], $listsIn(items[index]!, binding), binding),
-    )
-  );
-}
-
 const $hasListProps = (list: LexicalNode, props: Attrs, binding: Binding) =>
-  sameAttrs($listProps(list, binding.sets), {
-    type: list.getType(),
-    ...binding.known(props, list.getType()),
-  });
-
-/** The list in an item that is only there to have it. */
-const $listsIn = (item: LexicalNode, binding: Binding): LexicalNode[] =>
-  $isElementNode(item) && $hasAttrs(item, NO_ATTRS, binding)
-    ? item.getChildren()
-    : [];
+  list.getType() === typeOf(props) && $hasAttrs(list, props, binding);
 
 /** An item with one list and nothing else, as `Show` makes them. */
 const $isNest = (item: LexicalNode) =>
@@ -426,35 +316,47 @@ const $isNest = (item: LexicalNode) =>
   item.getChildrenSize() === 1 &&
   $isGroup(item.getFirstChild());
 
-/** Shows a plan. */
+/**
+ * Shows a plan. It writes only what is different: where the editor cannot be
+ * written (`EditorState.read`), it throws unless the editor shows it all already.
+ */
 export function $showPlan(plan: Plan, binding: Binding) {
-  for (const { node, attrs } of plan.holders) $setAttrs(node, attrs, binding);
-  for (const { element, line } of plan.letters)
-    $showLetters(element, line, binding);
   const show = new Show(binding);
+  for (const { node, attrs } of plan.holders) $setAttrs(node, attrs, binding);
+  for (const { element, line } of plan.letters) show.$letters(element, line);
   for (const region of plan.regions) show.$region(region);
+  show.end();
 }
 
 /** Shows all of the document in an empty editor. */
 export function $showDocument(root: ElementNode, binding: Binding) {
   $setAttrs(root, holderAttrs(binding.root), binding);
-  new Show(binding).$zone(binding.root, root);
-}
-
-function $showLetters(element: ElementNode, line: Letters, binding: Binding) {
-  const { text, runs } = line;
-  note(element, line, binding);
-  const specs = $specsOf(binding.ranges.chunksOf(text, runs), binding);
-  if (!$areShown(element.getChildren(), specs, binding))
-    $showSpecs(element, specs, binding);
+  const show = new Show(binding);
+  show.$zone(binding.root, root);
+  show.end();
 }
 
 /** An update of the editor that shows some lines. */
 class Show {
   /** The lists and items that have their place already. */
   private readonly _used = new Set<NodeKey>();
+  private readonly _shown = new Map<LexicalNode, Letters>();
 
   constructor(private readonly _binding: Binding) {}
+
+  /** Keeps which letters the nodes show, once they do. */
+  end() {
+    for (const [node, line] of this._shown) note(node, line, this._binding);
+  }
+
+  $letters(element: ElementNode, line: Letters) {
+    const { _binding: binding } = this;
+    this._shown.set(element, line);
+    const chunks = binding.ranges.chunksOf(line.text, line.runs);
+    const specs = $specsOf(chunks, binding);
+    if (!$areShown(element.getChildren(), specs, binding))
+      $showSpecs(element, specs, binding);
+  }
 
   $region({ element, left, right, lines }: Region) {
     $place(element, left, right, this._$nodesOf(lines));
@@ -464,7 +366,7 @@ class Show {
   $zone(holder: Holder, element: ElementNode) {
     const { _binding: binding } = this;
     if (isBareIn(binding, holder))
-      return $showLetters(element, readLetters(binding, holder), binding);
+      return this.$letters(element, readLetters(binding, holder));
     const lines = linesIn(binding, holder, 0, holder.state.t.length);
     const wanted = lines.map((line) => ({ line, isDirty: true }));
     $setChildren(element, this._$nodesOf(wanted));
@@ -491,11 +393,11 @@ class Show {
     const type = typeOf(attrs);
     const isElement = container !== undefined || !attrs.c;
     if (found?.getType() === type) {
-      if (container || !$isElementNode(found)) note(found, line, binding);
+      this._shown.set(found, line);
       if (container) return found;
       // The letters first: a node with text does not say the look of an empty
       // line (see `lineAttrs`).
-      if ($isElementNode(found)) $showLetters(found, line, binding);
+      if ($isElementNode(found)) this.$letters(found, line);
       $setAttrs(found, lineAttrs(attrs, text), binding);
       return found;
     }
@@ -503,9 +405,9 @@ class Show {
     if (isElement) json.children = [];
     const node = $create(json, lineAttrs(attrs, text), binding);
     binding.bind(name, node.getKey());
-    note(node, line, binding);
+    this._shown.set(node, line);
     if (container && $isElementNode(node)) this.$zone(container, node);
-    else if ($isElementNode(node)) $showLetters(node, line, binding);
+    else if ($isElementNode(node)) this.$letters(node, line);
     return node;
   }
 
@@ -589,9 +491,6 @@ function $numbersOf(list: ElementNode) {
     .filter(hasNumber)
     .map((item) => [item, $isNest(item) ? number : number++] as const);
 }
-
-const $isNumbered = (list: ElementNode) =>
-  $numbersOf(list).every(([item, number]) => item.getValue() === number);
 
 function $number(list: ElementNode) {
   for (const [item, number] of $numbersOf(list))
