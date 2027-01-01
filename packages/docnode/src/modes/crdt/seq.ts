@@ -964,6 +964,43 @@ function edgeOf(doc: Doc, run: Run): Link | undefined {
   return isThere ? { ...next, isCarried: false } : { ...left, isCarried: true };
 }
 
+/**
+ * The runs that hang from `runs`, which are the ones of `from`. All that hang
+ * from one are at its ends: the ones that go after an item in the middle of it go
+ * after the items after that too. Each run after them is passed once, as what is
+ * after one of them is mostly after others too: a document can have thousands of
+ * deleted runs there.
+ */
+function kidsOf(doc: Doc, runs: readonly Run[], from: ReadonlySet<Run>) {
+  const kids = new Set(runs.flatMap((run) => run.befores ?? []));
+  const passed = new Set<Run>();
+  /** Notes `run`, which hangs from something that hangs from one of `from`. */
+  const pass = (run: Run) => {
+    passed.add(run);
+    const parent = parentOf(doc, run);
+    if (parent && from.has(parent)) kids.add(run);
+  };
+  for (const run of runs) {
+    if (passed.has(run)) continue;
+    pass(run);
+    const { tree } = run.owner;
+    for (let next = runAfter(tree, run); next; next = runAfter(tree, next)) {
+      const path: Run[] = [];
+      let at: Run | undefined = next;
+      while (at && !passed.has(at)) {
+        path.push(at);
+        const parent = parentOf(doc, at);
+        at =
+          parent && (isBefore(at) || passed.has(parent)) ? parent : undefined;
+      }
+      // It is after all that hangs from `run`.
+      if (!at) break;
+      path.forEach(pass);
+    }
+  }
+  return kids;
+}
+
 /** What goes with the items of `runs`, with the place of its one. */
 export function followersOf(doc: Doc, runs: readonly Run[]) {
   const items = itemsOf(doc);
@@ -972,7 +1009,7 @@ export function followersOf(doc: Doc, runs: readonly Run[]) {
   // What was put before the next one hangs from that, which mostly goes with
   // the same one.
   const near = new Set(doc["_crdt"]!.apart);
-  for (const run of runs) for (const kid of kidsOf(doc, run)) near.add(kid);
+  for (const kid of kidsOf(doc, runs, from)) near.add(kid);
   for (const run of near) {
     for (const before of run.befores ?? []) near.add(before);
     if (!goesWith(run)) continue;
@@ -1108,21 +1145,6 @@ function transfer(doc: Doc, from: Run, to: Run) {
   items.add(to);
   changed(from.owner, [index, text, ""], [to]);
   changed(to.owner, [startOf(to.owner, to), "", text], [to]);
-}
-
-/**
- * The runs that hang from `run`. All of them are at its ends: the ones that go
- * after an item in the middle of it go after the items after that too.
- */
-export function kidsOf(doc: Doc, run: Run) {
-  const kids = [...(run.befores ?? [])];
-  const { tree } = run.owner;
-  for (let left = run; ; ) {
-    const next = topAfter(doc, tree, left);
-    if (!next || parentOf(doc, next) !== run) return kids;
-    kids.push(next);
-    left = lastOfPiece(doc, next);
-  }
 }
 
 /**
